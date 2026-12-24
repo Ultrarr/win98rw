@@ -86,8 +86,10 @@ DTR-DSR wires. The FTDI-compatible cables from the shop were clean at
 57600 baud and lost or doubled a 62-byte USB packet now and then at
 115200, which the link's CRC and retries absorb.
 
-`scripts/w98link.py` has the same commands for Linux (a serial device
-needs pyserial; `unix:PATH` talks to QEMU's `-chardev socket`).
+On Linux, [w98link.py](../scripts/w98link.py) uses pyserial for a serial
+device or `unix:PATH` for QEMU's `-chardev socket`. Use a **new local path**
+for `get`. A failed download can truncate an existing file. See
+[Python download failures](#python-download-failures).
 
 ## Updating the disk
 
@@ -129,8 +131,9 @@ minutes, packed); later rounds move only what was rebuilt.
   ([DOSRUN.md](DOSRUN.md)). Up to 8 at once; `WAIT` gives the exit code
   once one ends.
 - **Files.** Whole paths on the win98rw side (`C:\TESTS\X.EXE`); data in
-  pieces of 1 KiB, or 4 KiB packed with LZ4 into 1 KiB. `put` and `get`
-  check the CRC-32 of the whole file at the end.
+  pieces of 1 KiB, or 4 KiB packed with LZ4 into 1 KiB. The C# client
+  checks the whole file's size and CRC-32 for `put` and `get`. The
+  ordinary Python commands check frames only.
 - **Screenshots.** The desktop through GDI (`BitBlt` of the screen into
   a DIB section), 16 bits (RGB 555) or 24, packed with LZ4 in blocks of
   64 KiB. A DOS program in full screen is not on the desktop and is not
@@ -196,6 +199,38 @@ An error answer's payload is a Win32 error code (u32).
 | 17h WATCHDOG | u32 seconds (0: off, else 2-3600) | |
 
 ## Tests
+
+### Read errors during a file CRC
+
+[H32](plan/shell.md#h-desktop-tools) tracks the CRC command in
+[W98AGENT](../apps/w98agent/agent.c). In `do_crc`, a failed `ReadFile`
+ends the loop just like a successful zero-byte read. The agent sends
+a normal eight-byte reply for the prefix read so far. A standalone
+`crc` result can therefore describe only part of the file.
+
+At `d4efa3fa`, a host test of the handler with a simulated read fault
+on the first call returned success with size 0. A fault after one block
+returned success with size 32768, just like a complete 32768-byte file.
+Require an error reply with the original read error in both failure
+cases. Keep successful empty, one-block and multi-block files as
+controls. Repeat the ordinary transfer with `make test-serial`.
+
+### Python download failures
+
+[H33](plan/shell.md#h-desktop-tools) covers the standalone Python client.
+In `main`, `open(..., 'wb')` runs before `link.get`. At `d4efa3fa` a host
+test used a seven-byte temporary file and a substitute `Link.get` raising
+`AgentError`. The command returned 1 and the file was empty. Also,
+`Link.get` accepts a reply containing only the size even when bytes
+are outstanding. The [C# client](../tools/w98link/w98link.cs) checks the
+received file against the remote size and CRC before opening the destination.
+
+Test a read failure, a premature empty block, a size or CRC mismatch and
+a local write failure. Keep the original destination in each case. Verify
+successful empty and multi-block files too. Exercise ordinary `put` and
+`get` separately from the explicit CRC calls in `test` and `sync`.
+
+### Serial integration
 
 The `serial` group of `scripts/test-qemu.sh` (also run with `main`): on
 `serial.img`, after SERTEST, `W98AGENT /T` runs and `scripts/serpeer.py`

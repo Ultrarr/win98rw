@@ -363,6 +363,27 @@ with AL above 1 gives 21h (SE: 1); AH=59h after a bad handle keeps the
 class of the error before. FAT drives that IOS serves fail to map a file
 with a locked range (error 33) rather than its page.
 
+### Inherited handle and duplicate
+
+[H29](../plan/win32.md#driver-and-file-lifetimes) combines two cases that
+[APIPROBE](../../tools/apiprobe/locks.c) checks separately. In
+[api.c](../../w32/kernel32/api.c), `kio_left` looks for another handle with
+the same owner and kernel open. The inherited branch of `CloseHandle`
+sends `W98RW_RANGE_LEAVE` immediately. [kfsrange.c](../../kernel/kfsrange.c)
+then removes all ranges of the child on that open, even if it still
+has a duplicate.
+
+1. On a writable FAT volume, let the child inherit the parent's handle,
+   duplicate it into the child and lock ten bytes at offset 700.
+2. Close the inherited handle. Keep the child alive while the parent
+   tries to read those bytes through a separate open. Under the
+   last-handle rule this gives error 33, zero bytes and no position change.
+3. Close the duplicate and retry the read. It should succeed. Repeat with
+   the two closes reversed, then with child exit in place of the last
+   close. Verify the parent's original handle after each run.
+4. Record the first difference from SE on the same QEMU profile.
+   The combined case has no recorded SE result yet.
+
 ## Less common exports of USER32
 
 The groups `user` (`tools/apiprobe/user.c`) and `events` (`events.c`) of
@@ -1702,7 +1723,11 @@ messages: every virtual key alone, with Shift, Ctrl, Alt and their combinations,
 one and with a wrong one, Caps Lock and Num Lock, held keys, and characters typed as numbers with Alt. It records
 the messages, the characters, what `TranslateMessage` returned and the key states, and the whole tables of `MapVirtualKey`,
 `VkKeyScan`, `OemKeyScan` (characters below 80h) and `ToAscii`, in the US and in the Russian layout: 6126 records in 34 groups. 32 groups are the same on
-Windows 98 SE. The two with OEM numbers are printed only: the characters depend on the code page, 437 on the SE used.
+Windows 98 SE. TYPETEST prints the two groups with OEM numbers without checking
+their sums. The characters depend on the code page, 437 on the SE used.
+For full coverage verify that `SendInput` resolved and the Russian layout
+loaded. [test_typing](../../tests/guitest/typing.c) skips the corresponding
+groups if either is missing, so a pass alone does not establish coverage.
 `make build/TYPETEST.EXE` builds it alone; it is used like CCTEST. SE needs `KBDRU.KBD` in `WINDOWS\SYSTEM` for the Russian part.
 
 What SE does ([keys.c](../../w32/user32/keys.c) and [kbd.c](../../w32/user32/kbd.c) follow it):

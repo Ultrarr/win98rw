@@ -24,16 +24,83 @@ original, which is measured in every full CI run.
 The system is minimal. Our own programs: a shell with a taskbar, a file
 manager, a control panel, a registry editor, a DOS window. The media
 player and the image viewer are third-party (Winamp, IrfanView). There is
-no Internet Explorer, help, networking (modems included), printing or
-wizards.
+no Internet Explorer, help system, networking (modems included) or
+printing. Applications can use COMCTL32's [property sheets and wizards](cleanroom/propsheet.md).
 
 ## Work order
 
-For development, use the [next checks](#next-checks) or choose an [area](#work-by-area).
+Start from `origin/main`. Use the [next checks](#next-checks) or choose an [area](#work-by-area).
 Each linked task gives its status, prerequisites and completion checks.
 In C06b, C is the area, 06 the task and b one step. The numbered
 [stages](#stages) group subsystems. A pass applies only to the driver,
 bus and profile tested.
+
+### Next checks
+
+A reproducible kernel panic, hang or data loss takes priority. For heap
+damage, preserve the [H01 test order](testing/win32.md#wine-sequence-through-d3d9-stateblock).
+At `d4efa3fa`, the FM failures below reproduce with file operations
+modelled in memory. The Python download failure reproduces on a temporary
+file. H28 and H29 come from code inspection and still need guest checks.
+
+| Order | Task | What to verify |
+|---|---|---|
+| 1 | [H30 · FM skipped files](plan/shell.md#h-desktop-tools) | Preserve skipped source files on a cross-drive folder move. Check a mixed folder on disposable volumes first. |
+| 2 | [H31 · FM replacement](plan/shell.md#h-desktop-tools) | Preserve the previous destination on cancellation, short write or failed rename. |
+| 3 | [H33 · Python file transfers](plan/shell.md#h-desktop-tools) | Keep the previous local file on a failed download. Check the whole file and use [H32](W98LINK.md#read-errors-during-a-file-crc) to distinguish read errors from EOF. |
+| 4 | [H28 · WDM driver lifetime](plan/win32.md#driver-and-file-lifetimes) | Check that a failed driver stays loaded until its last work item returns. Run both cases on `wdm.img` in the video group. |
+| 5 | [H29 · inherited file handles](plan/win32.md#driver-and-file-lifetimes) | Compare both close orders of an inherited handle and its duplicate with SE. Check the lock from a separate open after each close. |
+| 6 | [Main profile selection](plan/bench.md#main-profile-selection) | Prevent a successful auxiliary boot from concealing zero requested main boots. Check the actual profile count before accepting a result. |
+| 7 | [Benchmark reports](plan/bench.md#report-checks) | Correct the comparison of equal free memory and verify report output under a non-UTF-8 default. These checks need no guest. |
+| 8 | [F07–F08 · DirectSound](plan/directx.md#f-sound) | Compare deferred 3D changes and focus handling independently of a game's own pause logic. |
+| 9 | [I09 · 486 reference](plan/hardware.md#i-performance) | Keep the fixed [I09 measurements](BENCH.md#stage-0-on-the-486) and their [boot-time variation](BENCH.md#h02b-request-7). Record a [separate reference for the pinned QEMU](testing/win32.md#establishing-a-separate-desktop-reference) and repeat the compatibility checks on that fixture. |
+
+The device and game checks below can run independently. Use
+separate disk copies and build directories. Compare with Windows 98 SE
+on the same profile.
+
+| Where | Start here | What decides the next step |
+|---|---|---|
+| 86Box | [C · Rage and AGP](plan/display.md#c-rage-and-agp) | Stage C is done: BASE on Rage Pro, LT Pro and XL, the GART and SE's 28 MiB nonlocal heap with SE's placement (C06c). D04 runs an ATI Radeon 7000 BIOS on QEMU; win98rw sets up the PCI GART and CP as SE and [both stop at the CP start there](testing/radeon.md#with-an-ati-video-bios) (QEMU has no CP). |
+| 86Box and QEMU | [B · games](plan/games.md#b-games) | Keep the [Diablo restart](GAMES.md#diablo-restart-on-qemu) (B10, plays as on SE) and [Rally panic and file fixes](GAMES.md#colin-mcrae-rally-kernel-panic) as controls. System Shock 2 (B12) waits for a copy without SafeDisc. Preserve the verified Porsche and GTA paths on their tested profiles (B13–B14). StarCraft and Brood War (B15), [Unreal Gold](GAMES.md#unreal-gold) with software rendering (B16), Age of Empires (B17), Tomb Raider II (B18) and LEGO Rock Raiders (B19) play as on SE. Keep B02 through B09 as controls. |
+| QEMU | [G · storage and driver packs](plan/vxd.md#g-storage-and-driver-packs) | [G09](plan/vxd.md#g09-directsound-vxd) passed on ES1688 in 86Box, and [waveOut plays as on SE](testing/sound.md#es1688-waveout-against-windows-98-se) (#680). The section has no open item left except a real driver that blocks in DeviceIoControl ([G10](plan/vxd.md#blocking-vxd-calls)). [G05](cleanroom/isofs.md#vcdfsd-comparison-g05) is done: the stock CDFS mounts the disc and reads as on SE, also after [disc changes and with audio discs](cleanroom/isofs.md#disc-change-and-audio-disc-comparison-g05) (#571). |
+
+### Responsiveness on the 486
+
+Keep the 486 with 20 MiB usable while I/O, drivers and other programs
+are busy. Preserve Win32 and VxD calling conventions, fixed DLL bases
+and Win16 serialization. Use the [486 comparison procedure](testing/win32.md#responsiveness-on-the-486)
+at every step.
+
+| Area | Ordinary build | Controls for the next change |
+|---|---|---|
+| [H02a–b · disk](plan/win32.md#h02b-write-checks) | Direct callers of `WriteFile` can yield after the last successful chunk if the cache was drained. [Explicit flush](BENCH.md#h02b-flush-in-the-background) uses background write-back on the kernel's ATA path. | Compare [both builds](testing/win32.md#comparing-write-completion-on-the-486) with FILECTRL. Use `-DK32_WRITE_PASS=0` for the control. Check errors, counts, handle reuse and persisted bytes as well as pauses. |
+| [H03a–b · loader](plan/win32.md#disk-and-loader-waits) | [Read ahead before taking the lock](BENCH.md#h03-reads-before-the-loader-lock). No new waits inside it. | Repeat failed imports, competing loads, owner exit and clean reload. A visible handle after [forced exit](BENCH.md#h03b-process-attach-after-forced-exit) does not prove that attach finished. |
+| [G10 · VxD calls](plan/vxd.md#blocking-vxd-calls) | G10a–d passed in the lab. [Stack samples](BENCH.md#g10b-synchronous-stack-samples) give a lower bound. Independent stacks remain disabled. | Find a real driver that blocks. Check wake order, cancellation, unload and memory with blocked callers before enabling that path. |
+| [H08a–e · system DLLs](plan/win32.md#system-dll-preemption) | Selected text and drawing calls can yield. Threads can also [give up the CPU on return](BENCH.md#sharing-the-processor). The scheduler gives [lower-priority threads](BENCH.md#below-a-busy-program) short turns. | Check [CPUSHARE](testing/win32.md#sharing-the-processor), wake latency and callback re-entry. Measure any new operation in isolation before extending preemption. |
+
+Start with explicit waits because the caller can finish updating its
+state before it yields. A VxD may wait several calls deep, so check its
+entire call chain before suspending it. Timer preemption can expose
+partly updated objects even between two instructions. Test that change
+last, separately from the new ring-0 stacks. If a baseline shows no
+stall, record the control and move on without changing that path.
+
+### Work by area
+
+| Area | Order and scope |
+|---|---|
+| [A · 2D and GDI](plan/games.md#a-directdraw-and-gdi) · [B · games](plan/games.md#b-games) | Keep the paired graphics checks as controls. Follow real calls through a scene, a mode or focus change, exit and restart. |
+| [C · Rage and AGP](plan/display.md#c-rage-and-agp) · [D · Radeon](plan/display.md#d-radeon-and-mobility) · [E · other adapters](plan/display.md#e-other-display-drivers) | Keep the Stage C results as controls. D04 needs an RV100 command processor. Apply the D08 package and subsystem checks before testing Mobility cards. |
+| [F · sound](plan/directx.md#f-sound) · [G · storage and driver packs](plan/vxd.md#g-storage-and-driver-packs) | Verify installation through first use. Exercise additional volumes without changing the boot disk path. |
+| [H · compatibility](plan/win32.md#h-stability-and-compatibility) · [desktop](plan/shell.md#h-desktop-tools) | Check [FM and W98AGENT](plan/shell.md#h-desktop-tools) alongside application, driver and installer failures. Use the [486 work order](#responsiveness-on-the-486) for disk, loader, VxD and system DLL waits. |
+| [I · performance](plan/hardware.md#i-performance) · [J · hardware](plan/hardware.md#j-laptop-preparation) | Keep measuring in CI. Defer NFS II SE tuning. Stay on emulators until hardware testing is explicitly authorized. |
+| [K · hardware 3D](plan/directx.md#k-hardware-3d) | Keep the Rage Pro PCI result as an emulator control. Extend driver coverage after laptop validation. |
+
+For a change, start with the [module guide](README.md) and the
+[smallest relevant check](BUILD.md#focused-builds-and-tests). Update
+the task and its [evidence](README.md#keeping-the-documentation-current)
+in the same PR.
 
 ### Merging dev into main
 
@@ -59,109 +126,14 @@ merge when all of the following hold.
   differences from fixed I09 and SE. A stable extra 4 KiB alone is
   acceptable if the 8 MiB smoke test passes and repeated closes show no
   growing allocation. Keep 20 MiB as the timing profile.
-- **Scope.** The final WriteFile handoff is enabled, and so are the H03
-  [reads before the loader lock](BENCH.md#h03-reads-before-the-loader-lock). Keep waits
-  inside the loader and G10 independent stacks disabled in ordinary builds, and
-  H08 timer preemption limited to the [text conversions of H08b](BENCH.md#h08b-text-conversions),
-  the [other text calls](BENCH.md#speed-of-text-calls) of KERNEL32
-  the [return from SendMessage of H08c](BENCH.md#h08c-sendmessage)
-  the [drawing calls of H08d](BENCH.md#h08d-drawing)
-  and [USER32's window and drawing calls](BENCH.md#windows-and-drawing-of-user32).
-  Enabling one requires its own compatibility and cost
-  checks. [G10d](plan/vxd.md#blocking-vxd-calls) is done in the lab. A
-  real driver that blocks in a call remains a prerequisite for that
-  driver path. It can proceed independently of this merge.
+- **Scope.** Preserve the [ordinary build's scheduling behaviour](#responsiveness-on-the-486).
+  Check compatibility and cost before adding a switch point. Keep G10's
+  independent stacks in the lab until a real driver blocks in a call
+  and passes the [termination checks](plan/vxd.md#termination-during-a-driver-wait).
 
 Record the exact tested revisions in the PR. If either branch moves,
 compare the resulting tree, renew CI and repeat the affected checks.
 After squash, verify the main tree and its CI before closing integration.
-
-### Next checks
-
-Stage 0 of the [486 responsiveness work](#responsiveness-on-the-486)
-has a [local QEMU reference](BENCH.md#stage-0-on-the-486). The physical
-486 and full CI remain unverified. Three original
-desktop boots supply 17 metrics. [Serial compatibility runs](BENCH.md#serial-compatibility-controls)
-passed after two audio failures. The follow-up [localized the write
-pause and compared VxD wakes with SE](BENCH.md#stage-0-follow-up).
-Use the fixed I09 values and fresh controls for the current H02b work.
-Finish the
-[compatibility checks](testing/win32.md#responsiveness-on-the-486) and
-resolve the remaining variation before accepting a new switch point.
-Track [independent file system issues](plan/win32.md#file-system-follow-up)
-separately. Bring one back into the critical path if the new switch
-introduces data loss or changes the visible result.
-Use [both builds](testing/win32.md#comparing-write-completion-on-the-486)
-when checking the final WriteFile pass. If the kernel drained the
-cache, direct callers can now yield by default after the last
-successful chunk. Build the control with `-DK32_WRITE_PASS=0`.
-Driver waits and waits inside the loader are still experiments.
-
-| Task | Evidence | Next check |
-|---|---|---|
-| I09 compatibility | [Serial tests](BENCH.md#serial-compatibility-controls) passed 3/3 after two audio failures with elevated QEMU priority and a longer timeout (202–228 s against 180 s in CI). The KFS and shared checks repeated the [display tests](BENCH.md#i09-on-86box). [Game rates](BENCH.md#i09-game-control) on the shared check stayed within 0.52% of I09 and 0.88% of KFS. | Rebuild the full fixture, [save a reference for the pinned QEMU](testing/win32.md#establishing-a-separate-desktop-reference) and run unfiltered CI. |
-| I09 timing | [All four images](BENCH.md#h02b-default-desktop-and-memory) exceeded the fixed boot limit. [Request 7](BENCH.md#h02b-request-7) wrote two FAT sectors. Outside halt intervals it took 1.142–1.461 ms on all three desktops. | Check host and virtual clock effects. Keep the original limits. |
-| H01 | Done ([#589](https://github.com/Ultrarr/win98rw/pull/589)): [the 100 system-library entries](testing/win32.md#wine-system-dll-entries) run to their end, no crash, hang, time-out or heap damage left. History: [Wine DirectX](BENCH.md#h02b-wine-controls) matched expectations for 24/124 cases on Pentium III, including seven expected crashes. The separate 23-case H01 heap sequence passed three times. | The remaining differences are [H11–H16](plan/win32.md#h-stability-and-compatibility), one area each. |
-| H02a | The [lifetime fix](BENCH.md#h02a-desktop-and-compatibility) passed three main boots. | Keep the [SE file controls](BENCH.md#h02-controls-on-windows-98-se), including the existing large INI difference. |
-| H02b files | [Handle, count and persistence tests](BENCH.md#h02b-default-file-checks) passed. Earlier builds [without the final pass](BENCH.md#h02b-default-compatibility) and [with it](BENCH.md#h02b-main-group-on-plain-486) passed three main boots each. | Follow the [write checks](plan/win32.md#h02b-write-checks). [Final handoff](BENCH.md#h02b-final-writefile-handoff) passed the reuse check and three local 140-check boots above the CI timeout. [Desktop](BENCH.md#h02b-desktop-with-the-final-pass) met all 17 median limits. [Current FILECTRL](BENCH.md#h02b-write-pass-on-growth9) completed 63, 63 and 59 reads with the new default. Keep the no-pass control. |
-| H02b capacity | [NODECAP](BENCH.md#h02b-capacity-check-before-create) reproduced the empty file on I09, H02a and H02b. The KFS check preserved 124 opens and allowed a retry. [Three main boots](BENCH.md#h02b-capacity-check-compatibility) passed. | [SE opened 8192](BENCH.md#h02b-capacity-on-windows-98-se) without reaching its limit. [Desktop](BENCH.md#h02b-capacity-check-desktop) passed 16/17 fixed checks, with boot still over. [Copy medians](BENCH.md#h02b-matched-copy-profiles) changed by less than 0.3% against H02b in each mode. The [4 KiB timer](BENCH.md#h02b-4-kib-timer-repeat) changed by +13.5 ms in six pairs but −8 ms in the last three. [All six orders](BENCH.md#h02b-kfs-check-in-all-six-orders) gave +1 ms over 12 rounds, including one unexplained 255 ms peak. The [FATFSD trial](BENCH.md#h02b-fatfsd-on-the-486) left neither rejected name behind. [Alias, replace and DOS remount](BENCH.md#h02b-normal-fatfsd-operations) passed on all four builds. [Trial medians](BENCH.md#h02b-fatfsd-operation-cost) stayed within 0.62% of KFS. [Ten file boots](BENCH.md#h02b-shared-check-on-the-486) passed with the shared check. [FSDCAP](BENCH.md#h02b-fsdcap-on-three-kernels) failed on I09 and KFS and passed with the shared check. [Three main boots](BENCH.md#h02b-shared-check-compatibility) passed locally, all above 180 s. [Desktop](BENCH.md#h02b-shared-check-desktop) passed 17/17 against KFS and 16/17 against fixed I09. Boot remained 8.28% above fixed I09. [Copy](BENCH.md#h02b-shared-check-disk-and-loader) took 4228 ms against 4251 on fresh KFS and 4048 on fixed I09. [FATFSD cost](BENCH.md#h02b-shared-check-operation-cost) changed by −0.67% to +0.63% against fresh KFS. |
-| H02b recovery | Done ([#550](https://github.com/Ultrarr/win98rw/pull/550)): [disk faults](BENCH.md#h02b-disk-faults-on-the-ordinary-build) are reported and lose nothing in the ordinary build, and [#678](https://github.com/Ultrarr/win98rw/pull/678) did the same for [the caches of USB drives](BENCH.md#h02b-drive-caches-behind-usb-and-ifsmgr). Open cases are in the [write checks](plan/win32.md#h02b-write-checks). History: [Commit errors](BENCH.md#h02b-commit-errors) were lost at two layers. [Failed background transfers](BENCH.md#h02b-failed-background-transfers) left 34680 incorrect bytes after reboot on the original control and zero in the trial. | [One immediate retry](BENCH.md#h02b-operations-after-close) preserved rename and delete in the tested sequence. [One extra file node](BENCH.md#h02b-capacity-for-a-second-volume) allowed one file on a second volume in the model and [on the 486](BENCH.md#h02b-two-volumes-at-the-node-limit). [Remount trials](BENCH.md#h02b-remount-through-ifsmgr) retained pending changes. [Two-disk cache controls](BENCH.md#h02b-two-disks-and-direct-writes) exposed overwritten cache entries after a rejected direct write. [Partial transfers](BENCH.md#h02b-partial-direct-writes) still exposed one stale sector while held. [Refusing a direct overwrite on the 486](BENCH.md#h02b-rejected-direct-overwrite-on-the-486) lost a pending 32 KiB write. [Media model](BENCH.md#h02b-media-replacement-model) ruled out relying on the packet address or FAT serial alone. [Simultaneous directory failures](BENCH.md#h02b-simultaneous-directory-failures) retained all 128 updates in the private models. [Partial writes on the 486](BENCH.md#h02b-partial-overwrite-on-the-486) preserved the pending 32 KiB in the trial. A [second failure during flush](BENCH.md#h02b-second-failure-during-flush) required a separate retry fix. [Checking each sector twice](BENCH.md#h02b-cost-of-checking-the-write-range) added 5.67%. [Counting references](BENCH.md#h02b-direct-write-fix) preserved the pending bytes with +0.38% against fresh shared and +1.42% against fresh I09. [A second failed transfer on the 486](BENCH.md#h02b-consecutive-errors-on-the-486) lost 32768 and 25088 bytes. Only the full trial reported error 31. [A bounded drain](BENCH.md#h02b-partial-drains-and-full-cache) lost up to 4096 bytes even with the synchronous flush fix. [Three dwrite main boots](BENCH.md#h02b-direct-write-compatibility) passed locally above the CI time limit. [FILECTRL](BENCH.md#h02b-reader-progress-across-four-builds) stalled on 3/4 boots here and on I09, 2/4 on shared and 0/4 with the optional pass. [Desktop](BENCH.md#h02b-direct-write-desktop-and-memory) met 16/17 fixed limits and all fresh limits. [Graphics and game](BENCH.md#h02b-direct-write-graphics-and-game) matched the expected HAL outcomes and all four previous unlock counts. [Copy](BENCH.md#h02b-direct-write-disk-and-loader) took 4288 ms vs 4032 on fresh shared, with a paired change of −32 ms. Check the _hread timer (+8 ms) and INI gap (+7 ms). Verify retry and actual media changes. |
-| H02b retry | Done ([#550](https://github.com/Ultrarr/win98rw/pull/550)), drive flush failures included. History: [Working cache](BENCH.md#h02b-retry-and-delayed-completion) recovered delayed completions. [Commit by disk](BENCH.md#h02b-commit-errors-by-disk) passed 96 host cases with unchanged KERNEL32 exports. | [Two background ATA faults](BENCH.md#h02b-background-retry-after-cold-boot) left 34680 wrong bytes on I09 and dwrite and none on save7 after cold read. [Two disks](BENCH.md#h02b-explicit-commit-on-two-ata-drives) matched after retry. Only retry8 reported both errors on the right disk. [File controls](BENCH.md#h02b-retry-file-controls) passed ten boots and 15 FAT checks. Three integration boots passed 140 checks each. [Desktop](BENCH.md#h02b-retry-desktop-and-memory) met 17 limits but used one more page. Test aligned ATA buffers and the [IFSMgr commit result](BENCH.md#h02b-ifsmgr-commit-results) in guests. [Partial appends](BENCH.md#h02b-partial-append-and-reserved-clusters) left 12 wrong lengths and 19 excess chains in the retry8 model. On the 486, grow9 preserved 511 accepted bytes and freed 16 surplus clusters. Compare normal workloads with I09 and retry8. [Holding the directory sector](BENCH.md#h02b-holding-the-directory-sector) preserved the final size on memory disks. Its [cost and the drive flush failures](BENCH.md#h02b-disk-faults-on-the-ordinary-build) are measured. |
-| H02b pauses | The [first repeat](BENCH.md#h02b-isolated-write-repeat) gave 43 ms. [Current kernel](BENCH.md#h02b-write-pass-on-growth9) with the new default reduced the median gap from 1630 to 53 ms. [64, 128 and 256 sectors](BENCH.md#h02b-flush-batch-sizes) cut the median flush gap from 237 to 10, 63 and 123 ms. | [Concurrent reads](BENCH.md#h02b-reading-during-flush) completed 8 and 3 block checks at 64 and 128 sectors. [Close and reuse](BENCH.md#h02b-closing-during-flush) returned error 6 on both batch sizes. [Final write failures](BENCH.md#h02b-failed-writes-during-flush) lost data despite success. The private retry recovered both files. Done ([#587](https://github.com/Ultrarr/win98rw/pull/587)): in the ordinary build the [background write-back does an explicit flush](BENCH.md#h02b-flush-in-the-background), gaps 1–2 ms in place of 40–640, and it [reports both](BENCH.md#h02b-disk-faults-on-the-ordinary-build). |
-| H02b controls | [Nine raw pairs](BENCH.md#h02b-copy-on-full-disk-copies) gave +2.8% against H02a and +6.0% against fixed I09. The latest I09 was slower still. | [Alternating modes](BENCH.md#h02b-matched-copy-profiles) put full copies 285.5 ms behind snapshots by paired median. Review the _hread timer, 4845 ms copy and [31 ms INI gap](BENCH.md#h02b-ini-repeat). |
-| H03a–b | Done ([#551](https://github.com/Ultrarr/win98rw/pull/551)): [the loader's reads come into the disk cache before its lock is taken](BENCH.md#h03-reads-before-the-loader-lock), and first loads pause others for 1–4 ms instead of 21–147. [Program starts](BENCH.md#h03-program-starts) went from 140 to 22 ms (#561). The [first window](BENCH.md#h03-the-first-window) of FM.EXE went from 165 to 36 ms (#564). History: The [isolated loader repeat](BENCH.md#h03a-section-read) showed progress only on first loads with throttled IDE at higher latency. [Rollback](BENCH.md#h03b-wait-before-rollback), [156 callbacks](BENCH.md#h03b-loader-ownership-and-callbacks) and [57 stops in W32TEST](BENCH.md#h03b-w32test-with-forced-waits) preserved the controls. | [100 repeated loads](BENCH.md#h02b-loader-clocks-in-the-same-boot) increased the longest worker gap in all three pairs against H02b. [All six orders](BENCH.md#h02b-timer-during-repeated-loads) gave +1 ms for the gap and +15.5 ms for timer lateness, which rose in all 12 pairs. [All 18 peaks](BENCH.md#h02b-timer-wake-locations) occurred within the load loop. The instrumented repeat gave +3.5 ms in six pairs. [Shared check vs KFS](BENCH.md#h02b-shared-check-in-all-six-orders) gave −1 ms for the worker gap and +9 ms for timer lateness by paired median across 12 rounds. [Normal owner exit](BENCH.md#h03b-normal-owner-exit) matched SE after both attach outcomes. [Forced exit](BENCH.md#h03b-forced-owner-exit) left the same handle visible on all four systems. [Competing loads before open](BENCH.md#h03b-competing-loads-before-open) matched SE in both cases. [Process attach](BENCH.md#h03b-process-attach-after-forced-exit) did not run again until a new process. The waits are outside provisional imports and callbacks, with cleanup and Win16 refusal verified. |
-| G10a–b and H08a | [Tracing](BENCH.md#stage-0-follow-up) reproduced the wake-order difference and found shared code with a runnable peer. [Stack samples](BENCH.md#g10b-synchronous-stack-samples) give a lower bound. | [The code 1 round trip](BENCH.md#g10b-synchronous-stack-round-trip) passed including forced refusal. Check interrupts, nesting and cost before suspension. Keep timer preemption separate. |
-
-The three device and game checks below can run independently. Use
-separate disk copies and build directories. Compare with Windows 98 SE
-on the same profile.
-
-| Where | Start here | What decides the next step |
-|---|---|---|
-| 86Box | [C · Rage and AGP](plan/display.md#c-rage-and-agp) | Stage C is done: BASE on Rage Pro, LT Pro and XL, the GART and SE's 28 MiB nonlocal heap with SE's placement (C06c). D04 runs an ATI Radeon 7000 BIOS on QEMU; win98rw sets up the PCI GART and CP as SE and [both stop at the CP start there](testing/radeon.md#with-an-ati-video-bios) (QEMU has no CP). |
-| 86Box and QEMU | [B · games](plan/games.md#b-games) | Keep the [Diablo restart](GAMES.md#diablo-restart-on-qemu) (B10, plays as on SE) and [Rally panic and file fixes](GAMES.md#colin-mcrae-rally-kernel-panic) as controls. System Shock 2 (B12) waits for a copy without SafeDisc. Preserve the verified Porsche and GTA paths on their tested profiles (B13–B14). StarCraft and Brood War (B15), Age of Empires (B17), Tomb Raider II (B18) and LEGO Rock Raiders (B19) play as on SE. Keep B02 through B09 as controls. |
-| QEMU | [G · storage and driver packs](plan/vxd.md#g-storage-and-driver-packs) | [G09](plan/vxd.md#g09-directsound-vxd) passed on ES1688 in 86Box, and [waveOut plays as on SE](testing/sound.md#es1688-waveout-against-windows-98-se) (#680). The section has no open item left except a real driver that blocks in DeviceIoControl ([G10](plan/vxd.md#blocking-vxd-calls)). [G05](cleanroom/isofs.md#vcdfsd-comparison-g05) is done: the stock CDFS mounts the disc and reads as on SE, also after [disc changes and with audio discs](cleanroom/isofs.md#disc-change-and-audio-disc-comparison-g05) (#571). |
-
-A reproducible kernel panic, hang or heap corruption takes priority. The
-[H01 diagnostic runs](testing/win32.md#wine-sequence-through-d3d9-stateblock)
-did not reproduce the damage. Keep the test order when investigating a recurrence.
-
-### Responsiveness on the 486
-
-Keep the 486 with 20 MiB usable while I/O, drivers and other programs
-are busy. Preserve Win32 and VxD calling conventions, fixed DLL bases
-and Win16 serialization. Use the [486 comparison procedure](testing/win32.md#responsiveness-on-the-486)
-at every step.
-
-| Order | Work | When to move on |
-|---|---|---|
-| 0 | [I09](plan/hardware.md#i-performance), [H02 and H03](plan/win32.md#h-stability-and-compatibility), [G10a](plan/vxd.md#blocking-vxd-calls) and [H08a](plan/win32.md#system-dll-preemption) | Save the baseline. Measure disk and loader waits separately, reproduce a VxD wait and identify safe points for another thread to enter. |
-| 1 | [H02a–b and H03a–b · disk and loader](plan/win32.md#disk-and-loader-waits) | Let other threads run at explicit points. Prove the same file contents, errors and DLL lifetime, with shorter stalls. |
-| 2 | [G10b–d · blocking VxD calls](plan/vxd.md#blocking-vxd-calls) | [QUEUEVXD](BENCH.md#g10c-three-waiters-on-one-semaphore) matched SE for three independent callers, including reprioritization during a wait. G10b is done. [Caller state and fault recovery](BENCH.md#g10b-caller-state-and-page-faults) passed with two processes and the [stack policy](BENCH.md#g10b-stack-policy) is one page per waiting call. The [dynamic queue](BENCH.md#g10c-dynamic-queue-on-486) resumed 40 callers on an 8 MiB guest. G10c is done: [posts during enqueue, deeper nesting and unrelated IRQs](BENCH.md#g10c-posts-during-a-wait-and-unrelated-interrupts) released one caller per token. [Burst signals, IRQ0 and deferred thread exit](BENCH.md#g10d-burst-signals-and-deferred-termination) passed in the lab with one SE order variation. [LIFEVXD](BENCH.md#g10d-device-interrupts-and-process-exit) exercised IRQ3/4, priority handoff, delayed close and child exit. The lab defaults follow SE. Unload retry and switching inside the service are separate experiments. [VXTEST](BENCH.md#g10d-external-termination-and-nested-calls) exercised TerminateProcess, nested waits and three opens. [VCTEST](BENCH.md#g10d-controlled-termination-on-486) matched SE return order for one and three waiters, mixed completion and a busy child in its EXE at 8 and 20 MiB on win98rw. A [late post after reopen](BENCH.md#late-signal-after-reopening-the-parent-handle) now completes beyond 30 seconds. [Ordinary calls](BENCH.md#g10d-suspended-controllers) stayed within one tick per 128 calls of the previous queue and 2.07–2.51% above the initial 486 reference. In [VDTEST](BENCH.md#g10d-overlapping-process-exits), a second child completed and unloaded its driver while the first waited for a separate signal. With the first signal withheld, the first child stayed pending for over 31.5 s on SE and win98rw. [Suspended primary threads](BENCH.md#g10d-suspended-controllers) matched SE through termination and ordinary resume. G10d is done: [disk waits, shared owners, armed callbacks and missing completions](BENCH.md#g10d-disk-waits-shared-owners-and-missing-completions) matched SE. Follow the [G10d termination rule](plan/vxd.md#termination-during-a-driver-wait). Reproducing the SE timer race is outside the compatibility goals and does not block H08b. ESDI_506 and VOLTRACK ran on private IOS stacks. Verify a blocking real driver before enabling a driver path. |
-| 3 | [H08b–d · system DLL preemption](plan/win32.md#system-dll-preemption) | H08b is done ([#555](https://github.com/Ultrarr/win98rw/pull/555)): [text conversions](BENCH.md#h08b-text-conversions) in KERNEL32 let others run, as on SE. H08c is done ([#572](https://github.com/Ultrarr/win98rw/pull/572)): [SendMessage](BENCH.md#h08c-sendmessage) does when it returns to the program. H08d is done ([#576](https://github.com/Ultrarr/win98rw/pull/576)): so do [the drawing calls](BENCH.md#h08d-drawing) of GDI32, and a picture drawn pixel by pixel lets them in between its rows, as [long lines, polygons and fills](BENCH.md#long-drawing-calls) do between their parts ([#585](https://github.com/Ultrarr/win98rw/pull/585)). For another call, start with one measured operation. Extend timer preemption only to code whose shared state and callbacks have passed forced interleavings. |
-
-Start with explicit waits because the caller can finish updating its
-state before it yields. A VxD may wait several calls deep, so check its
-entire call chain before suspending it. Timer preemption can expose
-partly updated objects even between two instructions. Test that change
-last, separately from the new ring-0 stacks. If a baseline shows no
-stall, record the control and move on without changing that path.
-
-### Work by area
-
-| Area | Order and scope |
-|---|---|
-| [A · 2D and GDI](plan/games.md#a-directdraw-and-gdi) · [B · games](plan/games.md#b-games) | Keep the paired graphics checks as controls. Follow real calls through a scene, a mode or focus change, exit and restart. |
-| [C · Rage and AGP](plan/display.md#c-rage-and-agp) · [D · Radeon](plan/display.md#d-radeon-and-mobility) · [E · other adapters](plan/display.md#e-other-display-drivers) | Keep the Stage C results as controls. D04 needs an RV100 command processor. Apply the D08 package and subsystem checks before testing Mobility cards. |
-| [F · sound](plan/directx.md#f-sound) · [G · storage and driver packs](plan/vxd.md#g-storage-and-driver-packs) | Verify installation through first use. Exercise additional volumes without changing the boot disk path. |
-| [H · compatibility](plan/win32.md#h-stability-and-compatibility) · [desktop](plan/shell.md#h-desktop-tools) | Follow failures in applications, drivers and installers. Use the [486 work order](#responsiveness-on-the-486) for disk, loader, VxD and system DLL waits. |
-| [I · performance](plan/hardware.md#i-performance) · [J · hardware](plan/hardware.md#j-laptop-preparation) | Keep measuring in CI. Defer NFS II SE tuning. Stay on emulators until hardware testing is explicitly authorized. |
-| [K · hardware 3D](plan/directx.md#k-hardware-3d) | Last, after laptop validation. Use the installed driver's callbacks and keep software rendering available. |
-
-For a change, start with the [module guide](README.md) and the
-[smallest relevant check](BUILD.md#focused-builds-and-tests). Update
-the task and its [evidence](README.md#keeping-the-documentation-current)
-in the same PR.
 
 ## Stages
 
@@ -169,12 +141,12 @@ Open a stage number for completed work and remaining tasks.
 
 | # | Stage | Status |
 |---|---|---|
-| <a id="stage-1-test-bench"></a>[1](plan/bench.md) | Test bench: container build, CI, tests in QEMU, 86Box profiles, the Windows 98 reference | done |
+| <a id="stage-1-test-bench"></a>[1](plan/bench.md) | Test bench: container build, CI, tests in QEMU, 86Box profiles, the Windows 98 reference | In use. [Profile selection](plan/bench.md#main-profile-selection) and [report checks](plan/bench.md#report-checks) remain open. |
 | <a id="stage-2-kernel-instead-of-vmm32"></a>[2](plan/kernel.md) | Kernel instead of VMM32: V86, XMS, EMS, DPMI, VCPI, DOS machines, its own disks, CD-ROM drives, USB and the swap file | done; an outer DPMI client's interrupt handlers run while a nested client does, [as in SE](testing/dos.md#a-dpmi-program-started-by-another) (#566) |
 | <a id="stage-3-vxd-drivers"></a>[3](plan/vxd.md) | VxD drivers: LE loader, VMM services, the built-in VxDs (IOS, IFSMgr and VCACHE among them), registry and SYSTEM.INI | `SB16.VXD`, display mini-VDDs and Windows 98's disk drivers run, Win32 programs reach VxDs, file system drivers mount volumes; [stock VFAT](cleanroom/ifsmgr.md#stock-vfat-on-a-second-volume) and the [built-in FAT FSD](cleanroom/fatfsd.md) work on a second [FAT12, FAT16 or FAT32 volume](cleanroom/fatfsd.md#fat12-and-fat32). The [Windows 98 SE CD-ROM drivers](cleanroom/ios.md#g01-cd-rom-reads-on-qemu) serve ISO reads on QEMU and its [CDFS](cleanroom/isofs.md#windows-98s-cdfsvxd) mounts discs. The [real-mode part](cleanroom/vxd-services.md#22-static-loading-and-real-mode-initialisation) of static VxDs runs |
-| <a id="stage-4-win32"></a>[4](plan/win32.md) | Win32: the system DLLs, processes, threads, exceptions; the Win16 that drivers and installers need | Winamp, IrfanView, 3DMark99 Max, 3DMark2000, PCMark2002 and the Windows games of [GAMES.md](GAMES.md) run, most of them installed by their own InstallShield setup; the Visual C++ runtimes install, 16-bit installers and property pages of drivers run; left: see [stage 4](plan/win32.md) |
-| <a id="stage-5-shell-and-programs"></a>[5](plan/shell.md) | Shell and programs: SHELL, FM, CONTROL (with the Device Manager), REGEDIT, the DOS window | first versions done; DOS games run in the DOS window or full screen ([GAMES.md](GAMES.md)) |
-| <a id="stage-6-directx-and-drivers"></a>[6](plan/directx.md) | DirectX 1–9 and display and sound drivers | Software rendering and sound work. Cirrus, S3 and ATI have installed-driver results on specific profiles. See the [display matrix](plan/display.md), [games](plan/games.md) and [sound checks](plan/directx.md#f-sound) |
+| <a id="stage-4-win32"></a>[4](plan/win32.md) | Win32: the system DLLs, processes, threads, exceptions; the Win16 that drivers and installers need | Winamp, IrfanView, 3DMark99 Max, 3DMark2000, PCMark2002 and [tested games](GAMES.md) run on the listed profiles, most of them installed by their own InstallShield setup; the Visual C++ runtimes install, 16-bit installers and property pages of drivers run; left: see [stage 4](plan/win32.md) |
+| <a id="stage-5-shell-and-programs"></a>[5](plan/shell.md) | Shell and programs: SHELL, FM, CONTROL (with the Device Manager), REGEDIT, the DOS window | DOS games run in the DOS window or full screen ([GAMES.md](GAMES.md)). [FM and serial transfers](plan/shell.md#h-desktop-tools) have open data-loss and error-reporting cases |
+| <a id="stage-6-directx-and-drivers"></a>[6](plan/directx.md) | DirectX 1–9 and display and sound drivers | Software rendering and sound work. The [Rage Pro HAL](directx/d3d.md#display-driver-hal) also draws through the installed driver on a tested 86Box profile. Cirrus, S3 and ATI results are profile-specific. See the [display matrix](plan/display.md), [games](plan/games.md) and [sound checks](plan/directx.md#f-sound) |
 | <a id="stage-7-real-hardware-and-speed"></a>[7](plan/hardware.md) | Real hardware and speed | [Creating, painting and closing a window](plan/hardware.md#i-performance) takes less time than on Windows 98 SE on all three QEMU profiles. CF/SD images, logging, APM and a serial link are available. Laptop validation remains open |
 
 ## Reliability
@@ -199,8 +171,11 @@ registry, one program stopping the others. Done (#69–#74):
   after the first while a program keeps writing), when a program that
   uses it ends and on `RegFlushKey`. Names over 255 characters and values
   over 65535 bytes are refused: the hive format has 16-bit lengths.
-- Open files: KERNEL32 asks DOS for a table of 100 handles; how many can
-  really be open is `FILES=` in `FDCONFIG.SYS` (our images say 40).
+- For DOS opens KERNEL32 requests 100 handles and the images set
+  `FILES=40`. Win32 opens on the kernel's own disks use a separate
+  [256-entry table](../kernel/kfsw32.c) and share [128 file nodes](../kernel/kfsint.h).
+  Other users of these tables reduce the available slots. See the
+  [NODECAP measurements](BENCH.md#h02b-capacity-check-before-create).
 - Each Win32 process has its own current directory.
 - A memory hole below 16 MiB (a BIOS setting for ISA cards) is left
   alone.
@@ -245,6 +220,15 @@ Left:
 
 ## Known problems
 
+- [FM file operations](testing/shell.md#fm-copy-and-move-failures) can
+  lose a skipped source file or an existing destination. Avoid cross-drive
+  folder moves and replacement of existing files on valuable data.
+- [Python `get`](W98LINK.md#python-download-failures) can truncate a local
+  file even if the remote read fails. Use a new destination path.
+- [File locks](plan/win32.md#other-gaps) are incomplete on other file
+  system drivers. On IOS FAT drives, a locked range can prevent the
+  entire mapping from opening. Track the separate [inherited handle
+  case](plan/win32.md#driver-and-file-lifetimes) on the kernel's own FAT path.
 - [System Shock 2](GAMES.md#other-startup-failures) installs and its panel
   exits, but its SafeDisc 1 loader faults at 0042424Ch reading the
   interrupt table. SE rejects the same disc image (B12).

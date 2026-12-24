@@ -305,10 +305,14 @@ verdict. Counts of repeated messages refer to lines present in the saved
 log, which the guest can truncate. The artifacts keep the original logs.
 
 **The quick check** (`.github/workflows/ci.yml`, workflow `CI`) runs on
-every PR and every push to `main`, in about 6 minutes: the Pentium MMX
-build, its host tests and the `main` group on the Pentium MMX profile
-only (`PROFILES=pentium`), plus the loader's refusal on the 486. It does
-not measure. Artifacts: `win98rw-images-pmmx`, `win98rw-system-pmmx`.
+every PR and every push to `main`. It builds for Pentium MMX, runs
+the host checks and selects `TEST_GROUPS=main PROFILES=pentium`.
+The [main runner](../scripts/runs/main.sh) boots the main disk on Pentium
+MMX, checks three USB boot cases and tests loader refusal on a 486.
+[The disk checks](../scripts/runs/disks.sh) include FAT on Pentium MMX
+and a separate WININIT boot on Pentium III. See [profile selection](plan/bench.md#main-profile-selection).
+The quick run omits benchmarks and the video group, including WDM edu.
+It uploads `win98rw-images-pmmx` and `win98rw-system-pmmx`.
 
 **The VirtualBox disk** (`.github/workflows/vdi.yml`, workflow `VDI`)
 runs by hand only (Actions → VDI → Run workflow): it builds nothing,

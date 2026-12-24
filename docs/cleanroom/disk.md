@@ -401,7 +401,7 @@ APIPROBE's group `locks`, are in
   IFSMgr's handle, or the linear address of DOS's SFT entry; the program
   is a Win32 process's address space or a DOS VM. A process that inherited
   the handle is therefore another program for the ranges.
-- They go with the last handle to the open, with the last handle one
+- Normally they go with the last handle to the open, with the last handle one
   process has to it (KERNEL32 looks when the close says that ranges are
   left), with the process and with the DOS VM.
 - KERNEL32 asks once about the whole of a transfer over 32 KiB before its
@@ -415,9 +415,10 @@ APIPROBE's group `locks`, are in
   and ranges. A CD takes every lock and refuses nothing, as on SE. So does
   a drive of any other FSD: IFSMgr's lock services and the FSD's own lock
   function are not called.
-- KERNEL32 has one table of handles for all processes. A process that
-  closes a file handle it inherited loses its ranges; its parent's handle
-  stays open.
+- KERNEL32 shares one handle table across processes. Closing an inherited
+  file handle leaves the parent's handle open. The child's ranges are
+  dropped even when the child keeps a duplicate of that open. See the
+  [combined check](../testing/win32.md#inherited-handle-and-duplicate).
 
 ## 6. Sectors: INT 13h, 25h and 26h
 

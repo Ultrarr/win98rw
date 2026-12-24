@@ -29,12 +29,12 @@ and no boot time. On a 486 with 20 MB of RAM that matters.
    missing goes again, with the modules that were loaded only for it.
 4. `NTOSKRNL.EXE` calls the driver's `DriverEntry` and `AddDevice`, then
    sends `IRP_MN_START_DEVICE` with the device's resources.
-   A driver whose `DriverEntry` answers with an error leaves the memory.
-   An export driver that was loaded only for it goes when it has a
-   `DllUnload` and that returns success. The failed driver stays if it
-   left a device, an interrupt, a timer, a DPC, a thread or a work item
-   behind; the log names what it was. A driver whose `AddDevice` or start
-   fails stays loaded.
+   On failure of `DriverEntry`, the loader can release the driver and
+   unused imports. An export driver must agree through `DllUnload`.
+   A device still on the driver's list or a reference recognised by
+   `ke_uses` keeps the image loaded. The latter checks interrupts, timers,
+   DPCs, threads and [work items](#work-items-after-a-failed-driverentry).
+   A driver whose `AddDevice` or start fails stays loaded.
 
 Files are read through DOS, and DOS can only be called while the system
 starts, so every driver loads at boot.
@@ -285,6 +285,26 @@ against `TESTWDM.SYS`:
 20 MiB and on the Pentium III with 64 MiB. The `edu` device needs MSI,
 so the 486 gets an APIC. The test does not use the APIC: the interrupt
 comes through the PIC.
+
+### Work items after a failed DriverEntry
+
+[H28](plan/win32.md#driver-and-file-lifetimes) covers a gap in the unload
+check. In [ke.c](../ntkern/ntoskrnl/ke.c), `ke_uses` checks the function
+address of each queued or running work item. `ExQueueWorkItem` passes
+the worker routine directly. In [io.c](../ntkern/ntoskrnl/io.c),
+`IoQueueWorkItem` queues NTOSKRNL's `run_work_item` instead. The driver's
+routine is in the work item's context.
+
+`IoDeleteDevice` removes the device from the driver's list even if a
+work item still holds a reference to the device. If `DriverEntry` then
+fails and no other reference is detected, the image can be released
+before the routine runs or returns. The existing TWLEFT case exercises
+a timer. It does not exercise this sequence.
+
+For the guest check, hold the worker first before dispatch and then
+inside the callback in separate runs. Record callback entry, return
+and module unload in order. Include a direct `ExQueueWorkItem` control
+and a fresh TWNO load after the work has finished.
 
 ### Sound
 

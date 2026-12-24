@@ -87,6 +87,15 @@ DirectSound 8 objects refuse 3D buffers that are stereo or have
 comes from secondary buffers and from a 3D primary buffer (and its
 listener), as on Windows 98.
 
+### Deferred 3D settings and focus
+
+In `ds.c`, the buffer and listener setters update the active values
+even for `DS3D_DEFERRED`. `l_commit` returns `DS_OK` without publishing
+a pending set. The mixer also has no window focus check to mute an
+ordinary secondary buffer. A game can stop its own sound on a switch.
+[Checks F07 and F08](../plan/directx.md#f-sound) isolate these behaviours
+from the game.
+
 ### Locks and reference counts
 
 `Lock` keeps the pieces it gave out (up to 32 per buffer, `lock_*` in
