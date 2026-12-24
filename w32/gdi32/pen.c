@@ -1180,6 +1180,10 @@ void stroke_pixel(struct stroke *s, int x, int y)
     if (!s->d || s->failed)
         return;
     wait_chip(s);
+    if (s->t) {
+        x += s->t->ox;
+        y += s->t->oy;
+    }
     int k = s->k - 8 * (s->k >> 2);     /* as a line one pixel long */
     if (s->mask >> (k & 31) & 1)
         gdi_plot(s->d, x, y, s->fg);
@@ -1207,8 +1211,9 @@ void stroke_pixels(struct stroke *s, const POINT *p, int n)
     int pitch = sf->pitch;
     u32 v = s->fg;
     const RECT *r = NULL;
+    int ox = s->t ? s->t->ox : 0, oy = s->t ? s->t->oy : 0;
     for (; n > 0; n--, p++) {
-        int x = p->x, y = p->y;
+        int x = p->x + ox, y = p->y + oy;
         if ((!r || !rc_in(r, x, y)) && !(r = gdi_hit(d, NULL, x, y)))
             continue;
         u8 *q = bits + y * pitch;

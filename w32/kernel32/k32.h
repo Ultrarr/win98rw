@@ -178,7 +178,7 @@ struct teb {
     struct thread *thread;  /* 104: ours */
     u32 flat_esp;           /* 108: W98RW_TEB_FLAT_ESP */
     u32 tid;                /* 10C: W98RW_TEB_TID */
-    u32 r3;
+    u32 cold;               /* 110: W98RW_TEB_COLD */
 };
 #define TEB_THREAD 0x104
 

@@ -269,48 +269,6 @@ void draw_button_face(HDC dc, const RECT *rc, int pressed, int focus)
     draw_edge(dc, &r, EDGE_RAISED, BF_RECT | BF_MIDDLE);
 }
 
-EXPORT_TURN BOOL WINAPI DrawFrameControl(HDC dc, RECT *r, UINT type, UINT state)
-{
-    USER_TURN;
-    if (type == DFC_BUTTON) {
-        if ((state & 0x1F) == DFCS_BUTTONPUSH) {
-            draw_button_face(dc, r, (state & DFCS_PUSHED) != 0, 0);
-            return TRUE;
-        }
-        RECT b = *r;
-        int s = imin(r->right - r->left, r->bottom - r->top);
-        if (s > 13) s = 13;
-        b.right = b.left + s; b.bottom = b.top + s;
-        draw_edge(dc, &b, EDGE_SUNKEN, BF_RECT | BF_ADJUST);
-        FillRect(dc, &b, sysbrush(state & DFCS_INACTIVE ? COLOR_BTNFACE : COLOR_WINDOW));
-        if (state & DFCS_CHECKED) {
-            if ((state & 0x1F) == DFCS_BUTTONRADIO || (state & 0x1F) == DFCS_BUTTONRADIOIMAGE) {
-                RECT d = b;
-                InflateRect(&d, -2, -2);
-                FillRect(dc, &d, sysbrush(COLOR_WINDOWTEXT));
-            } else {
-                HPEN p = CreatePen(PS_SOLID, 1, syscolor(COLOR_WINDOWTEXT)), o = SelectObject(dc, p);
-                for (int i = 0; i < 3; i++) {
-                    MoveToEx(dc, b.left + 1, b.top + 3 + i, NULL);
-                    LineTo(dc, b.left + 3, b.top + 5 + i);
-                    LineTo(dc, b.left + 8, b.top + i);
-                }
-                SelectObject(dc, o);
-                DeleteObject(p);
-            }
-        }
-        return TRUE;
-    }
-    if (type == DFC_CAPTION || type == DFC_SCROLL) {
-        int pressed = (state & DFCS_PUSHED) != 0, kind = state & 0x1F;
-        draw_button_face(dc, r, pressed, 0);
-        if (type == DFC_SCROLL && (kind <= DFCS_SCROLLRIGHT || kind == DFCS_SCROLLCOMBOBOX))
-            sb_arrow(dc, r, kind <= DFCS_SCROLLRIGHT ? kind : 1, !(state & DFCS_INACTIVE), pressed);
-        return TRUE;
-    }
-    return FALSE;
-}
-
 /* ---------------------------------------- text with tabs (DrawText: text.c) */
 
 /* text is measured with the DC's font: proportional faces have a width

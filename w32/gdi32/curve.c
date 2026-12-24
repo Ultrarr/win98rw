@@ -347,8 +347,9 @@ void gdi_styled_ring(struct dc *d, int l, int t, int r, int b, int cw, int ch)
  * by the lines between the outline's pixels at the ends (and the centre).
  * As a polygon: along the ellipse's left and right edges in steps of the
  * rows, counterclockwise from the start. */
-static void ring_fill(struct dc *d, const struct ring_arc *ra, int pie)
+static void ring_fill(struct turns *t, const struct ring_arc *ra, int pie)
 {
+    struct dc *d = t->d;
     if (!ra->m)
         return;
     struct area a;
@@ -385,7 +386,7 @@ static void ring_fill(struct dc *d, const struct ring_arc *ra, int pie)
         struct brush_fill f;
         prepare_shape(d, d->brush, &f);
         gdi_begin(d);
-        fill98(d, p, &n, 1, ALTERNATE, &f, NULL, NULL);
+        fill98(d, p, &n, 1, ALTERNATE, &f, NULL, t);
     }
     mem_free(p);
     area_free(&a);
@@ -400,6 +401,8 @@ static void ring_wide(struct stroke *s, const struct ring_arc *ra)
         stroke_seg(s, a->x, a->y, a->x, a->y);
     for (int k = 1; k <= ra->m; k++) {
         const POINT *z = &ra->ring[(ra->i + k) % ra->n];
+        if (!stroke_turn(s))
+            break;
         stroke_seg(s, a->x, a->y, z->x, z->y);
         a = z;
     }
@@ -416,16 +419,20 @@ static int no_radial(struct dc *d, int l, int t, int r, int b, int x1, int y1, i
 
 /* Pie and Chord: the brush, then the arc and the lines from its ends to
  * the centre or to each other */
-static void sector(struct dc *d, int l, int t, int r, int b, int x1, int y1, int x2, int y2, int pie)
+static void sector(HDC h, struct dc *d, int l, int t, int r, int b, int x1, int y1, int x2, int y2, int pie, int program)
 {
     struct ring_arc ra;
+    struct turns w;
+    turns_init(&w, h, d, program);
     struct stroke s;
     int thin = thin_pen(d);
     inside_frame(d, &l, &t, &r, &b, ring_pen(d));
     if (!ring_arc(d, l, t, r, b, x1, y1, x2, y2, &ra))
         return;
-    ring_fill(d, &ra, pie);
-    if (stroke_begin(d, &s)) {
+    ring_fill(&w, &ra, pie);
+    d = w.d;
+    if (d && stroke_begin(d, &s)) {
+        s.t = &w;
         POINT from = ra.ring[ra.i], to = ra.ring[(ra.i + ra.m) % ra.n];
         if (!thin) {
             ring_wide(&s, &ra);
@@ -475,6 +482,9 @@ EXPORT_TURN BOOL WINAPI Arc(HDC h, int l, int t, int r, int b, int x1, int y1, i
         struct stroke s;
         if (ring_arc(d, l, t, r, b, x1, y1, x2, y2, &ra)) {
             if (stroke_begin(d, &s)) {
+                struct turns w;
+                turns_init(&w, h, d, turn_);
+                s.t = &w;
                 ring_wide(&s, &ra);
                 stroke_end(&s);
             }
@@ -529,7 +539,7 @@ EXPORT_TURN BOOL WINAPI Pie(HDC h, int l, int t, int r, int b, int x1, int y1, i
     MF_AGAIN(d, mf_op(d, MFO_PIE, l, t, r, b, x1, y1, x2, y2), Pie(h, l, t, r, b, x1, y1, x2, y2));
     if (no_radial(d, l, t, r, b, x1, y1, x2, y2))
         return FALSE;
-    sector(d, l, t, r, b, x1, y1, x2, y2, 1);
+    sector(h, d, l, t, r, b, x1, y1, x2, y2, 1, turn_);
     return TRUE;
 }
 
@@ -544,7 +554,7 @@ EXPORT_TURN BOOL WINAPI Chord(HDC h, int l, int t, int r, int b, int x1, int y1,
     MF_AGAIN(d, mf_op(d, MFO_CHORD, l, t, r, b, x1, y1, x2, y2), Chord(h, l, t, r, b, x1, y1, x2, y2));
     if (no_radial(d, l, t, r, b, x1, y1, x2, y2))
         return FALSE;
-    sector(d, l, t, r, b, x1, y1, x2, y2, 0);
+    sector(h, d, l, t, r, b, x1, y1, x2, y2, 0, turn_);
     return TRUE;
 }
 
@@ -652,24 +662,23 @@ EXPORT_TURN BOOL WINAPI RoundRect(HDC h, int l, int t, int r, int b, int w, int 
     struct gobj *o = obj_get(d->pen, O_PEN);
     const struct pen *p = o ? &o->u.pen : NULL;
     int pw = p && p->style != PS_NULL ? pen_width(d, p) : 1;
+    struct turns go;
+    turns_init(&go, h, d, turn_);
     if ((w >= 2 && hh >= 2) || (pw > 1 && w && hh)) {   /* a wide pen rounds any corner on the outside */
         if (!p || p->style == PS_NULL || (pw <= 1 && (p->style == PS_SOLID || p->style == PS_INSIDEFRAME)))
-            return gdi_rounded(d, l, t, r, b, w, hh);
+            return gdi_rounded(&go, l, t, r, b, w, hh, 0);
         if (pw <= 1 && styled(d)) {
-            HGDIOBJ keep = d->pen;
-            d->pen = GetStockObject(NULL_PEN);
-            gdi_rounded(d, l, t, r, b, w, hh);
-            d->pen = keep;
-            gdi_styled_ring(d, l, t, r, b, w, hh);
+            gdi_rounded(&go, l, t, r, b, w, hh, 1);
+            if (go.d)
+                gdi_styled_ring(go.d, l, t, r, b, w, hh);
             return TRUE;
         }
         if (pw > 1) {
             /* the brush inside, then the pen's ring */
-            HGDIOBJ keep = d->pen;
-            d->pen = GetStockObject(NULL_PEN);
-            gdi_rounded(d, l, t, r, b, w, hh);
-            d->pen = keep;
-            gdi_ring(d, l, t, r, b, w, hh, p, pw);
+            gdi_rounded(&go, l, t, r, b, w, hh, 1);
+            o = go.d ? obj_get(go.d->pen, O_PEN) : NULL;
+            if (o)
+                gdi_ring(go.d, l, t, r, b, w, hh, &o->u.pen, pw);
             return TRUE;
         }
     }

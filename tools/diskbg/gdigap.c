@@ -272,6 +272,98 @@ static int state(void)
     return ok;
 }
 
+/* ---- one long call each: paths, curves, shapes, regions, a picture onto itself */
+
+static HRGN holes;                  /* 300 teeth, as region() makes them */
+static HDC m16;                     /* a DIB section of 16 bits a pixel */
+
+static HBRUSH checked(void)         /* a pattern brush */
+{
+    static const WORD bits[8] = { 0x81, 0x42, 0x24, 0x18, 0x18, 0x24, 0x42, 0x81 };
+    HBITMAP b = CreateBitmap(8, 8, 1, 1, bits);
+    HBRUSH p = CreatePatternBrush(b);
+    DeleteObject(b);
+    return p;
+}
+/* fn on d with a pen and a brush (NULL: as they are), which go afterwards */
+static int with(HDC d, HPEN p, HBRUSH b, int (*fn)(HDC))
+{
+    HGDIOBJ op = p ? SelectObject(d, p) : NULL, ob = b ? SelectObject(d, b) : NULL;
+    int ok = fn(d);
+    if (p) { SelectObject(d, op); DeleteObject(p); }
+    if (b) { SelectObject(d, ob); DeleteObject(b); }
+    return ok;
+}
+static HPEN pen(int style, int w) { return CreatePen(style, w, RGB(200, 0, 0)); }
+static int beziers(HDC d) { return PolyBezier(d, pts, 301); }
+static int curved(HDC d) { return BeginPath(d) && PolyBezier(d, pts, 301) && EndPath(d); }
+static int do_stroke(HDC d) { return curved(d) && StrokePath(d); }
+static int do_fill(HDC d) { return curved(d) && FillPath(d); }
+static int do_both(HDC d) { return curved(d) && StrokeAndFillPath(d); }
+static int do_ellipse(HDC d) { return Ellipse(d, 0, 0, W, H); }
+static int do_round(HDC d) { return RoundRect(d, 0, 0, W, H, 100, 100); }
+static int do_rect(HDC d) { return Rectangle(d, 0, 0, W, H); }
+static int do_pie(HDC d) { return Pie(d, 0, 0, W, H, W, 0, 0, 0); }
+static int do_arc(HDC d) { return Arc(d, 0, 0, W, H, W, 0, 0, 0); }
+
+static int bez_thin(void) { return with(dc, pen(PS_SOLID, 1), NULL, beziers); }
+static int bez_dash(void) { return with(dc, pen(PS_DASH, 1), NULL, beziers); }
+static int bez_wide(void) { return with(dc, pen(PS_SOLID, 5), NULL, beziers); }
+static int path_thin(void) { return with(dc, pen(PS_SOLID, 1), NULL, do_stroke); }
+static int path_wide(void) { return with(dc, pen(PS_SOLID, 5), NULL, do_stroke); }
+static int path_fill(void) { return with(mem, NULL, CreateSolidBrush(RGB(0, 0, 255)), do_fill); }
+static int path_pattern(void) { return with(mem, NULL, checked(), do_fill); }
+static int path_both(void) { return with(mem, pen(PS_SOLID, 5), checked(), do_both); }
+static int ell_wide(void) { return with(mem, pen(PS_SOLID, 20), checked(), do_ellipse); }
+static int ell_pattern(void) { return with(mem, pen(PS_SOLID, 1), checked(), do_ellipse); }
+static int ell_xor(void)
+{
+    SetROP2(mem, R2_XORPEN);
+    int ok = ell_pattern();
+    SetROP2(mem, R2_COPYPEN);
+    return ok;
+}
+static int round_wide(void) { return with(mem, pen(PS_SOLID, 20), checked(), do_round); }
+static int rect_pattern(void) { return with(mem, pen(PS_SOLID, 1), checked(), do_rect); }
+static int pie_wide(void) { return with(mem, pen(PS_SOLID, 20), checked(), do_pie); }
+static int arc_wide(void) { return with(mem, pen(PS_SOLID, 20), NULL, do_arc); }
+static int rect_brush(void)         /* USER32's */
+{
+    RECT r = { 0, 0, W, H };
+    HBRUSH b = checked();
+    int ok = FillRect(mem, &r, b);
+    return DeleteObject(b) && ok;
+}
+static int through(HDC d, HDC s, int x, int y, DWORD rop)
+{
+    int ok = SelectClipRgn(d, holes) != ERROR && BitBlt(d, 0, 0, W, H, s, x, y, rop);
+    SelectClipRgn(d, NULL);
+    return ok;
+}
+static int rgn_rop(void) { return through(dc, mem, 0, 0, SRCINVERT); }
+static int rgn_self(void) { return through(mem, mem, 3, 2, SRCCOPY); }
+static int rgn_self16(void) { return through(m16, m16, 3, 2, SRCCOPY); }
+static int rgn_dib(void)
+{
+    int ok = SelectClipRgn(dc, holes) != ERROR && dib_set();
+    SelectClipRgn(dc, NULL);
+    return ok;
+}
+static int rgn_fill(void)
+{
+    HBRUSH b = checked();
+    int ok = FillRgn(mem, holes, b);
+    return DeleteObject(b) && ok;
+}
+static int rgn_invert(void) { return InvertRgn(mem, holes); }
+static int rgn_frame(void) { return FrameRgn(mem, holes, GetStockObject(BLACK_BRUSH), 1, 1); }
+static int self_grow(void) { return StretchBlt(mem, 0, 0, W, H, mem, 10, 10, W / 2, H / 2, SRCCOPY); }
+static int self_shrink(void) { return StretchBlt(mem, 50, 50, W / 2, H / 2, mem, 0, 0, W, H, SRCCOPY); }
+static int self_mirror(void) { return StretchBlt(mem, W - 1, 0, -W, H, mem, 0, 0, W, H, SRCCOPY); }
+static int self_grow16(void) { return StretchBlt(m16, 0, 0, W, H, m16, 10, 10, W / 2, H / 2, SRCCOPY); }
+static int self_mirror16(void) { return StretchBlt(m16, W - 1, 0, -W, H, m16, 0, 0, W, H, SRCCOPY); }
+static int self_rop16(void) { return StretchBlt(m16, 0, 0, W, H, m16, 10, 10, W / 2, H / 2, SRCINVERT); }
+
 static const struct op { const char *name; int (*fn)(void); } ops[] = {
     { "blt-screen-20", blt_screen }, { "blt-small-3000", blt_small }, { "blt-rop", blt_rop },
     { "blt-stretch", blt_stretch }, { "blt-mask-2000", blt_mask },
@@ -285,6 +377,16 @@ static const struct op { const char *name; int (*fn)(void); } ops[] = {
     { "state-3000", state },
     { "polyline-dash", line_dash }, { "fill-dither", fill_dither }, { "fill-pattern", fill_pattern },
     { "fill-invert", fill_invert }, { "blt-and", blt_and },
+    { "bezier-100", bez_thin }, { "bezier-dash", bez_dash }, { "bezier-wide", bez_wide },
+    { "path-stroke", path_thin }, { "path-wide", path_wide }, { "path-fill", path_fill },
+    { "path-pattern", path_pattern }, { "path-both", path_both }, { "ellipse-wide", ell_wide },
+    { "ellipse-pattern", ell_pattern }, { "ellipse-xor", ell_xor }, { "round-wide", round_wide },
+    { "rect-pattern", rect_pattern }, { "pie-wide", pie_wide }, { "arc-wide", arc_wide },
+    { "fillrect-pattern", rect_brush }, { "region-xor", rgn_rop }, { "region-self", rgn_self },
+    { "region-self16", rgn_self16 }, { "region-dib", rgn_dib }, { "region-fill", rgn_fill },
+    { "region-invert", rgn_invert }, { "region-frame", rgn_frame }, { "self-grow", self_grow },
+    { "self-shrink", self_shrink }, { "self-mirror", self_mirror }, { "self-grow16", self_grow16 },
+    { "self-mirror16", self_mirror16 }, { "self-xor16", self_rop16 },
 };
 #define NOPS (sizeof ops / sizeof ops[0])
 static DWORD alone[NOPS];
@@ -370,6 +472,16 @@ void WINAPI start(void)
     for (DWORD t = GetTickCount(); GetTickCount() - t < 2000; Sleep(10))
         pump();                     /* the desktop has settled */
     check(PatBlt(mem, 0, 0, W, H, WHITENESS) && dib_set() && BitBlt(mem, 0, 0, W, H, dc, 0, 0, SRCCOPY), "picture");
+    check(region(), "region");
+    holes = comb;
+    BITMAPINFOHEADER o = bi;
+    o.biWidth = W;
+    o.biHeight = H;
+    o.biBitCount = 16;
+    void *bits;
+    m16 = CreateCompatibleDC(dc);
+    check(m16 && SelectObject(m16, CreateDIBSection(dc, (BITMAPINFO *)&o, DIB_RGB_COLORS, &bits, NULL, 0)), "16 bits");
+    check(BitBlt(m16, 0, 0, W, H, mem, 0, 0, SRCCOPY), "picture 16");
     run(0);
     STARTUPINFOA si = { .cb = sizeof si };
     PROCESS_INFORMATION pi;

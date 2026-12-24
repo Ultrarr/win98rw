@@ -179,6 +179,26 @@ static int fio(u32 fsec, u32 nsec, u8 *buf, int write)
     return nsec ? -1 : 0;
 }
 
+/* A batch goes to slots that follow each other, in one request, while the
+ * file has such a place. Pages that came back leave holes all over it, and
+ * a batch spread over them cost a seek for each page. */
+static void slot_run(void)
+{
+    u32 words = nslots / 32, k = 0;
+    while (k < SWAP_BATCH && hint + k < nslots && !slot_used(hint + k))
+        k++;
+    if (k == SWAP_BATCH)
+        return;
+    for (u32 n = 0; n < words; n++) {
+        u32 w = (hint / 32 + n) % words, free = ~bits[w];
+        for (u32 half = 0; half < 32; half += SWAP_BATCH)
+            if ((free >> half & 0xFFFF) == 0xFFFF) {
+                hint = w * 32 + half;
+                return;
+            }
+    }
+}
+
 static u32 slot_take(void)
 {
     for (u32 n = 0; n < nslots; n++) {
@@ -213,6 +233,7 @@ static u32 evict_batch(u32 want)
     int live[SWAP_BATCH];
     if (want > SWAP_BATCH)
         want = SWAP_BATCH;
+    slot_run();
     for (u32 tries = 0; n + dropped < want && tries < 4 * SWAP_BATCH; tries++) {
         u32 *p = dpmi_swap_victim(&lin[n], &live[n]);
         if (!p)
@@ -251,6 +272,8 @@ static u32 evict_batch(u32 want)
         }
         i = j;
     }
+    if (n + dropped)
+        cold_begin();
     for (u32 i = 0; i < n; i++) {
         mm_pte_to_swap(pte[i], slot[i]);
         if (live[i])

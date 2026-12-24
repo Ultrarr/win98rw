@@ -101,7 +101,7 @@ The choice is the clock: a hand goes round the system client's blocks a
 page at a time. A page whose accessed bit is set gets the bit cleared and
 is passed over once; the first page without it goes. Pages go out in
 batches of up to 16, copied to a 64 KiB buffer and written with one disk
-request for each run of slots that follow each other; the page table
+request for each run of slots that follow each other (`slot_run` looks for 16 of them together); the page table
 entries change only once the write is done. A page comes back alone, read
 straight into its new frame.
 
@@ -129,6 +129,10 @@ straight into its new frame.
   comes while the kernel waits for the disk there notes that the thread owes a turn
   (`dpmi_kernel_tick`), and the DLL gives it [at the end of its call](STRUCTURE.md)
   or between the parts of a drawing call.
+- **A window's message** that needs code nobody used for a while reads one page after another inside the
+  system DLLs. The kernel notes them for the message's window and number (`cold.c`), and the next time
+  USER32's `DispatchMessage` has them read at its start, where others may run (vendor API 32Dh). Not
+  for keys and the mouse. [Results](BENCH.md#the-taskbars-clock-with-all-memory-taken).
 - **The kernel's own allocations** never wait for the disk: when promises
   rest on the file they stop 16 frames short of the end instead, leaving
   those for the faults that page out.

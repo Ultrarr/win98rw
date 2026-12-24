@@ -1252,6 +1252,28 @@ int mm_user_wait(struct regs *r, uptr lin, u32 n)
     return 0;
 }
 
+/* cold.c: the page at lin, if it is in the swap file or a file, is read
+ * now, while others run if the caller may wait. 1: r is someone else. */
+int mm_bring(struct regs *r, uptr lin)
+{
+    u32 *pte = pte_of(lin), v = pte ? *pte : 1;
+    if ((v & 1) || !(v & 4) || !(v & (PTE_SWAP | PTE_FILE)))
+        return 0;
+    if (v & PTE_SWAP)
+        KIO_GATE(r, swap_probe(v >> 12, 1), return 1);
+    else
+        KIO_GATE(r, fmap_probe(v >> 12, lin), return 1);
+    mm_fault(lin, 1);
+    return 0;
+}
+
+/* whether the page at lin has to be read from a disk */
+int mm_on_disk(uptr lin)
+{
+    const u32 *pte = pte_of(lin);
+    return pte && !(*pte & 1) && (*pte & (PTE_SWAP | PTE_FILE));
+}
+
 /* n bytes at any address that ring 3 itself may read (write): VxD memory
  * a mini-VDD has opened to ring 3 counts (vmm.c), the rest of the kernel
  * does not. */

@@ -69,46 +69,6 @@ static void dot(HDC dc, int x, int y, int cx, int cy, HBRUSH b)
     FillRect(dc, &r, b);
 }
 
-/* The signs on the title buttons, of rectangles: the first window after a
- * cold start would read GDI32's line drawing from the disk for them */
-void title_sign(HDC dc, const RECT *r, int kind, HBRUSH ground, HBRUSH ink)
-{
-    int size = imin(r->right - r->left, r->bottom - r->top + 2);
-    int n = size < 14 ? 5 : size < 20 ? (kind == TITLE_CLOSE ? 7 : 9) : (size * 9 / 16) | 1;  /* rows; 5: a tool window's */
-    int x = r->left + (r->right - r->left - (kind == TITLE_CLOSE ? n + 1 : n)) / 2, y = r->top + (r->bottom - r->top - n) / 2;
-    if (kind == TITLE_CLOSE) {                    /* close: an x two pixels thick */
-        for (int i = 0; i < n; i++) {
-            dot(dc, x + i, y + i, 2, 1, ink);
-            if (i != n / 2)
-                dot(dc, x + n - 1 - i, y + i, 2, 1, ink);
-        }
-    } else if (kind == TITLE_MAX) {             /* maximize */
-        RECT b; rc_set(&b, x, y, x + n, y + n);
-        FrameRect(dc, &b, ink);
-        dot(dc, x, y + 1, n, 1, ink);
-    } else if (kind == TITLE_MIN) {             /* minimize */
-        dot(dc, x + 1, y + n - 2, n - 3, 2, ink);
-    } else if (kind == TITLE_HELP) {    /* a question mark, in ninths of the sign */
-        static const u8 bars[][4] = {   /* column, row, width, height */
-            { 3, 0, 4, 1 }, { 2, 1, 2, 2 }, { 6, 1, 2, 2 }, { 5, 3, 2, 1 }, { 4, 4, 2, 2 }, { 4, 7, 2, 2 },
-        };
-        for (unsigned i = 0; i < sizeof bars / sizeof *bars; i++) {
-            const u8 *b = bars[i];
-            int l = b[0] * n / 9, t = b[1] * n / 9;
-            dot(dc, x + l, y + t, imax((b[0] + b[2]) * n / 9 - l, 1), imax((b[1] + b[3]) * n / 9 - t, 1), ink);
-        }
-    } else {                            /* restore: a window behind another */
-        int s = n * 2 / 3;
-        RECT b; rc_set(&b, x + 2, y, x + 2 + s, y + s);
-        FrameRect(dc, &b, ink);
-        dot(dc, x + 2, y + 1, s, 1, ink);
-        rc_set(&b, x, y + n / 3, x + s, y + n / 3 + s);
-        FillRect(dc, &b, ground);
-        FrameRect(dc, &b, ink);
-        dot(dc, x, y + n / 3 + 1, s, 1, ink);
-    }
-}
-
 /* a title button with its sign, greyed when it does nothing; its light edge
  * is the outer one. Held down it is sunken and the sign moves by a pixel. */
 void title_button(HDC dc, const RECT *r, int kind, int works, int down)
@@ -126,7 +86,7 @@ void title_button(HDC dc, const RECT *r, int kind, int works, int down)
         dot(dc, f.left + 1, f.top + 1, W_ - 3, 1, sysbrush(COLOR_BTNSHADOW));
         dot(dc, f.left + 1, f.top + 1, 1, H_ - 3, sysbrush(COLOR_BTNSHADOW));
         OffsetRect(&f, 1, 1);
-        title_sign(dc, &f, kind, sysbrush(COLOR_BTNFACE), GetStockObject(BLACK_BRUSH));
+        title_sign(dc, &f, kind, sysbrush(COLOR_BTNTEXT));
         return;
     }
     /* one on the other: five calls of GDI32, not the nine of a face and its
@@ -139,9 +99,9 @@ void title_button(HDC dc, const RECT *r, int kind, int works, int down)
     dot(dc, f.left + 2, f.top + 2, cx - 4, cy - 4, sysbrush(COLOR_BTNFACE));
     if (!works) {
         rc_off(&f, 1, 1);
-        title_sign(dc, &f, kind, sysbrush(COLOR_BTNFACE), sysbrush(COLOR_BTNHIGHLIGHT));
+        title_sign(dc, &f, kind, sysbrush(COLOR_BTNHIGHLIGHT));
     }
-    title_sign(dc, r, kind, sysbrush(COLOR_BTNFACE), works ? GetStockObject(BLACK_BRUSH) : sysbrush(COLOR_BTNSHADOW));
+    title_sign(dc, r, kind, sysbrush(works ? COLOR_BTNTEXT : COLOR_BTNSHADOW));
 }
 
 /* WM_NCPAINT, with the part of the frame to draw (screen coordinates) or
@@ -234,12 +194,12 @@ static void nc_draw_all(struct wnd *w, enum caption as, const char *title)
         DrawTextA(dc, title, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         SelectObject(dc, of);
         if (buttons) {
-            title_button(dc, &cl, TITLE_CLOSE, !sysmenu_no_close(w->h), 0);
+            title_button(dc, &cl, DFCS_CAPTIONCLOSE, !sysmenu_no_close(w->h), 0);
             if (!rc_empty(&bt.help))
-                title_button(dc, &bt.help, TITLE_HELP, 1, 0);
+                title_button(dc, &bt.help, DFCS_CAPTIONHELP, 1, 0);
             if (!rc_empty(&bt.max)) {       /* both are there when the window has one of them */
-                title_button(dc, &bt.max, (w->style & WS_MAXIMIZE) ? TITLE_RESTORE : TITLE_MAX, (w->style & WS_MAXIMIZEBOX) != 0, 0);
-                title_button(dc, &bt.min, w->iconic ? TITLE_RESTORE : TITLE_MIN, (w->style & WS_MINIMIZEBOX) != 0, 0);
+                title_button(dc, &bt.max, (w->style & WS_MAXIMIZE) ? DFCS_CAPTIONRESTORE : DFCS_CAPTIONMAX, (w->style & WS_MAXIMIZEBOX) != 0, 0);
+                title_button(dc, &bt.min, w->iconic ? DFCS_CAPTIONRESTORE : DFCS_CAPTIONMIN, (w->style & WS_MINIMIZEBOX) != 0, 0);
             }
         }
         r.top = cap.bottom + 1;

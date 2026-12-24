@@ -146,6 +146,19 @@ void gdi_vis_box(struct dc *d, int *x0, int *y0, int *x1, int *y1)
     *x0 = b->left; *y0 = b->top; *x1 = b->right; *y1 = b->bottom;
 }
 
+int area_first(const struct area *a, int y)
+{
+    int lo = 0, hi = a->n;
+    while (lo < hi) {
+        int mid = (lo + hi) >> 1;
+        if (a->r[mid].bottom <= y)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return lo;
+}
+
 void gdi_span(struct dc *d, const struct brush_fill *f, int x0, int x1, int y)
 {
     struct surf *s = d->s;
@@ -156,8 +169,11 @@ void gdi_span(struct dc *d, const struct brush_fill *f, int x0, int x1, int y)
     struct rop rop;
     if (!solid || (s->bpp < 16 && s->bpp != 8))
         rop_set(&rop, rop2_code(rop2));
-    for (int i = 0; i < d->eff.n; i++) {
+    int ordered = clip_ordered(d);
+    for (int i = clip_first(d, y); i < d->eff.n; i++) {
         const RECT *r = &d->eff.r[i];
+        if (ordered && y < r->top)
+            break;
         if (y < r->top || y >= r->bottom)
             continue;
         int a = imax(x0, r->left), b = imin(x1, r->right);
@@ -206,8 +222,9 @@ void gdi_spans(struct dc *d, const struct brush_fill *f, const struct span *v, i
 
 /* the brush over a rectangle in the DC's ROP2; one colour goes out in one
  * piece */
-static void inside(struct dc *d, const struct brush_fill *f, int l, int t, int r, int b)
+static void inside(struct turns *w, struct brush_fill *f, int l, int t, int r, int b)
 {
+    struct dc *d = w->d;
     int x0, y0, x1, y1;
     if (!f->empty && !f->pattern && !f->dither) {
         RECT q = { l, t, r, b };
@@ -216,8 +233,22 @@ static void inside(struct dc *d, const struct brush_fill *f, int l, int t, int r
         return;
     }
     gdi_vis_box(d, &x0, &y0, &x1, &y1);
-    for (int y = imax(t, y0); y < imin(b, y1); y++)
+    for (int y = imax(t, y0), left = 0; y < imin(b, y1); y++) {
         gdi_span(d, f, l, r, y);
+        if (++left & 3 || !turns_due(w))
+            continue;
+        int ox = w->ox, oy = w->oy;     /* the others' turn between the rows */
+        if (!draw_turn(w))
+            return;
+        d = w->d;
+        prepare_shape(d, d->brush, f);
+        l += w->ox - ox;
+        r += w->ox - ox;
+        y += w->oy - oy;
+        b += w->oy - oy;
+        gdi_vis_box(d, &x0, &y0, &x1, &y1);
+        y = imax(y, y0 - 1);
+    }
 }
 
 /* A rectangle or an ellipse by the display driver, pen (1 pixel, solid;
@@ -281,11 +312,20 @@ EXPORT_TURN BOOL WINAPI Rectangle(HDC h, int l, int t, int r, int b)
     begin(d);
     int vx0, vy0, vx1, vy1;
     gdi_vis_box(d, &vx0, &vy0, &vx1, &vy1);
+    struct turns go;
+    turns_init(&go, h, d, turn_);
     if (!p || p->style == PS_NULL) {
-        inside(d, &f, L, T, R - 1, B - 1);
+        inside(&go, &f, L, T, R - 1, B - 1);
         return TRUE;
     }
-    inside(d, &f, L + 1, T + 1, R - 1, B - 1);
+    inside(&go, &f, L + 1, T + 1, R - 1, B - 1);
+    d = go.d;
+    p = d ? cur_pen(d) : NULL;
+    if (!p)
+        return TRUE;
+    L += go.ox; R += go.ox;
+    T += go.oy; B += go.oy;
+    gdi_vis_box(d, &vx0, &vy0, &vx1, &vy1);
     int w = pen_width(d, p);
     if (w > 1) {
         /* a wide pen: a frame with square corners whatever the nib,
@@ -598,8 +638,9 @@ static inline void figure_rows(struct figure *g, int k, int x0, int x1, int y, i
 
 /* Zero corner dimensions select an ellipse. The same quadrant reflected
  * at both ends leaves any extra rows and columns in the straight sides. */
-BOOL gdi_rounded(struct dc *d, int l, int t, int r, int b, int cw, int ch)
+BOOL gdi_rounded(struct turns *go, int l, int t, int r, int b, int cw, int ch, int only)
 {
+    struct dc *d = go->d;
     RECT q;
     lrect(d, &q, l, t, r, b);
     shape_over(d, &q);
@@ -612,8 +653,9 @@ BOOL gdi_rounded(struct dc *d, int l, int t, int r, int b, int cw, int ch)
     if (w < 2 || h < 2)
         return TRUE;
     struct pen *p = cur_pen(d);
-    int pen = p && p->style != PS_NULL;
-    struct brush_fill fill, ink = { 0 };
+    int pen = !only && p && p->style != PS_NULL;
+    struct brush_fill fill, ink;
+    memset(&ink, 0, __builtin_offsetof(struct brush_fill, tile));
     prepare_shape(d, d->brush, &fill);
     if (!cw && shape_driver(d, DRV_ELLIPSE, &q, pen ? p : NULL, &fill))
         return TRUE;
@@ -658,8 +700,25 @@ BOOL gdi_rounded(struct dc *d, int l, int t, int r, int b, int cw, int ch)
             figure_rows(&g, 1, q.left + off, q.left + inner, y, rows);
             figure_rows(&g, 2, q.right - inner, q.right - off, y, rows);
         }
-        if (g.part[0].n == FIG_RECTS || g.part[1].n == FIG_RECTS || g.part[2].n == FIG_RECTS)
+        int due = turns_due(go);
+        if (due || g.part[0].n == FIG_RECTS || g.part[1].n == FIG_RECTS || g.part[2].n == FIG_RECTS)
             figure_flush(&g);
+        if (due && y + rows < bottom) {
+            int ox = go->ox, oy = go->oy;
+            if (!draw_turn(go))
+                break;
+            g.d = d = go->d;
+            prepare_shape(d, d->brush, &fill);
+            p = cur_pen(d);
+            if (pen && p)
+                ink.solid = dc_color(d, p->color);
+            g.apart = pen && d->rop2 == R2_COPYPEN;
+            rc_off(&q, go->ox - ox, go->oy - oy);
+            y += go->oy - oy;
+            gdi_vis_box(d, &vx0, &vy0, &vx1, &vy1);
+            bottom = imin(q.bottom, vy1);
+            y = imax(y, vy0 - rows);
+        }
     }
     figure_flush(&g);
     if (edge != local)
@@ -761,22 +820,21 @@ EXPORT_TURN BOOL WINAPI Ellipse(HDC h, int l, int t, int r, int b)
         return FALSE;
     struct pen *p = cur_pen(d);
     int w = p && p->style != PS_NULL ? pen_width(d, p) : 1;
+    struct turns go;
+    turns_init(&go, h, d, turn_);
     if (w <= 1 && p && p->style >= PS_DASH && p->style <= PS_DASHDOTDOT) {
-        HGDIOBJ keep = d->pen;
-        d->pen = GetStockObject(NULL_PEN);
-        gdi_rounded(d, l, t, r, b, 0, 0);
-        d->pen = keep;
-        gdi_styled_ring(d, l, t, r, b, 0, 0);
+        gdi_rounded(&go, l, t, r, b, 0, 0, 1);
+        if (go.d)
+            gdi_styled_ring(go.d, l, t, r, b, 0, 0);
         return TRUE;
     }
     if (w <= 1)
-        return gdi_rounded(d, l, t, r, b, 0, 0);
+        return gdi_rounded(&go, l, t, r, b, 0, 0, 0);
     /* a wide pen: the brush inside, then a ring */
-    HGDIOBJ keep = d->pen;
-    d->pen = GetStockObject(NULL_PEN);
-    gdi_rounded(d, l, t, r, b, 0, 0);
-    d->pen = keep;
-    gdi_ring(d, l, t, r, b, -1, -1, p, w);
+    gdi_rounded(&go, l, t, r, b, 0, 0, 1);
+    p = go.d ? cur_pen(go.d) : NULL;
+    if (p)
+        gdi_ring(go.d, l, t, r, b, -1, -1, p, w);
     return TRUE;
 }
 
@@ -908,43 +966,78 @@ EXPORT BOOL WINAPI W98RW_GdiFocus(HDC h, const RECT *rc)
     return TRUE;
 }
 
+/* The others may run between a region's rectangles. The region itself can
+ * go meanwhile, so the call goes on with a copy from the first turn on. */
+struct rgn_walk { struct turns t; const struct area *a; struct area own; };
+static void walk_init(struct rgn_walk *w, HDC h, struct dc *d, const struct area *a, int program)
+{
+    turns_init(&w->t, h, d, program);
+    w->a = a;
+    area_init(&w->own);
+}
+/* after a turn: 1, 0 if the DC is gone; -1: there was none */
+static int walk_turn(struct rgn_walk *w)
+{
+    if (!turns_due(&w->t))
+        return -1;
+    if (w->a != &w->own) {
+        if (!area_copy(&w->own, w->a))
+            return -1;
+        w->a = &w->own;
+    }
+    return draw_turn(&w->t);
+}
+
 /* FillRect and FrameRect are in USER32; these are GDI's region fills */
-static void fill_area(struct dc *d, const struct area *a, HBRUSH b)
+static void fill_area(HDC h, struct dc *d, const struct area *a, HBRUSH b, int program)
 {
     MF(d, mf_fill(d, a->r, a->n, b, PATCOPY));
     struct brush_fill f;
+    struct rgn_walk w;
     prepare_shape(d, b, &f);
-    if (f.empty)
-        return;
-    int plain = !f.pattern && !f.dither && !f.gaps;
-    RECT some[32];
-    for (int i = 0, n = 0; plain && i < a->n; i++) {
-        const RECT *r = &a->r[i];
-        lrect(d, &some[n++], r->left, r->top, r->right, r->bottom);
-        if (n == 32 || i + 1 == a->n) {
-            fill_rects(d, some, n, f.solid, R2_COPYPEN);
-            n = 0;
+    walk_init(&w, h, d, a, program);
+    for (int i = 0, n = w.a->n; i < n && !f.empty; ) {
+        const RECT *r = w.a->r;
+        if (!f.pattern && !f.dither && !f.gaps) {
+            RECT some[32];
+            int k = 0;
+            for (; k < 32 && i < n; k++, i++)
+                lrect(d, &some[k], r[i].left, r[i].top, r[i].right, r[i].bottom);
+            fill_rects(d, some, k, f.solid, R2_COPYPEN);
+        } else {
+            RECT x;
+            lrect(d, &x, r[i].left, r[i].top, r[i].right, r[i].bottom);
+            fill_brush(d, &x, &f, 0xF0, NULL);
+            i++;
+        }
+        int turn = i < n ? walk_turn(&w) : -1;
+        if (!turn)
+            break;
+        if (turn > 0) {
+            d = w.t.d;
+            prepare_shape(d, b, &f);
         }
     }
-    for (int i = 0; !plain && i < a->n; i++) {
-        RECT x = a->r[i];
-        lrect(d, &x, x.left, x.top, x.right, x.bottom);
-        fill_brush(d, &x, &f, 0xF0, NULL);
-    }
+    area_free(&w.own);
 }
 
-EXPORT_TURN BOOL WINAPI FillRgn(HDC h, HRGN r, HBRUSH b)
+static BOOL fill_region(HDC h, HRGN r, HBRUSH b, int program)
 {
-    GDI_TURN;
     struct dc *d = dc_get(h);
     struct area *a = rgn(r);
     if (!d)
         return FALSE;
     if (a)
-        fill_area(d, a, b);
+        fill_area(h, d, a, b, program);
     return TRUE;
 }
-EXPORT_TURN BOOL WINAPI PaintRgn(HDC h, HRGN r) { GDI_TURN; struct dc *d = dc_get(h); return d && FillRgn(h, r, d->brush); }
+EXPORT_TURN BOOL WINAPI FillRgn(HDC h, HRGN r, HBRUSH b) { GDI_TURN; return fill_region(h, r, b, turn_); }
+EXPORT_TURN BOOL WINAPI PaintRgn(HDC h, HRGN r)
+{
+    GDI_TURN;
+    struct dc *d = dc_get(h);
+    return d && fill_region(h, r, d->brush, turn_);
+}
 EXPORT_TURN BOOL WINAPI InvertRgn(HDC h, HRGN r)
 {
     GDI_TURN;
@@ -955,11 +1048,17 @@ EXPORT_TURN BOOL WINAPI InvertRgn(HDC h, HRGN r)
     if (!a)
         return TRUE;
     MF(d, mf_fill(d, a->r, a->n, NULL, DSTINVERT));
-    for (int i = 0; i < a->n; i++) {
-        RECT x = a->r[i];
+    struct rgn_walk w;
+    walk_init(&w, h, d, a, turn_);
+    for (int i = 0, n = a->n; i < n; i++) {
+        RECT x = w.a->r[i];
         lrect(d, &x, x.left, x.top, x.right, x.bottom);
         brush_rect(d, &x, d->brush, DSTINVERT, NULL);
+        if (i + 1 < n && !walk_turn(&w))
+            break;
+        d = w.t.d;
     }
+    area_free(&w.own);
     return TRUE;
 }
 /* what is less than w from the region's left and right edges or less than
@@ -988,7 +1087,7 @@ EXPORT_TURN BOOL WINAPI FrameRgn(HDC h, HRGN r, HBRUSH b, int w, int hh)
     }
     ok = ok && area_combine(&in, a, &in, RGN_DIFF);
     if (ok)
-        fill_area(d, &in, b);
+        fill_area(h, d, &in, b, turn_);
     area_free(&in);
     area_free(&to);
     return ok;

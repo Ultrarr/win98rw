@@ -131,7 +131,7 @@ They are outside the main group. Some explicitly check failures in the starting 
 | WAITPROB and WAITDLL | [probe](../../tools/diskbg/waitprobe.c), [DLL](../../tools/diskbg/waitdll.c) | peer progress and timer delays during writes, flushes, profile reads and DLL loads |
 | CALLGAP | [callgap.c](../../tools/diskbg/callgap.c) | [pauses in long calls into system DLLs](../testing/win32.md#pauses-in-long-dll-calls), switches at every instruction of a text conversion, comparison or mapping |
 | WNDGAP | [wndgap.c](../../tools/diskbg/wndgap.c) | [pauses in 43 window operations](../testing/win32.md#pauses-in-window-operations) |
-| GDIGAP | [gdigap.c](../../tools/diskbg/gdigap.c) | [pauses in 32 drawing operations](../testing/win32.md#pauses-in-drawing) |
+| GDIGAP | [gdigap.c](../../tools/diskbg/gdigap.c) | [pauses in 61 drawing operations](../testing/win32.md#pauses-in-drawing) |
 | SCRPROBE | [scrprobe.c](../../tools/scrprobe/scrprobe.c), keys pressed by [keys.py](../../tools/scrprobe/keys.py) | [full-screen programs](../testing/display.md#who-has-the-screen): surfaces after exclusive mode, the pointer in a picture read back, the taskbar, what holds Alt+Tab and Ctrl+Esc, on Windows 98 SE and win98rw |
 | INVPROBE | [invprobe.c](../../tools/diskbg/invprobe.c) | [time and pixels of `InvertRect` and `DrawFocusRect`](../testing/win32.md#inverting-rectangles), focus frames of controls |
 | TEXTTIME | [texttime.c](../../tools/diskbg/texttime.c) | [time of 15 DrawText operations](../testing/win32.md#drawtext) |
@@ -162,6 +162,7 @@ They are outside the main group. Some explicitly check failures in the starting 
 | LVTEST | [listview.c](../../tests/guitest/listview.c) | GUITEST's checks of [the list view](../testing/win32.md#list-view) alone, for Windows 98 SE too; prints every record |
 | CCEVENT | [ccevents.c](../../tests/guitest/ccevents.c) | GUITEST's checks of [the common controls' WinEvents](../testing/win32.md#winevents-of-the-controls) alone, for Windows 98 SE too; prints every record |
 | TOOLKEYS | [toolkeys.c](../../tests/guitest/toolkeys.c) | GUITEST's checks of [the keyboard in a tool bar](../testing/win32.md#the-keyboard-in-a-tool-bar) alone, for Windows 98 SE too; prints every record |
+| FRAMECTL | [framectl.c](../../tests/guitest/framectl.c) | GUITEST's checks of [DrawFrameControl](../testing/win32.md#frame-controls) alone, for Windows 98 SE too; prints every record |
 | TABSIZES | [tabsizes.c](../../tests/guitest/tabsizes.c) | GUITEST's checks of [the tab control](../testing/win32.md#the-tab-control) alone, for Windows 98 SE too; prints every record |
 | PARTEST | [params.c](../../tests/guitest/params.c) | GUITEST's checks of [the system parameters](../testing/win32.md#system-parameters) alone, for Windows 98 SE too; prints every record |
 | LOADGAP, LGONE to LGFOUR, LGEXE | [loadgap.c](../../tools/diskbg/loadgap.c) | [pauses while DLLs load for the first time and programs start](../testing/win32.md#pauses-while-dlls-load), loads ended half way; `reads`: files the system reads and writes for a program |

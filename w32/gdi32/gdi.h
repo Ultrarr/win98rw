@@ -437,6 +437,7 @@ struct dc {
     struct area eff;            /* vis & clip & meta: what drawing may touch */
     struct area bands;          /* line_bands: eff as one region in bands, */
     int bands_kind;             /* if this is not 0 (BANDS_...) */
+    u32 eff_gen;                /* goes up when eff is made anew */
 };
 enum { BANDS_EFF = 1, BANDS_FEW, BANDS_MANY };
 struct vis_part { int n; RECT r[1]; };    /* from the DC's (0,0) */
@@ -581,6 +582,7 @@ struct brush_fill {
     const u8 *gaps;             /* a hatch that leaves the pixels between its lines: its 8 rows, in solid */
     int x, y;                   /* the brush's origin in the DC */
     u32 tile[64];               /* 4x4 (dither 4) or 8x8 (dither 8) */
+    u8 made, line[8][32];       /* brush_line: bit k, the brush in the surface's rows that are k mod 8 */
 };
 const RECT *gdi_hit(const struct dc *d, const RECT *r, int x, int y);   /* the visible rectangle with the pixel, r if it still is */
 void gdi_plot(struct dc *d, int x, int y, u32 v);    /* one pixel, clipped, in the DC's ROP2 */
@@ -621,8 +623,13 @@ void gdi_spans(struct dc *d, const struct brush_fill *f, const struct span *v, i
 POINT *gdi_ell_ring(const RECT *q, int cw, int ch, int *count, const u16 **rows_edge);   /* mem_free it */
 void gdi_styled_ring(struct dc *d, int l, int t, int r, int b, int cw, int ch);
 double gdi_pseudo(double x, double y);
-BOOL gdi_rounded(struct dc *d, int l, int t, int r, int b, int cw, int ch);
+BOOL gdi_rounded(struct turns *go, int l, int t, int r, int b, int cw, int ch, int inside);  /* inside: without the pen */
 void gdi_ring(struct dc *d, int l, int t, int r, int b, int cw, int ch, const struct pen *p, int w);
+int area_first(const struct area *a, int y);        /* in bands from top to bottom: the first rectangle that ends below row y */
+/* Are eff's rectangles in bands from top to bottom? Then none from clip_first
+ * on ends above that row, and all after one that begins too low do so. */
+static inline int clip_ordered(const struct dc *d) { return d->vis.n == 1; }
+static inline int clip_first(const struct dc *d, int y) { return d->eff.n < 8 || !clip_ordered(d) ? 0 : area_first(&d->eff, y); }
 void gdi_vis_box(struct dc *d, int *x0, int *y0, int *x1, int *y1);   /* draw.c: what drawing can touch */
 /* path.c: a path, in 1/16 of a device pixel, relative to the DC's origin */
 struct gpath {
@@ -631,7 +638,8 @@ struct gpath {
     BYTE *t;                    /* PT_MOVETO / PT_LINETO / PT_BEZIERTO, | PT_CLOSEFIGURE */
 };
 int gpath_put(struct gpath *g, int x, int y, BYTE t);           /* 0: out of memory */
-int widen_figure(struct gpath *g, POINT *p, int n, int closed, int w, DWORD ext, FLOAT miter);   /* widen.c */
+struct turns;
+int widen_figure(struct gpath *g, POINT *p, int n, int closed, int w, DWORD ext, FLOAT miter, struct turns *t);  /* widen.c */
 void path_free(struct dc *d);
 int path_copy(struct dc *to, const struct dc *from);
 int path_add(struct dc *d, const POINT *p, int n, int close);   /* logical points, a new figure */

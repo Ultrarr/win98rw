@@ -21,6 +21,8 @@ struct nib {
     int cap, join;
     double blunt;                           /* 1 + the cosine of the sharpest corner that gets a point */
     struct { int x, y, ix, iy, sx, sy, twice; } p[NIB_MAX];
+    struct { POINT d; int i; } side[2];     /* nib_side's last answers; a corner asks for its two lines several times */
+    int newer;
 };
 
 /* the vertices of a quarter of the small nibs, in half pixels; {0}: the end */
@@ -120,8 +122,13 @@ static double length(POINT d) { return sq_root((double)d.x * d.x + (double)d.y *
 
 /* the vertex farthest to the side of direction d; of two, the one farther
  * along (for a line upwards or straight to the left: farther back) */
-static int nib_side(const struct nib *b, POINT d)
+static int nib_side(struct nib *b, POINT d)
 {
+    for (int k = 0; k < 2; k++)
+        if (b->side[k].d.x == d.x && b->side[k].d.y == d.y && (d.x || d.y)) {
+            b->newer = k;
+            return b->side[k].i;
+        }
     int s = d.y < 0 || (!d.y && d.x < 0) ? -1 : 1, best = 0;
     double most = 0, along = 0;
     for (int i = 0; i < b->n; i++) {
@@ -133,6 +140,9 @@ static int nib_side(const struct nib *b, POINT d)
             along = a;
         }
     }
+    b->newer ^= 1;
+    b->side[b->newer].d = d;
+    b->side[b->newer].i = best;
     return best;
 }
 
@@ -192,7 +202,7 @@ static POINT nib_normal(const struct nib *b, POINT d)
 }
 
 /* the side of the line in direction d, at an end or at a corner */
-static POINT side_of(const struct nib *b, POINT d, int corner)
+static POINT side_of(struct nib *b, POINT d, int corner)
 {
     if (!b->round && !(corner && b->join == PS_JOIN_ROUND && b->cap != PS_ENDCAP_FLAT))
         return nib_normal(b, d);
@@ -248,7 +258,7 @@ static void put_between(struct outline *o, const struct nib *b, POINT c, POINT u
 }
 
 /* an end of an open figure at c, the line there in direction d */
-static void put_cap(struct outline *o, const struct nib *b, POINT c, POINT d, int start)
+static void put_cap(struct outline *o, struct nib *b, POINT c, POINT d, int start)
 {
     POINT e = { 0, 0 }, v = side_of(b, d, 0);
     if (!start)
@@ -278,7 +288,7 @@ static void put_cap(struct outline *o, const struct nib *b, POINT c, POINT d, in
 
 /* The corner at c between directions d1 and d2, on one side: back 0 the
  * side passed on the way there, 1 the other one, passed on the way back */
-static void put_join(struct outline *o, const struct nib *b, POINT c, POINT d1, POINT d2, int back)
+static void put_join(struct outline *o, struct nib *b, POINT c, POINT d1, POINT d2, int back)
 {
     POINT v1 = side_of(b, d1, 1), v2 = side_of(b, d2, 1);
     double turn = cross_(d1, d2);
@@ -316,6 +326,14 @@ static void put_join(struct outline *o, const struct nib *b, POINT c, POINT d1, 
     put(o, c, v.x, v.y);
 }
 
+/* before the next corner: the others' turn if it is due; 0: it is over */
+static int corner(struct outline *o, struct turns *t)
+{
+    if (o->ok && turns_due(t) && !draw_turn(t))
+        o->ok = 0;
+    return o->ok;
+}
+
 static POINT towards(const POINT *p, int i, int n)
 {
     const POINT *a = &p[i % n], *z = &p[(i + 1) % n];
@@ -325,8 +343,9 @@ static POINT towards(const POINT *p, int i, int n)
 
 /* The figure p (n points; they are changed) as a pen w pixels wide covers
  * it, added to g. ext: the pen's cap and join; miter:
- * the DC's miter limit. 0: out of memory */
-int widen_figure(struct gpath *g, POINT *p, int n, int closed, int w, DWORD ext, FLOAT miter)
+ * the DC's miter limit. The others may run between the corners (t, or NULL).
+ * 0: out of memory, or the DC is gone */
+int widen_figure(struct gpath *g, POINT *p, int n, int closed, int w, DWORD ext, FLOAT miter, struct turns *t)
 {
     struct nib b;
     struct outline o = { g, 1, 1 };
@@ -356,17 +375,17 @@ int widen_figure(struct gpath *g, POINT *p, int n, int closed, int w, DWORD ext,
         return o.ok;
     }
     if (closed) {
-        for (int i = 1; i <= m; i++)
+        for (int i = 1; i <= m && corner(&o, t); i++)
             put_join(&o, &b, p[i % m], towards(p, i - 1, m), towards(p, i, m), 0);
         outline_end(&o);
-        for (int i = m; i > 0; i--)
+        for (int i = m; i > 0 && corner(&o, t); i--)
             put_join(&o, &b, p[i % m], towards(p, i - 1, m), towards(p, i, m), 1);
     } else {
         put_cap(&o, &b, p[0], towards(p, 0, m), 1);
-        for (int i = 1; i < m - 1; i++)
+        for (int i = 1; i < m - 1 && corner(&o, t); i++)
             put_join(&o, &b, p[i], towards(p, i - 1, m), towards(p, i, m), 0);
         put_cap(&o, &b, p[m - 1], towards(p, m - 2, m), 0);
-        for (int i = m - 2; i > 0; i--)
+        for (int i = m - 2; i > 0 && corner(&o, t); i--)
             put_join(&o, &b, p[i], towards(p, i - 1, m), towards(p, i, m), 1);
     }
     outline_end(&o);

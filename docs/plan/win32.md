@@ -226,6 +226,7 @@ failure in an active driver or game.
 | H22 | Done ([#664](https://github.com/Ultrarr/win98rw/pull/664)) | [WinEvents of the common controls](../testing/win32.md#winevents-of-the-controls) as Windows 98 SE sends them: header, list view, tree view, tab, track bar, up-down, progress bar, hot key, tool bar and status bar; 652 records are the same (GUITEST check 280). Wine's tests, which miss events since [#641](https://github.com/Ultrarr/win98rw/pull/641): `comctl32:header` 33 → 17 failures, `listview` 25 → 11, `tab` 1965 → 1927, `trackbar` 7 → 6, `updown` 27 → 9. Without a hook lists scroll and select as fast as before; filling one takes 1 % longer (LVTIME). |
 | H23 | Done ([#671](https://github.com/Ultrarr/win98rw/pull/671)) | Keys in tool bars and EDIT controls as on Windows 98 SE. [A tool bar](../testing/win32.md#the-keyboard-in-a-tool-bar) had no keyboard: now the arrows and letters move the hot button, Enter and Space press it, drop-down buttons open, and the parent is asked and told as on SE (GUITEST check 281, 2582 records). [EDIT](../testing/win32.md#messages-of-an-edit-control): the arrows with a selection start at the caret, a double click takes the blanks after a word, words are what stands between blanks, `EM_SETWORDBREAKPROC` works (GUITEST check 11, 1050 more records). |
 | H24 | Done ([#675](https://github.com/Ultrarr/win98rw/pull/675)) | [The tab control](../cleanroom/tabs.md) as on Windows 98 SE: sizes, rows and how they are filled, tabs at the bottom and the sides, `TCS_SCROLLOPPOSITE`, arrows for a row that does not fit, `TCM_HITTEST`, the focus of buttons ([GUITEST check 282](../testing/win32.md#the-tab-control), 3012 records). `comctl32:tab` 1927 → 60 failures: 890 were the test's own, 60 are left because of wider fonts (SE 0). |
+| H25 | Done ([#686](https://github.com/Ultrarr/win98rw/pull/686)) | [DrawFrameControl](../cleanroom/frame-controls.md) as on Windows 98 SE: every kind, state and size, among them the size grip and the signs of title buttons and menus, which were missing; title bars, scroll bars, check boxes and radio buttons use the same drawing ([GUITEST check 283](../testing/win32.md#frame-controls), 2837 records). |
 
 [H06 and H07](shell.md#h-desktop-tools) cover Device Manager and DOS
 windows. The [reliability notes](../PLAN.md#reliability) cover limits
@@ -520,6 +521,7 @@ a single long call. Not started, with the longest gap on the 486:
   conversions [got faster](../BENCH.md#speed-of-text-calls)), the first painting of 100 controls (118 ms).
   Less work helps the first more than a switch inside it. The text calls
   touch the caller's memory and tables only, as [H08b](#left-from-h08b)'s do.
+  Not done on purpose: programs convert strings, not 256 KiB at once, and the first painting is close to SE's 105 ms.
 - **Typing into a long text**: breaking 30000 characters into lines after a change
   (about 70 ms for each character typed; SE 7 ms). Done ([#577](https://github.com/Ultrarr/win98rw/pull/577)):
   [3.4 ms](../BENCH.md#lines-of-an-edit-control), with SE's line breaks. After a jump of
@@ -550,6 +552,8 @@ does for pictures. Not started:
   surface ([#585](https://github.com/Ultrarr/win98rw/pull/585), [results](../BENCH.md#long-drawing-calls)).
   Still in one go: paths and curves (`StrokePath`, `FillPath`, `PolyBezier`), ellipses and
   rectangles, a copy through a clip region of many rectangles (43 ms), a stretch onto the same surface.
+  Done ([#687](https://github.com/Ultrarr/win98rw/pull/687)): [gaps of 11 to 40 ms where they were up to 1.4 s](../BENCH.md#curves-paths-regions-and-stretches-onto-themselves), most of them faster too.
+  Left: `CreateDIBSection` clears a large bitmap in one go (0.1 s for 600×400); fills of regions, arcs with wide pens and mirrored stretches take 2 to 3.5 times SE's time.
 - **Hatched brushes** (`CreateHatchBrush`) filled with their plain colour, without the hatch.
   Done ([#591](https://github.com/Ultrarr/win98rw/pull/591)): [patterns, background mode and brush origin](../cleanroom/hatches.md)
   as on SE in all bitmap formats and on the screen. The same probe found the chord line of `Pie` and
@@ -609,6 +613,7 @@ does for pictures. Not started:
   went past the cache, and a thread that touched swapped pages inside a system DLL kept the CPU. Done ([#648](https://github.com/Ultrarr/win98rw/pull/648)):
   [with all memory taken](../BENCH.md#with-all-memory-taken) the write takes 5.7 s (was 8.6, SE 6.2) and the longest pause is 0.17 s (was 1.7, SE 0.08).
   Left: one call that touches many swapped pages cannot be interrupted: the shell in USER32 (up to 0.5 s once), a solid fill in GDI32.
+  Done for the shell ([#687](https://github.com/Ultrarr/win98rw/pull/687)): it was [the taskbar's clock, once a minute](../BENCH.md#the-taskbars-clock-with-all-memory-taken). Its pages come back while others run; 0.21 to 0.27 s remain.
 - `FillRect`, `DrawText` and the other drawing calls of USER32 do not
   give the CPU away. A program that also calls GDI32 does it there. Done ([#645](https://github.com/Ultrarr/win98rw/pull/645)): [gaps of 11–13 ms](../BENCH.md#windows-and-drawing-of-user32).
   Left, found by the same probe on the VBE screen of QEMU: `InvertRect` of 80×30 pixels takes 0.8 ms and `DrawFocusRect` 1.15 ms, on SE 0.01 and 0.08.
