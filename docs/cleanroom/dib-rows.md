@@ -77,6 +77,23 @@ The call fails, with answer 0 and `ERROR_INVALID_PARAMETER`, if
 From 16 to 24 and 32 bits it repeats the lowest bit of a channel in the new
 ones, as `BitBlt` does; `GetDIBits` widens in proportion.
 
+## Wine's test
+
+Wine's `gdi32:bitmap` expects NT's rows and answers, so it fails more often
+with SE's: 349,606 failures, 347,930 before. The whole test crashes on SE.
+Its six functions of `SetDIBits` and `SetDIBitsToDevice`, built as a program
+of their own, ran on SE with boxv9x at 32 bits and on win98rw before and
+after the change. Every line whose count changed now fails as often as on
+SE. Most of the new failures are one case: a DIB of 2x2 pixels set into a
+bitmap of 10x10, which SE refuses for its width.
+
+For `SetDIBitsToDevice` with RLE8 the answers of the first 17 calls were
+compared, and 16 are the same; SE draws nothing of a DIB 2 pixels wide and
+answers 0, we draw it and answer 8, as before. SE crashed in the next call.
+
+One line of the test differs from SE before and after: with a window extent
+of -1, -1 the 4 pixels that Wine expects are not all there on SE.
+
 ## Not copied
 
 - **Parts without a row.** If n is negative (the part begins above the
