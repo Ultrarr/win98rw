@@ -3,6 +3,8 @@
  * AX=71AAh). The tail is what to do and the drive's letter:
  *   Q everything about the drive   C its entry and the query alone
  *   M make it, for C:\APISUB\SUB   K take it away   O odd arguments
+ * and for the group locks, without a letter (INT 21h AH=5Ch):
+ *   L locks of C:\APILOCK.TMP       N the same with the program's INT 24h
  * The lines go to C:\APIPROBD.OUT. One with a * depends on the machine.
  * One 16-bit .COM segment, built with gcc -m16 (386 code).
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -25,7 +27,7 @@ __asm__(".pushsection .start,\"ax\"\n"
 #define CF (rg.fl & 1)
 #define OFF(p) ((u16)(u32)(p))
 
-static char out[6000];
+static char out[7000];
 static u16 used;
 static u8 drv;                      /* 1 = A: */
 
@@ -313,6 +315,94 @@ static void odd(void)
     end();
 }
 
+/* ------------------------------------------------- locked byte ranges */
+static u16 lh[3];
+
+/* INT 24h: counts, and answers "fail" */
+__asm__(".pushsection .text\n.globl crit\ncrit:\tincw\t%cs:crits\n\tmovw\t%di, %cs:critdi\n\tmovb\t$3, %al\n\tiretw\n.popsection\n");
+void crit(void);
+u16 crits, critdi;
+
+static void lresult(const char *what)
+{
+    result(what);
+    if (!CF)
+        val(" ", rg.ax, 4);
+    if (crits) {
+        val(" INT 24h ", crits, 2);
+        val(" DI ", critdi & 0xFF, 2);
+        crits = 0;
+    }
+    u16 fl = rg.fl;
+    if (fl & 1) {
+        dos(0x5900, 0, 0, 0);
+        val(" extended ", rg.ax, 4);
+        val(" ", rg.bx, 4);
+        val(" ", rg.cx >> 8, 2);
+    }
+    end();
+}
+static void lk(const char *what, u8 un, u16 h, u16 at, u16 n)
+{
+    rg.si = 0;
+    rg.di = n;
+    dos((u16)(0x5C00 | un), h, 0, at);
+    lresult(what);
+}
+static void lio(const char *what, u8 fn, u16 h, u16 at, u16 n)
+{
+    dos(0x4200, h, 0, at);
+    dos((u16)(fn << 8), h, n, OFF(buf));
+    lresult(what);
+    dos(0x4201, h, 0, 0);
+    val(" position ", rg.ax, 4);
+    end();
+}
+static void dlocks(int own24)
+{
+    if (own24) {
+        __asm__ volatile("movw %0, %%dx\n\tmovw $0x2524, %%ax\n\tint $0x21" : : "g"(OFF(crit)) : "ax", "dx");
+    }
+    for (int i = 0; i < 2; i++) {
+        dos(0x3D42, 0, 0, OFF("C:\\APILOCK.TMP"));
+        lh[i] = rg.ax;
+        result("open");
+        end();
+    }
+    lio("read what Windows locked", 0x3F, lh[0], 100, 10);
+    lio("read across it", 0x3F, lh[0], 90, 20);
+    lio("write there", 0x40, lh[0], 100, 10);
+    lk("lock there", 0, lh[0], 120, 1);
+    lk("unlock there", 1, lh[0], 100, 50);
+    lk("lock", 0, lh[0], 400, 10);
+    lk("lock again", 0, lh[0], 400, 10);
+    lk("lock, other handle", 0, lh[1], 409, 10);
+    lk("lock nothing", 0, lh[1], 600, 0);
+    lk("lock with AL 2", 2, lh[0], 700, 1);
+    lk("lock, bad handle", 0, 77, 700, 1);
+    lk("unlock, other handle", 1, lh[1], 400, 10);
+    lk("unlock less", 1, lh[0], 400, 5);
+    lio("read", 0x3F, lh[0], 400, 10);
+    lio("read, other handle", 0x3F, lh[1], 400, 10);
+    lio("write, other handle", 0x40, lh[1], 400, 10);
+    lio("cut, other handle", 0x40, lh[1], 300, 0);
+    dos(0x4500, lh[0], 0, 0);
+    lh[2] = rg.ax;
+    lio("read, duplicate", 0x3F, lh[2], 400, 10);
+    /* Windows looks at it now: GO goes, and comes back */
+    dos(0x4100, 0, 0, OFF("C:\\APILOCK.GO"));
+    do {
+        __asm__ volatile("movw $0x1680, %%ax\n\tint $0x2F" : : : "ax");
+        dos(0x4300, 0, 0, OFF("C:\\APILOCK.GO"));
+    } while (CF);
+    lio("read what Windows unlocked", 0x3F, lh[0], 100, 10);
+    dos(0x3E00, lh[0], 0, 0);
+    lio("read, original closed", 0x3F, lh[1], 400, 10);
+    dos(0x3E00, lh[2], 0, 0);
+    lio("read, both closed", 0x3F, lh[1], 400, 10);
+    lk("lock and end", 0, lh[1], 400, 10);
+}
+
 void cmain(void);
 void __attribute__((used)) cmain(void)
 {
@@ -337,4 +427,6 @@ void __attribute__((used)) cmain(void)
         entry();
     } else if (op == 'O')
         odd();
+    else if (op == 'L' || op == 'N')
+        dlocks(op == 'N');
 }

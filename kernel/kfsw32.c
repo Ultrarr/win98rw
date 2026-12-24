@@ -13,7 +13,8 @@
  *  421h  ESI path, EBX mode (DOS open mode), ECX action (as INT 21h
  *        AX=6C00h DX), EDX attributes -> EBX handle, ECX 1 opened,
  *        2 created, 3 truncated
- *  422h  EBX handle: close
+ *  422h  EBX handle: close -> ECX 1 if others have it still and it has
+ *        locked ranges (481h, kfsrange.c: KERNEL32 says whose go)
  *  423h  EBX handle, ESI buffer, ECX bytes: read -> ECX bytes read
  *  424h  the same, write; ECX = 0 cuts or extends the file at the position
  *        -> ECX committed bytes even on error. For nonempty writes
@@ -207,6 +208,7 @@ static const struct lname *ulname(u32 base, u32 p, int *bad)
 /* the last reference to h went */
 static void kh_gone(struct kh *h)
 {
+    range_drop(&nodes[h->node], (u32)(h - kh) + 1, RANGE_ALL);
     share_count(&nodes[h->node], h->mode, -1);
     node_put(&nodes[h->node]);
 }
@@ -226,6 +228,15 @@ void *kfs_handle_node(u32 h)
     if (!k)
         return NULL;
     nodes[k->node].refs++;
+    return &nodes[k->node];
+}
+
+struct fnode *kfs_handle_file(u32 h, u32 *pos)
+{
+    struct kh *k = handle(h);
+    if (!k)
+        return NULL;
+    *pos = k->pos;
     return &nodes[k->node];
 }
 
@@ -313,7 +324,12 @@ static int ifs_vendor(struct regs *r, u32 base)
             r->ebx = h;
         }
         break;
-    case W98RW_FS_CLOSE: k = ifs_close(h); break;
+    case W98RW_FS_CLOSE: {
+        struct fnode *f = ifs_node(h);
+        k = ifs_close(h);
+        r->ecx = f && ifs_node(h) && f->ranges;
+        break;
+    }
     case W98RW_FS_READ: case W98RW_FS_WRITE: {
         u32 n = r->ecx, p = base + r->esi, done = 0, *pos = ifs_pos(h);
         int wr = r->eax == W98RW_FS_WRITE;
@@ -629,8 +645,11 @@ void kfs_vendor_call(struct regs *r)
         break;
     }
     case W98RW_FS_CLOSE:
+        r->ecx = 0;
         if (!--h->used)
             kh_gone(h);
+        else
+            r->ecx = nodes[h->node].ranges != NULL;
         break;
     case W98RW_FS_READ: case W98RW_FS_WRITE: {
         u32 n = r->ecx, p = base + r->esi, done = 0;
@@ -643,6 +662,10 @@ void kfs_vendor_call(struct regs *r)
         }
         if ((wr && !(h->mode & 3)) || (!wr && (h->mode & 3) == 1)) {
             k = E_ACC;
+            break;
+        }
+        if ((k = range_no(&nodes[h->node], r->ebx, range_win32(), h->pos, n, wr)) != 0) {
+            r->ecx = 0;
             break;
         }
         r->ecx = n;                 /* should the call be made again */

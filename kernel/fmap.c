@@ -240,6 +240,10 @@ int fmap_read(u32 id, uptr lin, void *dst)
         return -1;
     }
     u32 pos, n = page_part(s, f, lin, &pos);
+    if (n && f->node && !s->image && kfs_node_range(f->node, pos, n)) {
+        st_fail++;                  /* a view's page with locked bytes, as on Windows 98 */
+        return -1;
+    }
     if (n) {                        /* the rest reads as zero */
         if (!f->ext && find_runs(f)) {
             st_fail++;

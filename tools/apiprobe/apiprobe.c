@@ -1171,6 +1171,8 @@ void WINAPI start(void)
     }
     if (has_text(cmd, " /ICONS"))
         icons_child();
+    if (has_text(cmd, " /LOCKKID="))
+        lock_kid(cmd);
     GetModuleFileNameA(0, me, sizeof me);
     k32 = GetModuleHandleA("KERNEL32.DLL");
     gdi = GetModuleHandleA("GDI32.DLL");
@@ -1211,6 +1213,10 @@ void WINAPI start(void)
         owner(me);
     if (group(cmd, "share"))
         shares(me);
+    if (group(cmd, "locks"))
+        locks(me);
+    if (has_text(cmd, " /G:lockbox"))
+        lockbox();
     if (group(cmd, "attr"))
         attrs();
     if (group(cmd, "view"))

@@ -209,8 +209,8 @@ in QEMU) are in `apiref.h`; `APIPROBE /T /C` compares a run with them, in
 the main run and in `make test-apis`. Without switches it also writes
 `C:\APIPROBE.LOG`; group names (`stubs`, `process`, `memory`, `pipes`,
 `gdi`, `colours`, `fot`, `files`, `protect`, `drives`, `owner`, `share`,
-`attr`, `view`, `mfile`, `subst`, `levels`, `user`, `events`,
-`classes`, `settings`, `fibers`) run only those. `subst` also starts `APIPROBD.COM`, which has to lie next
+`locks`, `lockbox`, `attr`, `view`, `mfile`, `subst`, `levels`, `user`, `events`,
+`classes`, `settings`, `fibers`) run only those. `subst` and `locks` also start `APIPROBD.COM`, which has to lie next
 to it (both in the root of C: or on the `PATH`).
 Remake the file after a deliberate change with
 `tools/apiprobe/mkref.py WIN98.LOG WIN98RW.LOG > tools/apiprobe/apiref.h`.
@@ -323,6 +323,45 @@ and win98rw with it. CRTTEST 22 and COMTEST 27 and 29 check it.
 - A clone of a stream on global memory (`CreateStreamOnHGlobal`) has its own
   position. The bytes and the size are shared: the clone sees the source
   grow, and `SetSize` on one holds for all.
+
+## Locked byte ranges
+
+`LockFile`, `UnlockFile` and INT 21h AH=5Ch as Windows 98 SE has them
+(QEMU, APIPROBE's group `locks`), and win98rw with them on its FAT drives.
+How ours works: [disk.md](../cleanroom/disk.md#locked-byte-ranges).
+
+- **Lock.** A range that shares a byte with another, also one of the same
+  handle, fails with error 33. A length of 0 succeeds and locks nothing.
+  A high half other than 0 fails with 87. Ranges past the end of the file
+  are fine, any access or share mode will do, and 3000 of them are.
+- **Unlock.** Only a range that was locked, from its first to its last
+  byte, by the same open in the same process; otherwise error 33.
+- **Reads and writes** through another open that touch a locked byte fail
+  whole with error 33, a count of 0 and the position as it was. A read
+  counts only up to the end of the file. Of a write past the end only the
+  bytes written count, not the gap.
+- `SetEndOfFile` of another open fails if a range lies between the old and
+  the new end. `CopyFile` fails and leaves no copy. `TRUNCATE_EXISTING`,
+  `FlushFileBuffers` and `SetFileTime` do not look at ranges.
+- **Views.** Mapping works. Touching a page with a locked byte raises
+  `EXCEPTION_IN_PAGE_ERROR`, also for the process that locked it. When a
+  changed page cannot be written, `FlushViewOfFile` returns 0 and leaves
+  the last error alone.
+- **Whose they are.** A duplicate in the same process is the same owner,
+  and ranges stay until the last such handle is closed. A process that
+  inherited the handle is another one: it is kept out, has ranges of its
+  own, and these go when it closes its handle or ends.
+- **DOS programs** share them with Win32 programs. A refused read, write
+  or cut gives error 5, a refused lock 21h, and AH=59h then says 21h, class
+  0Ah, action 2, locus 2. INT 24h is not called and no box is shown. The
+  ranges go when the handle and its duplicates are closed or the program
+  ends.
+- **A CD** takes every lock and unlock and refuses no read.
+
+Ours still differs: `ReadFile` takes an `OVERLAPPED` on any handle; AH=5Ch
+with AL above 1 gives 21h (SE: 1); AH=59h after a bad handle keeps the
+class of the error before. FAT drives that IOS serves fail to map a file
+with a locked range (error 33) rather than its page.
 
 ## Less common exports of USER32
 

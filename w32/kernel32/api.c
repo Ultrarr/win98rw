@@ -68,8 +68,9 @@ void api_proc_end(struct proc *p)
             if (handles[i].type == H_FIND)
                 FindClose((HANDLE)(i * 4));
             else
-                CloseHandle((HANDLE)(i * 4));
+                handle_close((HANDLE)(i * 4));
         }
+    kio_range(0, W98RW_RANGE_GONE, p->as, 0);   /* those locked through what it inherited */
 }
 
 LOCALCALL struct hobj *h_at(HANDLE h)
@@ -160,7 +161,21 @@ EXPORT BOOL WINAPI SetStdHandle(DWORD n, HANDLE h)
     return FALSE;
 }
 
-EXPORT BOOL WINAPI CloseHandle(HANDLE h)
+/* A handle to a file of the kernel's closes. The ranges its process locked
+ * through it go with the last one the process has, though another process
+ * keeps the file open. */
+static void kio_left(struct hobj *o)
+{
+    if (!kio_close(o->dos))
+        return;
+    for (u32 i = 4; i < h_top; i++)
+        if (&handles[i] != o && handles[i].type == H_FILE && handles[i].code == KIO && handles[i].dos == o->dos &&
+            handles[i].owner == o->owner)
+            return;
+    kio_range(o->dos, W98RW_RANGE_LEAVE, procs[o->owner].as, 0);
+}
+
+BOOL handle_close(HANDLE h)
 {
     struct hobj *o = h_at(h);
     u8 t = o ? o->type : H_FREE;
@@ -189,7 +204,7 @@ EXPORT BOOL WINAPI CloseHandle(HANDLE h)
     } else if (o->code == VXD)
         k32_vcall1(W98RW_VXD_CLOSE, o->dos);
     else if (o->code == KIO)
-        kio_close(o->dos);
+        kio_left(o);
     else if (o->dos > 2) {
         struct rm r = { 0 };
         r.eax = 0x3E00; r.ebx = o->dos;
@@ -199,6 +214,19 @@ EXPORT BOOL WINAPI CloseHandle(HANDLE h)
     h_free(o);
     file_closed(h);
     return TRUE;
+}
+
+/* A file handle that belongs to the process that started this one is still
+ * needed there (there is one table of handles): only what this process
+ * locked through it goes. */
+EXPORT BOOL WINAPI CloseHandle(HANDLE h)
+{
+    struct hobj *o = h_file(h, KIO);
+    if (o && &procs[o->owner] != cur && procs[o->owner].state == P_RUN && procs[o->owner].pid == cur->parent) {
+        kio_range(o->dos, W98RW_RANGE_LEAVE, cur->as, 0);
+        return TRUE;
+    }
+    return handle_close(h);
 }
 
 /* ------------------------------------------------------ process, modules */

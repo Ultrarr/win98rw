@@ -730,8 +730,18 @@ does for pictures. Not started:
   [GetDeviceID](../directx/dsound.md#capture), MCI's codes for files it
   cannot read, WDM drivers with a missing import, CD reads into planar
   video memory
-- [ ] `LockFile` and `UnlockFile` do nothing: SE refuses reads and writes
-  of a locked range through another handle
+- [x] Done (#769): `LockFile`, `UnlockFile` and INT 21h AH=5Ch keep
+  other handles and programs out of a range, as on SE
+  ([locked byte ranges](../testing/win32.md#locked-byte-ranges))
+- [ ] Byte ranges on the drives of other file system drivers
+  (`IFSMgr_LockFile`, the FSD's lock function): every lock is taken there
+  and keeps nobody out
+- [ ] FAT drives that IOS serves do not check the share modes of
+  `CreateFile` between Win32 programs, and deleting an open file there
+  gives error 32 (SE: 5)
+- [ ] A view of a file that IOS or a file system driver serves is read
+  whole when it is mapped: with locked bytes in it the mapping fails with
+  error 33 (SE: only the locked page cannot be read)
 - [ ] The Winamp browser window stays empty (it hosts Internet Explorer)
 - [ ] Win16: only what drivers, their installers and thunked DLLs call
   is built in; a missing entry is a logging stub that returns 0

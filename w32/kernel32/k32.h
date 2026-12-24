@@ -270,7 +270,9 @@ int kio_writable(HANDLE file);
 u32 kio_read(u32 kh, void *dst, u32 n);
 int kio_seek(u32 kh, u32 pos);
 int kio_stat(u32 kh, u32 *size, u32 *datetime);
-void kio_close(u32 kh);
+BOOL handle_close(HANDLE h);       /* whoever calls: CloseHandle is the program's own */
+int kio_close(u32 kh);             /* 1: others have it still, and it has locked ranges */
+u32 kio_range(u32 kh, u32 op, u32 at, u32 n);
 /* fn | KIO_MAYWAIT: a file call made for the program's own code (an API
  * whose caller is below the shared arena, where the timer may switch
  * threads anyway): the kernel may let other threads run while it waits
