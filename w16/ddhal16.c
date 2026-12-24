@@ -9,9 +9,6 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "w16.h"
 
-#define A(f, o) arg_w(f, o)
-#define D(f, o) arg_d(f, o)
-
 /* DDHALINFO (ddrawi.h), 32-bit offsets; a 16-bit driver's copy has the
  * same layout with 16:16 pointers */
 #define HI_SIZE 0
@@ -51,28 +48,42 @@ static u32 (WINAPI *vm_alloc)(u32 dd, int heap, u32 w, u32 h);
 static void (WINAPI *vm_free)(u32 dd, int heap, u32 mem);
 
 /* a table the driver points at: its own dwSize says how much to copy */
-static u32 copy_table(u8 *info, int off, u8 *to, u32 max)
+static void copy_table(int off, u8 *to, u32 max)
 {
-    segptr p = *(u32 *)(info + off);
-    const u8 *t = p ? w16_lin(p) : 0;
-    if (!t) {
-        *(u32 *)(info + off) = 0;
-        return 0;
-    }
+    u32 *p = (u32 *)(hal.info + off);
+    const u8 *t = w16_lin(*p);
+    *p = 0;
+    if (!t)
+        return;
     u32 n = *(const u32 *)t;
     if (n < 4 || n > max)
         n = max;
     memcpy(to, t, n);
     *(u32 *)to = n;
-    *(u32 *)(info + off) = (u32)to;
-    return n;
+    *p = (u32)to;
+}
+
+/* an array the driver points at, its length in another field, at most max
+ * of them. ATIR3 can return a selector whose FOURCC array is no longer
+ * mapped in the next process: copied under KERNEL32's fault probe, an
+ * array that is gone counts as none. */
+static u32 copy_array(int count, int at, void *to, u32 max, u32 size)
+{
+    u32 *n = (u32 *)(hal.info + count), *p = (u32 *)(hal.info + at);
+    const void *from = w16_lin(*p);
+    if (*n > max)
+        *n = max;
+    if (!from || (*n && !ReadProcessMemory(GetCurrentProcess(), from, to, *n * size, NULL)))
+        *n = 0;
+    *p = *n ? (u32)to : 0;
+    return *n;
 }
 
 /* DDHAL_SetInfo(LPDDHALINFO lpDDHalInfo, BOOL reset) */
 static u32 set_info(struct w16frame *f)
 {
     segptr p = D(f, 2);
-    const u8 *in = p ? w16_lin(p) : 0;
+    const u8 *in = w16_lin(p);
     if (!in)
         return 0;
     u32 size = *(const u32 *)in;
@@ -83,37 +94,14 @@ static u32 set_info(struct w16frame *f)
     memset(&hal.info, 0, sizeof hal.info);
     memcpy(hal.info, in, size);
     hal.info16 = p;
-    copy_table(hal.info, HI_CALLBACKS, hal.cb, sizeof hal.cb);
-    copy_table(hal.info, HI_SURFCALLBACKS, hal.surf, sizeof hal.surf);
-    copy_table(hal.info, HI_PALCALLBACKS, hal.pal, sizeof hal.pal);
+    copy_table(HI_CALLBACKS, hal.cb, sizeof hal.cb);
+    copy_table(HI_SURFCALLBACKS, hal.surf, sizeof hal.surf);
+    copy_table(HI_PALCALLBACKS, hal.pal, sizeof hal.pal);
     if (size >= HI_MAX)
-        copy_table(hal.info, HI_EXEBUF, hal.exebuf, sizeof hal.exebuf);
-    u32 nh = *(u32 *)(hal.info + HI_VMI_NUMHEAPS);
-    const u8 *heaps = *(u32 *)(hal.info + HI_VMI_HEAPS) ? w16_lin(*(u32 *)(hal.info + HI_VMI_HEAPS)) : 0;
-    if (!heaps || nh > MAXHEAPS)
-        nh = heaps ? MAXHEAPS : 0;
-    memcpy(hal.heaps, heaps ? heaps : hal.heaps, nh * VIDMEM_SIZE);
-    *(u32 *)(hal.info + HI_VMI_NUMHEAPS) = nh;
-    *(u32 *)(hal.info + HI_VMI_HEAPS) = nh ? (u32)hal.heaps : 0;
-    u32 nm = *(u32 *)(hal.info + HI_NUMMODES);
-    const u8 *modes = *(u32 *)(hal.info + HI_MODES) ? w16_lin(*(u32 *)(hal.info + HI_MODES)) : 0;
-    if (!modes || nm > MAXMODES)
-        nm = modes ? MAXMODES : 0;
-    if (nm)
-        memcpy(hal.modes, modes, nm * MODE_SIZE);
-    *(u32 *)(hal.info + HI_NUMMODES) = nm;
-    *(u32 *)(hal.info + HI_MODES) = nm ? (u32)hal.modes : 0;
-    u32 nf = *(u32 *)(hal.info + HI_NUMFOURCC);
-    const u32 *fcc = *(u32 *)(hal.info + HI_FOURCC) ? w16_lin(*(u32 *)(hal.info + HI_FOURCC)) : 0;
-    if (!fcc || nf > MAXFOURCC)
-        nf = fcc ? MAXFOURCC : 0;
-    /* ATIR3 can return a selector whose FOURCC array is no longer
-     * mapped in the next process. Copy under KERNEL32's fault probe.
-     * Keep the rest of this SetInfo, but publish no stale formats. */
-    if (nf && !ReadProcessMemory(GetCurrentProcess(), fcc, hal.fourcc, nf * sizeof *fcc, NULL))
-        nf = 0;
-    *(u32 *)(hal.info + HI_NUMFOURCC) = nf;
-    *(u32 *)(hal.info + HI_FOURCC) = nf ? (u32)hal.fourcc : 0;
+        copy_table(HI_EXEBUF, hal.exebuf, sizeof hal.exebuf);
+    u32 nh = copy_array(HI_VMI_NUMHEAPS, HI_VMI_HEAPS, hal.heaps, MAXHEAPS, VIDMEM_SIZE);
+    u32 nm = copy_array(HI_NUMMODES, HI_MODES, hal.modes, MAXMODES, MODE_SIZE);
+    u32 nf = copy_array(HI_NUMFOURCC, HI_FOURCC, hal.fourcc, MAXFOURCC, sizeof hal.fourcc[0]);
     hal.reset = A(f, 0);
     hal.calls++;
     if (w16_trace)
@@ -125,7 +113,7 @@ static u32 set_info(struct w16frame *f)
 /* DDHAL_VidMemAlloc(lpDD, heap, dwWidth, dwHeight): FLATPTR, 0 if none */
 static u32 vidmem_alloc(struct w16frame *f)
 {
-    u32 r = vm_alloc ? vm_alloc(D(f, 10), (s16)A(f, 8), D(f, 4), D(f, 0)) : 0;
+    u32 r = vm_alloc ? vm_alloc(D(f, 10), S(f, 8), D(f, 4), D(f, 0)) : 0;
     f->eax = r;
     return r;
 }
@@ -134,7 +122,7 @@ static u32 vidmem_alloc(struct w16frame *f)
 static u32 vidmem_free(struct w16frame *f)
 {
     if (vm_free)
-        vm_free(D(f, 6), (s16)A(f, 4), D(f, 0));
+        vm_free(D(f, 6), S(f, 4), D(f, 0));
     return 0;
 }
 
@@ -143,7 +131,7 @@ static const struct w16entry ddhal_e[] = {
     { 2, 14, "DDHAL_VidMemAlloc", vidmem_alloc, 0 },
     { 3, 10, "DDHAL_VidMemFree", vidmem_free, 0 },
 };
-const struct w16builtin w16_ddhal = { "W16DDHAL", ddhal_e, sizeof ddhal_e / sizeof ddhal_e[0] };
+const struct w16builtin w16_ddhal = BUILTIN("W16DDHAL", ddhal_e);
 
 /* the driver's DDHALINFO after its last SetInfo (0 before) */
 EXPORT struct w16_ddhal *WINAPI W16_DDHalInfo(void) { return hal.calls ? &hal : 0; }

@@ -38,6 +38,7 @@ struct dta {
 #define CX(f) ((u16)(f)->ecx)
 #define DX(f) ((u16)(f)->edx)
 #define SET(r, v) ((r) = ((r) & 0xFFFF0000u) | (u16)(v))
+#define SET_AL(f, v) SET((f)->eax, ((f)->eax & 0xFF00) | (u8)(v))
 #define DSDX(f) ((char *)w16_lin(SEGPTR((f)->ds, (f)->edx)))
 #define DSSI(f) ((char *)w16_lin(SEGPTR((f)->ds, (f)->esi)))
 #define ESDI(f) ((char *)w16_lin(SEGPTR((f)->es, (f)->edi)))
@@ -71,18 +72,26 @@ HANDLE w16_file(u16 h)
     return w ? w : INVALID_HANDLE_VALUE;
 }
 
-u16 w16_file_new(HANDLE w)
+/* a free handle for w; 0 none */
+static u16 slot_for(HANDLE w)
 {
-    if (w == INVALID_HANDLE_VALUE || !w)
-        return 0xFFFF;
     for (int i = 0; i < NFH; i++)
         if (!fh[i]) {
             fh[i] = w;
             return (u16)(FH0 + i);
         }
-    w16_log("dos16: no free DOS file handle");
     CloseHandle(w);
-    return 0xFFFF;
+    return 0;
+}
+
+u16 w16_file_new(HANDLE w)
+{
+    if (w == INVALID_HANDLE_VALUE || !w)
+        return 0xFFFF;
+    u16 h = slot_for(w);
+    if (!h)
+        w16_log("dos16: no free DOS file handle");
+    return h ? h : 0xFFFF;
 }
 
 int w16_file_close(u16 h)
@@ -97,14 +106,19 @@ int w16_file_close(u16 h)
 
 static int new_handle(struct w16frame *f, HANDLE w)
 {
-    for (int i = 0; i < NFH; i++)
-        if (!fh[i]) {
-            fh[i] = w;
-            SET(f->eax, FH0 + i);
-            return 0;
-        }
-    CloseHandle(w);
-    return fail(f, 4);
+    u16 h = slot_for(w);
+    if (!h)
+        return fail(f, 4);
+    SET(f->eax, h);
+    return 0;
+}
+
+/* the current drive, 0 = A: */
+static u8 cur_drive(void)
+{
+    char p[MAX_PATH];
+    GetCurrentDirectoryA(sizeof p, p);
+    return (u8)((p[0] | 0x20) - 'a');
 }
 
 /* how: CREATE_ALWAYS, CREATE_NEW, OPEN_EXISTING... */
@@ -141,8 +155,8 @@ static int found(struct dta *d, const WIN32_FIND_DATAA *fd)
     d->date = dt;
     d->size = fd->nFileSizeLow;
     memset(d->name, 0, sizeof d->name);
-    for (int i = 0; n[i]; i++)
-        d->name[i] = (char)(n[i] >= 'a' && n[i] <= 'z' ? n[i] - 32 : n[i]);
+    strncpy_(d->name, n, sizeof d->name);
+    upcase(d->name);
     return 1;
 }
 
@@ -191,16 +205,12 @@ int w16_int21(struct w16frame *f)
     case 0x0E: {                    /* select drive DL */
         char d[3] = { (char)('A' + (u8)f->edx), ':', 0 };
         SetCurrentDirectoryA(d);
-        SET(f->eax, (AX(f) & 0xFF00) | 26);
+        SET_AL(f, 26);
         return 0;
     }
-    case 0x19: {                    /* current drive */
-        char p[MAX_PATH];
-        GetCurrentDirectoryA(sizeof p, p);
-        u8 d = (u8)((p[0] | 0x20) - 'a');
-        SET(f->eax, (AX(f) & 0xFF00) | d);
+    case 0x19:                      /* current drive */
+        SET_AL(f, cur_drive());
         return 0;
-    }
     case 0x1A:
         dta = SEGPTR(f->ds, f->edx);
         return 0;
@@ -224,7 +234,7 @@ int w16_int21(struct w16frame *f)
         SYSTEMTIME t;
         GetLocalTime(&t);
         if (ah == 0x2A) {
-            SET(f->eax, (AX(f) & 0xFF00) | t.wDayOfWeek);
+            SET_AL(f, t.wDayOfWeek);
             SET(f->ecx, t.wYear);
             SET(f->edx, t.wMonth << 8 | t.wDay);
         } else {
@@ -266,11 +276,9 @@ int w16_int21(struct w16frame *f)
     case 0x6C: {                    /* extended open: BX mode, DX action */
         const char *n = DSSI(f);
         u16 act = DX(f);
-        DWORD at = n ? GetFileAttributesA(n) : INVALID_FILE_ATTRIBUTES;
-        int exists = at != INVALID_FILE_ATTRIBUTES;
         u32 how;
         u16 did;
-        if (exists) {
+        if (n && w16_exists(n)) {
             if ((act & 15) == 0) return fail(f, 80);
             how = (act & 15) == 2 ? TRUNCATE_EXISTING : OPEN_EXISTING;
             did = (act & 15) == 2 ? 3 : 1;
@@ -284,16 +292,8 @@ int w16_int21(struct w16frame *f)
         SET(f->ecx, did);
         return 0;
     }
-    case 0x3E: {
-        HANDLE w = file(BX(f));
-        if (BX(f) < FH0)
-            return 0;
-        if (!w)
-            return fail(f, 6);
-        CloseHandle(w);
-        fh[BX(f) - FH0] = 0;
-        return 0;
-    }
+    case 0x3E:
+        return BX(f) < FH0 || w16_file_close(BX(f)) ? 0 : fail(f, 6);
     case 0x3F: case 0x40: {
         u16 h = BX(f), n = CX(f);
         char *p = DSDX(f);
@@ -354,11 +354,9 @@ int w16_int21(struct w16frame *f)
             u16 info;
             if (h < FH0)
                 info = h == 0 ? 0x80D1 : h == 1 || h == 2 ? 0x80D2 : 0x80C0;
-            else if (file(h)) {
-                char p[MAX_PATH];
-                GetCurrentDirectoryA(sizeof p, p);
-                info = (u16)((p[0] | 0x20) - 'a');
-            } else
+            else if (file(h))
+                info = cur_drive();
+            else
                 return fail(f, 6);
             SET(f->edx, info);
             SET(f->eax, info);
@@ -367,7 +365,7 @@ int w16_int21(struct w16frame *f)
         case 0x01:
             return 0;
         case 0x06: case 0x07:
-            SET(f->eax, (AX(f) & 0xFF00) | 0xFF);
+            SET_AL(f, 0xFF);
             return 0;
         case 0x08:                  /* removable: fixed */
             SET(f->eax, 1);
@@ -396,11 +394,7 @@ int w16_int21(struct w16frame *f)
         const char *s = p[1] == ':' ? p + 2 : p;
         if (*s == '\\')
             s++;
-        size_t n = strlen(s);
-        if (n > 63)
-            n = 63;
-        memcpy(o, s, n);
-        o[n] = 0;
+        strncpy_(o, s, 64);
         return 0;
     }
     case 0x48:                      /* DOS memory: none for Win16 code */

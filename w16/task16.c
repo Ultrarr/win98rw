@@ -120,7 +120,6 @@ static u16 make_psp(const char *tail, u16 env)
     u8 *p = mem_alloc(256);
     if (!p)
         return 0;
-    memset(p, 0, 256);
     p[0] = 0xCD;                        /* INT 20h */
     p[1] = 0x20;
     p[0x2C] = (u8)env;
@@ -165,7 +164,6 @@ u32 InitTask16(struct w16frame *f)
  * code, or -1 if it could not start */
 EXPORT int WINAPI W16_RunTask(const char *path, const char *tail, int show)
 {
-    extern int w16_host_init(void);
     if (w16_host_init())
         return -1;
     /* one program at a time: loading fills the shared module table */
@@ -198,9 +196,9 @@ EXPORT int WINAPI W16_RunTask(const char *path, const char *tail, int show)
     t->pid = GetCurrentProcessId();
     t->m = m;
     w16_unlock();
-    t->inst = m->seg[m->autods - 1].sel;
+    t->inst = w16_ds_of(m);
     t->env = make_env(path);
-    t->psp = make_psp(tail ? tail : "", t->env);
+    t->psp = make_psp(nz(tail), t->env);
     t->show = (u16)(show ? show : SW_SHOWNORMAL);
     t->stack = ne16(m, 0x12);
     t->sp0 = sp;

@@ -25,28 +25,16 @@ static struct xb {
 } xb[NX];
 static int xnext;
 
-static struct xb *x_new(int kind, int to16, HWND from, HWND to)
+/* a free entry, or the oldest: of a conversation that never answered */
+static void x_new(int kind, int to16, HWND from, HWND to, u16 h16, HGLOBAL h32, u16 item, int release)
 {
-    for (int n = 0; n < NX; n++) {
-        struct xb *x = &xb[(xnext + n) % NX];
-        if (x->kind == X_FREE) {
-            memset(x, 0, sizeof *x);
-            x->kind = (u8)kind;
-            x->to16 = (u8)to16;
-            x->from = from;
-            x->to = to;
-            return x;
-        }
-    }
-    /* full: the oldest entry is of a conversation that never answered */
-    struct xb *x = &xb[xnext];
-    xnext = (xnext + 1) % NX;
-    memset(x, 0, sizeof *x);
-    x->kind = (u8)kind;
-    x->to16 = (u8)to16;
-    x->from = from;
-    x->to = to;
-    return x;
+    int n = 0;
+    while (n < NX && xb[(xnext + n) % NX].kind != X_FREE)
+        n++;
+    struct xb *x = &xb[(xnext + n) % NX];
+    if (n == NX)
+        xnext = (xnext + 1) % NX;
+    *x = (struct xb){ (u8)kind, (u8)to16, (u8)release, h16, item, h32, from, to };
 }
 
 static HGLOBAL copy32(u16 h)
@@ -77,23 +65,22 @@ static u16 copy16(HGLOBAL g)
     return h;
 }
 
-/* the first word of a DDEDATA, DDEPOKE or DDEADVISE: must the receiver
- * answer, and does a positive answer leave the block to the receiver */
-static void flags_of(u32 m, u16 w, int *ack, int *release)
+/* A block that crossed with a DDEDATA, DDEPOKE or DDEADVISE, whose first
+ * word (in the copy, w) says if the receiver must answer, and if a
+ * positive answer leaves the block to the receiver. Without an answer
+ * the original is the receiver's at once. */
+static void crossed(u32 m, const u16 *w, int to16, HWND from, HWND to, u16 h16, HGLOBAL h32, u16 item)
 {
-    switch (m) {
-    case WM_DDE_DATA:
-        *ack = !!(w & 0x8000);
-        *release = !!(w & 0x2000);
-        break;
-    case WM_DDE_POKE:
-        *ack = 1;
-        *release = !!(w & 0x2000);
-        break;
-    default:                    /* WM_DDE_ADVISE: the server keeps or frees the options */
-        *ack = 1;
-        *release = 1;
-    }
+    if (!w)
+        return;
+    /* WM_DDE_ADVISE: the server keeps or frees the options */
+    int release = m == WM_DDE_ADVISE || (*w & 0x2000);
+    if (m != WM_DDE_DATA || (*w & 0x8000))
+        x_new(X_DATA, to16, from, to, h16, h32, item, release);
+    else if (release && to16)
+        GlobalFree(h32);
+    else if (release)
+        w16_gfree(h16);
 }
 
 /* The answer to a block: who made the copy is its receiver on one side
@@ -102,22 +89,26 @@ static void flags_of(u32 m, u16 w, int *ack, int *release)
  * and the copy is ours. */
 static void settle(struct xb *x, int ok)
 {
-    if (x->to16) {
-        if (ok) {
-            if (x->release && x->h32)
-                GlobalFree(x->h32);
-        } else if (x->h16) {
-            w16_gfree(x->h16);
-        }
-    } else {
-        if (ok) {
-            if (x->release && x->h16)
-                w16_gfree(x->h16);
-        } else if (x->h32) {
+    int free32 = x->to16 ? ok : !ok;    /* the original or the copy is the 32-bit one */
+    if (!ok || x->release) {
+        if (free32 && x->h32)
             GlobalFree(x->h32);
-        }
+        else if (!free32 && x->h16)
+            w16_gfree(x->h16);
     }
     x->kind = X_FREE;
+}
+
+/* a WM_DDE_ACK with an item: of the oldest such block between the two */
+static void answered(int to16, u16 item, HWND from, HWND to, int ok)
+{
+    for (int n = 0; n < NX; n++) {
+        struct xb *x = &xb[(xnext + n) % NX];
+        if (x->kind == X_DATA && x->to16 == to16 && x->item == item && x->to == from && x->from == to) {
+            settle(x, ok);
+            return;
+        }
+    }
 }
 
 /* lParam of a WM_DDE_* message of 16-bit code, for USER32 */
@@ -129,54 +120,30 @@ u32 w16_dde_to32(HWND to, u16 m, u16 from16, u32 lp, int posted)
     case WM_DDE_ACK: {
         if (!posted)
             return lp;                  /* the answer to WM_DDE_INITIATE: two atoms */
-        u32 val = hi;
-        for (int i = 0; i < NX; i++) {
-            struct xb *x = &xb[i];
+        u32 val = 0;
+        for (struct xb *x = xb; x < xb + NX && !val; x++)
             if (x->kind == X_EXEC && x->to16 && x->h16 == hi && x->to == from) {
                 val = (u32)x->h32;      /* its poster frees it */
                 w16_gfree(x->h16);
                 x->kind = X_FREE;
-                goto packed;
             }
+        if (!val) {
+            answered(1, hi, from, to, lo & 0x8000);
+            val = hi;
         }
-        for (int n = 0; n < NX; n++) {
-            struct xb *x = &xb[(xnext + n) % NX];
-            if (x->kind == X_DATA && x->to16 && x->item == hi && x->to == from && x->from == to) {
-                settle(x, lo & 0x8000);
-                break;
-            }
-        }
-    packed:
         return (u32)U(LPARAM, PackDDElParam, (UINT, UINT_PTR, UINT_PTR), m, lo, val);
     }
     case WM_DDE_EXECUTE: {
         HGLOBAL g = copy32(hi);
         if (!g)
             return 0;
-        struct xb *x = x_new(X_EXEC, 0, from, to);
-        x->h16 = hi;
-        x->h32 = g;
+        x_new(X_EXEC, 0, from, to, hi, g, 0, 0);
         return (u32)g;
     }
     case WM_DDE_DATA: case WM_DDE_POKE: case WM_DDE_ADVISE: {
-        HGLOBAL g = NULL;
-        if (lo) {
-            u16 *p = (u16 *)w16_gmem(lo, NULL);
-            g = copy32(lo);
-            if (p && g) {
-                int ack, release;
-                flags_of(m, *p, &ack, &release);
-                if (ack) {
-                    struct xb *x = x_new(X_DATA, 0, from, to);
-                    x->h16 = lo;
-                    x->h32 = g;
-                    x->item = hi;
-                    x->release = (u8)release;
-                } else if (release) {
-                    w16_gfree(lo);      /* nobody answers: it is the receiver's now */
-                }
-            }
-        }
+        HGLOBAL g = lo ? copy32(lo) : NULL;
+        if (g)
+            crossed(m, w16_gmem(lo, NULL), 0, from, to, lo, g, hi);
         return (u32)U(LPARAM, PackDDElParam, (UINT, UINT_PTR, UINT_PTR), m, (UINT_PTR)g, hi);
     }
     }
@@ -192,54 +159,29 @@ u32 w16_dde_to16(HWND to, u32 m, u32 from32, u32 lp)
     case WM_DDE_ACK: {
         U(BOOL, UnpackDDElParam, (UINT, LPARAM, PUINT_PTR, PUINT_PTR), m, (LPARAM)lp, &lo, &hi);
         U(BOOL, FreeDDElParam, (UINT, LPARAM), m, (LPARAM)lp);
-        for (int i = 0; i < NX && hi > 0xFFFF; i++) {
-            struct xb *x = &xb[i];
+        for (struct xb *x = xb; x < xb + NX && hi > 0xFFFF; x++)
             if (x->kind == X_EXEC && !x->to16 && x->h32 == (HGLOBAL)hi && x->from == to) {
                 hi = x->h16;            /* its poster frees it */
                 GlobalFree(x->h32);
                 x->kind = X_FREE;
                 return MAKELONG(lo, hi);
             }
-        }
-        for (int n = 0; n < NX; n++) {
-            struct xb *x = &xb[(xnext + n) % NX];
-            if (x->kind == X_DATA && !x->to16 && x->item == (u16)hi && x->to == from && x->from == to) {
-                settle(x, lo & 0x8000);
-                break;
-            }
-        }
+        answered(0, (u16)hi, from, to, lo & 0x8000);
         return MAKELONG(lo, hi);
     }
     case WM_DDE_EXECUTE: {
         u16 h = copy16((HGLOBAL)lp);
         if (!h)
             return 0;
-        struct xb *x = x_new(X_EXEC, 1, from, to);
-        x->h16 = h;
-        x->h32 = (HGLOBAL)lp;
+        x_new(X_EXEC, 1, from, to, h, (HGLOBAL)lp, 0, 0);
         return MAKELONG(0, h);
     }
     case WM_DDE_DATA: case WM_DDE_POKE: case WM_DDE_ADVISE: {
         U(BOOL, UnpackDDElParam, (UINT, LPARAM, PUINT_PTR, PUINT_PTR), m, (LPARAM)lp, &lo, &hi);
         U(BOOL, FreeDDElParam, (UINT, LPARAM), m, (LPARAM)lp);
-        u16 h = 0;
-        if (lo) {
-            h = copy16((HGLOBAL)lo);
-            u16 *p = (u16 *)w16_gmem(h, NULL);
-            if (p) {
-                int ack, release;
-                flags_of(m, *p, &ack, &release);
-                if (ack) {
-                    struct xb *x = x_new(X_DATA, 1, from, to);
-                    x->h16 = h;
-                    x->h32 = (HGLOBAL)lo;
-                    x->item = (u16)hi;
-                    x->release = (u8)release;
-                } else if (release) {
-                    GlobalFree((HGLOBAL)lo);
-                }
-            }
-        }
+        u16 h = copy16((HGLOBAL)lo);
+        if (h)
+            crossed(m, w16_gmem(h, NULL), 1, from, to, h, (HGLOBAL)lo, (u16)hi);
         return MAKELONG(h, hi);
     }
     }
@@ -273,12 +215,7 @@ static HDDEDATA call_cb(int i, UINT type, UINT fmt, HCONV conv, HSZ s1, HSZ s2, 
         sel = w16_sel_new((u32)cc, sizeof cc - 1, 0);
         d1 = SEGPTR(sel, 0);
     }
-    u32 v[6] = { (u32)conv, (u32)s1, (u32)s2, (u32)data, (u32)d1, (u32)d2 };
-    u16 a[14] = { (u16)type, (u16)fmt };
-    for (int k = 0; k < 6; k++) {
-        a[2 + 2 * k] = (u16)(v[k] >> 16);
-        a[3 + 2 * k] = (u16)v[k];
-    }
+    u16 a[14] = { (u16)type, (u16)fmt, DW(conv), DW(s1), DW(s2), DW(data), DW(d1), DW(d2) };
     u32 r = w16_call(insts[i].cb, NULL, a, 14);
     if (sel)
         w16_sel_free(sel);
@@ -370,10 +307,8 @@ static u32 DdeConnect16(struct w16frame *f)
     if (D(f, 0))
         cc_from16(D(f, 0), &c);
     /* the server may be a 16-bit task that needs the lock to answer */
-    int l = w16_lock_drop();
-    HCONV h = U(HCONV, DdeConnect, (DWORD, HSZ, HSZ, PCONVCONTEXT), D(f, 12), (HSZ)D(f, 8), (HSZ)D(f, 4),
-                D(f, 0) ? &c : NULL);
-    w16_lock_take(l);
+    HCONV h = UNLOCKED(U(HCONV, DdeConnect, (DWORD, HSZ, HSZ, PCONVCONTEXT), D(f, 12), (HSZ)D(f, 8), (HSZ)D(f, 4),
+                D(f, 0) ? &c : NULL));
     return (u32)h;
 }
 
@@ -433,10 +368,8 @@ static u32 DdeClientTransaction16(struct w16frame *f)
     void *data = size == 0xFFFFFFFFu ? (void *)D(f, 24) : w16_lin(D(f, 24));
     /* a synchronous transaction waits for the partner, which may be a
      * 16-bit task that needs the lock to answer */
-    int l = w16_lock_drop();
-    HDDEDATA h = U(HDDEDATA, DdeClientTransaction, (LPBYTE, DWORD, HCONV, HSZ, UINT, UINT, DWORD, LPDWORD),
-                   (LPBYTE)data, size, (HCONV)D(f, 16), (HSZ)D(f, 12), A(f, 10), A(f, 8), D(f, 4), &res);
-    w16_lock_take(l);
+    HDDEDATA h = UNLOCKED(U(HDDEDATA, DdeClientTransaction, (LPBYTE, DWORD, HCONV, HSZ, UINT, UINT, DWORD, LPDWORD),
+                   (LPBYTE)data, size, (HCONV)D(f, 16), (HSZ)D(f, 12), A(f, 10), A(f, 8), D(f, 4), &res));
     DWORD *pr = (DWORD *)P(f, 0);
     if (pr)
         *pr = res;
@@ -481,8 +414,7 @@ static void acc_drop(HDDEDATA h)
 {
     for (int i = 0; i < NACC; i++)
         if (acc[i].sel && acc[i].h == h) {
-            for (u32 t = 0; t < acc[i].tiles; t++)
-                w16_sel_free((u16)(acc[i].sel + 8 * t));
+            w16_sels_free(acc[i].sel, acc[i].tiles);
             acc[i].sel = 0;
         }
 }
@@ -502,13 +434,11 @@ static u32 DdeAccessData16(struct w16frame *f)
             return SEGPTR(acc[i].sel, 0);
     for (int i = 0; i < NACC; i++)
         if (!acc[i].sel) {
-            u32 tiles = n ? (n + 0xFFFF) >> 16 : 1;
-            u16 sel = tiles > 1 ? w16_sel_tiles((u32)p, n, tiles) : w16_sel_new((u32)p, n ? n - 1 : 0, 0);
+            u16 sel = w16_sels_new(p, n, &acc[i].tiles);
             if (!sel)
                 break;
             acc[i].h = h;
             acc[i].sel = sel;
-            acc[i].tiles = (u16)tiles;
             return SEGPTR(sel, 0);
         }
     U(BOOL, DdeUnaccessData, (HDDEDATA), h);
@@ -600,4 +530,4 @@ static const struct w16entry ddeml_e[] = {
     { 36, 8, "DdeCmpStringHandles", DdeCmpStringHandles16, 0 },
     { 37, 4, "DdeReconnect", DdeReconnect16, 0 },
 };
-const struct w16builtin w16_ddeml = { "DDEML", ddeml_e, sizeof ddeml_e / sizeof ddeml_e[0] };
+const struct w16builtin w16_ddeml = BUILTIN("DDEML", ddeml_e);

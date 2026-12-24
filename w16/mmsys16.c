@@ -11,11 +11,7 @@
 /* WINMM's clock without its pump: a sound driver asks the time in the
  * middle of a call, or in its interrupt callback, and the pump would call
  * the same driver again */
-static u32 timeGetTime16(struct w16frame *f)
-{
-    (void)f;
-    return GetTickCount();
-}
+static u32 timeGetTime16(struct w16frame *f) { return GetTickCount(); }
 
 /* DriverCallback(dwCallback, uFlags, hDevice, uMessage, dwUser, dwParam1,
  * dwParam2): a driver tells its client that something happened, by the
@@ -38,7 +34,7 @@ static u32 DriverCallback16(struct w16frame *f)
     case 3: {                                   /* DCB_FUNCTION */
         if (!cb)
             return 0;
-        u16 a[8] = { hdev, msg, (u16)(user >> 16), (u16)user, (u16)(p1 >> 16), (u16)p1, (u16)(p2 >> 16), (u16)p2 };
+        u16 a[8] = { hdev, msg, DW(user), DW(p1), DW(p2) };
         w16_call(cb, NULL, a, 8);
         return 1;
     }
@@ -74,42 +70,53 @@ static u32 mmioOpen16(struct w16frame *f)  /* (name, info, flags) */
     u32 fl = D(f, 0);
     u32 h = (u32)M(HMMIO, mmioOpenA, (LPSTR, LPMMIOINFO, DWORD), name, NULL, fl);
     if (w16_trace)
-        w16_log("mmioOpen %s %x: %x", name ? name : "", fl, h);
+        w16_log("mmioOpen %s %x: %x", nz(name), fl, h);
     return h ? h16(h) : 0;
 }
 
-static u32 mmioClose16(struct w16frame *f) { return (u16)M(MMRESULT, mmioClose, (HMMIO, UINT), (HMMIO)h32(A(f, 2)), A(f, 0)); }
+static u32 mmioClose16(struct w16frame *f) { return (u16)M(MMRESULT, mmioClose, (HMMIO, UINT), HG(f, 2), A(f, 0)); }
 
 static u32 mmioRead16(struct w16frame *f)  /* (h, buffer, bytes) */
 {
-    return (u32)M(LONG, mmioRead, (HMMIO, HPSTR, LONG), (HMMIO)h32(A(f, 8)), P(f, 4), (LONG)D(f, 0));
+    return (u32)M(LONG, mmioRead, (HMMIO, HPSTR, LONG), HG(f, 8), P(f, 4), (LONG)D(f, 0));
 }
 
 static u32 mmioWrite16(struct w16frame *f)
 {
-    return (u32)M(LONG, mmioWrite, (HMMIO, const char *, LONG), (HMMIO)h32(A(f, 8)), P(f, 4), (LONG)D(f, 0));
+    return (u32)M(LONG, mmioWrite, (HMMIO, const char *, LONG), HG(f, 8), P(f, 4), (LONG)D(f, 0));
 }
 
 static u32 mmioSeek16(struct w16frame *f)  /* (h, offset, origin) */
 {
-    return (u32)M(LONG, mmioSeek, (HMMIO, LONG, int), (HMMIO)h32(A(f, 6)), (LONG)D(f, 2), S(f, 0));
+    return (u32)M(LONG, mmioSeek, (HMMIO, LONG, int), HG(f, 6), (LONG)D(f, 2), S(f, 0));
 }
 
 static u32 mmioDescend16(struct w16frame *f)   /* (h, ck, parent, flags) */
 {
-    return (u16)M(MMRESULT, mmioDescend, (HMMIO, LPMMCKINFO, const MMCKINFO *, UINT), (HMMIO)h32(A(f, 10)),
+    return (u16)M(MMRESULT, mmioDescend, (HMMIO, LPMMCKINFO, const MMCKINFO *, UINT), HG(f, 10),
                   (LPMMCKINFO)P(f, 6), (const MMCKINFO *)P(f, 2), A(f, 0));
 }
 
 static u32 mmioAscend16(struct w16frame *f)    /* (h, ck, flags) */
 {
-    return (u16)M(MMRESULT, mmioAscend, (HMMIO, LPMMCKINFO, UINT), (HMMIO)h32(A(f, 6)), (LPMMCKINFO)P(f, 2), A(f, 0));
+    return (u16)M(MMRESULT, mmioAscend, (HMMIO, LPMMCKINFO, UINT), HG(f, 6), (LPMMCKINFO)P(f, 2), A(f, 0));
 }
 
-static u32 midiOutGetNumDevs16(struct w16frame *f)
+static u32 midiOutGetNumDevs16(struct w16frame *f) { return (u16)M(UINT, midiOutGetNumDevs, (void)); }
+
+/* the end of a ...GetDevCaps(device, caps16 *, size): the common head of
+ * the structure, and what of it fits given out */
+static u32 caps_to16(struct w16frame *f, u32 r, u8 *t, u32 n, WORD mid, WORD pid, MMVERSION ver, const char *name)
 {
-    (void)f;
-    return (u16)M(UINT, midiOutGetNumDevs, (void));
+    u8 *d = (u8 *)P(f, 2);
+    if (r || !d)
+        return r ? r : MMSYSERR_INVALPARAM;
+    *(u16 *)t = mid;
+    *(u16 *)(t + 2) = pid;
+    *(u16 *)(t + 4) = (u16)ver;
+    memcpy(t + 6, name, 32);
+    memcpy(d, t, A(f, 0) < n ? A(f, 0) : n);
+    return 0;
 }
 
 /* (device, MIDIOUTCAPS16 *, size): the 16-bit structure is the 32-bit
@@ -117,25 +124,15 @@ static u32 midiOutGetNumDevs16(struct w16frame *f)
 static u32 midiOutGetDevCaps16(struct w16frame *f)
 {
     MIDIOUTCAPSA c;
-    u8 *d = (u8 *)P(f, 2);
-    u16 size = A(f, 0);
-    u32 r = M(MMRESULT, midiOutGetDevCapsA, (UINT_PTR, LPMIDIOUTCAPSA, UINT), (s16)A(f, 6), &c, sizeof c);
-    if (r || !d)
-        return r ? r : MMSYSERR_INVALPARAM;
+    u32 r = M(MMRESULT, midiOutGetDevCapsA, (UINT_PTR, LPMIDIOUTCAPSA, UINT), S(f, 6), &c, sizeof c);
     u8 t[50];
-    *(u16 *)t = c.wMid;
-    *(u16 *)(t + 2) = c.wPid;
-    *(u16 *)(t + 4) = (u16)c.vDriverVersion;
-    memcpy(t + 6, c.szPname, 32);
     *(u16 *)(t + 38) = c.wTechnology;
     *(u16 *)(t + 40) = c.wVoices;
     *(u16 *)(t + 42) = c.wNotes;
     *(u16 *)(t + 44) = c.wChannelMask;
     *(u32 *)(t + 46) = c.dwSupport;
-    memcpy(d, t, size < sizeof t ? size : sizeof t);
-    return 0;
+    return caps_to16(f, r, t, sizeof t, c.wMid, c.wPid, c.vDriverVersion, c.szPname);
 }
-
 
 /* --------------------------------------------- MIDI from 16-bit code */
 
@@ -151,7 +148,7 @@ static void CALLBACK cb_thunk(HANDLE h, UINT msg, DWORD_PTR inst, DWORD_PTR p1, 
     if (i < 0 || i >= NCB || !cbs[i].fn)
         return;
     u32 u = cbs[i].inst;
-    u16 a[8] = { h16((u32)h), (u16)msg, (u16)(u >> 16), (u16)u, (u16)(p1 >> 16), (u16)p1, (u16)(p2 >> 16), (u16)p2 };
+    u16 a[8] = { h16((u32)h), (u16)msg, DW(u), DW(p1), DW(p2) };
     w16_call(cbs[i].fn, NULL, a, 8);
 }
 
@@ -160,27 +157,20 @@ static int cb_open(u32 cb, u32 inst, u32 *flags, DWORD_PTR *cb32, DWORD_PTR *ins
 {
     *cb32 = cb;
     *inst32 = inst;
-    switch (*flags & CALLBACK_TYPEMASK) {
-    case CALLBACK_FUNCTION:
-        for (int i = 0; i < NCB; i++)
-            if (!cbs[i].fn) {
-                cbs[i].fn = cb;
-                cbs[i].inst = inst;
-                *cb32 = (DWORD_PTR)cb_thunk;
-                *inst32 = (DWORD_PTR)i;
-                return i;
-            }
-        w16_log("MMSYSTEM: too many 16-bit callbacks");
-        *flags &= ~CALLBACK_TYPEMASK;
-        *cb32 = 0;
-        return -1;
-    case CALLBACK_WINDOW:
+    u32 type = *flags & CALLBACK_TYPEMASK;
+    if (type == CALLBACK_WINDOW)
         *cb32 = cb & 0xFFFF;
+    if (type == CALLBACK_WINDOW || type == CALLBACK_NULL)
         return -1;
-    case CALLBACK_NULL:
-        return -1;
-    }
-    w16_log("MMSYSTEM: callback type %x not supported", *flags & CALLBACK_TYPEMASK);
+    for (int i = 0; type == CALLBACK_FUNCTION && i < NCB; i++)
+        if (!cbs[i].fn) {
+            cbs[i].fn = cb;
+            cbs[i].inst = inst;
+            *cb32 = (DWORD_PTR)cb_thunk;
+            *inst32 = (DWORD_PTR)i;
+            return i;
+        }
+    w16_log("MMSYSTEM: callback type %x not supported, or too many", type);
     *flags &= ~CALLBACK_TYPEMASK;
     *cb32 = 0;
     return -1;
@@ -201,7 +191,7 @@ static u32 midi_open(struct w16frame *f, int in)
     DWORD_PTR cb, inst;
     int slot = cb_open(D(f, 8), D(f, 4), &flags, &cb, &inst);
     HANDLE h = 0;
-    UINT dev = (UINT)(int)(s16)A(f, 12);
+    UINT dev = (UINT)(int)S(f, 12);
     MMRESULT r = in ? M(MMRESULT, midiInOpen, (LPHMIDIIN, UINT, DWORD_PTR, DWORD_PTR, DWORD), (LPHMIDIIN)&h, dev, cb,
                         inst, flags)
                     : M(MMRESULT, midiOutOpen, (LPHMIDIOUT, UINT, DWORD_PTR, DWORD_PTR, DWORD), (LPHMIDIOUT)&h, dev,
@@ -222,26 +212,23 @@ static u32 midiInOpen16(struct w16frame *f) { return midi_open(f, 1); }
 #define HMO(f, o) ((HMIDIOUT)h32(A(f, o)))
 #define HMI(f, o) ((HMIDIIN)h32(A(f, o)))
 
-static u32 midiOutClose16(struct w16frame *f)
+static u32 closed(u32 h, MMRESULT r)
 {
-    u32 h = h32(A(f, 0));
-    MMRESULT r = M(MMRESULT, midiOutClose, (HMIDIOUT), (HMIDIOUT)h);
     if (!r) {
         cb_close(h);
         h16_drop(h);
     }
     return r;
 }
-
+static u32 midiOutClose16(struct w16frame *f)
+{
+    HMIDIOUT h = HMO(f, 0);
+    return closed((u32)h, M(MMRESULT, midiOutClose, (HMIDIOUT), h));
+}
 static u32 midiInClose16(struct w16frame *f)
 {
-    u32 h = h32(A(f, 0));
-    MMRESULT r = M(MMRESULT, midiInClose, (HMIDIIN), (HMIDIIN)h);
-    if (!r) {
-        cb_close(h);
-        h16_drop(h);
-    }
-    return r;
+    HMIDIIN h = HMI(f, 0);
+    return closed((u32)h, M(MMRESULT, midiInClose, (HMIDIIN), h));
 }
 
 static u32 midiOutShortMsg16(struct w16frame *f) { return M(MMRESULT, midiOutShortMsg, (HMIDIOUT, DWORD), HMO(f, 4), D(f, 0)); }
@@ -249,7 +236,7 @@ static u32 midiOutReset16(struct w16frame *f) { return M(MMRESULT, midiOutReset,
 static u32 midiInStart16(struct w16frame *f) { return M(MMRESULT, midiInStart, (HMIDIIN), HMI(f, 0)); }
 static u32 midiInStop16(struct w16frame *f) { return M(MMRESULT, midiInStop, (HMIDIIN), HMI(f, 0)); }
 static u32 midiInReset16(struct w16frame *f) { return M(MMRESULT, midiInReset, (HMIDIIN), HMI(f, 0)); }
-static u32 midiInGetNumDevs16(struct w16frame *f) { (void)f; return (u16)M(UINT, midiInGetNumDevs, (void)); }
+static u32 midiInGetNumDevs16(struct w16frame *f) { return (u16)M(UINT, midiInGetNumDevs, (void)); }
 
 /* (error, buffer, size) */
 static u32 midiOutGetErrorText16(struct w16frame *f)
@@ -262,19 +249,10 @@ static u32 midiOutGetErrorText16(struct w16frame *f)
 static u32 midiInGetDevCaps16(struct w16frame *f)
 {
     MIDIINCAPSA c;
-    u8 *d = (u8 *)P(f, 2);
-    u16 size = A(f, 0);
-    u32 r = M(MMRESULT, midiInGetDevCapsA, (UINT_PTR, LPMIDIINCAPSA, UINT), (s16)A(f, 6), &c, sizeof c);
-    if (r || !d)
-        return r ? r : MMSYSERR_INVALPARAM;
+    u32 r = M(MMRESULT, midiInGetDevCapsA, (UINT_PTR, LPMIDIINCAPSA, UINT), S(f, 6), &c, sizeof c);
     u8 t[42];
-    *(u16 *)t = c.wMid;
-    *(u16 *)(t + 2) = c.wPid;
-    *(u16 *)(t + 4) = (u16)c.vDriverVersion;
-    memcpy(t + 6, c.szPname, 32);
     *(u32 *)(t + 38) = c.dwSupport;
-    memcpy(d, t, size < sizeof t ? size : sizeof t);
-    return 0;
+    return caps_to16(f, r, t, sizeof t, c.wMid, c.wPid, c.vDriverVersion, c.szPname);
 }
 
 /* DRV_QUERYDRIVERIDS (804h): midiOutMessage(device, 804h, WORD FAR *ids,
@@ -313,9 +291,8 @@ static u32 midi_message(struct w16frame *f, int in)
         w16_log("midi%sMessage %x msg %x %x %x", in ? "In" : "Out", h, msg, p1, p2);
     if (msg == DRV_QUERYDRIVERIDS)
         return query_driver_ids(in, h, (u16 *)P(f, 4), (u16 *)P(f, 0));
-    if (SELOF(p1) || SELOF(p2))
-        if (w16_lin(p1) || w16_lin(p2))
-            return MMSYSERR_NOTSUPPORTED;
+    if (w16_lin(p1) || w16_lin(p2))
+        return MMSYSERR_NOTSUPPORTED;
     u32 h32_ = h32(h);
     return in ? M(MMRESULT, midiInMessage, (HMIDIIN, UINT, DWORD_PTR, DWORD_PTR), (HMIDIIN)h32_, msg, p1, p2)
               : M(MMRESULT, midiOutMessage, (HMIDIOUT, UINT, DWORD_PTR, DWORD_PTR), (HMIDIOUT)h32_, msg, p1, p2);
@@ -333,12 +310,11 @@ static struct { UINT id; segptr fn; u32 user; } tev[NTEV];
 
 static void CALLBACK tev_thunk(UINT id, UINT msg, DWORD_PTR user, DWORD_PTR p1, DWORD_PTR p2)
 {
-    (void)p1; (void)p2;
     int i = (int)user;
     if (i < 0 || i >= NTEV || !tev[i].fn)
         return;
     u32 u = tev[i].user;
-    u16 a[8] = { (u16)id, (u16)msg, (u16)(u >> 16), (u16)u, 0, 0, 0, 0 };
+    u16 a[8] = { (u16)id, (u16)msg, DW(u), 0, 0, 0, 0 };
     w16_call(tev[i].fn, NULL, a, 8);
 }
 
@@ -400,12 +376,8 @@ static u32 timeGetSystemTime16(struct w16frame *f) /* (MMTIME16 *, size): wType,
     return 0;
 }
 
-/* mciDriverYield(device): nothing waits on a break key here */
-static u32 mciDriverYield16(struct w16frame *f) { (void)f; return 0; }
-
 /* StackEnter / StackLeave: MMSYSTEM's switch to its own stack around
  * interrupt-time callbacks; our callbacks already run on a thread */
-static u32 nothing16(struct w16frame *f) { (void)f; return 0; }
 
 /* mciSendString(command, return buffer, its size, callback window) */
 static u32 mciSendString16(struct w16frame *f)
@@ -413,14 +385,14 @@ static u32 mciSendString16(struct w16frame *f)
     return M(MCIERROR, mciSendStringA, (LPCSTR, LPSTR, UINT, HWND), P(f, 8), P(f, 4), A(f, 2), HW(f, 0));
 }
 
-u32 mciSendCommand16(struct w16frame *f), mciGetDeviceID16(struct w16frame *f), mciExecute16(struct w16frame *f);  /* mci16.c */
+w16fn mciSendCommand16, mciGetDeviceID16, mciExecute16;       /* mci16.c */
 
 static u32 mciGetErrorString16(struct w16frame *f)     /* (error, buffer, size) */
 {
     return (u16)M(BOOL, mciGetErrorStringA, (MCIERROR, LPSTR, UINT), D(f, 6), P(f, 2), A(f, 0));
 }
 
-static u32 mixerGetNumDevs16(struct w16frame *f) { (void)f; return (u16)M(UINT, mixerGetNumDevs, (void)); }
+static u32 mixerGetNumDevs16(struct w16frame *f) { return (u16)M(UINT, mixerGetNumDevs, (void)); }
 
 /* mixerOpen(HMIXER16 *, id, callback, instance, flags): a window gets
  * MM_MIXM_ messages as from WINMM; a 16-bit callback function cannot be
@@ -470,8 +442,8 @@ static const struct w16entry mmsystem_e[] = {
     { 31, 22, "DriverCallback", DriverCallback16, 0 },
     { 2001, 16, "W98RW_MIDIINCB", MidiInCb16, 0 },
     { 607, 0, "timeGetTime", timeGetTime16, 0 },
-    { 32, 0, "StackEnter", nothing16, 0 },
-    { 33, 0, "StackLeave", nothing16, 0 },
+    { 32, 0, "StackEnter", w16_ret0, 0 },
+    { 33, 0, "StackLeave", w16_ret0, 0 },
     { 203, 8, "midiOutGetErrorText", midiOutGetErrorText16, 0 },
     { 204, 18, "midiOutOpen", midiOutOpen16, 0 },
     { 205, 2, "midiOutClose", midiOutClose16, 0 },
@@ -493,9 +465,9 @@ static const struct w16entry mmsystem_e[] = {
     { 604, 6, "timeGetDevCaps", timeGetDevCaps16, 0 },
     { 605, 2, "timeBeginPeriod", timeBeginPeriod16, 0 },
     { 606, 2, "timeEndPeriod", timeEndPeriod16, 0 },
-    { 710, 2, "mciDriverYield", mciDriverYield16, 0 },
+    { 710, 2, "mciDriverYield", w16_ret0, 0 },   /* nothing waits on a break key */
 };
-const struct w16builtin w16_mmsystem = { "MMSYSTEM", mmsystem_e, sizeof mmsystem_e / sizeof mmsystem_e[0] };
+const struct w16builtin w16_mmsystem = BUILTIN("MMSYSTEM", mmsystem_e);
 
 /* TimerCount(TIMERINFO FAR *): dwSize, ms since Windows started, ms of
  * this VM (the same here) */
@@ -507,7 +479,6 @@ static u32 TimerCount16(struct w16frame *f)
     t[1] = t[2] = GetTickCount();
     return 1;
 }
-
 
 /* MemManInfo(MEMMANINFO FAR *): dwSize, then the free largest block,
  * pages available and lockable, linear space, unlocked, free and total
@@ -569,17 +540,11 @@ static const struct w16entry toolhelp_e[] = {
     { 60, 4, "ModuleNext", ModuleNext16, 0 },
     { 72, 4, "MemManInfo", MemManInfo16, 0 },
 };
-const struct w16builtin w16_toolhelp = { "TOOLHELP", toolhelp_e, sizeof toolhelp_e / sizeof toolhelp_e[0] };
+const struct w16builtin w16_toolhelp = BUILTIN("TOOLHELP", toolhelp_e);
 
 /* __fpMath: the floating point emulator's register-based entry; every
  * CPU we run on has an FPU, so the requests (BX = function) are done */
-static u32 fpMath16(struct w16frame *f)
-{
-    (void)f;
-    return 0;
-}
-
 static const struct w16entry win87em_e[] = {
-    { 1, 0, "__fpMath", fpMath16, 0 },
+    { 1, 0, "__fpMath", w16_ret0, 0 },
 };
-const struct w16builtin w16_win87em = { "WIN87EM", win87em_e, sizeof win87em_e / sizeof win87em_e[0] };
+const struct w16builtin w16_win87em = BUILTIN("WIN87EM", win87em_e);
