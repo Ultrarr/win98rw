@@ -726,7 +726,7 @@ static BOOL show_bar(HWND h, int bar, BOOL show)
     if (ns != w->style) {
         w->style = ns;
         w->parts = 3;
-        SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        set_state(h, SWP_FRAMECHANGED);
     }
     return TRUE;
 }
@@ -751,7 +751,7 @@ void sb_set_both(HWND h, const SCROLLINFO *horz, const SCROLLINFO *vert)
     w->sbmade = 1;
     if (ns != w->style) {
         w->style = ns;
-        SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        set_state(h, SWP_FRAMECHANGED);
     } else {
         if (horz) paint_bar(w, SB_HORZ, 1);
         if (vert) paint_bar(w, SB_VERT, 1);

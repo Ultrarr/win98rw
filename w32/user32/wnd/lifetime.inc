@@ -377,7 +377,7 @@ static BOOL destroy_window(HWND h)
     if (hid && ISCHILD(w))   /* this exposes what was under it */
         ShowWindow(h, SW_HIDE);
     else if (hid)
-        SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        set_state(h, SWP_HIDEWINDOW);
     if (!(w = W(h)))
         return TRUE;
     /* A top-level window's owned windows go next. Those of a child, and

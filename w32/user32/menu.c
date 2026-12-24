@@ -674,10 +674,8 @@ static int tab_at(const char *s)
 static int two_avec(void)
 {
     static int w;
-    SIZE sz;
     if (!w)
-        w = GetTextExtentPoint32A(mdc(), "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", 52, &sz) ?
-            (sz.cx / 26 + 1) / 2 * 2 : 12;
+        w = letter_width(mdc()) * 2;
     return w;
 }
 
@@ -1985,7 +1983,7 @@ EXPORT BOOL WINAPI SetMenu(HWND h, HMENU m)
         return FALSE;
     w->menu = m;
     w->parts = 2;
-    SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    set_state(h, SWP_FRAMECHANGED);
     return TRUE;
 }
 
@@ -2044,7 +2042,7 @@ EXPORT BOOL WINAPI DrawMenuBar(HWND h)
         return FALSE;
     if (ISCHILD(w))                 /* no menu bar there */
         return TRUE;
-    SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    set_state(h, SWP_FRAMECHANGED);
     return TRUE;
 }
 

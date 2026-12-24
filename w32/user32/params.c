@@ -224,7 +224,6 @@ static void fonts_drop(void)
 }
 
 static LOGFONTA title;                  /* the standard title font */
-static const char letters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
 /* In a call the program's own code made, with nothing begun (USER_WAITS):
  * the letters font_measure is about to ask the title font for */
@@ -245,9 +244,8 @@ static void font_measure(int i)
         fsize[i].lead = tm.tmExternalLeading;
         /* of the letters, by their widths and not by the font's own word;
          * only the title's is asked for (SM_CXMIN) */
-        SIZE s;
-        if (!i && GetTextExtentPoint32A(dc, letters, sizeof letters - 1, &s))
-            fsize[i].ave = (s.cx / 26 + 1) / 2;
+        if (!i)
+            fsize[i].ave = letter_width(dc);
         fsize[i].height = tm.tmHeight;
     }
     SelectObject(dc, o);
@@ -557,7 +555,7 @@ static void frames_again(void)
     got = imin(frames(desktop->child, h, 0, n), n);
     for (int i = 0; i < got; i++)
         if (W(h[i]))
-            SetWindowPos(h[i], NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+            set_state(h[i], SWP_FRAMECHANGED);
     mem_free(h);
 }
 

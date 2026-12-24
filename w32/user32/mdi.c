@@ -16,7 +16,6 @@
 #define UNIT 8                          /* pixels for one step of the scroll bars */
 #define GONE ((HWND)(UINT_PTR)-1)       /* the maximized child was destroyed: the next one is maximized */
 #define KEEP (SWP_NOMOVE | SWP_NOSIZE)
-#define NEW_FRAME (KEEP | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)
 
 struct mdi {
     HWND active;
@@ -50,7 +49,7 @@ static int index_of(struct mdi *m, HWND h)
     return i;
 }
 static void ask_scroll(HWND client, struct mdi *m);
-static void new_frame(HWND h) { SetWindowPos(h, NULL, 0, 0, 0, 0, NEW_FRAME); }
+static void new_frame(HWND h) { set_state(h, SWP_FRAMECHANGED); }
 
 /* ------------------------------------------------------ the Window menu */
 

@@ -4,22 +4,56 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "user.h"
 
-void notify_parent(struct wnd *w, int code)
+/* ------------------------------------------- what the controls share (user.h) */
+
+struct wnd *ctl_parent(struct wnd *w) { return w->parent != desktop ? w->parent : NULL; }
+struct wnd *ctl_owner(struct wnd *w) { return ctl_parent(w) ? w->parent : w->owner; }
+
+LRESULT ctl_send(struct wnd *w, UINT m, WPARAM wp, LPARAM lp)
 {
-    if (w->parent && w->parent != desktop)
-        SendMessageA(w->parent->h, WM_COMMAND, MAKEWPARAM((u32)w->menu & 0xFFFF, code), (LPARAM)w->h);
+    struct wnd *p = ctl_owner(w);
+    return p ? SendMessageA(p->h, m, wp, lp) : 0;
+}
+void ctl_notify(struct wnd *w, int code) { ctl_send(w, WM_COMMAND, MAKEWPARAM((u32)w->menu, code), (LPARAM)w->h); }
+
+HBRUSH ctl_colours(struct wnd *w, struct wnd *asked, HDC dc, UINT msg)
+{
+    HWND h = w->h;
+    HBRUSH b = (HBRUSH)SendMessageA(asked ? asked->h : h, msg, (WPARAM)dc, (LPARAM)h);
+    return b ? b : (HBRUSH)DefWindowProcA(h, msg, (WPARAM)dc, (LPARAM)h);
 }
 
 HFONT ctl_font(HFONT f) { return f ? f : (HFONT)GetStockObject(SYSTEM_FONT); }
 
-static HBRUSH ctl_color(struct wnd *w, HDC dc, UINT msg)
+const char letters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+int letter_width(HDC dc)
 {
-    HWND p = w->parent && w->parent != desktop ? w->parent->h : w->h;
-    HBRUSH b = (HBRUSH)SendMessageA(p, msg, (WPARAM)dc, (LPARAM)w->h);
-    if (!b)
-        b = (HBRUSH)DefWindowProcA(w->h, msg, (WPARAM)dc, (LPARAM)w->h);
-    return b;
+    SIZE z;
+    return GetTextExtentPoint32A(dc, letters, sizeof letters - 1, &z) ? (z.cx / 26 + 1) / 2 : 0;
 }
+
+int font_size(HFONT f, int *width)
+{
+    TEXTMETRICA tm;
+    HDC dc = GetDC(NULL);
+    HGDIOBJ o = SelectObject(dc, ctl_font(f));
+    GetTextMetricsA(dc, &tm);
+    if (width)
+        *width = imax(letter_width(dc), 1);
+    SelectObject(dc, o);
+    ReleaseDC(NULL, dc);
+    return tm.tmHeight;
+}
+
+void set_size(HWND h, int cx, int cy) { SetWindowPos(h, NULL, 0, 0, cx, cy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE); }
+void set_state(HWND h, UINT f) { SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | f); }
+
+static void notify_parent(struct wnd *w, int code)
+{
+    if (ctl_parent(w))
+        ctl_notify(w, code);
+}
+static HBRUSH ctl_color(struct wnd *w, HDC dc, UINT msg) { return ctl_colours(w, ctl_parent(w), dc, msg); }
 
 /* ------------------------------------------------------------------ caret
  * One caret for the system, drawn by inverting a rectangle of its window.
@@ -165,6 +199,7 @@ enum { HELD_MOUSE = 1, HELD_KEY };
 
 static struct btn *B(struct wnd *w) { return (struct btn *)w->ctl; }
 static int btype(struct wnd *w) { return (int)(w->style & BS_TYPEMASK); }
+static int is_radio(struct wnd *w) { return btype(w) == BS_RADIOBUTTON || btype(w) == BS_AUTORADIOBUTTON; }
 
 static void btn_text(struct wnd *w, HDC dc, RECT *r, UINT f, int focus)
 {
@@ -244,7 +279,7 @@ static void btn_paint(struct wnd *w, HDC dc, int code)
         RECT box;
         rc_set(&box, r.left, y, r.left + 13, y + 13);
         DrawFrameControl(dc, &box, DFC_BUTTON,
-                         (t == BS_RADIOBUTTON || t == BS_AUTORADIOBUTTON ? DFCS_BUTTONRADIO : b->check == 2 ? DFCS_BUTTON3STATE : DFCS_BUTTONCHECK)
+                         (is_radio(w) ? DFCS_BUTTONRADIO : b->check == 2 ? DFCS_BUTTON3STATE : DFCS_BUTTONCHECK)
                          | (b->check ? DFCS_CHECKED : 0) | (dis ? DFCS_INACTIVE : 0) | (b->pushed ? DFCS_PUSHED : 0));
         RECT tr = r;
         tr.left += 17;
@@ -440,7 +475,7 @@ static LRESULT WINAPI button_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             notify_parent(w, BN_SETFOCUS);
         /* a radio button that is not checked tells of a click, but stays
          * as it is */
-        if (W(h) && B(w) && (btype(w) == BS_RADIOBUTTON || btype(w) == BS_AUTORADIOBUTTON) && !b->check &&
+        if (W(h) && B(w) && is_radio(w) && !b->check &&
             b->held != HELD_MOUSE && !b->quiet)
             notify_parent(w, BN_CLICKED);
         return 0;
@@ -495,10 +530,8 @@ static LRESULT WINAPI button_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         case BS_CHECKBOX: case BS_AUTOCHECKBOX: case BS_RADIOBUTTON: case BS_AUTORADIOBUTTON: wp = wp != 0; break;
         default: return 0;              /* nothing to check */
         }
-        if (btype(w) == BS_RADIOBUTTON || btype(w) == BS_AUTORADIOBUTTON) {
-            /* Tab goes to the checked one of a group */
+        if (is_radio(w))                /* Tab goes to the checked one of a group */
             w->style = (w->style & ~WS_TABSTOP) | (wp ? WS_TABSTOP : 0);
-        }
         if (b->check != (int)wp) {
             b->check = (int)wp;
             btn_redraw(w);
@@ -534,6 +567,17 @@ static LRESULT WINAPI button_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 
 struct stat { HFONT font; HANDLE image; };
 
+/* does a control of w's kind show such an image (IMAGE_*) */
+static int stat_shows(struct wnd *w, UINT kind)
+{
+    switch (w->style & SS_TYPEMASK) {
+    case SS_ICON: return kind == IMAGE_ICON || kind == IMAGE_CURSOR;
+    case SS_BITMAP: return kind == IMAGE_BITMAP;
+    case SS_ENHMETAFILE: return kind == IMAGE_ENHMETAFILE;
+    }
+    return 0;
+}
+
 /* The control takes the size of its picture, with its frame around it, and
  * no size without one (Windows 98 SE, SS_REALSIZEIMAGE or not); only a
  * centred picture lies in the size the control has. */
@@ -551,7 +595,7 @@ static void stat_fit(struct wnd *w, struct stat *s)
         cx += w->wr.right - w->wr.left - (w->cr.right - w->cr.left);
         cy += w->wr.bottom - w->wr.top - (w->cr.bottom - w->cr.top);
     }
-    SetWindowPos(w->h, NULL, 0, 0, cx, cy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    set_size(w->h, cx, cy);
 }
 
 static LRESULT WINAPI static_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
@@ -591,8 +635,7 @@ static LRESULT WINAPI static_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (t == SS_ETCHEDHORZ || t == SS_ETCHEDVERT) {
             RECT cr;
             GetClientRect(h, &cr);
-            SetWindowPos(h, NULL, 0, 0, t == SS_ETCHEDHORZ ? cr.right : 2, t == SS_ETCHEDHORZ ? 2 : cr.bottom,
-                         SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            set_size(h, t == SS_ETCHEDHORZ ? cr.right : 2, t == SS_ETCHEDHORZ ? 2 : cr.bottom);
         }
         return 0;
     }
@@ -700,11 +743,7 @@ static LRESULT WINAPI static_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return 0;
     case STM_SETICON: case STM_SETIMAGE: {
         /* only an image of the control's own kind, drawn at once */
-        int t = (int)(w->style & SS_TYPEMASK);
-        UINT kind = m == STM_SETICON ? IMAGE_ICON : (UINT)wp;
-        int fits = t == SS_ICON ? kind == IMAGE_ICON || kind == IMAGE_CURSOR :
-                   t == SS_BITMAP ? kind == IMAGE_BITMAP : t == SS_ENHMETAFILE && kind == IMAGE_ENHMETAFILE;
-        if (!fits)
+        if (!stat_shows(w, m == STM_SETICON ? IMAGE_ICON : (UINT)wp))
             return 0;
         HANDLE o = s->image;
         s->image = m == STM_SETICON ? (HANDLE)wp : (HANDLE)lp;
@@ -717,12 +756,8 @@ static LRESULT WINAPI static_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     }
     case STM_GETICON:
         return (w->style & SS_TYPEMASK) == SS_ICON ? (LRESULT)s->image : 0;
-    case STM_GETIMAGE: {
-        int t = (int)(w->style & SS_TYPEMASK);
-        int fits = t == SS_ICON ? wp == IMAGE_ICON || wp == IMAGE_CURSOR :
-                   t == SS_BITMAP ? wp == IMAGE_BITMAP : t == SS_ENHMETAFILE && wp == IMAGE_ENHMETAFILE;
-        return fits ? (LRESULT)s->image : 0;
-    }
+    case STM_GETIMAGE:
+        return stat_shows(w, (UINT)wp) ? (LRESULT)s->image : 0;
     }
     return DefWindowProcA(h, m, wp, lp);
 }
@@ -823,7 +858,7 @@ EXPORT LRESULT WINAPI DefDlgProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         }
         break;
     case WM_SETFOCUS:                   /* a dialog does not keep the focus */
-        if (!(GetWindowWord(h, DWL_ENDED_) & DLG_ENDED))
+        if (!dlg_ended(h))
             dlg_first_focus(h);
         return 0;
     }
@@ -843,7 +878,7 @@ EXPORT BOOL WINAPI EndDialog(HWND h, INT_PTR r)
     if (GetFocus() && IsChild(h, GetFocus()))
         SetFocus(h);
     /* without WM_SHOWWINDOW */
-    SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    set_state(h, SWP_HIDEWINDOW);
     if (GetActiveWindow() == h) {
         if (owner)
             SetActiveWindow(owner);
@@ -970,7 +1005,6 @@ static HWND default_button(HWND dlg, int *id)
     *id = HIWORD(d) == DC_HASDEFID ? LOWORD(d) : IDOK;
     return GetDlgItem(dlg, *id);
 }
-
 
 /* no push button has the thick border any more; the controls are asked
  * once around, from at on */
@@ -1146,10 +1180,9 @@ EXPORT BOOL WINAPI IsDialogMessageA(HWND dlg, MSG *msg)
 }
 
 /* The owner of a modal dialog is disabled before the dialog is made; its
- * WM_INITDIALOG finds it so, and no window with the focus. FALSE: it was
- * disabled already (or there is none), and stays so. */
-/* 0: no owner; 1: disabled now; 2: it was already. EndDialog enables it
- * in either case, a dialog that is not made only what it disabled. */
+ * WM_INITDIALOG finds it so, and no window with the focus. 0: no owner; 1:
+ * disabled now; 2: it was already. EndDialog enables it in either case, a
+ * dialog that is not made only what it disabled. */
 int dlg_lock_owner(HWND owner)
 {
     if (!owner)
@@ -1173,7 +1206,7 @@ INT_PTR modal_loop(HWND dlg, HWND owner, int idle)
     /* Windows 98 SE tells of the start only when there is something to do */
     if (ev_hooks && PeekMessageA(&m, NULL, 0, 0, PM_NOREMOVE))
         ev(EVENT_SYSTEM_DIALOGSTART, dlg, OBJID_WINDOW, 0);
-    while (W(dlg) && !(GetWindowWord(dlg, DWL_ENDED_) & DLG_ENDED)) {
+    while (W(dlg) && !dlg_ended(dlg)) {
         if (!PeekMessageA(&m, NULL, 0, 0, PM_NOREMOVE)) {
             if (!(W(dlg)->style & WS_VISIBLE)) {
                 ShowWindow(dlg, SW_SHOW);
@@ -1181,7 +1214,7 @@ INT_PTR modal_loop(HWND dlg, HWND owner, int idle)
             }
             if (idle && owner && W(dlg))
                 SendMessageA(owner, WM_ENTERIDLE, MSGF_DIALOGBOX, (LPARAM)dlg);
-            if (!W(dlg) || (GetWindowWord(dlg, DWL_ENDED_) & DLG_ENDED))
+            if (!W(dlg) || dlg_ended(dlg))
                 break;
         }
         if (!GetMessageA(&m, NULL, 0, 0)) {

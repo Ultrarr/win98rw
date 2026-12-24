@@ -337,8 +337,18 @@ void ctl_register(void);
 LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp);
 LRESULT WINAPI listbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp);
 LRESULT WINAPI combo_proc(HWND h, UINT m, WPARAM wp, LPARAM lp);   /* combo.c */
-void notify_parent(struct wnd *w, int code);   /* WM_COMMAND to the parent */
-HFONT ctl_font(HFONT f);
+/* what the controls share (ctl.c) */
+struct wnd *ctl_parent(struct wnd *w);          /* NULL: none but the desktop */
+struct wnd *ctl_owner(struct wnd *w);           /* who hears of it: the parent, or a pop-up's owner */
+LRESULT ctl_send(struct wnd *w, UINT m, WPARAM wp, LPARAM lp);  /* to that one; 0 if there is none */
+void ctl_notify(struct wnd *w, int code);       /* WM_COMMAND to it */
+HBRUSH ctl_colours(struct wnd *w, struct wnd *asked, HDC dc, UINT msg);     /* WM_CTLCOLOR* to asked (NULL: w itself) */
+HFONT ctl_font(HFONT f);                        /* f or the system font */
+extern const char letters[53];
+int letter_width(HDC dc);                       /* the average of a letter, as Windows counts it (not tmAveCharWidth) */
+int font_size(HFONT f, int *width);             /* its height; width (or NULL): of a letter */
+void set_size(HWND h, int cx, int cy);          /* SetWindowPos, and nothing but its size */
+void set_state(HWND h, UINT f);                 /* SetWindowPos for its flags alone: SWP_FRAMECHANGED, SWP_HIDEWINDOW */
 /* dialogs: private words in the extra bytes after DWL_USER */
 #define DWL_RESULT_ 12
 #define DWL_FONT_ 16                /* DS_SETFONT template font, or NULL */
@@ -347,6 +357,7 @@ HFONT ctl_font(HFONT f);
 #define DWL_ENDED_ 28               /* one WORD to fit in DLGWINDOWEXTRA: */
 #define DLG_ENDED 1                 /* EndDialog was called */
 #define DLG_MODAL 2                 /* DialogBox's loop runs */
+static inline int dlg_ended(HWND d) { return GetWindowWord(d, DWL_ENDED_) & DLG_ENDED; }
 int dlg_lock_owner(HWND owner);
 int is_groupbox(struct wnd *w);     /* ctl.c */
 INT_PTR modal_loop(HWND dlg, HWND owner, int idle);

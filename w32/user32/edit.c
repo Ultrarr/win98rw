@@ -662,13 +662,10 @@ static void edit_paint(struct wnd *w, HDC dc)
         box = cr;
     HFONT of = SelectObject(dc, ctl_font(e->font));
     int ro = (w->style & (ES_READONLY | WS_DISABLED)) != 0;
-    HWND h = w->h, p = w->parent && w->parent != desktop ? w->parent->h : w->h;
-    UINT cm = ro ? WM_CTLCOLORSTATIC : WM_CTLCOLOREDIT;
-    HBRUSH bg = (HBRUSH)SendMessageA(p, cm, (WPARAM)dc, (LPARAM)h);
+    HWND h = w->h;
+    HBRUSH bg = ctl_colours(w, ctl_parent(w), dc, ro ? WM_CTLCOLORSTATIC : WM_CTLCOLOREDIT);
     if (!W(h))
         return;
-    if (!bg)
-        bg = (HBRUSH)DefWindowProcA(h, cm, (WPARAM)dc, (LPARAM)h);
     if (w->style & WS_DISABLED)
         SetTextColor(dc, syscolor(COLOR_GRAYTEXT));
     COLORREF fg = GetTextColor(dc), bk = GetBkColor(dc);
@@ -722,15 +719,11 @@ static void edit_paint(struct wnd *w, HDC dc)
 
 /* ---------------------------------------------------------------- editing */
 
-/* tells the parent, or the window that owns one that is not a child; 0
- * when the control is gone after that */
+/* 0 when the control is gone after that */
 static int tell(struct wnd *w, int code)
 {
     HWND h = w->h;
-    if (w->owner && (!w->parent || w->parent == desktop))
-        SendMessageA(w->owner->h, WM_COMMAND, MAKEWPARAM((u32)w->menu & 0xFFFF, code), (LPARAM)h);
-    else
-        notify_parent(w, code);
+    ctl_notify(w, code);
     return W(h) && E(w);
 }
 /* the order of Windows: EN_UPDATE, the caret, EN_CHANGE, the WinEvent */

@@ -42,15 +42,11 @@ struct lb {
 #define DRAG_MS 60
 
 static struct lb *L(struct wnd *w) { return (struct lb *)w->ctl; }
-/* who gets WM_DRAWITEM and its like: the parent, or a popup's owner (the
- * COMBOBOX of a drop-down list) */
-static struct wnd *drawer(struct wnd *w) { return w->parent && w->parent != desktop ? w->parent : w->owner; }
 
 static void notify(struct wnd *w, int code)
 {
-    struct wnd *p = drawer(w);
-    if (p && (w->style & LBS_NOTIFY))
-        SendMessageA(p->h, WM_COMMAND, MAKEWPARAM((u32)w->menu & 0xFFFF, code), (LPARAM)w->h);
+    if (w->style & LBS_NOTIFY)
+        ctl_notify(w, code);
 }
 
 /* ---------------------------------------------------------------- places */
@@ -157,12 +153,7 @@ static int selected(struct lb *l, int i)
 }
 
 /* what the parent says about colours; the background */
-static HBRUSH colours(struct wnd *w, HDC dc)
-{
-    struct wnd *p = drawer(w);
-    HBRUSH bg = (HBRUSH)SendMessageA(p ? p->h : w->h, WM_CTLCOLORLISTBOX, (WPARAM)dc, (LPARAM)w->h);
-    return bg ? bg : (HBRUSH)DefWindowProcA(w->h, WM_CTLCOLORLISTBOX, (WPARAM)dc, (LPARAM)w->h);
-}
+static HBRUSH colours(struct wnd *w, HDC dc) { return ctl_colours(w, ctl_owner(w), dc, WM_CTLCOLORLISTBOX); }
 
 /* one item, for ODA_*; bg: NULL with ODA_FOCUS of a list we draw */
 static void draw_item(struct wnd *w, HDC dc, int i, UINT action, int caret, HBRUSH bg)
@@ -172,14 +163,12 @@ static void draw_item(struct wnd *w, HDC dc, int i, UINT action, int caret, HBRU
     int real = i >= 0 && i < l->n, sel = real && selected(l, i);
     item_rect(w, real ? i : 0, &r);
     if (l->od) {
-        struct wnd *p = drawer(w);
         if (!real)
             r.bottom = r.top + l->lh;
         DRAWITEMSTRUCT di = { ODT_LISTBOX, (UINT)(u32)w->menu, real ? (UINT)i : (UINT)-1, action,
                               (sel ? ODS_SELECTED : 0) | (caret ? ODS_FOCUS : 0) | (w->style & WS_DISABLED ? ODS_DISABLED : 0),
                               w->h, dc, r, real ? l->it[i].data : 0 };
-        if (p)
-            SendMessageA(p->h, WM_DRAWITEM, di.CtlID, (LPARAM)&di);
+        ctl_send(w, WM_DRAWITEM, di.CtlID, (LPARAM)&di);
         return;
     }
     if (action == ODA_FOCUS) {
@@ -413,8 +402,7 @@ static void whole_items(struct wnd *w)
         return;
     int over = (height(w) + (w->style & WS_HSCROLL ? GetSystemMetrics(SM_CYHSCROLL) : 0)) % l->lh;
     if (over)
-        SetWindowPos(w->h, NULL, 0, 0, w->wr.right - w->wr.left, w->wr.bottom - w->wr.top - over,
-                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        set_size(w->h, w->wr.right - w->wr.left, w->wr.bottom - w->wr.top - over);
 }
 
 static void scroll(struct wnd *w, int bar, int code, int pos)
@@ -669,8 +657,7 @@ static void key(struct wnd *w, int vk)
     int none = l->mode == ONE && l->cur < 0;    /* the first key selects the caret's item */
     int i = l->caret, line = l->columns ? rows(w) : 1, ctrl = GetKeyState(VK_CONTROL) < 0;
     if (w->style & LBS_WANTKEYBOARDINPUT) {
-        struct wnd *p = drawer(w);
-        int r = p ? (int)SendMessageA(p->h, WM_VKEYTOITEM, MAKEWPARAM(vk, l->caret), (LPARAM)w->h) : -1;
+        int r = ctl_owner(w) ? (int)ctl_send(w, WM_VKEYTOITEM, MAKEWPARAM(vk, l->caret), (LPARAM)h) : -1;
         if (r != -1) {
             key_to(w, r, 1);
             return;
@@ -743,9 +730,8 @@ static int order(struct lb *l, const char *a, const char *b)
 /* WM_COMPAREITEM: item i (-1: not in the list yet) against another */
 static int ask_order(struct wnd *w, int i, DWORD di, int j, DWORD dj)
 {
-    struct wnd *p = drawer(w);
     COMPAREITEMSTRUCT c = { ODT_LISTBOX, (UINT)(u32)w->menu, w->h, (UINT)i, di, (UINT)j, dj, L(w)->locale };
-    return p ? (int)SendMessageA(p->h, WM_COMPAREITEM, c.CtlID, (LPARAM)&c) : 0;
+    return (int)ctl_send(w, WM_COMPAREITEM, c.CtlID, (LPARAM)&c);
 }
 
 /* where LBS_SORT puts it: before the ones equal to it */
@@ -781,11 +767,10 @@ static int room(struct lb *l, int cap)
 static void measure(struct wnd *w, int i, ULONG_PTR data)
 {
     struct lb *l = L(w);
-    struct wnd *p = drawer(w);
     MEASUREITEMSTRUCT mi = { ODT_LISTBOX, (UINT)(u32)w->menu, (UINT)i, 0, (UINT)l->lh, data };
-    if (!p)
+    if (!ctl_owner(w))
         return;
-    SendMessageA(p->h, WM_MEASUREITEM, mi.CtlID, (LPARAM)&mi);
+    ctl_send(w, WM_MEASUREITEM, mi.CtlID, (LPARAM)&mi);
     if (i < l->n)
         l->it[i].h = (unsigned char)imin((int)mi.itemHeight, 255);
 }
@@ -840,11 +825,10 @@ static int insert(struct wnd *w, int at, const char *s)
 static void tell_deleted(struct wnd *w, int i)
 {
     struct lb *l = L(w);
-    struct wnd *p = drawer(w);
-    if (!l->it[i].data || !p)
+    if (!l->it[i].data)
         return;
     DELETEITEMSTRUCT d = { ODT_LISTBOX, (UINT)(u32)w->menu, (UINT)i, w->h, l->it[i].data };
-    SendMessageA(p->h, WM_DELETEITEM, d.CtlID, (LPARAM)&d);
+    ctl_send(w, WM_DELETEITEM, d.CtlID, (LPARAM)&d);
 }
 
 static void remove_all(struct wnd *w)
@@ -978,19 +962,10 @@ static void set_cur(struct wnd *w, int i)
 static void use_font(struct wnd *w, HFONT f)
 {
     struct lb *l = L(w);
-    static const char az[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-    TEXTMETRICA tm;
-    SIZE z;
     l->font = f;
-    HDC dc = GetDC(w->h);
-    HFONT of = SelectObject(dc, ctl_font(f));
-    GetTextMetricsA(dc, &tm);
-    GetTextExtentPoint32A(dc, az, 52, &z);
-    SelectObject(dc, of);
-    ReleaseDC(w->h, dc);
-    l->cw = imax((z.cx / 26 + 1) / 2, 1);
+    int high = font_size(f, &l->cw);
     if (!l->od)
-        l->lh = imax(tm.tmHeight, 1);
+        l->lh = imax(high, 1);
 }
 
 static BOOL make(struct wnd *w)
@@ -1021,18 +996,11 @@ static void start(struct wnd *w)
     struct lb *l = L(w);
     use_font(w, NULL);
     l->colw = 15 * l->cw;
-    if (l->od) {
-        TEXTMETRICA tm;
-        HDC dc = GetDC(w->h);
-        HFONT of = SelectObject(dc, ctl_font(NULL));
-        GetTextMetricsA(dc, &tm);
-        SelectObject(dc, of);
-        ReleaseDC(w->h, dc);
-        l->lh = tm.tmHeight;
-    }
-    if (l->od == SAME && drawer(w)) {
+    if (l->od)
+        l->lh = font_size(NULL, NULL);
+    if (l->od == SAME) {
         MEASUREITEMSTRUCT mi = { ODT_LISTBOX, (UINT)(u32)w->menu, 0, 0, (UINT)l->lh, 0 };
-        SendMessageA(drawer(w)->h, WM_MEASUREITEM, mi.CtlID, (LPARAM)&mi);
+        ctl_send(w, WM_MEASUREITEM, mi.CtlID, (LPARAM)&mi);
         l->lh = imax((int)mi.itemHeight, 1);
     }
     whole_items(w);
@@ -1194,8 +1162,8 @@ LRESULT WINAPI listbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (l->strings) {
             char s[2] = { (char)wp, 0 };
             i = find(w, l->mode == ONE && l->cur < 0 ? -1 : l->caret, s, 0);
-        } else if ((w->style & LBS_WANTKEYBOARDINPUT) && drawer(w))
-            i = (int)SendMessageA(drawer(w)->h, WM_CHARTOITEM, MAKEWPARAM(wp, l->caret), (LPARAM)h);
+        } else if ((w->style & LBS_WANTKEYBOARDINPUT) && ctl_owner(w))
+            i = (int)ctl_send(w, WM_CHARTOITEM, MAKEWPARAM(wp, l->caret), (LPARAM)h);
         if (i >= 0)
             key_to(w, i, 1);
         return 0;
