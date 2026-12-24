@@ -498,6 +498,8 @@ int vflat_available(void)
     return dpmi_video_client();
 }
 
+#define VFLAT_MAX 512u                  /* pages: a GD5429 has 2 MiB at most */
+
 /* a range of pages of the desktop's, and a selector for it */
 static u32 vflat_range(u32 pages, u16 *sel)
 {
@@ -593,7 +595,7 @@ void vflat_api(struct regs *r)
         r->edx = vbank.base ? vbank.base : vflat.base;
         return;
     case 1:                         /* Get_Video_Base: AX is a page count */
-        if (!pages || pages > 256 || pages > video_bytes / 4096 || !vflat_gd5429())
+        if (!pages || pages > VFLAT_MAX || pages > video_bytes / 4096 || !vflat_gd5429())
             break;
         if (!vflat.base) {
             u32 base = vflat_range(pages, &vflat.sel);

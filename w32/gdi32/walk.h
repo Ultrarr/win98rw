@@ -368,7 +368,8 @@ static inline __attribute__((always_inline)) void banked(struct bankwin *b, u8 *
         u32 off = (u32)w.p - b->base, at = b->at;
         /* the windows show wide bytes from off on, and more rows? */
         if (at == BANK_NONE || off < at || off + wide > at + BANK_BOTH) {
-            at = up ? (off + wide + BANK_STEP - 1) & ~(BANK_STEP - 1) : off & ~(BANK_STEP - 1);
+            u32 step = bank_step(b);
+            at = up ? (off + wide + step - 1) & ~(step - 1) : off & ~(step - 1);
             at = up ? (at > BANK_BOTH ? at - BANK_BOTH : 0) : at;
             if (at > b->k->size - BANK_BOTH)
                 at = b->k->size - BANK_BOTH;
