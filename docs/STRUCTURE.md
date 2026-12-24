@@ -310,7 +310,7 @@ the host checks and selects `TEST_GROUPS=main PROFILES=pentium`.
 The [main runner](../scripts/runs/main.sh) boots the main disk on Pentium
 MMX, checks three USB boot cases and tests loader refusal on a 486.
 [The disk checks](../scripts/runs/disks.sh) include FAT on Pentium MMX
-and a separate WININIT boot on Pentium III. See [profile selection](plan/bench.md#main-profile-selection).
+and a separate WININIT boot on Pentium III. See [profile selection](BUILD.md#focused-builds-and-tests).
 The quick run omits benchmarks and the video group, including WDM edu.
 It uploads `win98rw-images-pmmx` and `win98rw-system-pmmx`.
 
