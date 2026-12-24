@@ -780,7 +780,7 @@ does for pictures. Not started:
 - [x] Done (#783). A view of a file that IOS or a file system driver serves
   is [read page by page](../SWAP.md#pages-of-files): with locked bytes in it
   only their page cannot be read, as on SE
-- [x] Done (#NNN). Filling a FAT32 disk through SE's own VFAT.VXD (`VFAT=` of
+- [x] Done (#788). Filling a FAT32 disk through SE's own VFAT.VXD (`VFAT=` of
   [`scripts/fatvol.sh`](../cleanroom/fatfsd.md#fat12-and-fat32)) stopped in
   about half of the runs. VFAT works with interrupts on, and the kernel now
   [allows for that as SE does](../cleanroom/vxd-services.md#143-events-and-time-outs-register-based)
