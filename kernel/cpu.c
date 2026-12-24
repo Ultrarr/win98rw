@@ -163,6 +163,106 @@ static struct regs *client_armed;
 static u32 client_cr2, client_err, client_keip;
 extern char _kernel_end[];
 
+/* A page fault with a cause the kernel knows: 1 if it is dealt with. The
+ * code that made it is V86 code, the protected-mode client or (neither)
+ * the kernel. */
+static int page_fault(struct regs *r, int from_v86, int from_client)
+{
+    uptr at = read_cr2();
+    if ((from_v86 || from_client) && dpmi_null_fault(r, at))
+        return 1;                   /* the null-pointer page, for code that may read it */
+    if (from_client && !(r->err & 1) && (vflat_fault(at) || vbank_fault(at, r)))
+        return 1;
+    /* a page of the swap file or of a file, touched by a Win32 program's
+     * own code or by its call of a system DLL: the thread may wait for it
+     * while others run (kio.c), and touches it again then */
+    int k;
+    u8 called;
+    if (from_client && !kio_ctx.kind && dpmi_fault_may_wait(r, at, &called)) {
+        kio_ctx.kind = KIO_THREAD;
+        kio_ctx.rewind = 0;
+        kio_ctx.eax = r->eax;
+        kio_ctx.r = r;
+        kio_ctx.called = called;
+        k = mm_fault(at, 1);
+        kio_ctx.kind = KIO_NONE;
+        kio_ctx.called = 0;
+        kio_ctx.r = NULL;
+        if (k && dpmi_fault_may_wait(r, read_cr2(), &called))    /* r may be someone else by now */
+            dpmi_fault_turn(r);
+    } else {
+        int disk = from_client && mm_on_disk(at);
+        k = mm_fault(at, from_v86 || from_client);
+        if (k && disk)
+            dpmi_cold_fault(r, at);
+    }
+    if (k)
+        return 1;                   /* first touch of a demand-zero page, or a page in the swap file */
+    /* planar video memory of a DOS window: from protected mode the VM
+     * waits for the full screen; from the kernel, for the VM (a file read) */
+    if (from_v86 ? vvga_fault(r, at) : from_client ? vvga_pm_fault(r, at) : vvga_kfault(at, r->err))
+        return 1;
+    return vmmv86_fault(at) ||      /* a V86 page a VxD fills in */
+           vmm_invalid_page(r, at); /* a VxD's Hook_Invalid_Page_Fault */
+}
+
+/* Hardware interrupt irq */
+static void hw_irq(struct regs *r, u32 irq, int from_v86, int from_client)
+{
+    int in_vm = from_v86 || from_client;
+    if (!irq && pcspk.pass) {
+        pcspk.pass = 0;         /* a speaker tick, ended (isr.asm) */
+        return;
+    }
+    if (irq && !(ata_lines >> irq & 1)) {
+        irq_events++;           /* wakes threads waiting for input (dpmi.c) */
+        sched_hint.alone = 0;
+    }
+    if (!irq)
+        vpicd_sync_sys();       /* the system VM's direct PIC mask writes */
+    if (irq > 2) {
+        u8 held = vtd_hold;
+        vtd_hold = 1;           /* the timer is set once, for what is left after vmmev_run */
+        int taken = vpicd_hw_int(irq, in_vm);
+        if (taken && (ata_lines >> irq & 1) && in_vm)
+            kio_irq_wake(r);    /* a thread or VM whose read just ended */
+        if (taken && in_vm)
+            vmmev_run();        /* the events its VxD scheduled run now, not at the next tick */
+        vtd_hold = held;
+        vtd_arm();
+        if (taken)
+            return;             /* a VxD owns it, or a VM that does not run */
+    }
+    if (in_vm && irq <= 1) {
+        v86_stats_irq++;
+        if (irq == 0) {
+            vm_irq0(r);         /* virtual timer and scheduler */
+            kio_irq_wake(r);    /* a disk wait that ended where nobody could be switched */
+        } else
+            vm_irq1(r);         /* keyboard goes to the focused VM */
+        return;
+    }
+    if (from_v86) {
+        /* The BIOS/DOS handler in VM 1 does its own EOI (or a DOS
+         * VM's client's protected-mode handler, dpmi_rm_irq). */
+        v86_stats_irq++;
+        vm_raise(r, irq);
+        return;
+    }
+    if (from_client && !dpmi_vif(r)) {
+        vm_irq_kernel(irq);     /* a DOS VM's client with interrupts off: held */
+        return;
+    }
+    if (from_client) {
+        v86_stats_irq++;
+        dpmi_irq(r, vpic_vector(irq));
+        return;
+    }
+    /* Ring 0 runs with interrupts off, except while a VxD waits for
+     * a semaphore (vmm.c). */
+    vm_irq_kernel(irq);
+}
+
 static void dispatch(struct regs *r)
 {
     int from_v86 = (r->eflags & EFL_VM) != 0;
@@ -170,124 +270,31 @@ static void dispatch(struct regs *r)
 
     if (from_v86 || from_client)
         mm_pins_clear();            /* what the kernel worked on for a program is done */
+    if (r->vec >= IRQ_BASE && r->vec < IRQ_BASE + 16) {
+        hw_irq(r, r->vec - IRQ_BASE, from_v86, from_client);
+        return;
+    }
     if (r->vec == 2 && vmm_nmi(r))
         return;                     /* an NMI that a VxD handles */
-    if (r->vec == 14 && (from_v86 || from_client) && dpmi_null_fault(r, read_cr2()))
-        return;                     /* the null-pointer page, for code that may read it */
-    if (r->vec == 1 && from_client && vbank_trap(r))
+    if (r->vec == 14 && page_fault(r, from_v86, from_client))
         return;
-    if (r->vec == 1 && from_client && dpmi_null_step(r))
-        return;
+    if (r->vec == 1) {
+        if (from_client && (vbank_trap(r) || dpmi_null_step(r)))
+            return;
 #ifdef OPEN_STEP
-    if (r->vec == 1 && from_client && dpmi_open_step(r))
-        return;
+        if (from_client && dpmi_open_step(r))
+            return;
 #endif
-    if (r->vec == 14) {
-        if (from_client && !(r->err & 1) && (vflat_fault(read_cr2()) || vbank_fault(read_cr2(), r)))
-            return;
-        /* a page of the swap file or of a file, touched by a Win32
-         * program's own code or by its call of a system DLL: the thread may wait for it while others
-         * run (kio.c), and touches it again then */
-        int k;
-        u8 called;
-        if (from_client && !kio_ctx.kind && dpmi_fault_may_wait(r, read_cr2(), &called)) {
-            kio_ctx.kind = KIO_THREAD;
-            kio_ctx.rewind = 0;
-            kio_ctx.eax = r->eax;
-            kio_ctx.r = r;
-            kio_ctx.called = called;
-            k = mm_fault(read_cr2(), 1);
-            kio_ctx.kind = KIO_NONE;
-            kio_ctx.called = 0;
-            kio_ctx.r = NULL;
-            if (k && dpmi_fault_may_wait(r, read_cr2(), &called))    /* r may be someone else by now */
-                dpmi_fault_turn(r);
-        } else {
-            uptr at = read_cr2();
-            int disk = from_client && mm_on_disk(at);
-            k = mm_fault(at, from_v86 || from_client);
-            if (k && disk)
-                dpmi_cold_fault(r, at);
-        }
-        if (k)
-            return;                 /* first touch of a demand-zero page, or a page in the swap file */
+        if (dpmi_ret_trap(r))
+            return;                 /* a system DLL's call is over, and the thread's quantum was */
+        if (dpmi_debug_trap(r))
+            return;                 /* a DPMI watchpoint the kernel touched */
     }
-    if (r->vec == 14 && from_v86 && vvga_fault(r, read_cr2()))
-        return;                     /* planar video memory of a DOS window */
-    if (r->vec == 14 && from_client && vvga_pm_fault(r, read_cr2()))
-        return;                     /* the same from protected mode: waits for the full screen */
-    if (r->vec == 14 && !from_v86 && !from_client && vvga_kfault(read_cr2(), r->err))
-        return;                     /* the same, touched by the kernel for the VM (a file read) */
-    if (r->vec == 14 && vmmv86_fault(read_cr2()))
-        return;                     /* a V86 page a VxD fills in */
-    if (r->vec == 14 && vmm_invalid_page(r, read_cr2()))
-        return;                     /* a VxD's Hook_Invalid_Page_Fault */
-
-    if (r->vec == 1 && dpmi_ret_trap(r))
-        return;                     /* a system DLL's call is over, and the thread's quantum was */
-    if (r->vec == 1 && dpmi_debug_trap(r))
-        return;                     /* a DPMI watchpoint the kernel touched */
-    if (r->vec == 0x20 && !from_v86 && !from_client) {
-        vmm_int20(r);               /* VxD dynalink (VMMCall/VxDCall) */
-        return;
-    }
-    if (r->vec == 0x2E && !from_v86 && !from_client) {
-        vmm_int2e(r);               /* a Windows NT kernel function by number */
-        return;
-    }
-    if (r->vec >= IRQ_BASE && r->vec < IRQ_BASE + 16) {
-        u32 irq = r->vec - IRQ_BASE;
-        if (!irq && pcspk.pass) {
-            pcspk.pass = 0;         /* a speaker tick, ended (isr.asm) */
-            return;
-        }
-        if (irq && !(ata_lines >> irq & 1)) {
-            irq_events++;           /* wakes threads waiting for input (dpmi.c) */
-            sched_hint.alone = 0;
-        }
-        if (!irq)
-            vpicd_sync_sys();       /* the system VM's direct PIC mask writes */
-        if (irq > 2) {
-            u8 held = vtd_hold;
-            vtd_hold = 1;           /* the timer is set once, for what is left after vmmev_run */
-            int taken = vpicd_hw_int(irq, from_v86 || from_client);
-            if (taken && (ata_lines >> irq & 1) && (from_v86 || from_client))
-                kio_irq_wake(r);    /* a thread or VM whose read just ended */
-            if (taken && (from_v86 || from_client))
-                vmmev_run();        /* the events its VxD scheduled run now, not at the next tick */
-            vtd_hold = held;
-            vtd_arm();
-            if (taken)
-                return;             /* a VxD owns it, or a VM that does not run */
-        }
-        if ((from_v86 || from_client) && irq <= 1) {
-            v86_stats_irq++;
-            if (irq == 0) {
-                vm_irq0(r);         /* virtual timer and scheduler */
-                kio_irq_wake(r);    /* a disk wait that ended where nobody could be switched */
-            } else
-                vm_irq1(r);         /* keyboard goes to the focused VM */
-            return;
-        }
-        if (from_v86) {
-            /* The BIOS/DOS handler in VM 1 does its own EOI (or a DOS
-             * VM's client's protected-mode handler, dpmi_rm_irq). */
-            v86_stats_irq++;
-            vm_raise(r, irq);
-            return;
-        }
-        if (from_client && !dpmi_vif(r)) {
-            vm_irq_kernel(irq);     /* a DOS VM's client with interrupts off: held */
-            return;
-        }
-        if (from_client) {
-            v86_stats_irq++;
-            dpmi_irq(r, vpic_vector(irq));
-            return;
-        }
-        /* Ring 0 runs with interrupts off, except while a VxD waits for
-         * a semaphore (vmm.c). */
-        vm_irq_kernel(irq);
+    if (!from_v86 && !from_client && (r->vec == 0x20 || r->vec == 0x2E)) {
+        if (r->vec == 0x20)
+            vmm_int20(r);           /* VxD dynalink (VMMCall/VxDCall) */
+        else
+            vmm_int2e(r);           /* a Windows NT kernel function by number */
         return;
     }
     /* a VxD that uses the FPU saves the state it finds: the running VM's

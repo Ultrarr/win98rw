@@ -138,6 +138,9 @@ static int is_256(const struct vvga *g) { return g->kind == K_LIN || g->kind == 
 /* Component c (R, G, B) of an RGB bit colour, a third brighter with hi */
 static u8 dac_level(u32 rgb, u32 c, int hi) { return (u8)((rgb & (4u >> c) ? 42 : 0) + (hi ? 21 : 0)); }
 
+/* the same of the 16 CGA colours, whose dark yellow is brown */
+static u8 cga_level(u32 rgb, u32 c, int hi) { return (rgb & 7) == 6 && c == 1 && !hi ? 21 : dac_level(rgb, c, hi); }
+
 /* Byte i of the DAC a VGA BIOS loads for the text modes (the 64 EGA
  * colours, the rest black): what a windowed VM in a text mode reads from
  * port 3C9h. A program that saves the palette at its start and puts it
@@ -169,7 +172,7 @@ static void dac_default(struct vvga *g, int which)
         };
         for (u32 i = 0; i < 16; i++) {
             for (u32 c = 0; c < 3; c++)
-                g->dac[i * 3 + c] = i == 6 && c == 1 ? 21 : dac_level(i, c, i & 8);     /* 6 is brown */
+                g->dac[i * 3 + c] = cga_level(i, c, i & 8);
             g->dac[(16 + i) * 3] = g->dac[(16 + i) * 3 + 1] = g->dac[(16 + i) * 3 + 2] = grey[i];
         }
         for (u32 b = 0; b < 9; b++)
@@ -180,8 +183,7 @@ static void dac_default(struct vvga *g, int which)
     }
     for (u32 i = 0; i < 64 * 3; i++) {
         u32 n = i / 3, c = i % 3;   /* D_CGA: the 16 CGA colours, bit 4 the intensity */
-        g->dac[i] = which == D_EGA ? vvga_text_dac(i) :
-                    (n & 7) == 6 && c == 1 ? dac_level(0, c, 1) + (n & 0x10 ? 21 : 0) : dac_level(n, c, n & 0x10);
+        g->dac[i] = which == D_EGA ? vvga_text_dac(i) : cga_level(n, c, n & 0x10);
     }
 }
 

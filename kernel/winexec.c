@@ -84,12 +84,9 @@ static int get_str(uptr a, char *buf, u32 size)
  * (byte 36h of the NE header) is Windows (2), Windows/386 (4) or not
  * given (0, the first Windows programs). An NE file for OS/2 (1) runs
  * its DOS part, as on Windows 98: Borland's 16-bit DPMI programs are such
- * files, with a stub that loads RTM.EXE. */
-static int is_windows_kind(const char *full);
-static int is_windows(const char *full) { return is_windows_kind(full) != 0; }
-
-/* 1 a PE image, 2 an NE image for Windows, 0 neither */
-static int is_windows_kind(const char *full)
+ * files, with a stub that loads RTM.EXE.
+ * 1 a PE image, 2 an NE image for Windows, 0 neither */
+static int is_windows(const char *full)
 {
     u8 h[64], n[0x38];
     if (lfn_kread(full, 0, h, sizeof h) != (int)sizeof h || h[0] != 'M' || h[1] != 'Z')
@@ -128,32 +125,43 @@ static void ask(struct vm *v, u16 flags)
     wake_input_waiters();
 }
 
-/* INT 21h AX=4B00h with DS:DX and ES:BX as real-mode pointers: a request
- * if it names a Windows program (1), else 0 (DOS runs it) */
-static int exec_request(struct regs *r)
+/* INT 21h AX=4B00h at r: the parameter block ES:BX */
+static uptr exec_block(const struct regs *r)
 {
-    struct vm *v = vm_cur;
-    char p[128], full[264], args[128];
-    if (!applies(v) || !get_str(((uptr)(u16)r->v86_ds << 4) + (u16)r->edx, p, sizeof p) ||
-        lfn_full(p, full, sizeof full) || !is_windows(full))
-        return 0;
-    /* the command tail: a length, the characters, CR */
-    uptr blk = ((uptr)(u16)r->v86_es << 4) + (u16)r->ebx;
-    LAUNDER(blk);
-    uptr tail = ((uptr)peek16(blk + 4) << 4) + peek16(blk + 2);
-    LAUNDER(tail);
+    uptr b = ((uptr)(u16)r->v86_es << 4) + (u16)r->ebx;
+    LAUNDER(b);
+    return b;
+}
+
+/* The arguments its command tail holds (a length, the characters, CR),
+ * the leading blanks dropped: how many characters are now in args */
+static u32 exec_args(const struct regs *r, char args[126])
+{
+    uptr b = exec_block(r), tail = ((uptr)peek16(b + 4) << 4) + peek16(b + 2);
     u32 n = peek8(tail), k = 0, i = 1;
     if (n > 126)
         n = 126;
     while (i <= n && (peek8(tail + i) == ' ' || peek8(tail + i) == '\t'))
         i++;
-    for (; i <= n; i++) {
-        u8 c = peek8(tail + i);
-        if (c == '\r' || !c)
-            break;
+    for (u8 c; i <= n && (c = peek8(tail + i)) != '\r' && c; i++)
         args[k++] = (char)c;
-    }
-    if (!put_text(v, full, args, k))
+    return k;
+}
+
+/* The program's name DS:DX as given (p) and in full. 0: no such name */
+static int exec_name(const struct regs *r, char *p, u32 pn, char *full, u32 fn)
+{
+    return get_str(((uptr)(u16)r->v86_ds << 4) + (u16)r->edx, p, pn) && !lfn_full(p, full, fn);
+}
+
+/* INT 21h AX=4B00h with DS:DX and ES:BX as real-mode pointers: a request
+ * if it names a Windows program (1), else 0 (DOS runs it) */
+static int exec_request(struct regs *r)
+{
+    struct vm *v = vm_cur;
+    char p[128], full[264], args[126];
+    if (!applies(v) || !exec_name(r, p, sizeof p, full, sizeof full) || !is_windows(full) ||
+        !put_text(v, full, args, exec_args(r, args)))
         return 0;
     ask(v, WX_INT21);
     return 1;
@@ -204,6 +212,25 @@ static u32 cat(char *d, u32 n, u32 size, const char *s)
     return *s ? size + 1 : n;
 }
 
+/* The program name next to W98RW.SYS that runs full, into to: its length;
+ * 0 if it is not there or DOS could not take its path */
+#define RUNNER 160
+static u32 runner(char *to, const char *name, const char *full)
+{
+    const char *dir = vmm_windir();
+    u8 probe[2];
+    if (strlen(dir) + strlen(name) >= RUNNER - 1)
+        return 0;
+    u32 n = str_add(to, str_add(to, 0, RUNNER, dir), RUNNER, name);
+    if (has_blank(to))
+        return 0;
+    if (lfn_kread(to, 0, probe, 2) != 2) {
+        kprintf("winexec: no %s: %s runs as DOS sees it\n", to, full);
+        return 0;
+    }
+    return n;
+}
+
 /* VM 1 has no client: the desktop is not running */
 static int vm1_applies(const struct vm *v)
 {
@@ -215,26 +242,15 @@ static int vm1_applies(const struct vm *v)
 static int winx_vm1(struct regs *r)
 {
     struct vm *v = vm_cur;
-    char p[128], full[264], run[160], w16[160], tail[130];
-    if (!vm1_applies(v) || !get_str(((uptr)(u16)r->v86_ds << 4) + (u16)r->edx, p, sizeof p) ||
-        lfn_full(p, full, sizeof full))
+    char p[128], full[264], run[RUNNER], w16[RUNNER], tail[130];
+    if (!vm1_applies(v) || !exec_name(r, p, sizeof p, full, sizeof full))
         return 0;
-    int kind = is_windows_kind(full);
+    int kind = is_windows(full);
     if (!kind)
         return 0;
-    const char *dir = vmm_windir();
-    u32 rn = cat(run, 0, sizeof run - 1, dir);
-    rn = cat(run, rn, sizeof run - 1, "W32RUN.COM");
-    if (rn >= sizeof run)
+    u32 rn = runner(run, "W32RUN.COM", full);
+    if (!rn)
         return 0;
-    run[rn] = 0;
-    if (has_blank(run))
-        return 0;
-    u8 probe[2];
-    if (lfn_kread(run, 0, probe, 2) != 2) {
-        kprintf("winexec: no %s: %s runs as DOS sees it\n", run, full);
-        return 0;
-    }
     const char *prog = !has_blank(full) ? full : !has_blank(p) ? p : NULL;
     if (!prog)
         return 0;
@@ -244,45 +260,21 @@ static int winx_vm1(struct regs *r)
     tail[0] = 0;
     n = cat(tail, n, 126, " ");
     if (kind == 2) {
-        u32 wn = cat(w16, 0, sizeof w16 - 1, dir);
-        wn = cat(w16, wn, sizeof w16 - 1, "W16RUN.EXE");
-        if (wn >= sizeof w16)
+        if (!runner(w16, "W16RUN.EXE", full))
             return 0;
-        w16[wn] = 0;
-        if (has_blank(w16))
-            return 0;
-        if (lfn_kread(w16, 0, probe, 2) != 2) {
-            kprintf("winexec: no %s: %s runs as DOS sees it\n", w16, full);
-            return 0;
-        }
         n = cat(tail, n, 126, w16);
         n = cat(tail, n, 126, " \"");
         n = cat(tail, n, 126, prog);
         n = cat(tail, n, 126, "\"");
     } else
         n = cat(tail, n, 126, prog);
-    /* the caller's arguments, the leading blanks dropped */
-    uptr blk = ((uptr)(u16)r->v86_es << 4) + (u16)r->ebx;
-    LAUNDER(blk);
-    uptr t = ((uptr)peek16(blk + 4) << 4) + peek16(blk + 2);
-    LAUNDER(t);
-    u32 tl = peek8(t), i = 1;
-    if (tl > 126)
-        tl = 126;
-    while (i <= tl && (peek8(t + i) == ' ' || peek8(t + i) == '\t'))
-        i++;
-    if (i <= tl && peek8(t + i) != '\r' && peek8(t + i))
+    char args[126];
+    u32 an = exec_args(r, args);
+    if (an)
         n = cat(tail, n, 126, " ");
-    for (; i <= tl && n <= 126; i++) {
-        u8 c = peek8(t + i);
-        if (c == '\r' || !c)
-            break;
-        if (n == 126) {
-            n = 127;
-            break;
-        }
-        tail[n++] = (char)c;
-    }
+    if (n + an <= 126)
+        memcpy(tail + n, args, an);
+    n += an;
     if (n > 126) {
         kprintf("winexec: %s: the command line is too long for W32RUN\n", full);
         return 0;
@@ -303,6 +295,7 @@ static int winx_vm1(struct regs *r)
     poke16(b + W1_ES, (u16)r->v86_es);
     poke16(b + W1_BX, (u16)r->ebx);
     poke16(b + W1_SP, sp);
+    uptr blk = exec_block(r);
     poke16(b + W1_BLK, peek16(blk));                   /* the caller's environment */
     poke16(b + W1_BLK + 2, (u16)(nsp + W1_TAIL));
     poke16(b + W1_BLK + 4, (u16)r->ss);
