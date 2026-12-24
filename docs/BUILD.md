@@ -52,7 +52,7 @@ Use `make check-NAME` with any of the following names.
 |---|---|---|
 | System | `kernel`, `registry`, `drivers` | VFlatD, settings, disk cache, USB flush, short writes, WriteFile yields, registry hives, configuration and driver installation |
 | Graphics and media | `gdi32`, `ddraw`, `sound`, `input`, `mpeg` | Banks, pixel loops, chip models, rectangular video heaps, audio mixing, joysticks and decoders |
-| Tools and data | `bench`, `ci`, `settings`, `survey`, `nls`, `link` | Benchmark and VxD logs, CI summaries, [Control Panel options](SETTINGS.md#adding-a-switch), VxD services, code page tables and the [serial link's file transfers](W98LINK.md#tests) |
+| Tools and data | `bench`, `ci`, `settings`, `survey`, `nls`, `link` | Benchmark and VxD logs, CI summaries, [profile selection](#focused-builds-and-tests), [Control Panel options](SETTINGS.md#adding-a-switch), VxD services, code page tables and the [serial link's file transfers](W98LINK.md#tests) |
 
 `make hosttest` runs them all. The default uses AddressSanitizer and
 UndefinedBehaviorSanitizer. On a host without those runtimes, use a separate
@@ -100,8 +100,7 @@ Success requires the expected markers and emulator exit status.
 | `test-fm` | FMTEST: [FM's copy and move](testing/shell.md#fm-copy-and-move-failures) between two disks, with failures; nothing may be lost |
 | `test-setup` | the [setup medium](SETUP.md#tests) on small disks, from CD and USB, up to the desktop |
 
-`test-wininit` and `test-fm` are available locally and run in the `main`
-group. They have no separate entry in the Focused workflow.
+`test-wininit` and `test-fm` also run in the `main` group.
 Select another suite and CPU in **Actions → Focused → Run workflow** for a
 [single CI run](STRUCTURE.md#ci). The suite `main` there is the integration
 runner's main group instead, with **repeat** boots of each profile and
@@ -110,9 +109,13 @@ is `make CPU=486 PROFILES=486 TEST_GROUPS=main REPEAT=3 test`, with each
 boot's log kept (`486-20m-1.log` and so on). Use the [integration groups](STRUCTURE.md#tests)
 for WDM and USB.
 
-Check the main profile's own count in `SUMMARY`, for example
-`486-20m 3/3`. [Profile selection](plan/bench.md#main-profile-selection)
-can leave only auxiliary tests in the summary. `REPEAT` applies to
+`scripts/test-qemu.sh` fails before the first boot when `REPEAT` is not a
+count of 1 or more, when `PROFILES` or `TEST_GROUPS` holds an unknown
+name, or when `main` is selected and none of the profiles can run the
+build. A profile that the build cannot run is left out when another one
+can. Every selected main profile must have its own count in `SUMMARY`, for example
+`486-20m 3/3`. The refusal, USB, FAT, FM and WININIT results are
+separate and do not replace it. `REPEAT` applies to
 the main test disk. Its timeout is 360 seconds per boot.
 
 | Build | Run |

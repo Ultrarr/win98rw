@@ -32,6 +32,8 @@ on:
           - registry
           - shell
           - serial
+          - wininit
+          - fm
           - setup
       cpu:
         description: CPU build

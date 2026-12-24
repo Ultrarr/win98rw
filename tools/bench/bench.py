@@ -289,7 +289,7 @@ def main(argv=None):
         except ValueError as err:
             ap.error(str(err))
     os.makedirs(a.out, exist_ok=True)
-    with open(results, "w") as f:
+    with open(results, "w", encoding="utf-8") as f:
         json.dump(res, f, indent=1, sort_keys=True)
 
     lines, regressions, behind = [], [], []
@@ -330,9 +330,13 @@ def main(argv=None):
             judge = key != "free_kb"
             if key == "free_kb":
                 # more free memory is better
-                p = pct(new, old98) if new and old98 else None
-                c98 = "–" if p is None else (f"✅ ×{new / old98:.1f}" if p >= 100 else
-                                             f"{'✅' if p > 0 else '❌'} {p:+.0f} %")
+                p = pct(new, old98)
+                if p is None:
+                    c98 = "–"
+                elif p >= 100:
+                    c98 = f"✅ ×{new / old98:.1f}"
+                else:
+                    c98 = ("✅ " if p > 0 else "❌ " if p < 0 else "") + f"{p:+.0f} %"
             else:
                 c98, _ = compare_cell(key, new, old98, 0.0, 0.0, True)
                 c98 = c98.replace("⚠️", "❌")
@@ -365,7 +369,7 @@ def main(argv=None):
     if not behind and not regressions and base:
         head.append("No measured loss against Windows 98.\n")
     lines[2:2] = head
-    with open(os.path.join(a.out, "report.md"), "w") as f:
+    with open(os.path.join(a.out, "report.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(lines))
     if os.environ.get("GITHUB_ACTIONS"):
         # annotations: on the run's page and in the pull request's checks
