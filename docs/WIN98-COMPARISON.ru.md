@@ -279,7 +279,14 @@ Need for Speed II SE без звуковой карты Windows 98 молчит,
   записанных байтов. Подробности в [разделе 10 спецификации диска](cleanroom/disk.md#10-waiting-for-the-disk-without-stopping-the-others).
 - Режимы совместного доступа к файлам действуют для программ DOS и Win32
   вместе, как в Windows 98: занятый файл даёт ошибку 32
-  ([правила](cleanroom/disk.md)). Блокировок участков файла нет.
+  ([правила](cleanroom/disk.md)). Блокировки участков файла (`LockFile`,
+  INT 21h AH=5Ch) на дисках FAT ядра тоже общие для DOS и Win32 и
+  [действуют как в SE](testing/win32.md#locked-byte-ranges), в том числе
+  через унаследованный описатель. На дисках, которые обслуживают IOS или
+  другие драйверы файловых систем, они [неполны](plan/win32.md#other-gaps).
+- Маски поиска файлов сравниваются и с длинным именем, и с именем 8.3 по
+  [правилам Windows 98 SE](cleanroom/lfn.md#wildcards). На дискетах,
+  которые обслуживает DOS, длинных имён нет.
 - DLL с путём в имени загружается именно из этого файла, даже если другая
   DLL с тем же именем уже загружена; порядок поиска и список системных
   DLL как в Windows 98 SE
@@ -367,6 +374,8 @@ Need for Speed II SE без звуковой карты Windows 98 молчит,
   ([проверки](testing/shell.md#fm-copy-and-move-failures)).
   `SHFileOperation` для программ делает так же
   ([проверки](testing/shell.md#shfileoperation-copy-and-move-failures)).
+  Перед удалением заменённого файла новый не сбрасывается на диск, поэтому
+  более поздняя ошибка фоновой записи ещё может его испортить.
 - TrueType есть (FreeType 2.14.3 в `W98TTF.DLL`, шрифты Liberation под
   именами Arial, Times New Roman, Courier New, Tahoma, MS Sans Serif), но
   только монохромный, без сглаживания, без хинтинга по байт-коду в
@@ -401,6 +410,9 @@ Need for Speed II SE без звуковой карты Windows 98 молчит,
   в записи слышны все пять тонов DirectSound через первичный буфер VxD.
   Драйвер не заявляет аппаратных вторичных буферов. `waveOut` через
   него [сверен с SE](testing/sound.md#es1688-waveout-against-windows-98-se).
+- Отложенные 3D-настройки DirectSound (`DS3D_DEFERRED`) и звук буферов при
+  потере фокуса [работают как в SE](testing/sound.md#deferred-3d-settings-and-focus-against-windows-98-se);
+  громкость в 3D считается по своей модели и отличается.
 - Для WDM есть [тестовый AC'97](WDM.md#sound). В QEMU с
   [HD Audio](testing/sound.md#hd-audio-clock-and-capture-speed)
   проходят SNDTEST и DSTEST. Записывать этот драйвер не умеет, в SE
@@ -466,6 +478,10 @@ USER32 по-прежнему останавливает всех до конца
 [паузы 11–14 мс, у Windows 98 SE до 111 мс](BENCH.md#long-drawing-calls).
 Ctrl+Alt+Del позволяет завершить процесс, но общие данные могут остаться
 изменёнными лишь наполовину.
+
+Поток, который считает на ступень приоритета ниже занятого, получает
+[22 % процессора, в SE 36 %](BENCH.md#below-a-busy-program). Это
+[открытый пункт H08f](plan/win32.md#system-dll-preemption).
 
 - **Паузы при записи и загрузке DLL различаются.** На [QEMU с 486 и
   20 МиБ](BENCH.md#disk-and-loader) при записи 2 МиБ блоками по 32 КиБ
