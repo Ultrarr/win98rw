@@ -117,8 +117,7 @@ static void __attribute__((noreturn)) resume(CONTEXT *ctx)
     b.eax = ctx->Eax; b.ebx = ctx->Ebx; b.ecx = ctx->Ecx; b.edx = ctx->Edx;
     b.esi = ctx->Esi; b.edi = ctx->Edi; b.ebp = ctx->Ebp; b.esp = ctx->Esp;
     b.eip = ctx->Eip; b.eflags = ctx->EFlags;
-    u32 ebx = (u32)&b;
-    k32_vcall(W98RW_CONTINUE_EXCEPTION, &ebx, NULL, NULL, NULL, NULL);
+    k32_vcall1(W98RW_CONTINUE_EXCEPTION, (u32)&b);
     note("k32: cannot continue after an exception\n");
     ExitProcess(255);
 }

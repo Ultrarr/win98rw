@@ -22,12 +22,6 @@ struct op {
     int mkdir_ok;                   /* the user let us make a missing folder */
 };
 
-static void join(char *d, unsigned n, const char *dir, const char *name)
-{
-    unsigned l = strlen(dir);
-    snprintf_(d, n, (l && dir[l - 1] == '\\') ? "%s%s" : "%s\\%s", dir, name);
-}
-
 static int ask(struct op *o, const char *fmt, const char *a)
 {
     if ((o->f & FOF_NOCONFIRMATION) || o->yes_all)
@@ -40,7 +34,7 @@ static int ask(struct op *o, const char *fmt, const char *a)
     return r == IDYES;
 }
 
-static int del_tree(struct op *o, const char *path)
+int del_tree(const char *path)
 {
     DWORD a = GetFileAttributesA(path);
     if (a == INVALID_FILE_ATTRIBUTES)
@@ -51,15 +45,15 @@ static int del_tree(struct op *o, const char *path)
         return DeleteFileA(path) ? 0 : (int)GetLastError();
     }
     char pat[MAX_PATH], sub[MAX_PATH];
-    join(pat, sizeof pat, path, "*.*");
+    path_join(pat, sizeof pat, path, "*.*");
     WIN32_FIND_DATAA fd;
     HANDLE h = FindFirstFileA(pat, &fd);
     if (h != INVALID_HANDLE_VALUE) {
         do {
-            if (!strcmp_(fd.cFileName, ".") || !strcmp_(fd.cFileName, ".."))
+            if (is_dots(fd.cFileName))
                 continue;
-            join(sub, sizeof sub, path, fd.cFileName);
-            int e = del_tree(o, sub);
+            path_join(sub, sizeof sub, path, fd.cFileName);
+            int e = del_tree(sub);
             if (e) {
                 FindClose(h);
                 return e;
@@ -68,6 +62,19 @@ static int del_tree(struct op *o, const char *path)
         FindClose(h);
     }
     return RemoveDirectoryA(path) ? 0 : (int)GetLastError();
+}
+
+int make_dirs(const char *path)
+{
+    char d[MAX_PATH];
+    strncpy_(d, path, sizeof d);
+    for (char *p = d + 3; *p; p++)
+        if (*p == '\\') {
+            *p = 0;
+            CreateDirectoryA(d, NULL);
+            *p = '\\';
+        }
+    return CreateDirectoryA(d, NULL) || is_dir(d);
 }
 
 /* the folders above PATH that do not exist yet; a copy or move makes them
@@ -80,20 +87,14 @@ static int make_parents(struct op *o, const char *path)
     if (b <= d + 3)                         /* "C:\file": the root */
         return 0;
     b[-1] = 0;
-    if (is_dir_(d))
+    if (is_dir(d))
         return 0;
     if (!(o->f & FOF_NOCONFIRMMKDIR) && !o->mkdir_ok) {
         if (!ask(o, "The folder '%s' does not exist.\n\nDo you want to create it?", d))
             return ERROR_CANCELLED;
         o->mkdir_ok = 1;
     }
-    for (char *p = d + 3; *p; p++)
-        if (*p == '\\') {
-            *p = 0;
-            CreateDirectoryA(d, NULL);
-            *p = '\\';
-        }
-    return CreateDirectoryA(d, NULL) || is_dir_(d) ? 0 : (int)GetLastError();
+    return make_dirs(d) ? 0 : (int)GetLastError();
 }
 
 static int copy_tree(struct op *o, const char *src, const char *dst, int move)
@@ -128,17 +129,17 @@ static int copy_tree(struct op *o, const char *src, const char *dst, int move)
         return 0;
     CreateDirectoryA(dst, NULL);
     char pat[MAX_PATH], s2[MAX_PATH], d2[MAX_PATH];
-    join(pat, sizeof pat, src, "*.*");
+    path_join(pat, sizeof pat, src, "*.*");
     WIN32_FIND_DATAA fd;
     HANDLE h = FindFirstFileA(pat, &fd);
     if (h != INVALID_HANDLE_VALUE) {
         do {
-            if (!strcmp_(fd.cFileName, ".") || !strcmp_(fd.cFileName, ".."))
+            if (is_dots(fd.cFileName))
                 continue;
             if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && (o->f & FOF_FILESONLY))
                 continue;
-            join(s2, sizeof s2, src, fd.cFileName);
-            join(d2, sizeof d2, dst, fd.cFileName);
+            path_join(s2, sizeof s2, src, fd.cFileName);
+            path_join(d2, sizeof d2, dst, fd.cFileName);
             int e = copy_tree(o, s2, d2, move);
             if (e) {
                 FindClose(h);
@@ -149,14 +150,6 @@ static int copy_tree(struct op *o, const char *src, const char *dst, int move)
     }
     if (move)
         RemoveDirectoryA(src);
-    return 0;
-}
-
-static int has_wild(const char *p)
-{
-    for (; *p; p++)
-        if (*p == '*' || *p == '?')
-            return 1;
     return 0;
 }
 
@@ -173,13 +166,13 @@ static int one(struct op *o, UINT func, const char *src, const char *dst, int mu
             return 0;
         int e = 0;
         do {
-            if (!strcmp_(fd.cFileName, ".") || !strcmp_(fd.cFileName, ".."))
+            if (is_dots(fd.cFileName))
                 continue;
             if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && (o->f & FOF_FILESONLY))
                 continue;
             snprintf_(s2, sizeof s2, "%s%s", dir, fd.cFileName);
             if (dst)
-                join(d2, sizeof d2, dst, fd.cFileName);
+                path_join(d2, sizeof d2, dst, fd.cFileName);
             e = one(o, func, s2, dst ? d2 : NULL, 1);
         } while (!e && !o->aborted && FindNextFileA(h, &fd));
         FindClose(h);
@@ -193,7 +186,7 @@ static int one(struct op *o, UINT func, const char *src, const char *dst, int mu
         if (!ask(o, (a & FILE_ATTRIBUTE_DIRECTORY) ? "Are you sure you want to remove the folder '%s' and all its contents?"
                                                    : "Are you sure you want to delete '%s'?", path_base(src)))
             return o->aborted ? ERROR_CANCELLED : 0;
-        return del_tree(o, src);
+        return del_tree(src);
     }
     case FO_RENAME:
         return MoveFileA(src, dst) ? 0 : (int)GetLastError();
@@ -201,20 +194,14 @@ static int one(struct op *o, UINT func, const char *src, const char *dst, int mu
     case FO_MOVE: {
         char d[MAX_PATH];
         /* into an existing folder, unless the target names each file */
-        if (!multi_dst && is_dir_(dst))
-            join(d, sizeof d, dst, path_base(src));
+        if (!multi_dst && is_dir(dst))
+            path_join(d, sizeof d, dst, path_base(src));
         else
             strncpy_(d, dst, sizeof d);
         return copy_tree(o, src, d, func == FO_MOVE);
     }
     }
     return ERROR_INVALID_PARAMETER;
-}
-
-int is_dir_(const char *p)
-{
-    DWORD a = GetFileAttributesA(p);
-    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
 }
 
 EXPORT int WINAPI SHFileOperationA(LPSHFILEOPSTRUCTA op)
@@ -274,7 +261,7 @@ static void br_fill(HWND d, struct browse *b)
     unsigned n = strlen(b->cur);
     if (n > 3)
         SendMessageA(l, LB_ADDSTRING, 0, (LPARAM)"[..]");
-    join(pat, sizeof pat, b->cur, "*.*");
+    path_join(pat, sizeof pat, b->cur, "*.*");
     WIN32_FIND_DATAA fd;
     HANDLE h = FindFirstFileA(pat, &fd);
     if (h != INVALID_HANDLE_VALUE) {
@@ -316,14 +303,10 @@ static void br_enter(HWND d, struct browse *b)
         return;
     t[n - 1] = 0;
     if (!strcmp_(t + 1, "..")) {
-        char *bs = (char *)path_base(b->cur);
-        if (bs > b->cur + 3)
-            bs[-1] = 0;
-        else
-            b->cur[3] = 0;
+        path_up(b->cur);
     } else {
         char nw[MAX_PATH];
-        join(nw, sizeof nw, b->cur, t + 1);
+        path_join(nw, sizeof nw, b->cur, t + 1);
         strncpy_(b->cur, nw, sizeof b->cur);
     }
     br_fill(d, b);
@@ -357,7 +340,7 @@ static INT_PTR CALLBACK br_proc(HWND d, UINT m, WPARAM wp, LPARAM lp)
                 strncpy_(p, (const char *)lp, sizeof p);
             else if (!SHGetPathFromIDListA((LPCITEMIDLIST)lp, p))
                 return 0;
-            if (is_dir_(p)) {
+            if (is_dir(p)) {
                 strncpy_(b->cur, p, sizeof b->cur);
                 br_fill(d, b);
             }
@@ -379,9 +362,7 @@ static INT_PTR CALLBACK br_proc(HWND d, UINT m, WPARAM wp, LPARAM lp)
                 char t[8];
                 int i = (int)SendDlgItemMessageA(d, IDC_BR_DRIVES, CB_GETCURSEL, 0, 0);
                 SendDlgItemMessageA(d, IDC_BR_DRIVES, CB_GETLBTEXT, (WPARAM)i, (LPARAM)t);
-                char p[MAX_PATH];
-                strncpy_(p, t, sizeof p);
-                if (GetFileAttributesA(p) == INVALID_FILE_ATTRIBUTES && !is_dir_(p)) {
+                if (GetFileAttributesA(t) == INVALID_FILE_ATTRIBUTES) {
                     char probe[8];
                     snprintf_(probe, sizeof probe, "%c:\\*.*", t[0]);
                     WIN32_FIND_DATAA fd;
@@ -393,7 +374,7 @@ static INT_PTR CALLBACK br_proc(HWND d, UINT m, WPARAM wp, LPARAM lp)
                     }
                     FindClose(h);
                 }
-                strncpy_(b->cur, p, sizeof b->cur);
+                strncpy_(b->cur, t, sizeof b->cur);
                 br_fill(d, b);
             }
             return TRUE;
@@ -423,7 +404,7 @@ EXPORT LPITEMIDLIST WINAPI SHBrowseForFolderA(LPBROWSEINFOA bi)
     if (!GetCurrentDirectoryA(sizeof b.cur, b.cur) || !b.cur[0])
         strncpy_(b.cur, "C:\\", sizeof b.cur);
     char root[MAX_PATH];
-    if (bi->pidlRoot && SHGetPathFromIDListA(bi->pidlRoot, root) && is_dir_(root))
+    if (bi->pidlRoot && SHGetPathFromIDListA(bi->pidlRoot, root) && is_dir(root))
         strncpy_(b.cur, root, sizeof b.cur);
     if (DialogBoxParamA(shell_inst, MAKEINTRESOURCEA(IDD_BROWSE), bi->hwndOwner, br_proc, (LPARAM)&b) != IDOK)
         return NULL;

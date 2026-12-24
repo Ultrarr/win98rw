@@ -7,6 +7,7 @@
 #include <string.h>
 #include <stdio.h>
 #include "dirlist.h"
+#include "inf.h"
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -19,12 +20,7 @@ void dir_list(const char *dir, void (*fn)(void *ctx, const char *path, const cha
 {
     char p[400];
     size_t n = strlen(dir);
-    const char *sep = n && (dir[n - 1] == '\\' || dir[n - 1] == '/') ? "" :
-#ifdef _WIN32
-        "\\";
-#else
-        "/";
-#endif
+    const char sep[2] = { n && dir[n - 1] != '\\' && dir[n - 1] != '/' ? DRV_SEP : 0, 0 };
 #ifdef _WIN32
     WIN32_FIND_DATAA fd;
     snprintf(p, sizeof p, "%s%s*.*", dir, sep);

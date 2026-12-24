@@ -21,7 +21,6 @@ struct drv_ctx {
     int quiet;
     int missing;                /* source files not found */
     int copied;
-    char sep;                   /* path separator for this system */
     const char *instance;       /* the device's Enum key below HKLM\Enum
                                  * (PCI\VEN_..\BUS_..), or 0: from the id */
     char dirbuf[8][260];        /* directory ids handed to the INF parser */
@@ -65,8 +64,6 @@ const char *drv_remove(struct drv_ctx *c, const char *dev);
 int drv_reg_load(const char *windir);
 int drv_reg_save(const char *windir);
 
-/* Files: whole-file read and write, used for the INI files too. */
-char *drv_read_file(const char *path, unsigned long *len);
 int drv_write_file(const char *path, const char *data, unsigned long len);
 
 #endif

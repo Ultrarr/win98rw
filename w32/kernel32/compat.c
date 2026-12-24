@@ -196,8 +196,7 @@ EXPORT BOOL WINAPI SetSystemPowerState(BOOL suspend, BOOL force)
     BOOL (WINAPI *f)(BOOL, BOOL) = u ? (void *)GetProcAddress(u, "W98RW_PowerSleep") : NULL;
     if (f)
         return f(suspend, force);
-    u32 b = suspend ? 2 : 1;
-    if (k32_vcall(W98RW_APM_SET_STATE, &b, NULL, NULL, NULL, NULL))
+    if (k32_vcall1(W98RW_APM_SET_STATE, suspend ? 2 : 1))
         return fail(ERROR_GEN_FAILURE);
     return TRUE;
 }

@@ -237,7 +237,7 @@ LOCALCALL int kio_pathop(LPCSTR name, u32 op, u32 *ecx, u32 *edx, u32 *edi, u32 
 
 void kio_close(u32 kh)
 {
-    k32_vcall(W98RW_FS_CLOSE, &kh, NULL, NULL, NULL, NULL);
+    k32_vcall1(W98RW_FS_CLOSE, kh);
 }
 
 static HANDLE create_file(LPCSTR name, DWORD access, DWORD share, DWORD disp, DWORD flags, u32 wait);

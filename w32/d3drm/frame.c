@@ -23,7 +23,7 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3drm);
 
-static const struct d3drm_matrix identity =
+const struct d3drm_matrix d3drm_identity =
 {
     1.0f, 0.0f, 0.0f, 0.0f,
     0.0f, 1.0f, 0.0f, 0.0f,
@@ -95,7 +95,7 @@ static inline struct d3drm_animation *impl_from_IDirect3DRMAnimation2(IDirect3DR
     return CONTAINING_RECORD(iface, struct d3drm_animation, IDirect3DRMAnimation2_iface);
 }
 
-static void d3drm_matrix_multiply_affine(struct d3drm_matrix *dst,
+void d3drm_matrix_multiply_affine(struct d3drm_matrix *dst,
         const struct d3drm_matrix *src1, const struct d3drm_matrix *src2)
 {
     struct d3drm_matrix tmp;
@@ -153,7 +153,7 @@ static void d3drm_matrix_set_rotation(struct d3drm_matrix *matrix, D3DVECTOR *ax
     matrix->_44 = 1.0f;
 }
 
-static void d3drm_vector_transform_affine(D3DVECTOR *dst, const D3DVECTOR *v, const struct d3drm_matrix *m)
+void d3drm_vector_transform_affine(D3DVECTOR *dst, const D3DVECTOR *v, const struct d3drm_matrix *m)
 {
     D3DVECTOR tmp;
 
@@ -170,7 +170,7 @@ static void d3drm_vector_transform_affine(D3DVECTOR *dst, const D3DVECTOR *v, co
  * win98rw from the DirectX SDK documentation; a NULL reference frame
  * means world (scene) coordinates. */
 
-static void vec_xform3(D3DVECTOR *d, const D3DVECTOR *v, const struct d3drm_matrix *m)
+void d3drm_vector_rotate(D3DVECTOR *d, const D3DVECTOR *v, const struct d3drm_matrix *m)
 {
     D3DVECTOR t;
     t.x = v->x * m->_11 + v->y * m->_21 + v->z * m->_31;
@@ -181,9 +181,16 @@ static void vec_xform3(D3DVECTOR *d, const D3DVECTOR *v, const struct d3drm_matr
 
 void d3drm_frame_world(struct d3drm_frame *frame, struct d3drm_matrix *m)
 {
-    *m = frame->transform;
-    while ((frame = frame->parent))
+    *m = frame ? frame->transform : d3drm_identity;
+    while (frame && (frame = frame->parent))
         d3drm_matrix_multiply_affine(m, m, &frame->transform);
+}
+
+struct d3drm_frame *d3drm_frame_scene(struct d3drm_frame *frame)
+{
+    while (frame->parent)
+        frame = frame->parent;
+    return frame;
 }
 
 void d3drm_matrix_invert_affine(struct d3drm_matrix *d, const struct d3drm_matrix *m)
@@ -194,7 +201,7 @@ void d3drm_matrix_invert_affine(struct d3drm_matrix *d, const struct d3drm_matri
     D3DVECTOR t;
     if (det == 0.0f)
     {
-        *d = identity;
+        *d = d3drm_identity;
         return;
     }
     det = 1.0f / det;
@@ -210,18 +217,9 @@ void d3drm_matrix_invert_affine(struct d3drm_matrix *d, const struct d3drm_matri
     r._14 = r._24 = r._34 = 0.0f;
     r._44 = 1.0f;
     t.x = m->_41; t.y = m->_42; t.z = m->_43;
-    vec_xform3(&t, &t, &r);
+    d3drm_vector_rotate(&t, &t, &r);
     r._41 = -t.x; r._42 = -t.y; r._43 = -t.z;
     *d = r;
-}
-
-/* reference coordinates -> world */
-static void ref_world(struct d3drm_frame *ref, struct d3drm_matrix *m)
-{
-    if (ref)
-        d3drm_frame_world(ref, m);
-    else
-        *m = identity;
 }
 
 /* matrix taking reference coordinates to the frame's parent's */
@@ -230,10 +228,10 @@ static void ref_to_parent(struct d3drm_frame *frame, struct d3drm_frame *ref, st
     struct d3drm_matrix p;
     if (ref == frame->parent)
     {
-        *m = identity;
+        *m = d3drm_identity;
         return;
     }
-    ref_world(ref, m);
+    d3drm_frame_world(ref, m);
     if (frame->parent)
     {
         d3drm_frame_world(frame->parent, &p);
@@ -247,12 +245,7 @@ static void ref_to_parent(struct d3drm_frame *frame, struct d3drm_frame *ref, st
 static void to_ref(struct d3drm_frame *frame, struct d3drm_frame *ref, BOOL own, struct d3drm_matrix *m)
 {
     struct d3drm_matrix r;
-    if (own)
-        d3drm_frame_world(frame, m);
-    else if (frame->parent)
-        d3drm_frame_world(frame->parent, m);
-    else
-        *m = identity;
+    d3drm_frame_world(own ? frame : frame->parent, m);
     if (ref)
     {
         d3drm_frame_world(ref, &r);
@@ -268,7 +261,7 @@ static void frame_set_basis(struct d3drm_frame *frame, struct d3drm_frame *ref, 
     unsigned i;
     ref_to_parent(frame, ref, &m);
     for (i = 0; i < 3; ++i)
-        vec_xform3(&v[i], &rows[i], &m);
+        d3drm_vector_rotate(&v[i], &rows[i], &m);
     frame->transform._11 = v[0].x; frame->transform._12 = v[0].y; frame->transform._13 = v[0].z;
     frame->transform._21 = v[1].x; frame->transform._22 = v[1].y; frame->transform._23 = v[1].z;
     frame->transform._31 = v[2].x; frame->transform._32 = v[2].y; frame->transform._33 = v[2].z;
@@ -304,8 +297,6 @@ static void frame_call_move_cbs(struct d3drm_frame *frame, D3DVALUE delta)
             ((D3DRMFRAME3MOVECALLBACK)c->cb)(&frame->IDirect3DRMFrame3_iface, c->ctx, delta);
         else
             ((D3DRMFRAMEMOVECALLBACK)c->cb)(&frame->IDirect3DRMFrame_iface, c->ctx, delta);
-        if (i >= frame->nb_move_cbs)    /* the callback removed itself */
-            break;
     }
 }
 
@@ -1286,7 +1277,7 @@ static HRESULT WINAPI d3drm_frame3_AddTranslation(IDirect3DRMFrame3 *iface,
     switch (type)
     {
         case D3DRMCOMBINE_REPLACE:
-            frame->transform = identity;
+            frame->transform = d3drm_identity;
             frame->transform._41 = x;
             frame->transform._42 = y;
             frame->transform._43 = z;
@@ -1342,7 +1333,7 @@ static HRESULT WINAPI d3drm_frame3_AddScale(IDirect3DRMFrame3 *iface,
     switch (type)
     {
         case D3DRMCOMBINE_REPLACE:
-            frame->transform = identity;
+            frame->transform = d3drm_identity;
             frame->transform._11 = sx;
             frame->transform._22 = sy;
             frame->transform._33 = sz;
@@ -1701,7 +1692,7 @@ static HRESULT WINAPI d3drm_frame3_GetRotation(IDirect3DRMFrame3 *iface,
     if (!axis || !theta)
         return D3DRMERR_BADVALUE;
     to_ref(frame, ref, FALSE, &m);
-    vec_xform3(axis, &frame->rot_axis, &m);
+    d3drm_vector_rotate(axis, &frame->rot_axis, &m);
     *theta = frame->rot_theta;
     return D3DRM_OK;
 }
@@ -1871,7 +1862,7 @@ static HRESULT WINAPI d3drm_frame3_GetVelocity(IDirect3DRMFrame3 *iface,
     if (!velocity)
         return D3DRMERR_BADVALUE;
     to_ref(frame, ref, FALSE, &m);
-    vec_xform3(velocity, &frame->velocity, &m);
+    d3drm_vector_rotate(velocity, &frame->velocity, &m);
     return D3DRM_OK;
 }
 
@@ -2047,7 +2038,7 @@ static HRESULT WINAPI d3drm_frame3_LookAt(IDirect3DRMFrame3 *iface, IDirect3DRMF
     d3drm_frame_world(t, &tm);
     dir.x = tm._41 - me._41; dir.y = tm._42 - me._42; dir.z = tm._43 - me._43;
     /* up: the reference's y axis (world y without one) */
-    ref_world(ref, &rm);
+    d3drm_frame_world(ref, &rm);
     up.x = rm._21; up.y = rm._22; up.z = rm._23;
     /* a constraint keeps the direction from turning about that axis of
      * the reference (our choice: the component along it is dropped) */
@@ -2744,7 +2735,7 @@ static HRESULT WINAPI d3drm_frame3_SetRotation(IDirect3DRMFrame3 *iface,
     struct d3drm_matrix m;
     D3DVECTOR a = { { x }, { y }, { z } };
     ref_to_parent(frame, ref, &m);
-    vec_xform3(&a, &a, &m);
+    d3drm_vector_rotate(&a, &a, &m);
     if (a.x == 0.0f && a.y == 0.0f && a.z == 0.0f)
         a.z = 1.0f;
     D3DRMVectorNormalize(&a);
@@ -2845,7 +2836,7 @@ static HRESULT WINAPI d3drm_frame3_SetVelocity(IDirect3DRMFrame3 *iface,
     struct d3drm_matrix m;
     D3DVECTOR v = { { x }, { y }, { z } };
     ref_to_parent(frame, ref, &m);
-    vec_xform3(&frame->velocity, &v, &m);
+    d3drm_vector_rotate(&frame->velocity, &v, &m);
     frame->rot_velocity = with_rotation;
     return D3DRM_OK;
 }
@@ -3548,7 +3539,7 @@ HRESULT d3drm_frame_create(struct d3drm_frame **frame, IUnknown *parent_frame, I
 
     d3drm_object_init(&object->obj, classname);
 
-    object->transform = identity;
+    object->transform = d3drm_identity;
     object->material_mode = D3DRMMATERIAL_FROMMESH;
     object->color = 0xffffffff;
     object->fog_mode = D3DRMFOG_LINEAR;

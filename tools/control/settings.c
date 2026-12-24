@@ -31,6 +31,14 @@ static int str_int(struct rkey *k, const char *name, int def)
     return s && *s ? atoi(s) : def;
 }
 
+/* the key fmt names, with s in it */
+static struct rkey *open_fmt(const char *fmt, const char *s, int create)
+{
+    char p[240];
+    snprintf(p, sizeof p, fmt, s);
+    return reg_open_path(p, create);
+}
+
 static void set_int(struct rkey *k, const char *name, int v)
 {
     char b[16];
@@ -229,11 +237,16 @@ int cpl_set_lang(const struct cpl_lang *l)
 
 /* ---------------------------------------------------------- joysticks */
 
+static const char *joy_value(int n)
+{
+    static char v[32];
+    snprintf(v, sizeof v, "Joystick%dConfiguration", n);
+    return v;
+}
+
 int cpl_get_joy(int n, struct joy_hwconfig *c)
 {
-    char v[32];
-    snprintf(v, sizeof v, "Joystick%dConfiguration", n);
-    struct rval *r = reg_value(reg_open_path("HKLM\\" JOY_REG_CURRENT, 0), v);
+    struct rval *r = reg_value(reg_open_path("HKLM\\" JOY_REG_CURRENT, 0), joy_value(n));
     memset(c, 0, sizeof *c);
     if (!r || r->len != sizeof *c)
         return 0;
@@ -243,15 +256,13 @@ int cpl_get_joy(int n, struct joy_hwconfig *c)
 
 void cpl_set_joy(int n, const struct joy_hwconfig *c)
 {
-    char v[32];
-    snprintf(v, sizeof v, "Joystick%dConfiguration", n);
     struct rkey *k = reg_open_path("HKLM\\" JOY_REG_CURRENT, c != 0);
     if (!k)
         return;
     if (c)
-        reg_set(k, v, 3 /* REG_BINARY */, c, sizeof *c);
+        reg_set(k, joy_value(n), REG_BINARY, c, sizeof *c);
     else
-        reg_delete_value(k, v);
+        reg_delete_value(k, joy_value(n));
 }
 
 /* ------------------------------------------------- win98rw's own switches */
@@ -403,48 +414,31 @@ int cpl_opt_choice(const struct cpl_opt *o, const char *value)
     return -1;
 }
 
-void cpl_opt_value(const struct cpl_opt *o, int i, char *out, int cap)
+int cpl_list_item(const char *list, int i, char *out, int cap)
 {
-    const char *p = o->values;
     out[0] = 0;
-    while (p && i-- > 0) {
-        p = strchr(p, '|');
-        p = p ? p + 1 : 0;
+    while (list && i-- > 0) {
+        list = strchr(list, '|');
+        list = list ? list + 1 : 0;
     }
-    if (p) {
-        const char *e = strchr(p, '|');
-        snprintf(out, (size_t)cap, "%.*s", (int)(e ? e - p : (int)strlen(p)), p);
-    }
+    if (!list)
+        return 0;
+    snprintf(out, (size_t)cap, "%.*s", (int)strcspn(list, "|"), list);
+    return 1;
 }
 
-const char *cpl_driver_value(const char *key, const char *name)
-{
-    char p[200];
-    if (!key || !*key)
-        return 0;
-    snprintf(p, sizeof p, "%s\\%s", CLASS_KEY, key);
-    return reg_str(reg_open_path(p, 0), name);
-}
+void cpl_opt_value(const struct cpl_opt *o, int i, char *out, int cap) { cpl_list_item(o->values, i, out, cap); }
 
-const char *cpl_class_value(const char *cls, const char *name)
-{
-    char p[200];
-    if (!cls || !*cls)
-        return 0;
-    snprintf(p, sizeof p, "%s\\%s", CLASS_KEY, cls);
-    return reg_str(reg_open_path(p, 0), name);
-}
+/* a value of a key below Services\Class: a class key or a driver key */
+static struct rkey *class_key(const char *key) { return key && *key ? open_fmt(CLASS_KEY "\\%s", key, 0) : 0; }
+const char *cpl_driver_value(const char *key, const char *name) { return reg_str(class_key(key), name); }
+const char *cpl_class_value(const char *cls, const char *name) { return reg_str(class_key(cls), name); }
 
 /* ---------------------------------------------------- device manager */
 
 #define DISABLE_KEY "HKCC\\Enum"     /* the hardware profile's device flags */
 
-static struct rkey *enum_key(const char *id, int create)
-{
-    char p[240];
-    snprintf(p, sizeof p, "HKLM\\Enum\\%s", id);
-    return reg_open_path(p, create);
-}
+static struct rkey *enum_key(const char *id, int create) { return open_fmt("HKLM\\Enum\\%s", id, create); }
 
 const char *cpl_hardware_id(const char *id)
 {
@@ -457,12 +451,7 @@ const char *cpl_profile(void)
     return k ? k->name : "";
 }
 
-static struct rkey *profile_key(const char *id, int create)
-{
-    char p[240];
-    snprintf(p, sizeof p, DISABLE_KEY "\\%s", id);
-    return reg_open_path(p, create);
-}
+static struct rkey *profile_key(const char *id, int create) { return open_fmt(DISABLE_KEY "\\%s", id, create); }
 
 static int flag_bit0(struct rkey *k, const char *name)
 {
@@ -521,24 +510,26 @@ int cpl_remove_device_keys(const char *id)
     return 1;
 }
 
+static void add_file(char *out, int cap, const char *name)
+{
+    size_t n = strlen(out);
+    snprintf(out + n, (size_t)cap - n, "%s%s", n ? ", " : "", name);
+}
+
 void cpl_driver_files(const char *key, char *out, int cap)
 {
-    char p[200];
-    int n = 0;
     out[0] = 0;
-    if (!key || !*key)
+    struct rkey *dk = class_key(key);
+    if (!dk)
         return;
-    snprintf(p, sizeof p, "%s\\%s", CLASS_KEY, key);
-    struct rkey *dk = reg_open_path(p, 0);
     static const char *const vals[] = { "Driver", "DevLoader", "NTMPDriver", "PortDriver", "MiniPort" };
     for (unsigned i = 0; i < sizeof vals / sizeof vals[0]; i++) {
         const char *v = reg_str(dk, vals[i]);
-        if (v && *v && n < cap)
-            n += snprintf(out + n, (size_t)(cap - n), "%s%s", n ? ", " : "", v);
+        if (v && *v)
+            add_file(out, cap, v);
     }
     struct rkey *ds = reg_open(dk, "Drivers", 0);    /* Drivers\<type>\<file> (multimedia drivers) */
     for (struct rkey *t = ds ? ds->child : 0; t; t = t->next)
         for (struct rkey *f = t->child; f; f = f->next)
-            if (n < cap)
-                n += snprintf(out + n, (size_t)(cap - n), "%s%s", n ? ", " : "", f->name);
+            add_file(out, cap, f->name);
 }

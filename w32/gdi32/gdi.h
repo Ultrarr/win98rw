@@ -573,10 +573,9 @@ void conv_pixels(struct surf *dst, struct surf *src, int blt, u32 *v, int n);   
 void pal_map(struct surf *dst, struct surf *src, u32 *map);     /* dib.c: src's colour table as pixels of dst */
 const u32 *pal_table(struct surf *dst, struct surf *src, u32 *room);    /* the same, where it is kept or in room: until others run (a turn) */
 int dib_row(struct surf *dst, u8 *q, struct surf *src, const u8 *p, int n, int get);     /* scale.inc */
-void map_row(u8 *q, const u8 *p, int n, const u32 *map);
+int indexed(const struct surf *dst, const struct surf *src);
+void index_rows(u8 *q, int dp, int bpp, const struct surf *src, const u8 *p, int sx, int n, int h, const u32 *map);
 int blit_shared(const struct surf *dst, const struct surf *src);     /* they have memory in common */
-void map_rows_wide(u8 *q, int dp, int bpp, const u8 *p, int sp, int n, int h, const u32 *map);
-void map_row_wide(u8 *q, int bpp, const u8 *p, int n, const u32 *map);  /* 16, 24 or 32 bits */
 int pal_row(const struct dc *d, u8 *q, const struct surf *src, const u8 *p, int n);
 void pal_pixels(const struct dc *d, struct surf *src, u32 *v, int n);       /* the same for pixel values */
 void vga_row(u8 *q, const struct surf *src, const u8 *p, int n);       /* to 4 bits, the 16 VGA colours in their usual order */

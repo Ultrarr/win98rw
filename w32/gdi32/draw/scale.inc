@@ -3,9 +3,9 @@
 
 /* ------------------------------------------- true colour rows, converted */
 
-/* near16_of, which looks at the upper five bits of each channel, by those:
- * its answers + 8, so 0 to 15. CELL_ASK: not asked yet. The static colours
- * never change while near16.usable, so the cells are never out of date. */
+/* What the upper five bits of each channel of a pixel, its cell, become:
+ * near16_of's answers + 8, so 0 to 15. CELL_ASK: not asked yet. They do not
+ * depend on the screen's palette, so the cells are never out of date. */
 enum { CELL_ASK = 0x40 };
 static u8 near_cell[32 * 32 * 32];
 static u32 cell_red[256], cell_green[256], cell_blue[256];
@@ -23,25 +23,34 @@ static void cells_init(void)
 
 static void near_cells_init(void)
 {
+    if (near16.gen != screen_pal_gen + 1)
+        near16_init();
     cells_init();
     if (!near_cell[0])
         memset(near_cell, CELL_ASK, sizeof near_cell);
 }
 
-static u8 near_ask(const u8 *p)
+/* The cell of a pixel, r << 10 | g << 5 | b. bypp: 2, 3 or 4; six: RGB565 */
+static inline __attribute__((always_inline)) u32 cell_at(const u8 *p, const int bypp, const int six)
 {
-    u8 *cell = &near_cell[cell_blue[p[0]] | cell_green[p[1]] | cell_red[p[2]]];
-    if (*cell == CELL_ASK)
-        *cell = (u8)(near16_of((u32)p[0] | (u32)p[1] << 8 | (u32)p[2] << 16) + 8);
-    return (u8)(*cell - 8);
+    if (bypp == 2)
+        return cells_16(*(const u16 *)p, six);
+    return cell_blue[p[0]] | cell_green[p[1]] | cell_red[p[2]];
+}
+
+static __attribute__((noinline)) u32 near_ask(u32 cell)
+{
+    if (near_cell[cell] == CELL_ASK)
+        near_cell[cell] = (u8)(near16_of((cell >> 10) << 19 | (cell >> 5 & 31) << 11 | (cell & 31) << 3) + 8);
+    return near_cell[cell];
 }
 
 /* four pixels, some of them not asked for yet */
-static __attribute__((noinline)) u32 near_four(const u8 *p, int step)
+static __attribute__((noinline)) u32 near_four(const u8 *p, int bypp, int six)
 {
     u32 v = 0;
-    for (int i = 0; i < 4; i++, p += step)
-        v = v >> 8 | (u32)near_ask(p) << 24;
+    for (int i = 0; i < 4; i++, p += bypp)
+        v = v >> 8 | near_ask(cell_at(p, bypp, six)) << 24;
     return v;
 }
 
@@ -69,25 +78,63 @@ static inline __attribute__((always_inline)) u32 near_px(u32 four, const u8 *p, 
 #endif
 }
 
-static inline __attribute__((always_inline)) void near_run(u8 *q, const u8 *p, const int step, int n)
+static inline __attribute__((always_inline)) void near_run(u8 *q, const u8 *p, int n, const int bypp, const int six)
 {
-    for (; n >= 4; n -= 4, p += 4 * step, q += 4) {     /* q may be video memory */
-        u32 v = near_px(near_px(near_px(near_px(0, p, 0), p, step), p, 2 * step), p, 3 * step);
-        if (v & CELL_ASK * 0x01010101u)
-            v = near_four(p, step);
-        else                            /* - 8 in each byte */
-            v = ((v | 0x80808080) - 0x08080808) ^ 0x80808080;
-        *(dword_ *)q = v;
+    for (; n >= 4; n -= 4, p += 4 * bypp, q += 4) {     /* q may be video memory */
+        u32 v;
+        if (bypp == 2) {
+            u32 a = cells_16(((const dword_ *)p)[0], six), b = cells_16(((const dword_ *)p)[1], six);
+            v = near_cell[a & 0xFFFF] | (u32)near_cell[a >> 16] << 8 | (u32)near_cell[b & 0xFFFF] << 16 | (u32)near_cell[b >> 16] << 24;
+        } else {
+            v = near_px(near_px(near_px(near_px(0, p, 0), p, bypp), p, 2 * bypp), p, 3 * bypp);
+        }
+        if (__builtin_expect(v & CELL_ASK * 0x01010101u, 0))
+            v = near_four(p, bypp, six);
+        *(dword_ *)q = ((v | 0x80808080) - 0x08080808) ^ 0x80808080;    /* - 8 in each byte */
     }
-    for (; n > 0; n--, p += step)
-        *q++ = near_ask(p);
+    for (; n > 0; n--, p += bypp)
+        *q++ = (u8)(near_ask(cell_at(p, bypp, six)) - 8);
 }
-static __attribute__((noinline)) void near_row(u8 *q, const u8 *p, int step, int n)
+
+/* two pixels a byte: the 16 VGA colours as GetDIBits numbers them, the
+ * upper eight of which are 248 to 255 on the screen */
+static inline __attribute__((always_inline)) void vga_run(u8 *q, const u8 *p, int n, const int bypp, const int six)
 {
-    if (step == 3)
-        near_run(q, p, 3, n);
-    else
-        near_run(q, p, 4, n);
+    for (; n >= 2; n -= 2, p += 2 * bypp) {
+        u32 x = near_cell[cell_at(p, bypp, six)], y = near_cell[cell_at(p + bypp, bypp, six)];
+        if (__builtin_expect((x | y) & CELL_ASK, 0)) {
+            x = near_ask(cell_at(p, bypp, six));
+            y = near_ask(cell_at(p + bypp, bypp, six));
+        }
+        *q++ = (u8)((x << 4 | y) ^ 0x88);
+    }
+    if (n > 0)
+        *q = (u8)((*q & 15) | (near_ask(cell_at(p, bypp, six)) ^ 8) << 4);
+}
+
+/* RUN(bytes a pixel, RGB565) for the source s: more than 8 bits, cell_source */
+#define BY_SOURCE(s, RUN)                                       \
+    do {                                                        \
+        if ((s)->bpp == 16 && (s)->gmask == 0x7E0) { RUN(2, 1); }   \
+        else if ((s)->bpp == 16) { RUN(2, 0); }                 \
+        else if ((s)->bpp == 24) { RUN(3, 0); }                 \
+        else { RUN(4, 0); }                                     \
+    } while (0)
+
+static __attribute__((noinline)) void near_row(u8 *q, const struct surf *src, const u8 *p, int n)
+{
+#define RUN(BYPP, SIX) near_run(q, p, n, BYPP, SIX)
+    BY_SOURCE(src, RUN);
+#undef RUN
+}
+
+/* n pixels of src, more than 8 bits each, at p to a DIB row of 4 bits */
+void vga_row(u8 *q, const struct surf *src, const u8 *p, int n)
+{
+    near_cells_init();
+#define RUN(BYPP, SIX) vga_run(q, p, n, BYPP, SIX)
+    BY_SOURCE(src, RUN);
+#undef RUN
 }
 
 /* n pixels at p, of src's more than 8 bits, as those of 8 bits that map has
@@ -95,23 +142,16 @@ static __attribute__((noinline)) void near_row(u8 *q, const u8 *p, int step, int
 static __attribute__((noinline)) void cell_row(u8 *q, const u8 *map, u32 (*ask)(void *, u32), void *what,
                                                const struct surf *src, const u8 *p, int n)
 {
-#define ROW(STEP, CELL)                                                                 \
+#define RUN(BYPP, SIX)                                                                  \
     _Pragma("GCC unroll 4")                                                             \
-    for (int i = 0; i < n; i++, p += STEP) {                                            \
-        u32 cell = CELL, v = map[cell];                                                 \
+    for (int i = 0; i < n; i++, p += BYPP) {                                            \
+        u32 cell = cell_at(p, BYPP, SIX), v = map[cell];                                \
         if (__builtin_expect(!v, 0))                                                    \
-            v = ask(what, cell);                                                         \
+            v = ask(what, cell);                                                        \
         q[i] = (u8)v;                                                                   \
     }
-    if (src->bpp == 16 && src->gmask == 0x7E0)
-        ROW(2, ((u32)*(const u16 *)p >> 1 & 0x7FE0) | (p[0] & 31))
-    else if (src->bpp == 16)
-        ROW(2, *(const u16 *)p & 0x7FFF)
-    else if (src->bpp == 24)
-        ROW(3, cell_blue[p[0]] | cell_green[p[1]] | cell_red[p[2]])
-    else
-        ROW(4, cell_blue[p[0]] | cell_green[p[1]] | cell_red[p[2]])
-#undef ROW
+    BY_SOURCE(src, RUN);
+#undef RUN
 }
 
 static int cell_source(const struct surf *s)
@@ -170,8 +210,8 @@ static const u32 *blt_table(struct surf *s)
     return t;
 }
 
-/* n pixels at p, between 16 bits and 24 or 32, as BitBlt converts them. 0: not
- * these two */
+/* n pixels at p, between 16 bits and 24 or 32 or the two kinds of 16, as
+ * BitBlt converts them (convert16; spare: its simple). 0: not these two */
 static __attribute__((noinline)) int blt_row(struct surf *dst, u8 *q, struct surf *src, const u8 *p, int n, int spare)
 {
     if (src->bpp == 16 && dst->bpp >= 24 && cell_source(src)) {
@@ -187,6 +227,10 @@ static __attribute__((noinline)) int blt_row(struct surf *dst, u8 *q, struct sur
             row_32_16(q, p, n, dst->gmask == 0x7E0, spare);
         else
             row_24_16(q, p, n, dst->gmask == 0x7E0, on_chip(src));
+        return 1;
+    }
+    if (dst->bpp == 16 && src->bpp == 16 && dst->gmask != src->gmask && cell_source(dst) && cell_source(src)) {
+        row_16_16(q, p, n, dst->gmask == 0x7E0, !spare);
         return 1;
     }
     return 0;
@@ -211,16 +255,19 @@ static int direct_row(struct surf *dst, u8 *q, const struct surf *src, const u8 
             row_32_24(q, (const u32_ *)p, n);
         return 1;
     }
+    if (dst->bpp == 16 && src->bpp == 16) {
+        /* conv_pixels has yet another green, for GetDIBits */
+        int known = src->gmask == 0x7E0 || src->even_green;
+        return known && blt_row(dst, q, (struct surf *)src, p, n, 1);
+    }
     if (dst->bpp > 8)
         return blt_row(dst, q, (struct surf *)src, p, n, 0);
-    if (src->bpp < 24 || !static_screen(dst))
-        return 0;
-    if (near16.gen != screen_pal_gen + 1)
-        near16_init();
-    if (!near16.usable)
+    if (!cell_source(src) || !static_screen(dst))
         return 0;
     near_cells_init();
-    near_row(q, p, src->bpp / 8, n);
+    if (!near16.usable)
+        return 0;
+    near_row(q, src, p, n);
     return 1;
 }
 

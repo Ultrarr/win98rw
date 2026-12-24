@@ -16,64 +16,27 @@
 #include "regtext.h"
 #include "regwin.h"
 
-static void out_file(void *ctx, const char *s, unsigned n) { fwrite(s, 1, n, (FILE *)ctx); }
-
-static char *read_all(const char *path, unsigned *n)
-{
-    FILE *f = fopen(path, "rb");
-    if (!f)
-        return NULL;
-    fseek(f, 0, SEEK_END);
-    long sz = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    char *b = sz >= 0 ? malloc((size_t)sz + 1) : NULL;
-    if (b && fread(b, 1, (size_t)sz, f) != (size_t)sz) {
-        free(b);
-        b = NULL;
-    }
-    fclose(f);
-    if (b) {
-        b[sz] = 0;
-        *n = (unsigned)sz;
-    }
-    return b;
-}
-
 static int import(const char *path, int quiet)
 {
-    unsigned n, line;
-    char *t = read_all(path, &n);
-    if (!t) {
+    unsigned line;
+    int e = rt_import_file(path, &line);
+    if (e == RT_NOFILE)
         printf("Cannot open %s\n", path);
-        return 1;
-    }
-    int e = rt_import(t, n, &line);
-    free(t);
-    if (e)
+    else if (e)
         printf("%s: %d error(s), the first in line %u\n", path, e, line);
     else if (!quiet)
         printf("The information in %s has been entered into the registry.\n", path);
-    return e ? 1 : 0;
+    return e != 0;
 }
 
 static int export(const char *path, const char *key)
 {
-    FILE *f = fopen(path, "wb");
-    if (!f) {
+    LONG r = rt_export_file(path, key);
+    if (r == RT_NOFILE)
         printf("Cannot create %s\n", path);
-        return 1;
-    }
-    struct rt_out o = { out_file, f };
-    LONG r;
-    if (key)
-        r = rt_export(key, &o, 1);
-    else if (!(r = rt_export("HKEY_LOCAL_MACHINE", &o, 1)))
-        r = rt_export("HKEY_USERS", &o, 0);
-    if (fclose(f) || r) {
+    else if (r)
         printf("Cannot export %s (error %ld)\n", key ? key : "the registry", (long)r);
-        return 1;
-    }
-    return 0;
+    return r != 0;
 }
 
 /* ------------------------------------------------------ interactive */
@@ -113,22 +76,27 @@ static char *word(char **p)
     return w;
 }
 
-static HKEY open_cur(void)
+static HKEY open_key(const char *path)
 {
     const char *rest;
-    HKEY root = rt_root(cur, &rest), k;
-    if (!root || RegOpenKeyA(root, rest, &k) != ERROR_SUCCESS)
-        return NULL;
+    HKEY root = rt_root(path, &rest), k;
+    return root && RegOpenKeyA(root, rest, &k) == ERROR_SUCCESS ? k : NULL;
+}
+
+/* the current key, or a message */
+static HKEY open_cur(void)
+{
+    HKEY k = open_key(cur);
+    if (!k)
+        printf("Cannot open %s\n", cur);
     return k;
 }
 
 static void list(void)
 {
     HKEY k = open_cur();
-    if (!k) {
-        printf("Cannot open %s\n", cur);
+    if (!k)
         return;
-    }
     char name[260];
     for (DWORD i = 0; RegEnumKeyA(k, i, name, sizeof name) == ERROR_SUCCESS; i++)
         printf("  [%s]\n", name);
@@ -147,14 +115,8 @@ static void list(void)
 static void cd(const char *to)
 {
     char n[1024];
-    if (!strcmp(to, "\\")) {
-        char *s = strchr(cur, '\\');
-        if (s)
-            *s = 0;
-        return;
-    }
-    if (!strcmp(to, "..")) {
-        char *s = strrchr(cur, '\\');
+    if (!strcmp(to, "\\") || !strcmp(to, "..")) {
+        char *s = *to == '.' ? strrchr(cur, '\\') : strchr(cur, '\\');
         if (s)
             *s = 0;
         return;
@@ -163,13 +125,14 @@ static void cd(const char *to)
         snprintf(n, sizeof n, "%s", to);
     else
         snprintf(n, sizeof n, "%s\\%s", cur, to);
-    const char *rest;
-    HKEY root = rt_root(n, &rest), k;
-    if (!root || RegOpenKeyA(root, rest, &k) != ERROR_SUCCESS) {
+    HKEY k = open_key(n);
+    if (!k) {
         printf("No key %s\n", n);
         return;
     }
     RegCloseKey(k);
+    const char *rest;
+    HKEY root = rt_root(n, &rest);
     snprintf(cur, sizeof cur, "%s%s%s", rt_root_name(root), *rest ? "\\" : "", rest);
     size_t l = strlen(cur);
     while (l && cur[l - 1] == '\\')
@@ -179,10 +142,8 @@ static void cd(const char *to)
 static void set(char *name, char *val)
 {
     HKEY k = open_cur();
-    if (!k) {
-        printf("Cannot open %s\n", cur);
+    if (!k)
         return;
-    }
     if (!strcmp(name, "@"))
         name = "";
     LONG r;
@@ -253,7 +214,7 @@ static int interactive(void)
         else if (!strcmp(cmd, "cd"))
             printf("%s\n", cur);
         else if ((!strcmp(cmd, "md") || !strcmp(cmd, "rd")) && a) {
-            HKEY k = open_cur(), c;
+            HKEY k = open_key(cur), c;
             LONG r = !k ? ERROR_BADKEY : cmd[0] == 'm' ? RegCreateKeyA(k, a, &c) : RegDeleteKeyA(k, a);
             if (!r && cmd[0] == 'm')
                 RegCloseKey(c);
@@ -264,7 +225,7 @@ static int interactive(void)
         } else if (!strcmp(cmd, "set") && a && b)
             set(a, b);
         else if (!strcmp(cmd, "del") && a) {
-            HKEY k = open_cur();
+            HKEY k = open_key(cur);
             LONG r = k ? RegDeleteValueA(k, strcmp(a, "@") ? a : "") : ERROR_BADKEY;
             if (k)
                 RegCloseKey(k);
@@ -289,6 +250,9 @@ static int interactive(void)
     return 0;
 }
 
+/* is arg the switch c: /c or -c, in either case? */
+static int is_switch(const char *arg, char c) { return (*arg == '/' || *arg == '-') && (arg[1] | 0x20) == c && !arg[2]; }
+
 int main(int argc, char **argv)
 {
     int quiet = 0, rc = 0, i = 1;
@@ -298,11 +262,11 @@ int main(int argc, char **argv)
         int r = n && n < sizeof v && !_stricmp(v, "off") ? -1 : regwin_main(0);
         return r < 0 ? interactive() : r;
     }
-    if (!_stricmp(argv[1], "/c") || !strcmp(argv[1], "-c"))
+    if (is_switch(argv[1], 'c'))
         return interactive();
-    if (!_stricmp(argv[1], "/t") || !strcmp(argv[1], "-t"))
+    if (is_switch(argv[1], 't'))
         return regwin_main(1) ? 1 : 0;
-    if (!strcmp(argv[1], "/e") || !strcmp(argv[1], "/E") || !strcmp(argv[1], "-e")) {
+    if (is_switch(argv[1], 'e')) {
         if (argc < 3) {
             printf("REGEDIT /E file.reg [key]\n");
             return 1;
@@ -310,7 +274,7 @@ int main(int argc, char **argv)
         return export(argv[2], argc > 3 ? argv[3] : NULL);
     }
     for (; i < argc; i++) {
-        if (!strcmp(argv[i], "/s") || !strcmp(argv[i], "/S") || !strcmp(argv[i], "-s")) {
+        if (is_switch(argv[i], 's')) {
             quiet = 1;
             continue;
         }

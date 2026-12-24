@@ -3,7 +3,7 @@
 #ifndef SHELL_H
 #define SHELL_H
 #define _SHELL32_
-#include "../lib/mini.h"
+#include "../lib/path.h"
 #include <shellapi.h>
 #include <shlobj.h>
 
@@ -20,12 +20,33 @@ static inline int strncmp_i(const char *a, const char *b, unsigned n)
     }
     return 0;
 }
-static inline const char *strchr_(const char *s, int c)
+/* a decimal number, after spaces */
+static inline int num(const char *s)
 {
-    for (; *s; s++)
-        if (*s == (char)c)
-            return s;
-    return NULL;
+    int v = 0, neg;
+    while (*s == ' ')
+        s++;
+    neg = *s == '-';
+    for (s += neg; *s >= '0' && *s <= '9'; s++)
+        v = v * 10 + (*s - '0');
+    return neg ? -v : v;
+}
+/* path += \name, in MAX_PATH bytes; a path of "" becomes the name */
+static inline void path_add(char *d, const char *s)
+{
+    unsigned l = strlen(d);
+    if (l && d[l - 1] != '\\' && l < MAX_PATH - 1)
+        d[l++] = '\\';
+    strncpy_(d + l, s, MAX_PATH - l);
+}
+/* the last part of a path, with the backslash that may follow it */
+static inline const char *path_leaf(const char *p)
+{
+    const char *n = p;
+    for (; *p; p++)
+        if ((*p == '\\' || *p == '/') && p[1])
+            n = p + 1;
+    return n;
 }
 
 /* My Computer's item: the name IShellFolder gives it for parsing */
@@ -36,9 +57,11 @@ void mycomp_name(char *out, unsigned n);
 int path_is_drive(const char *p);
 void drive_name(const char *p, char *out, unsigned n);
 DWORD drive_attrs(const char *p);
-int is_dir_(const char *p);
-int lnk_read(const char *file, char *path, char *args, char *dir, int *show);
+int class_value(const char *key, char *out, unsigned n);    /* the default value of HKCR\key; 0 without one */
+int make_dirs(const char *path);                /* the folder and those above it; is it there now? */
+int del_tree(const char *path);                 /* a file or a whole folder; 0 or the error */
 int path_is_link(const char *path);
+/* what a shell link holds (link.c) */
 struct lnk_info {
     char path[MAX_PATH], args[MAX_PATH], dir[MAX_PATH], desc[MAX_PATH], icon[MAX_PATH];
     int icon_idx, show;

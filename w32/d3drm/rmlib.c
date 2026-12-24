@@ -113,7 +113,6 @@ void *realloc(void *p, size_t n)
 
 char *strcpy(char *d, const char *s) { char *r = d; while ((*d++ = *s++)) {} return r; }
 int strcmp(const char *a, const char *b) { return strcmp_(a, b); }
-int _stricmp(const char *a, const char *b) { return stricmp_(a, b); }
 int stricmp(const char *a, const char *b) { return stricmp_(a, b); }
 int _strnicmp(const char *a, const char *b, size_t n)
 {
@@ -125,6 +124,7 @@ int _strnicmp(const char *a, const char *b, size_t n)
     return 0;
 }
 int abs(int x) { return x < 0 ? -x : x; }
+
 /* The formatter for sprintf and the traces: the C formats the Wine
  * sources use, floating point included (%e %f %g), the # flag, precision
  * and the h l ll I I64 sizes. */
@@ -445,12 +445,8 @@ double cos(double x) { double r; __asm__("fcos" : "=t"(r) : "0"(x)); return r; }
 float sqrtf(float x) { return (float)sqrt(x); }
 float sinf(float x) { return (float)sin(x); }
 float cosf(float x) { return (float)cos(x); }
-void sincos(double x, double *s, double *c) { *s = sin(x); *c = cos(x); }
-void sincosf(float x, float *s, float *c) { *s = (float)sin(x); *c = (float)cos(x); }
 double atan2(double y, double x) { double r; __asm__("fpatan" : "=t"(r) : "0"(x), "u"(y) : "st(1)"); return r; }
 double acos(double x) { return atan2(sqrt(1.0 - x * x), x); }
-float acosf(float x) { return (float)acos(x); }
-double fabs(double x) { return __builtin_fabs(x); }
 double floor(double x)
 {
     if (!(x > -2147483648.0 && x < 2147483647.0))
@@ -459,4 +455,3 @@ double floor(double x)
     return r > x ? r - 1 : r;
 }
 float floorf(float x) { return (float)floor(x); }
-double ceil(double x) { return -floor(-x); }
