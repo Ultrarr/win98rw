@@ -13,7 +13,8 @@ main_log() {
     # DPMITEST lets a CPU without CPUID's DE bit miss the watchpoint (86Box
     # does). QEMU's debug registers work, so here it is a failure
     has 'DPMITEST: PASS' 'dpmi: bad client memory' 'dpmi: bad client memory at c0100ff4 (to be written' \
-        "dpmi: VM [0-9]*'s host is gone" 'DPMITEST: a watchpoint (0B00h) triggered on a write'
+        "dpmi: VM [0-9]*'s host is gone" 'DPMITEST: a watchpoint (0B00h) triggered on a write' \
+        'DPMITEST: a VxD hears when an interrupt of 0300h returns'
     never 'DPMITEST: no watchpoint hit'
     # DOS programs: full screen, in a window, and Windows programs from DOS
     has 'DOSWTEST: PASS' 'DOSWTEST: a key left in the keyboard controller still comes' 'DRUNTEST: PASS' 'dosrun: the desktop is back' \
@@ -51,6 +52,7 @@ main_log() {
     # program that did not start the driver. All must pass, and only the
     # W16RECT runs check the return to the desktop
     times 3+ 'HALTEST: HAL of the display driver, [0-9]* checks: PASS'
+    times 3+ 'HALTEST: bitmaps in video memory: 42 scenes'
     has 'HALTEST: DirectDraw desktop return: PASS' 'HALTEST: no HAL of the display driver, [0-9]* checks: PASS' \
         'HALTEST: from a second program: PASS' 'HALTEST: rectangular heap: PASS' 'HALTEST: banked display driver, [0-9]* checks: PASS' \
         'HALTEST: offscreen video memory, [0-9]* checks: PASS' 'HALTEST: primary gamma, [0-9]* checks: PASS' 'HALTEST: driver planar YUV: PASS'

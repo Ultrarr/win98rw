@@ -15,6 +15,7 @@ Get_VMM_Version         equ 00h
 Get_Cur_VM_Handle       equ 01h
 Get_Sys_VM_Handle       equ 03h
 Test_Sys_VM_Handle      equ 04h
+Call_When_VM_Returns    equ 0Dh
 Hook_V86_Int_Chain      equ 41h
 _HeapAllocate           equ 4Fh
 _HeapFree               equ 51h
@@ -1746,14 +1747,23 @@ jmp_cur_vm:
         VMMJmp  Get_Cur_VM_Handle
 
 ; Hook_V86_Int_Chain for INT 66h: takes AX=5678h (answers 8765h), passes
-; everything else on (CF set).
+; everything else on (CF set), AX=5679h with one more in BX when the handler
+; returns (DPMITEST).
 int66_hook:
+        cmp     word [ebp + Client_EAX], 5679h
+        je      .later
         cmp     word [ebp + Client_EAX], 5678h
         jne     .pass
         mov     word [ebp + Client_EAX], 8765h
         clc
         ret
+.later: xor     eax, eax                ; no time-out
+        mov     esi, int66_done
+        VMMCall Call_When_VM_Returns
 .pass:  stc
+        ret
+int66_done:
+        inc     word [ebp + Client_EBX]
         ret
 
 ; I/O handler for port 1E0h: EAX = data, ECX = type, EDX = port. Reads

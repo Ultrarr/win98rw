@@ -185,6 +185,9 @@ static void rm_call(struct regs *r, u32 fn)
         r->esp = LO16(sp + 6);
         if (vmm_v86_int(r, vec))
             return;
+        /* where it returns to may be another place now (Call_When_VM_Returns) */
+        poke16((r->ss << 4) + sp, (u16)r->eip);
+        poke16((r->ss << 4) + LO16(sp + 2), (u16)r->cs);
         r->cs = cs;
         r->eip = ip;
         r->esp = sp;

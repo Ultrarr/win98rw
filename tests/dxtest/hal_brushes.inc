@@ -365,6 +365,8 @@ static void t_moved_bitmaps(void)
                  (unsigned)brush_bits[0][k], (unsigned)brush_bits[1][k]);
         SelectObject(mem, om);
         DeleteObject(b);
+        if (none == 12)                 /* it has none: some take a second to set a mode */
+            break;
     }
     CHECK(!bad, "%d of 42 scenes differ in a bitmap in video memory", bad);
     /* CIRRUSMM.DRV makes none; those of other drivers are no use to GDI32,

@@ -45,8 +45,10 @@ case $suite in
         expect=('V86TEST: PASS' 'XMSTEST: PASS' 'EMSTEST: PASS' 'PICTEST: PASS') ;;
     vxd)
         main_boot=("${vxd_boot[@]}")
-        run=('VMTEST /T' 'VXDTEST /T' 'SVCTEST' 'DEVTEST')
-        expect=('VMTEST: PASS' 'VXDTEST: PASS' 'SVCTEST: PASS' 'DEVTEST: PASS') ;;
+        # DPMITEST's check 29 needs TESTVXD.VXD, which starts only on a full disk
+        run=('VMTEST /T' 'VXDTEST /T' 'SVCTEST' 'DEVTEST' 'DPMITEST /T')
+        expect=('VMTEST: PASS' 'VXDTEST: PASS' 'SVCTEST: PASS' 'DEVTEST: PASS' 'DPMITEST: PASS'
+                'DPMITEST: a VxD hears when an interrupt of 0300h returns') ;;
     dpmi)
         run=('DPMITEST /T' 'DPMITEST /T /B' 'DPMITEST /T /K')
         expect=('DPMITEST: PASS' 'DPMITEST: a watchpoint (0B00h) triggered on a write' 'dpmi: bad client memory at c0100ff4 (to be written') ;;
@@ -151,7 +153,9 @@ wait "$input"
     case $suite in
         dpmi) times 2+ 'dpmi: bad client memory' ;;                 # DPMITEST /B and /K
         w16) times 2 '^w16: W16FAIL: LibMain failed' ;;             # W16FAIL.DLL twice
-        ddraw-hal) times 3 'HALTEST: HAL of the display driver, [0-9]* checks: PASS' ;;     # /T on W16DISP, W16RECT, and /T /2
+        ddraw-hal)
+            times 3 'HALTEST: HAL of the display driver, [0-9]* checks: PASS'       # /T on W16DISP, W16RECT, and /T /2
+            times 3 'HALTEST: bitmaps in video memory: 42 scenes' ;;                # W16RECT's have a pitch of their own
     esac
 } >&2
 if ((rc != 1 || !ok)); then

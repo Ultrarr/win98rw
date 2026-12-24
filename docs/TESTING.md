@@ -137,6 +137,8 @@ programs:
   the line `a watchpoint (0B00h) triggered on a write`. A real 486 without
   the bit must print that line too. Check 27 in a DOS window exercises
   INT 2Fh AX=1681h, 1682h and 168Eh (critical sections and the window title).
+  Check 29, where TESTVXD.VXD is loaded: its `Call_When_VM_Returns` hears of the end
+  of an interrupt that 0300h simulates (`a VxD hears when an interrupt of 0300h returns`).
   `DPMITEST /B` is a program that breaks on
   purpose (its stack pointer is garbage when the timer interrupt
   arrives): the kernel log shows `dpmi: bad client memory at ...` and the

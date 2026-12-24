@@ -1027,6 +1027,8 @@ operations would set the byte that GDI32 keeps 0. The rules:
   64, two and one pixel values. Where the brushes differ in the 64 pixels at offset 78 alone, as with CIRRUSMM.DRV,
   it writes the pixels of all others there itself; otherwise the driver makes each one, and the log says `the display driver makes each pattern itself`.
   The brushes of the last eight patterns are kept until the mode or the palette changes.
+- **A new pattern at the old address.** V2000.DRV takes a pattern brush at the address of the last one
+  for the same brush, whatever its pixels are now. So GDI32 never writes a new pattern where the last one was: it changes to a spare brush.
 - **Greys and colours at 24 bpp.** A chip that fills bytes (GD5429) can fill a pixel of three equal bytes only,
   and its driver gives the DIB engine the others. GDI32 counts the engine's draws for the two kinds separately.
 - **What the chip does** is not in the GDIINFO. A driver passes the rest to
@@ -1109,14 +1111,16 @@ chip copies from them, with any raster operation, in the time of one call. The D
 - Style 5 (`OBJ_PBITMAP`) with a type 0 BITMAP without bits as the input. Without an output it returns the
   size, 0 or 80000000h if it does not want such a bitmap. S3MM.DRV refuses 8×8 and returns the room for the pixels
   too, in case they do not get into video memory. Those pages are never touched.
-- S3MM.DRV fills in a DIBENGINE (type 5250h). GDI32 uses it only if its selector and pitch are the
-  screen's, and writes the pixels at its bits offset itself. Style −5 deletes it.
+- The driver fills in a DIBENGINE (type 5250h). S3MM.DRV gives it the screen's selector and pitch. ATI2DRAA.DRV gives it a
+  selector of its own, the VRAM flag (8000h) and a pitch only as long as the chip needs. GDI32 uses either, if the bitmap lies within
+  the selector's limit, and writes the pixels at its bits offset itself. Style −5 deletes it.
+- Before the CPU touches pixels, `BeginAccess` gets the object that the chip last drew on. ATI2DRAA.DRV does not wait for work on
+  a bitmap when it gets the screen.
 - `BitBlt` takes it as the source like a bitmap in memory. From one in memory S3MM.DRV leaves every `BitBlt` to the
   engine, so GDI32 does not hand it those.
 
-Other drivers have RC_DEVBITS, but their bitmaps are no use to GDI32: GX95.DRV and V2000.DRV refuse them all, MGAPDX64.DRV
-leaves them in system memory (its own 16-bit block, DIBENGINE without VRAM), and ATI2DRAA.DRV puts them in video memory with another selector and a pitch of
-their own. After 8 failures in a row without a single good bitmap GDI32 stops asking until the depth or the pitch changes.
+Other drivers have RC_DEVBITS, but their bitmaps are no use to GDI32: GX95.DRV and V2000.DRV refuse them all, and MGAPDX64.DRV
+leaves them in system memory (its own 16-bit block, DIBENGINE without VRAM). After 8 failures in a row without a single good bitmap GDI32 stops asking until the depth or the pitch changes.
 
 On SE all bitmaps like the screen are there at 8 bits a pixel, as long as there is room. A bitmap of GDI32 starts in system memory and
 moves to video memory when that pays (`drv_weigh` in `drvbmp.c`). Its surface then is the driver's object: the driver gets that as the

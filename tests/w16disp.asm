@@ -34,7 +34,7 @@
 CODE_AT equ     200h
 %ifdef RECT_HEAP
 DATA_AT equ     0C00h
-NONRES_AT equ   1800h
+NONRES_AT equ   1A00h
 %else
 DATA_AT equ     800h
 NONRES_AT equ   1000h
@@ -189,8 +189,46 @@ libmain:
         retf
 
 ; the drawing functions are DIBENG's
-bitblt: jmp     0:0FFFFh
+bitblt:
+%ifdef RECT_HEAP
+; As V2000.DRV: a pattern brush where the last one was is the last one,
+; whatever its pixels are now, until RealizeObject makes one there.
+; BitBlt(..., rop, lpPBrush at BP+10, lpDrawMode at BP+6)
+        prologue
+        pushad
+        push    es
+        mov     eax, [bp + 10]
+        test    eax, eax
+        jz      .draw
+        les     si, [bp + 10]
+        test    byte [es:si], 1         ; COLORSOLID
+        jnz     .draw
+        cmp     eax, [brush_at]
+        je      .last
+        call    keep_brush
+.last:  mov     word [bp + 10], brush
+        mov     [bp + 12], ds
+.draw:  pop     es
+        popad
+        pop     ds
+        pop     bp
+        dec     bp
+%endif
+        jmp     0:0FFFFh
 fix_bitblt equ $ - 4
+%ifdef RECT_HEAP
+; the brush at ES:SI, EAX, is the last one
+keep_brush:
+        mov     [brush_at], eax
+        mov     di, brush
+        mov     cx, BRUSH_BYTES / 2
+.copy:  mov     ax, [es:si]
+        mov     [di], ax
+        add     si, 2
+        add     di, 2
+        loop    .copy
+        ret
+%endif
 colorinfo:
         jmp     0:0FFFFh
 fix_colorinfo equ $ - 4
@@ -559,12 +597,37 @@ realize:
         je      .bitmap
         cmp     word [bp + 18], -5
         je      .free
+%ifdef RECT_HEAP
+        cmp     word [bp + 18], 2       ; OBJ_BRUSH
+        je      .brush
+%endif
         pop     ds
         pop     bp
         dec     bp
 %endif
         jmp     0:0FFFFh
 fix_realize equ $ - 4
+%ifdef RECT_HEAP
+.brush: push    dword [bp + 20]         ; the same call, then look at the brush
+        push    word [bp + 18]
+        push    dword [bp + 14]
+        push    dword [bp + 10]
+        push    dword [bp + 6]
+        call    0:0FFFFh
+fix_brush equ $ - 4
+        pushad
+        push    es
+        mov     eax, [bp + 10]          ; lpOutObj, NULL: only the size
+        test    eax, eax
+        jz      .kept
+        les     si, [bp + 10]
+        test    byte [es:si], 1
+        jnz     .kept
+        call    keep_brush
+.kept:  pop     es
+        popad
+        epilogue 18
+%endif
 %ifndef BANKED
 ; Rows of video memory after the last bitmap. They are free again when
 ; no bitmap is left. The object is a DIBENGINE like the screen's.
@@ -601,6 +664,18 @@ fix_realize equ $ - 4
         pop     ds
         mov     [es:bx + 2], ax
         mov     [es:bx + 4], dx
+%ifdef RECT_HEAP                         ; rows only as long as needed, as ATI2DRAA.DRV's
+        movzx   si, byte [es:bx + 9]
+        shr     si, 3
+        push    dx
+        imul    si, ax
+        pop     dx
+        add     si, 7
+        and     si, ~7
+        mov     [es:bx + 6], si
+        mov     [es:bx + 14], si
+        or      word [es:bx + 28], 8000h ; VRAM
+%endif
         mov     word [es:bx + 18], 0    ; not the screen
         mov     word [es:bx + 20], 0
         push    es
@@ -1045,6 +1120,8 @@ code_end:
 %endif
 %ifdef RECT_HEAP
         db      3, 1
+        dw      fix_brush, 2, 10
+        db      3, 1
         dw      fix_dc, 3, 53
         db      3, 1
         dw      fix_escape, 3, 38
@@ -1201,6 +1278,10 @@ bmi:    dd      40, 640, -480
 %assign i i + 1
 %endrep
 %ifdef RECT_HEAP
+        align   4
+BRUSH_BYTES equ 334                     ; a DIB_Brush of the DDK
+brush_at: dd    0                       ; the pattern brush last drawn with
+brush:  times BRUSH_BYTES db 0
 %ifdef HIGH_COLOR
         align   4
 tallbmi: dd     40, 640, -480

@@ -11,7 +11,8 @@
 ; that a freed block comes back at its address (check 19) and that its
 ; DPMI memory has a limit (check 23). Everywhere it also checks that a
 ; timer IRQ chained to the host keeps registers and flags (20), exception
-; handlers (21) and the coprocessor status (22).
+; handlers (21) and the coprocessor status (22), and with TESTVXD.VXD that
+; its Call_When_VM_Returns hears of an interrupt simulated with 0300h (29).
 ; Usage: DPMITEST [/T] [/D]. /D: in VM 1 that the desktop handed over (DRUNTEST),
 ; also checks 14 and 15. Exit code = number of the failed check, 0 = pass.
 ;
@@ -908,7 +909,39 @@ pm32:
         mov     esi, msg_reuse
         call    print32
 
-.pass:  mov     esi, msg_pass
+.pass:  ; 29: TESTVXD.VXD hooks INT 66h; for AX=5679h it adds 1 to BX when
+        ; the interrupt returns, after our handler has doubled BX
+        mov     ax, 1684h
+        mov     bx, 7A57h
+        mov     cx, 2Fh
+        call    rm_int
+        jc      .f29
+        cmp     word [rm_es], 0
+        je      .p29                    ; not there
+        mov     ax, 0200h
+        mov     bl, 66h
+        int     31h
+        push    ecx
+        push    edx
+        mov     cx, [rmseg]
+        mov     dx, rm66
+        mov     ax, 0201h
+        mov     bl, 66h
+        int     31h
+        mov     ax, 5679h
+        mov     bx, 33
+        mov     cx, 66h
+        call    rm_int
+        pop     edx
+        pop     ecx
+        mov     ax, 0201h
+        mov     bl, 66h
+        int     31h
+        cmp     word [rm_ebx], 67
+        jne     .f29
+        mov     esi, msg_ret
+        call    print32
+.p29:   mov     esi, msg_pass
         call    print32
         mov     ax, 4C00h               ; exit straight from protected mode
         int     21h
@@ -976,6 +1009,9 @@ pm32:
         jmp     fail32
 .f26:   mov     al, 26
         mov     esi, msg_f26
+        jmp     fail32
+.f29:   mov     al, 29
+        mov     esi, msg_f29
         jmp     fail32
 .f27p:  pop     es
         mov     al, 27
@@ -1075,6 +1111,29 @@ free_blk:
         mov     di, [mem_handle]
         mov     si, [mem_handle+2]
         int     31h
+        ret
+
+        bits    16
+rm66:   add     bx, bx
+        iret
+        bits    32
+
+; real-mode INT CL with AX and BX (0300h); the results in rmcs
+rm_int: push    es
+        push    eax
+        call    clear_rmcs
+        pop     eax
+        mov     [rm_eax], ax
+        mov     [rm_ebx], bx
+        push    ds
+        pop     es
+        mov     edi, rmcs
+        mov     bl, cl
+        mov     bh, 0
+        xor     cx, cx
+        mov     ax, 0300h
+        int     31h
+        pop     es
         ret
 
 ; INT 21h with the registers in rmcs (0300h)
@@ -1314,6 +1373,8 @@ wp_msg     dd msg_wp
 msg_f26    db 'FAIL 26: debug watchpoints (0B00h-0B03h)', 13, 10, 0
 msg_title  db 'DPMITEST: INT 2Fh AX=168Eh sets the title its window reads', 13, 10, 0
 msg_f27    db 'FAIL 27: INT 2Fh AX=1681h/1682h/168Eh in a DOS VM', 13, 10, 0
+msg_ret    db 'DPMITEST: a VxD hears when an interrupt of 0300h returns', 13, 10, 0
+msg_f29    db 'FAIL 29: Call_When_VM_Returns for an interrupt of 0300h', 13, 10, 0
 title27    db 'DPMITEST title', 0
 title27_len equ $ - title27
 tbuf27     times 64 db 0

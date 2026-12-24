@@ -261,21 +261,44 @@ What was wrong in win98rw, by card:
   VxD memory was closed to its DLL; INT 31h 0800h gave another address than
   [`_MapPhysToLinear`](../cleanroom/vxd-services.md#13-ldt-selectors-and-descriptors-for-vxds).
 - **Rage 128**: the [VTDAPI device](../cleanroom/vxd-services.md#249-the-vtdapi-device), brushes with the
-  chip's settings, the DirectDraw object behind a surface. DOS windows showed the desktop's pixels as text, as the kernel refused
+  chip's settings, the DirectDraw object behind a surface, [bitmaps in video memory](#rage-128-bitmaps-in-video-memory) (#PRNUM). DOS windows showed the desktop's pixels as text, as the kernel refused
   to guard a frame buffer that the mini-VDD had mapped in pages it had reserved itself.
 - **Verite**: a [HAL without heaps](../cleanroom/ddhal.md#a-driver-without-heaps), CSVERITE.DLL's
   [own thunk stub](../cleanroom/win16-thunks.md#65-16---32-sl01), the mode in the registry while the driver sets it (V1000),
   wrong colours at 16 bits as [the masks alone say 5:6:5](../cleanroom/win16-display.md#5-dibeng), and a black square: the chip's own pointer (V1000).
+  On the V2200 (#PRNUM) the mini-VDD's waits for the end of an INT 10h of its driver
+  [never ended](../cleanroom/vxd-services.md#181-vmm-register-based), 137 of 139 in one HALTEST, which filled the kernel's table
+  (`Call_When_VM_Returns: too many waiting`), and the first pattern after a mode change was drawn
+  as [the one before it](../cleanroom/win16-display.md#fills-through-the-driver).
 - **TGUI9440**: INT 31h took all of EDI from 16-bit code, whose high half was garbage. The driver then
   repeated its mode set through INT 10h many times. Its hook of INT 10h got a 32-bit frame. A second program
   crashed, because the connection of the 16-to-32-bit thunks was in the memory of the first.
 - **MediaGX**: the card returns a palette register only while the screen does not use the palette, so a DOS picture came back from full screen in one colour.
   Its VGA BIOS hung in a DOS window on VBE function 4F05h, which the kernel now answers in text mode.
 
-GDI32 has no use for the [bitmaps in video memory](../cleanroom/win16-display.md#bitmaps-in-video-memory) of these drivers.
+GDI32 uses the [bitmaps in video memory](../cleanroom/win16-display.md#bitmaps-in-video-memory) of the TGUI9440's and the Rage 128's driver.
+The others have none that it could use.
 
 W16HIGH.DRV and W16TEST check these without the cards: 5:6:5 by the masks, a surface higher than the mode, the pointer off, INT 31h from 16-bit code,
-VTDAPI, and the thunks' connection. Lab scripts, probes and the SE disks' recipe: win98helpers, `templates/cloud86box/packgfx`.
+VTDAPI, and the thunks' connection. W16RECT.DRV (HALTEST) has bitmaps with a pitch of their own and takes a pattern brush where the last one was
+for the same, and DPMITEST's check 29 waits with TESTVXD.VXD for a simulated interrupt; all three fail without #PRNUM. Lab scripts, probes and the SE disks' recipe: win98helpers, `templates/cloud86box/packgfx`.
+
+#### Rage 128: bitmaps in video memory
+
+`ATI2DRAA.DRV` puts bitmaps like the screen in video memory through a selector of its own, in rows only as long as the
+chip needs. GDI32 did not use them until #PRNUM, so each copy between such a bitmap and the screen went over the bus. The CPU also has to wait with
+the bitmap as the argument of `BeginAccess`: with the screen it drew too early at 16 bits, and 13 of HALTEST's 42 scenes differed.
+
+42 GDI pictures drawn in and out of bitmaps have the same pixels as before and as on SE at 640×480 with 8 and 16 bits, except
+for one of lines, which differs from SE before and after. Times in ms, 86Box, 24 December 2026:
+
+| | 8 bits: before | now | SE | 16 bits: before | now | SE |
+|---|---|---|---|---|---|---|
+| The screen into a bitmap | 399 | 1 | 2 | 2 | 4 | 3 |
+| What is under a window, saved and put back | 148 | 3 | 2 | 8 | 8 | 3 |
+| Masked pictures into a bitmap | 53 | 10 | 11 | 156 | 19 | 13 |
+| Moves inside a bitmap | 12 | 10 | 5 | 54 | 18 | 5 |
+| A bitmap to the screen | 56 | 0 | 3 | | | |
 
 ### Matrox Impression Plus
 
