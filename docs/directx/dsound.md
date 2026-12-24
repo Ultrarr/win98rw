@@ -275,7 +275,10 @@ Windows 98 records through DirectSound on a card without a DirectSound
 capture driver by emulating it on `waveIn`, and so do we
 (`DSCCAPS_EMULDRIVER`). `DirectSoundCaptureEnumerate` lists the primary
 capture driver (NULL GUID) and the card's wave input, `GetDeviceID` maps
-`DSDEVID_DefaultCapture` and `DSDEVID_DefaultVoiceCapture` to it, and
+`DSDEVID_DefaultCapture` and `DSDEVID_DefaultVoiceCapture` to it (as on
+Windows 98 SE with DirectX 8.1, a NULL pointer is `DSERR_INVALIDPARAM`;
+`GUID_NULL`, an unknown GUID and a default without a card are
+`DSERR_NODRIVER`), and
 the class factory makes `CLSID_DirectSoundCapture`/`8` and
 `CLSID_DirectSoundFullDuplex` objects for `CoCreateInstance`.
 

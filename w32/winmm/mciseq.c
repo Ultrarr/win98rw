@@ -359,15 +359,16 @@ static MCIERROR load(struct seq *s, const char *path)
     if (f == INVALID_HANDLE_VALUE)
         return MCIERR_FILE_NOT_FOUND;
     DWORD n = GetFileSize(f, NULL), got = 0;
+    MCIERROR r = 0;
     s->data = n != INVALID_FILE_SIZE && n ? alloc(n) : NULL;
-    if (!s->data || !ReadFile(f, s->data, n, &got, NULL) || got != n) {
-        CloseHandle(f);
-        unload(s);
-        return s->data ? MCIERR_INVALID_FILE : MCIERR_OUT_OF_MEMORY;
-    }
+    if (!s->data)                           /* an empty MIDI file: as Windows 98 SE */
+        r = !n && s->wave ? MCIERR_INVALID_FILE : MCIERR_OUT_OF_MEMORY;
+    else if (!ReadFile(f, s->data, n, &got, NULL) || got != n)
+        r = MCIERR_INVALID_FILE;
     CloseHandle(f);
     s->size = n;
-    MCIERROR r = s->wave ? parse_wave(s) : parse(s);
+    if (!r)
+        r = s->wave ? parse_wave(s) : parse(s);
     if (r)
         unload(s);
     return r;

@@ -314,17 +314,23 @@ static void open_args(u8 fn, u32 argp, u32 *mode, u32 *action, u8 *attr)
     }
 }
 
+/* n bytes of the FAT file f, or an FSD's file h when f is NULL */
+static int read_file(struct fnode *f, u32 h, u32 pos, u8 *buf, u32 n, u32 *done)
+{
+    return f ? node_read(f, pos, buf, n, done) : ifs_rw(h, pos, buf, n, 0, done);
+}
+
 /* CX bytes read into the DTA; planar video memory (Dangerous Dave 2's
  * levels) through the VGA's write logic */
-static int read_dta(struct fnode *f, u32 pos, u32 dta, u32 n, u32 *done)
+static int read_dta(struct fnode *f, u32 h, u32 pos, u32 dta, u32 n, u32 *done)
 {
     if (!vvga_planar((uptr)dta, n))
-        return node_read(f, pos, (u8 *)V(dta), n, done);
+        return read_file(f, h, pos, (u8 *)V(dta), n, done);
     u8 tmp[512];
     int k = 0;
     while (!k && *done < n) {
         u32 m = n - *done > sizeof tmp ? sizeof tmp : n - *done, got = 0;
-        k = node_read(f, pos + *done, tmp, m, &got);
+        k = read_file(f, h, pos + *done, tmp, m, &got);
         vvga_kwrite((uptr)dta + *done, tmp, got);
         *done += got;
         if (got < m)
@@ -519,12 +525,12 @@ static int redirector(struct regs *r)
         break;
     case 0x08: case 0x09: {         /* read, write CX bytes at the DTA */
         u32 pos = peek32(V(esdi + 0x15)), n = r->ecx & 0xFFFF, done = 0, size = 0;
-        if (fsd) {
-            if (fn == 0x08)
+        if (fn == 0x08) {
+            if (fsd)
                 KIO_GATE(r, ifs_probe_rw(h, pos, n), return 1);
-            k = ifs_rw(h, pos, (void *)V(dta), n, fn == 0x09, &done);
-        } else if (fn == 0x08)
-            k = read_dta(f, pos, dta, n, &done);
+            k = read_dta(fsd ? NULL : f, h, pos, dta, n, &done);
+        } else if (fsd)
+            k = ifs_rw(h, pos, (void *)V(dta), n, 1, &done);
         else if (n) {
             k = node_write(f, pos, (u8 *)V(dta), n, &done);
             write_paced(done);

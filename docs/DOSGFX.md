@@ -60,6 +60,9 @@ emulator. A DOS file read with its buffer in planar video memory goes
 through the write logic byte by byte (`vvga_kwrite`), as the CPU's
 `REP MOVSB` would: every plane the map mask selects gets every byte
 (Dangerous Dave 2 loads its levels into spare video memory this way).
+Files on a CD or another FSD's drive and MSCDEX's sector reads (INT 2Fh
+AX=1508h, read long) go the same way (`read_dta` in `kernel/kfsdos.c`,
+`isofs_read`).
 Any other kernel access there faults and gets an ordinary page for a
 while (`vvga_kfault`), filled from the plane a read sees, or for a write
 from the first plane the map mask selects. Before the VM or the window
@@ -193,7 +196,9 @@ does nothing, as before.
 mode 4 (direct writes and the BIOS), mode 13h (linear memory, the DAC
 through the ports and the BIOS, BIOS pixels and teletype, the mouse in
 graphics), mode 12h (write modes 0 with set/reset and XOR, 1 and 2, read
-modes 0 and 1, the BIOS's 8 × 16 characters), full screen and back in
+modes 0 and 1, the BIOS's 8 × 16 characters, a file read by DOS into
+one plane and into all four, and with `cd.iso` in a drive, as in the
+`video` group, a file and a sector of it into all four), full screen and back in
 mode 12h with the picture checked again, copying a block as a bitmap,
 and mode X. DOSPRMPT checks the pixels of the picture it gets.
 `DOSWTEST` checks that a mode the window cannot show (0Fh) still waits

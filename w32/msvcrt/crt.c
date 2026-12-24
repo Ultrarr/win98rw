@@ -998,39 +998,82 @@ EXPORT char *CDECL asctime(const struct tm_ *t)
 
 EXPORT char *CDECL ctime(const time_t_ *t) { return asctime(localtime(t)); }
 
+/* v in w digits; bare: without its leading zeros */
+static char *digits(char *p, int v, int w, int bare)
+{
+    char d[4];
+    for (int i = w; i-- > 0; v /= 10)
+        d[i] = (char)('0' + v % 10);
+    int i = 0;
+    while (bare && i < w - 1 && d[i] == '0')
+        i++;
+    while (i < w)
+        *p++ = d[i++];
+    return p;
+}
+
+/* The C locale's strftime as Windows 98 SE's: "%#" drops leading zeros and
+ * makes %c and %x long, an unknown letter gives nothing, and 0 is the
+ * answer when the text and its end do not fit */
 EXPORT size_t CDECL strftime(char *s, size_t max, const char *f, const struct tm_ *t)
 {
+    static u8 zone;
     size_t n = 0;
-    char tmp[32];
-    for (; *f && n + 1 < max; f++) {
-        if (*f != '%') { s[n++] = *f; continue; }
-        const char *add = tmp;
-        char *p = tmp;
-        switch (*++f) {
-        case 'Y': { int y = t->year + 1900; p = two(two(p, y / 100), y % 100); break; }
-        case 'y': p = two(p, t->year % 100); break;
-        case 'm': p = two(p, t->mon + 1); break;
-        case 'd': p = two(p, t->mday); break;
-        case 'H': p = two(p, t->hour); break;
-        case 'M': p = two(p, t->min); break;
-        case 'S': p = two(p, t->sec); break;
-        case 'a': add = crt_days[t->wday % 7 * 2]; break;
-        case 'b': add = crt_months[t->mon % 12 * 2]; break;
-        case 'c': add = asctime(t); break;
-        case '%': *p++ = '%'; break;
-        default: *p++ = '%'; *p++ = *f; break;
-        }
-        if (add == tmp)
-            *p = 0;
-        while (*add && n + 1 < max)
-            s[n++] = *add++;
-        if (!*f)
-            break;
-    }
     if (!max)
         return 0;
+    for (; *f; f++) {
+        char tmp[64], *p = tmp;             /* the longest: "Wednesday, September 30, 1998 12:00:00" */
+        const char *add = tmp;
+        int bare = 0;
+        if (*f != '%') {
+            *p++ = *f;
+        } else {
+            if (*++f == '#') {
+                bare = 1;
+                f++;
+            }
+            switch (*f) {
+            case 'a': add = crt_days[t->wday % 7 * 2]; break;
+            case 'A': add = crt_days[t->wday % 7 * 2 + 1]; break;
+            case 'b': add = crt_months[t->mon % 12 * 2]; break;
+            case 'B': add = crt_months[t->mon % 12 * 2 + 1]; break;
+            case 'c': p += strftime(tmp, sizeof tmp, bare ? "%A, %B %d, %Y %X" : "%m/%d/%y %X", t); break;
+            case 'd': p = digits(p, t->mday, 2, bare); break;
+            case 'H': p = digits(p, t->hour, 2, bare); break;
+            case 'I': p = digits(p, (t->hour + 11) % 12 + 1, 2, bare); break;
+            case 'j': p = digits(p, t->yday + 1, 3, bare); break;
+            case 'm': p = digits(p, t->mon + 1, 2, bare); break;
+            case 'M': p = digits(p, t->min, 2, bare); break;
+            case 'p': add = t->hour < 12 ? "AM" : "PM"; break;
+            case 'S': p = digits(p, t->sec, 2, bare); break;
+            case 'U': p = digits(p, (t->yday + 7 - t->wday) / 7, 2, bare); break;              /* weeks from Sunday */
+            case 'w': p = digits(p, t->wday, 1, bare); break;
+            case 'W': p = digits(p, (t->yday + 7 - (t->wday + 6) % 7) / 7, 2, bare); break;    /* from Monday */
+            case 'x': p += strftime(tmp, sizeof tmp, bare ? "%A, %B %d, %Y" : "%m/%d/%y", t); break;
+            case 'X': p += strftime(tmp, sizeof tmp, "%H:%M:%S", t); break;
+            case 'y': p = digits(p, t->year % 100, 2, bare); break;
+            case 'Y': p = digits(p, t->year + 1900, 4, 0); break;
+            case 'z': case 'Z':
+                if (!zone) {
+                    zone = 1;
+                    _tzset();
+                }
+                add = _tzname[t->isdst != 0];
+                break;
+            case '%': *p++ = '%'; break;
+            case 0: f--; break;                 /* "%" at the end */
+            }
+        }
+        size_t len = add == tmp ? (size_t)(p - tmp) : strlen(add);
+        if (n + len >= max) {
+            s[n] = 0;
+            return 0;
+        }
+        memcpy(s + n, add, len);
+        n += len;
+    }
     s[n] = 0;
-    return *f ? 0 : n;
+    return n;
 }
 
 /* -------------------------------------------------------------- math */
