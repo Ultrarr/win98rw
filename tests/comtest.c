@@ -615,7 +615,23 @@ static void storage(void)
     HGLOBAL g = NULL;
     hr = GetHGlobalFromStream(st, &g);
     CHECK(27, hr == S_OK && g && GlobalSize(g) >= 100, "GetHGlobalFromStream", hr);
+    /* a clone has its own position and shares the bytes and their number */
+    IStream *cl = NULL;
+    STATSTG sg;
+    hr = IStream_Clone(st, &cl);
+    CHECK(27, hr == S_OK && cl, "IStream::Clone", hr);
+    IStream_Write(st, big + 100, 200, &n);              /* at 100: the source grows to 300 */
+    hr = IStream_Read(cl, back, 3000, &n);
+    CHECK(27, hr == S_OK && n == 200 && !memcmp(back, big + 100, 200), "a clone reads what its source wrote", n);
+    sz.QuadPart = 7;
+    IStream_SetSize(cl, sz);
+    hr = IStream_Stat(st, &sg, STATFLAG_NONAME);
+    CHECK(27, hr == S_OK && sg.cbSize.LowPart == 7, "the source after its clone's SetSize", sg.cbSize.LowPart);
     IStream_Release(st);
+    hr = IStream_Seek(cl, mv, STREAM_SEEK_SET, NULL);
+    CHECK(27, hr == S_OK && IStream_Read(cl, back, 3000, &n) == S_OK && n == 7 && !memcmp(back, big, 7),
+          "a clone after its source", n);
+    IStream_Release(cl);
 }
 
 /* 28: type libraries (OLEAUT32): a small MSFT library made here, with a
@@ -802,6 +818,26 @@ static void mfc_bits(void)
     LPSTR (WINAPI *comb)(LPSTR, LPCSTR, LPCSTR) = (void *)GetProcAddress(sh, "PathCombineA");
     BOOL (WINAPI *match)(LPCSTR, LPCSTR) = (void *)GetProcAddress(sh, "PathMatchSpecA");
     CHECK(29, unc && fname && ext && root && spec && comb && match, "SHLWAPI exports", 0);
+    /* StrToInt and StrToIntEx as on Windows 98 SE: only the second skips
+     * what stands in front */
+    int (WINAPI *toia)(LPCSTR) = (void *)GetProcAddress(sh, "StrToIntA");
+    int (WINAPI *toiw)(LPCWSTR) = (void *)GetProcAddress(sh, "StrToIntW");
+    BOOL (WINAPI *exa)(LPCSTR, DWORD, int *) = (void *)GetProcAddress(sh, "StrToIntExA");
+    BOOL (WINAPI *exw)(LPCWSTR, DWORD, int *) = (void *)GetProcAddress(sh, "StrToIntExW");
+    CHECK(29, toia && toiw && exa && exw, "StrToInt exports", 0);
+    static const struct { const char *s; int v, ok, ex, hex; } ti[] = {
+        { "12abc", 12, 1, 12, 12 }, { "-12", -12, 1, -12, -12 }, { " 12", 0, 1, 12, 12 }, { "+12", 0, 1, 12, 12 },
+        { "\n\t-7", 0, 1, -7, -7 }, { "\r12", 0, 0, 0, 0 }, { "-0x1F", 0, 1, 0, 31 }, { "- 1", 0, 0, 0, 0 }, { "", 0, 0, 0, 0 },
+    };
+    for (unsigned i = 0; i < sizeof ti / sizeof *ti; i++) {
+        WCHAR w[16];
+        int v[4] = { -1, -1, -1, -1 };
+        MultiByteToWideChar(CP_ACP, 0, ti[i].s, -1, w, 16);
+        CHECK(29, toia(ti[i].s) == ti[i].v && toiw(w) == ti[i].v, "StrToInt", i);
+        CHECK(29, exa(ti[i].s, 0, &v[0]) == ti[i].ok && exw(w, 0, &v[1]) == ti[i].ok && exa(ti[i].s, 1, &v[2]) == ti[i].ok &&
+                  exw(w, 1, &v[3]) == ti[i].ok && v[0] == ti[i].ex && v[1] == ti[i].ex && v[2] == ti[i].hex && v[3] == ti[i].hex,
+              "StrToIntEx", i);
+    }
     CHECK(29, unc("\\\\srv\\share") && !unc("C:\\WA"), "PathIsUNCA", 0);
     CHECK(29, !strcmp(fname("C:\\WA\\WA.EXE"), "WA.EXE"), "PathFindFileNameA", 0);
     CHECK(29, !strcmp(ext("C:\\W.A\\README"), "") && !strcmp(ext("A.B.TXT"), ".TXT"), "PathFindExtensionA", 0);

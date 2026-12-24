@@ -925,6 +925,10 @@ static void others(void)
     SHFILEINFOA sfi;
     memset(&sfi, 0, sizeof sfi);
     CHECK(41, SHGetFileInfoA("C:\\", 0, &sfi, sizeof sfi, SHGFI_ATTRIBUTES | SHGFI_DISPLAYNAME), "SHGetFileInfoA", 0);
+    /* "C:x" is a folder in C:'s current one, not the drive */
+    CHECK(41, SHGetFileInfoA("C:x", FILE_ATTRIBUTE_DIRECTORY, &sfi, sizeof sfi, SHGFI_TYPENAME | SHGFI_USEFILEATTRIBUTES) &&
+              !lstrcmpA(sfi.szTypeName, "File Folder"), "the type of C:x", 0);
+    CHECK(41, SHGetFileInfoA("C:\\", 0, &sfi, sizeof sfi, SHGFI_TYPENAME) && !lstrcmpA(sfi.szTypeName, "Local Disk"), "the type of C:", 0);
     CHECK(41, (INT_PTR)ShellExecuteA(NULL, "open", "C:\\NOFILE.XYZ", NULL, NULL, SW_SHOW) <= 32, "ShellExecuteA fails", 0);
 
     /* a copy into a folder that is not there yet makes it (Parkan's

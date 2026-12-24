@@ -607,6 +607,17 @@ static void check_mciwave(void)
     CHECK(59, mciSendStringA("status snd position", r, sizeof r, NULL) == 0 && same(r, "17640"), "the position at the end");
     CHECK(59, mciSendStringA("close snd", r, sizeof r, NULL) == 0, "MCI close");
     DeleteFileA("SNDTEST.WAV");
+    /* files without anything in them, the codes of Windows 98 SE */
+    static const struct { const char *name; MCIERROR err; } none[] = {
+        { "SNDNONE.MID", MCIERR_OUT_OF_MEMORY }, { "SNDNONE.WAV", MCIERR_INVALID_FILE },
+    };
+    for (unsigned i = 0; i < 2; i++) {
+        char cmd[64];
+        CloseHandle(CreateFileA(none[i].name, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL));
+        wsprintfA(cmd, "open %s alias none", none[i].name);
+        CHECK(59, mciSendStringA(cmd, r, sizeof r, NULL) == none[i].err, "MCI open of an empty file");
+        DeleteFileA(none[i].name);
+    }
     say("SNDTEST: MCI wave audio played\r\n");
 }
 

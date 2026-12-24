@@ -1837,7 +1837,7 @@ EXPORT HRESULT WINAPI StgSetTimes(const OLECHAR *name, const FILETIME *c, const 
 /* ------------------------------------------------------- global memory */
 
 /* Bytes in a global memory block. GlobalSize can be larger (our choice:
- * the logical size is the object's own, kept in each clone of a stream) */
+ * the logical size is the object's own; a stream's clones share it) */
 struct mem {
     HGLOBAL h;
     BOOL del;
@@ -1865,12 +1865,12 @@ static int mem_grow(struct mem *m, u32 n)
 }
 
 /* up to n bytes from pos into buf, *got of them */
-static HRESULT mem_read(struct mem *m, u32 pos, void *buf, u32 n, ULONG *got)
+static HRESULT mem_read(const struct mem *m, u32 pos, void *buf, u32 n, ULONG *got)
 {
-    u32 sz = (u32)GlobalSize(m->h);
-    if (m->size > sz)
-        m->size = sz;
-    u32 left = pos < m->size ? m->size - pos : 0;
+    u32 sz = (u32)GlobalSize(m->h);         /* less than size if its owner made it smaller */
+    if (sz > m->size)
+        sz = m->size;
+    u32 left = pos < sz ? sz - pos : 0;
     if (n > left)
         n = left;
     if (n) {
@@ -1924,11 +1924,16 @@ static HRESULT mem_stat(const struct mem *m, STATSTG *st, DWORD type)
 
 /* ---- a stream on it */
 
+/* what a stream shares with its clones: one that grows it grows them all */
+struct hgblock {
+    LONG refs;
+    struct mem m;
+};
+
 struct hgs {
     struct obj o;
-    struct mem m;
+    struct hgblock *b;
     u32 pos;
-    LONG *shared;               /* references to the block, among the clones */
 };
 
 static const IStreamVtbl hgs_vt;
@@ -1939,10 +1944,10 @@ static ULONG STDMETHODCALLTYPE h_release(IStream *t)
     struct hgs *s = HGS(t);
     LONG r = InterlockedDecrement(&s->o.refs);
     if (!r) {
-        if (!InterlockedDecrement(s->shared)) {
-            if (s->m.del)
-                GlobalFree(s->m.h);
-            zfree(s->shared);
+        if (!InterlockedDecrement(&s->b->refs)) {
+            if (s->b->m.del)
+                GlobalFree(s->b->m.h);
+            zfree(s->b);
         }
         zfree(s);
     }
@@ -1953,7 +1958,7 @@ static HRESULT STDMETHODCALLTYPE h_read(IStream *t, void *buf, ULONG n, ULONG *g
 {
     struct hgs *s = HGS(t);
     ULONG k;
-    HRESULT hr = mem_read(&s->m, s->pos, buf, n, &k);
+    HRESULT hr = mem_read(&s->b->m, s->pos, buf, n, &k);
     if (FAILED(hr))
         return hr;
     s->pos += k;
@@ -1971,7 +1976,7 @@ static HRESULT STDMETHODCALLTYPE h_write(IStream *t, const void *buf, ULONG n, U
         return S_OK;
     if (!buf)
         return STG_E_INVALIDPOINTER;
-    HRESULT hr = mem_write(&s->m, s->pos, buf, n, put);
+    HRESULT hr = mem_write(&s->b->m, s->pos, buf, n, put);
     if (SUCCEEDED(hr))
         s->pos += n;
     return hr;
@@ -1980,7 +1985,7 @@ static HRESULT STDMETHODCALLTYPE h_write(IStream *t, const void *buf, ULONG n, U
 static HRESULT STDMETHODCALLTYPE h_seek(IStream *t, LARGE_INTEGER d, DWORD from, ULARGE_INTEGER *np)
 {
     struct hgs *s = HGS(t);
-    s64 base = from == STREAM_SEEK_SET ? 0 : from == STREAM_SEEK_CUR ? (s64)s->pos : from == STREAM_SEEK_END ? (s64)s->m.size : -1;
+    s64 base = from == STREAM_SEEK_SET ? 0 : from == STREAM_SEEK_CUR ? (s64)s->pos : from == STREAM_SEEK_END ? (s64)s->b->m.size : -1;
     if (base < 0)
         return STG_E_INVALIDFUNCTION;
     s64 p = base + d.QuadPart;
@@ -1992,11 +1997,11 @@ static HRESULT STDMETHODCALLTYPE h_seek(IStream *t, LARGE_INTEGER d, DWORD from,
     return S_OK;
 }
 
-static HRESULT STDMETHODCALLTYPE h_setsize(IStream *t, ULARGE_INTEGER sz) { return mem_setsize(&HGS(t)->m, sz); }
+static HRESULT STDMETHODCALLTYPE h_setsize(IStream *t, ULARGE_INTEGER sz) { return mem_setsize(&HGS(t)->b->m, sz); }
 
 static HRESULT STDMETHODCALLTYPE h_stat(IStream *t, STATSTG *st, DWORD flag)
 {
-    return mem_stat(&HGS(t)->m, st, STGTY_STREAM);
+    return mem_stat(&HGS(t)->b->m, st, STGTY_STREAM);
 }
 
 static HRESULT STDMETHODCALLTYPE h_clone(IStream *t, IStream **out)
@@ -2008,7 +2013,7 @@ static HRESULT STDMETHODCALLTYPE h_clone(IStream *t, IStream **out)
         return E_OUTOFMEMORY;
     *x = *s;
     x->o.refs = 1;
-    InterlockedIncrement(s->shared);
+    InterlockedIncrement(&s->b->refs);
     *out = (IStream *)x;
     return S_OK;
 }
@@ -2024,15 +2029,15 @@ EXPORT HRESULT WINAPI CreateStreamOnHGlobal(HGLOBAL h, BOOL del, LPSTREAM *out)
         return E_INVALIDARG;
     *out = NULL;
     struct hgs *s = zalloc(sizeof *s);
-    LONG *sh = zalloc(sizeof *sh);
-    if (!s || !sh || !mem_init(&s->m, h, del)) {
+    struct hgblock *b = zalloc(sizeof *b);
+    if (!s || !b || !mem_init(&b->m, h, del)) {
         zfree(s);
-        zfree(sh);
+        zfree(b);
         return E_OUTOFMEMORY;
     }
     s->o = (struct obj){ &hgs_vt, 1 };
-    *sh = 1;
-    s->shared = sh;
+    b->refs = 1;
+    s->b = b;
     *out = (IStream *)s;
     return S_OK;
 }
@@ -2045,7 +2050,7 @@ EXPORT HRESULT WINAPI GetHGlobalFromStream(LPSTREAM t, HGLOBAL *h)
         *h = NULL;
         return E_INVALIDARG;
     }
-    *h = HGS(t)->m.h;
+    *h = HGS(t)->b->m.h;
     return S_OK;
 }
 

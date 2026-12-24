@@ -318,7 +318,7 @@ wdmconf() { # INF hardware-id file-it-must-install [INF hardware-id]...
 # the kernel load NTKERN.VXD early. TESTMP.INF installs the test GART
 # miniport for QEMU's host bridge (docs/cleanroom/gart.md); QEMU has no
 # AGP display adapter, so W98RW_GART=ON asks for it, and GARTTEST uses it
-cp "$root/tests/wdm/TESTWDM.INF" "$b/TESTWDM.SYS" "$root/tests/gart/TESTMP.INF" "$b/TESTMP.PCI" "$src/"
+cp "$root/tests/wdm/TESTWDM.INF" "$b/TESTWDM.SYS" "$b/TWFAIL.SYS" "$b/TWDEP.SYS" "$root/tests/gart/TESTMP.INF" "$b/TESTMP.PCI" "$src/"
 wdmconf TESTWDM.INF 'PCI\VEN_1234&DEV_11E8' TESTWDM.SYS TESTMP.INF 'PCI\VEN_8086&DEV_1237'
 # and HALTEST /N puts DirectDraw's nonlocal heap of W16AGP.DRV there
 disk wdm.img -- '@ECHO OFF' 'SET W98RW_GART=ON' 'W98RW /T NTKTEST.VXD' 'W32RUN WDMTEST /T' 'W32RUN GARTTEST /T' \

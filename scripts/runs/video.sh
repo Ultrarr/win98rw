@@ -27,7 +27,9 @@ group video && for m in $(machines 486:20 pentium3:64); do
     shot_start "cirrus-$id"
     # GUITEST runs twice, DXTEST three times and DOSPRMPT /T here (86 s on a
     # fast machine by 23.12, before DOSPRMPT)
-    boot 190 "$cpu" "$ram" "$log" -vga cirrus "${edu[@]}" -monitor "unix:$mon,server,nowait" -drive "$snap,file=$b/video.img"
+    # the CD is for GFXTEST, which reads it into planar video memory
+    boot 190 "$cpu" "$ram" "$log" -vga cirrus "${edu[@]}" -monitor "unix:$mon,server,nowait" -drive "$snap,file=$b/video.img" \
+        -drive "$ide,file=$b/cd.iso,index=2,media=cdrom,readonly=on"
     rc=$?
     shot_end "cirrus-$id"
     if [[ $cpu == pentium3 ]]; then
@@ -39,7 +41,8 @@ group video && for m in $(machines 486:20 pentium3:64); do
         'ddraw: chip driver for Cirrus Logic CL-GD5446' 'DXTEST: device Cirrus Logic CL-GD5446' 'DXTEST: PASS' 'D3DTEST: PASS' \
         'OVLTEST: .* drawn by the CPU: PASS' 'DXTEST: accelerator set by W98RW_ACCEL=compat: PASS' \
         'DXTEST: chip driver set by W98RW_DDHAL=0: PASS' 'ddraw: Cirrus Logic CL-GD5446 not used (emulation only)' \
-        'gdi: VBE 1.2 mode .*, banked window a0000' 'DOSPRMPT: PASS' 'ALL TESTS DONE'
+        'gdi: VBE 1.2 mode .*, banked window a0000' \
+        "GFXTEST: a CD's file and sector read into four planes" 'DOSPRMPT: PASS' 'ALL TESTS DONE'
     never 'mini-VDD .* PNP_NEW_DEVNODE'     # W98RW_VDD_PNP=0 on this disk
     times 2 'GUITEST: PASS'
     # the blitter did the work: copies and fills in both DXTEST runs that use it
@@ -142,7 +145,8 @@ group video && for m in $(machines 486:20 pentium3:64); do
     has 'configmg: PCI.VEN_1234&DEV_1111&SUBSYS_11001AF4&REV_02.008000 (node' \
         'ntk: NTKERN loaded for VxD services' 'NTKTEST: at Device_Init, without NTOSKRNL: passed 0000003f, failed 00000000' \
         'ntk: NTKERN started 1 device(s)' 'TESTWDM: interrupt and DPC: ok' 'TESTWDM: DMA: ok' \
-        'WDMTEST: driver checks 3ff passed, 0 failed' 'NTKTEST: through NTOSKRNL and TESTWDM.SYS: passed 0000007f, failed 00000000' \
+        'WDMTEST: driver checks 7ff passed, 0 failed' 'NTKTEST: through NTOSKRNL and TESTWDM.SYS: passed 0000007f, failed 00000000' \
+        'ntkern: TWDEP.SYS unloaded: TWFAIL.SYS did not load' \
         'WDMTEST: PASS' 'TESTMP: GARTInit instance 3, bridge 0:0 id 12378086' 'gart: win98rw test GART (TESTMP.PCI) for host bridge 12378086' \
         'TESTMP: map 3 at +2000' 'GARTTEST: the test miniport' 'GARTTEST: PASS' 'TESTMP: free 8, ' \
         'HALTEST: nonlocal heap at e' 'HALTEST: nonlocal video memory, [0-9]* checks: PASS' 'ALL TESTS DONE'

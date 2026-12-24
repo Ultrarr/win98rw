@@ -44,6 +44,7 @@ is an ordinary C program through our `MSVCRT.DLL`; checks 24-36 look up
 by name the calls Windows 98's `MSVCRT.DLL` has beyond the basics
 (finding files, `_dup`, drives, `_ecvt`, the extra math, `_spawnl` of
 itself, the wide calls, the C++ classes' vftables and `type_info`).
+Check 22 compares `strftime` with [Windows 98 SE](#strftime-strtoint-and-streams-in-memory).
 Check 37 writes to an unbuffered stream and looks at the file after each call.
 
 Run `W32RUN W32TEST /CPU` in the test directory to see the x86 family
@@ -301,6 +302,25 @@ shows 40h), nor is that of another process's pages; the profile's path is `C:\WI
 `AddFontResource` sets the last error to 0; on SE `GetSystemTime` after
 `SetSystemTime` in March was one hour earlier than what was set; DOS's table shows a
 SUBST drive as [a redirected one](../cleanroom/subst.md#our-choices).
+
+## strftime, StrToInt and streams in memory
+
+What Windows 98 SE answers (QEMU, SMALLPRB of
+[win98helpers](../TESTING.md#reusing-win98helpers), `templates/qemu/smallprb`),
+and win98rw with it. CRTTEST 22 and COMTEST 27 and 29 check it.
+
+- `strftime` in the C locale: `%c` is `12/24/26 03:05:07`, `%x` and `%X` its
+  halves. `%#c` and `%#x` are long (`Thursday, December 24, 2026`), and `#`
+  drops the leading zeros of a number. A letter it does not know gives
+  nothing. It returns 0 when the text and its end do not fit. `%z` and `%Z`
+  are the name of the time zone, which is `GMT` here unless `TZ` is set.
+- `StrToIntA` and `StrToIntW` take digits or `-` and digits: a space or a
+  `+` in front makes the answer 0. `StrToIntExA` and `StrToIntExW` skip
+  spaces, tabs and line feeds, take either sign, and ignore the sign of a
+  hexadecimal number.
+- A clone of a stream on global memory (`CreateStreamOnHGlobal`) has its own
+  position. The bytes and the size are shared: the clone sees the source
+  grow, and `SetSize` on one holds for all.
 
 ## Less common exports of USER32
 

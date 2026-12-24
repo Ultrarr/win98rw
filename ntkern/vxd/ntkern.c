@@ -251,6 +251,30 @@ static void drop(struct ntk_module *m)
     k->free(m);
 }
 
+/* m, the newest load that is not done, found an import missing: it goes, and
+ * so do the modules loaded for it, which are those before it in the list.
+ * Nothing in them has run yet. The older modules they import lose a
+ * reference each. */
+static void undo_load(struct ntk_module *m)
+{
+    struct ntk_module *rest = m->next, *x, *next;
+    for (x = modules; x != rest; x = x->next) {
+        struct pe_opt *o = opt_of(x->base);
+        if (o->ndirs <= DIR_IMPORT || !o->dir[DIR_IMPORT].rva)
+            continue;
+        for (struct pe_imp *d = (struct pe_imp *)(x->base + o->dir[DIR_IMPORT].rva); d->name; d++) {
+            struct ntk_module *t = ntk_find_module((const char *)(x->base + d->name));
+            if (t)
+                t->refs--;
+        }
+    }
+    for (x = modules, modules = rest; x != rest; x = next) {    /* m is the last of them */
+        next = x->next;
+        k->log("ntkern: %s unloaded: %s did not load\n", x->name, m->name);
+        drop(x);
+    }
+}
+
 /* Loads a module and what it imports (once; a second load counts). */
 struct ntk_module *ntk_load(const char *name)
 {
@@ -283,8 +307,7 @@ struct ntk_module *ntk_load(const char *name)
     m->next = modules;          /* first: a module importing it back finds it */
     modules = m;
     if (!bind_imports(m)) {
-        modules = m->next;
-        drop(m);
+        undo_load(m);
         return NULL;
     }
     k->log("ntkern: %s at %p, %u KiB\n", m->name, m->base, m->size / 1024);

@@ -334,6 +334,15 @@ $(eval $(call console,WDMTEST,tests/wdmtest.c))
 $(B)/TESTWDM.SYS: tests/wdm/testwdm.c tests/wdm/testwdm.h
 	@mkdir -p $(B)
 	$(MINGW) $(NATIVEFLAGS) -I$(DDKINC) -o $@ $< -lntoskrnl -lhal -lgcc
+# a driver whose import is missing from the module loaded for it
+$(B)/libtwdep.a: tests/wdm/twdep.def
+	@mkdir -p $(B)
+	$(MINGW:gcc=dlltool) -d $< -l $@
+$(B)/TWFAIL.SYS: tests/wdm/twfail.c $(B)/libtwdep.a
+	$(MINGW) $(NATIVEFLAGS) -o $@ $^ -lgcc
+$(B)/TWDEP.SYS: tests/wdm/twfail.c
+	@mkdir -p $(B)
+	$(MINGW) $(NATIVEFLAGS) -DTWDEP -o $@ $< -lgcc
 $(eval $(call console,KSTEST,tests/kstest.c,,setupapi ksuser))
 # when a render pin's writes complete, and its position (docs/WDM.md)
 $(eval $(call console,KSPOS,tests/kspos.c,,setupapi ksuser))

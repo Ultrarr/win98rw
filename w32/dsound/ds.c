@@ -1286,10 +1286,19 @@ EXPORT HRESULT WINAPI DirectSoundEnumerateW(LPDSENUMCALLBACKW cb, LPVOID ctx)
 
 EXPORT HRESULT WINAPI GetDeviceID(LPCGUID src, LPGUID dst)
 {
-    int cap = src && cap_guid(src);
-    if (!dst || (!cap && !our_guid(src)))
+    static const GUID none;
+    snd_ahead(DLL_WAITS());
+    if (!src || !dst)
         return DSERR_INVALIDPARAM;
-    *dst = cap ? W98RW_DSCDEV : W98RW_DSDEV;
+    /* names no device, though the calls that open one take it as the default */
+    if (same_guid(src, &none))
+        return DSERR_NODRIVER;
+    if (our_guid(src) && snd_load() && snd.name())
+        *dst = W98RW_DSDEV;
+    else if (cap_guid(src) && waveInGetNumDevs())
+        *dst = W98RW_DSCDEV;
+    else
+        return DSERR_NODRIVER;
     return DS_OK;
 }
 

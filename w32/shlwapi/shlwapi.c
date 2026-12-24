@@ -386,44 +386,61 @@ EXPORT LPWSTR WINAPI StrCatW(LPWSTR d, LPCWSTR s)
     return d;
 }
 
-/* decimal, or hex after "0x" with STIF_SUPPORT_HEX (1) */
-EXPORT BOOL WINAPI StrToIntExA(LPCSTR s, DWORD flags, int *out)
+/* Characters i, i + 1, ... of an ANSI or wide string as decimal digits */
+#define CH(i) (wide ? ((const WCHAR *)s)[i] : ((const BYTE *)s)[i])
+static int decimal(const void *s, int wide, unsigned i, int *out)
 {
-    int neg = 0, v = 0, any = 0;
-    if (!s || !out)
-        return FALSE;
-    while (*s == ' ' || *s == '\t')
-        s++;
-    if (*s == '-' || *s == '+')
-        neg = *s++ == '-';
-    if ((flags & 1) && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
-        for (s += 2; hexval(*s) >= 0; s++, any = 1)
-            v = v * 16 + hexval(*s);
-    } else
-        for (; *s >= '0' && *s <= '9'; s++, any = 1)
-            v = v * 10 + *s - '0';
-    *out = neg ? -v : v;
-    return any;
+    unsigned v = 0, from = i;
+    for (; CH(i) >= '0' && CH(i) <= '9'; i++)
+        v = v * 10 + CH(i) - '0';
+    *out = (int)v;
+    return i != from;
 }
 
-EXPORT int WINAPI StrToIntA(LPCSTR s)
+/* StrToInt as Windows 98 SE's: digits, or "-" and digits; a space or a "+"
+ * in front makes it 0 */
+static int to_int(const void *s, int wide)
 {
     int v = 0;
-    StrToIntExA(s, 0, &v);
+    if (s) {
+        int neg = CH(0) == '-';
+        decimal(s, wide, neg, &v);
+        if (neg)
+            v = (int)-(unsigned)v;
+    }
     return v;
 }
 
-EXPORT int WINAPI StrToIntW(LPCWSTR s)
+/* StrToIntEx: decimal, or hex after "0x" with STIF_SUPPORT_HEX (1), after
+ * spaces, tabs and line feeds and a sign, which hex ignores (as on SE) */
+static BOOL to_int_ex(const void *s, int wide, DWORD flags, int *out)
 {
-    int neg = 0, v = 0;
-    if (!s)
-        return 0;
-    if (*s == '-' || *s == '+')
-        neg = *s++ == '-';
-    for (; *s >= '0' && *s <= '9'; s++)
-        v = v * 10 + *s - '0';
-    return neg ? -v : v;
+    unsigned i = 0, v = 0;
+    if (!s || !out)
+        return FALSE;
+    while (CH(i) == ' ' || CH(i) == '\t' || CH(i) == '\n')
+        i++;
+    int neg = CH(i) == '-';
+    if (neg || CH(i) == '+')
+        i++;
+    if ((flags & 1) && CH(i) == '0' && (CH(i + 1) | 0x20) == 'x') {
+        unsigned from = i += 2;
+        for (; hexval(CH(i)) >= 0; i++)
+            v = v * 16 + (unsigned)hexval(CH(i));
+        *out = (int)v;
+        return i != from;
+    }
+    BOOL any = decimal(s, wide, i, out);
+    if (neg)
+        *out = (int)-(unsigned)*out;
+    return any;
 }
+#undef CH
+
+EXPORT int WINAPI StrToIntA(LPCSTR s) { return to_int(s, 0); }
+EXPORT int WINAPI StrToIntW(LPCWSTR s) { return to_int(s, 1); }
+EXPORT BOOL WINAPI StrToIntExA(LPCSTR s, DWORD flags, int *out) { return to_int_ex(s, 0, flags, out); }
+EXPORT BOOL WINAPI StrToIntExW(LPCWSTR s, DWORD flags, int *out) { return to_int_ex(s, 1, flags, out); }
 
 EXPORT BOOL WINAPI StrTrimA(LPSTR s, LPCSTR set)
 {

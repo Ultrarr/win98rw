@@ -65,7 +65,11 @@ Through the MCI sequencer (it reads .MID files of format 0 and 1 and
 RIFF RMID): an E6, 0.6 s, from a small SNDTEST.MID it writes; the log
 shows `SNDTEST: MIDI stream and MCI sequencer played`. Through MCI
 `waveaudio` (PCM .WAV files): 0.4 s and 0.2 s of a 1400 Hz tone, and
-`SNDTEST: MCI wave audio played`. AVI files play through the `avivideo`
+`SNDTEST: MCI wave audio played`. As on Windows 98 SE, opening an empty
+.MID file gives `MCIERR_OUT_OF_MEMORY`, an empty .WAV file and a file of
+either kind that cannot be read `MCIERR_INVALID_FILE`. SE also refuses a
+.MID file whose last track is cut short, which plays here as far as it
+goes. AVI files play through the `avivideo`
 driver (see [Video](graphics.md#video)). CD audio through MCI (`cdaudio`) is checked
 by CDW32 on the system images' CD (see the IFS run): QEMU's drive has one
 data track and no audio, so the checks are the table of contents, the
