@@ -79,7 +79,8 @@ With `DFCS_MONO` the outer ring is `COLOR_WINDOWFRAME`, else with `DFCS_FLAT` `C
 ## In windows
 
 The BUTTON control draws its boxes 13 pixels wide at the left edge of the window: `DFCS_INACTIVE` when it is disabled, `DFCS_PUSHED` while
-it is held, `DFCS_BUTTON3STATE` for the third state. The buttons of title bars and scroll bars have the signs above, by the size of the button.
+it is held, `DFCS_BUTTON3STATE` for the third state. The buttons of title bars and scroll bars have the signs above, by the size of the button. A pressed button
+of a scroll bar is [flat](scroll-bars.md#what-is-drawn), not `DFCS_PUSHED`.
 
 ## What differs on win98rw
 
@@ -93,5 +94,3 @@ it is held, `DFCS_BUTTON3STATE` for the third state. The buttons of title bars a
 - Rectangles of up to 4 pixels: Windows 98 answers 0 for buttons with a frame and leaves out parts of the frame. win98rw draws the
   frame and answers 1.
 - A BUTTON control that is disabled and pushed by `BM_SETSTATE` at once shows no mark on Windows 98. win98rw shows it.
-- Scroll bars (their [parts and sizes](scroll-bars.md)): with a white `COLOR_BTNHIGHLIGHT` the track has the checked ground on Windows 98
-  even when `COLOR_SCROLLBAR` differs from the face; win98rw takes `COLOR_SCROLLBAR` then.

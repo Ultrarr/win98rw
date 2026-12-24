@@ -107,6 +107,8 @@ want main && for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
         # Direct3D 8 and 9 on VBE, then on W16H555, whose screen is 5-5-5
         # where its mode list says 5-6-5 (CIRRUSMM.DRV on the GD5429)
         (( $(grep -c '^D3D8TEST: PASS' "$log") == 2 && $(grep -c '^D3D9TEST: PASS' "$log") == 2 )) || ok=0
+        # the scheduler's breakpoints (threads.inc) must not reach a program
+        grep -aq 'exception 80000004' "$log" && ok=0
         # The forced Pentium mixer must not hide a failure on the default path.
         (( $(grep -c '^DSTEST: PASS' "$log") == 2 )) || ok=0
         grep -q '^DSTEST: FAIL' "$log" && ok=0
