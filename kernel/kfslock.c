@@ -318,14 +318,8 @@ int kfs_int21(struct regs *r)
     } else {
         /* serial number, label and type at DS:DX (6900h, 440Dh/0866h) */
         u32 b = LIN(r->v86_ds, r->edx);
-        struct dirent e;
-        u32 idx = 0;
-        struct dpos pos;
         u8 vl[11];
-        memset(vl, ' ', 11);
-        static const u8 any[12] = "???????????";
-        if (!fat_dir_next(v, 0, &idx, any, A_VOL, &e, &pos))
-            memcpy(vl, e.name, 11);
+        fat_label(v, vl);
         poke16(V(b), 0);
         poke32(V(b + 2), v->serial);
         for (u32 i = 0; i < 11; i++)

@@ -3,12 +3,8 @@
  * and ADVAPI32. Specification: docs/cleanroom/win16-display.md, section 4.
  * Pascal arguments: the last one is at offset 0 of the frame's args.
  * SPDX-License-Identifier: GPL-2.0-or-later */
-#include "w16.h"
+#include "api16.h"
 #include <tlhelp32.h>
-
-#define A(f, o) arg_w(f, o)
-#define D(f, o) arg_d(f, o)
-#define P(f, o) ((char *)w16_lin(arg_d(f, o)))
 
 /* ---------------------------------------------------------- constants */
 
@@ -31,12 +27,10 @@ u16 w16_const_sel(u32 lin)
     return csel[i];
 }
 
-void w16_kernel_init(void) { }
-
 /* --------------------------------------------------------- global heap */
 
 #define MAXGLOBAL 256
-static struct { u16 sel, tiles; u32 lin, size; u8 discardable, locks; } glob[MAXGLOBAL];
+static struct gblk { u16 sel, tiles; u32 lin, size; u8 discardable, locks; } glob[MAXGLOBAL];
 
 /* Windows 98 returns an even handle and a selector one higher, also
  * for fixed blocks. Keep selectors internally, including resources. */
@@ -56,30 +50,34 @@ static u16 galloc(u32 size, u16 flags)
         return 0;
     if (flags & GMEM_ZEROINIT)
         memset(p, 0, size);
-    for (int i = 0; i < MAXGLOBAL; i++)
-        if (!glob[i].sel) {
-            u32 n = size ? (size + 0xFFFF) >> 16 : 1;
-            u16 sel = n > 1 ? w16_sel_tiles((u32)p, size, n) : w16_sel_new((u32)p, size ? size - 1 : 0, 0);
-            if (!sel)
+    for (struct gblk *g = glob; g < glob + MAXGLOBAL; g++)
+        if (!g->sel) {
+            g->sel = w16_sels_new(p, size, &g->tiles);
+            if (!g->sel)
                 break;
-            glob[i].tiles = (u16)n;
-            glob[i].sel = sel;
-            glob[i].lin = (u32)p;
-            glob[i].size = size;
-            glob[i].discardable = !!(flags & GMEM_DISCARDABLE);
-            glob[i].locks = 0;
-            return glob[i].sel;
+            g->lin = (u32)p;
+            g->size = size;
+            g->discardable = !!(flags & GMEM_DISCARDABLE);
+            g->locks = 0;
+            return g->sel;
         }
     mem_free(p);
     return 0;
 }
 
-static int gfind(u16 sel)
+static struct gblk *gfind(u16 h)
 {
-    for (int i = 0; i < MAXGLOBAL; i++)
-        if (glob[i].sel && glob[i].sel == (sel | 1))
-            return i;
-    return -1;
+    for (struct gblk *g = glob; g < glob + MAXGLOBAL; g++)
+        if (g->sel && g->sel == (h | 1))
+            return g;
+    return 0;
+}
+
+static void gfree(struct gblk *g)
+{
+    w16_sels_free(g->sel, g->tiles);
+    mem_free((void *)g->lin);
+    g->sel = 0;
 }
 
 /* for the DDE messages (dde16.c): a global block with a copy of n bytes,
@@ -87,33 +85,26 @@ static int gfind(u16 sel)
 u16 w16_gcopy(const void *p, u32 n)
 {
     u16 s = galloc(n ? n : 1, 0);
-    int i = gfind(s);
-    if (i < 0)
-        return 0;
-    if (p && n)
-        memcpy((void *)glob[i].lin, p, n);
+    if (s && p && n)
+        memcpy((void *)gfind(s)->lin, p, n);
     return ghandle(s);
 }
 
 void *w16_gmem(u16 h, u32 *size)
 {
-    int i = gfind(h);
-    if (i < 0 || !glob[i].size)
+    struct gblk *g = gfind(h);
+    if (!g || !g->size)
         return 0;
     if (size)
-        *size = glob[i].size;
-    return (void *)glob[i].lin;
+        *size = g->size;
+    return (void *)g->lin;
 }
 
 void w16_gfree(u16 h)
 {
-    int i = gfind(h);
-    if (i < 0)
-        return;
-    for (u32 t = 0; t < glob[i].tiles; t++)
-        w16_sel_free((u16)(glob[i].sel + 8 * t));
-    mem_free((void *)glob[i].lin);
-    glob[i].sel = 0;
+    struct gblk *g = gfind(h);
+    if (g)
+        gfree(g);
 }
 
 static u32 GlobalAlloc16(struct w16frame *f)      /* (flags, size) */
@@ -128,49 +119,38 @@ static u32 GlobalAlloc16(struct w16frame *f)      /* (flags, size) */
 
 static u32 GlobalReAlloc16(struct w16frame *f)    /* (h, size, flags) */
 {
-    int i = gfind(A(f, 6));
-    u32 size = D(f, 2);
+    struct gblk *g = gfind(A(f, 6)), *n;
     u16 flags = A(f, 0);
-    if (i < 0)
+    if (!g)
         return 0;
     /* GMEM_MODIFY leaves the storage and the existing lock count alone. */
     if (flags & GMEM_MODIFY) {
-        if (glob[i].size)
-            glob[i].discardable = !!(flags & GMEM_DISCARDABLE);
-        return ghandle(glob[i].sel);
+        if (g->size)
+            g->discardable = !!(flags & GMEM_DISCARDABLE);
+        return ghandle(g->sel);
     }
-    if (!size)
+    if (!D(f, 2) || !(n = gfind(galloc(D(f, 2), flags))))
         return 0;
-    u16 n = galloc(size, flags);
-    int j = gfind(n);
-    if (j < 0)
-        return 0;
-    size = glob[j].size;
-    memcpy((void *)glob[j].lin, (void *)glob[i].lin, glob[i].size < size ? glob[i].size : size);
-    u32 tiles = glob[i].tiles;
-    u16 old = glob[i].sel;
-    mem_free((void *)glob[i].lin);
-    if (glob[j].tiles > tiles) {
+    memcpy((void *)n->lin, (void *)g->lin, g->size < n->size ? g->size : n->size);
+    if (n->tiles > g->tiles) {
         /* A larger run may need a new handle. */
-        glob[j].discardable = glob[i].discardable;
-        glob[j].locks = glob[i].locks;
-        for (u32 t = 0; t < tiles; t++)
-            w16_sel_free((u16)(old + 8 * t));
-        glob[i].sel = 0;
-        return ghandle(n);
+        n->discardable = g->discardable;
+        n->locks = g->locks;
+        gfree(g);
+        return ghandle(n->sel);
     }
-    /* Keep the first selector when shrinking, releasing any tail. */
-    while (tiles > glob[j].tiles)
-        w16_sel_free((u16)(old + 8 * --tiles));
-    glob[i].tiles = glob[j].tiles;
-    for (u32 t = 0; t < tiles; t++)
-        w16_sel_set((u16)(old + 8 * t), glob[j].lin + (t << 16), size - (t << 16) - 1);
-    glob[i].lin = glob[j].lin;
-    glob[i].size = size;
-    for (u32 t = 0; t < tiles; t++)
-        w16_sel_free((u16)(glob[j].sel + 8 * t));
-    glob[j].sel = 0;
-    return ghandle(old);
+    /* Keep the first selector when shrinking, releasing any tail: the
+     * new memory goes to the old selectors, and the old to n, to be freed. */
+    w16_sels_free((u16)(g->sel + 8 * n->tiles), g->tiles - n->tiles);
+    u32 old = g->lin;
+    g->tiles = n->tiles;
+    g->lin = n->lin;
+    g->size = n->size;
+    for (u32 t = 0; t < g->tiles; t++)
+        w16_sel_set((u16)(g->sel + 8 * t), g->lin + (t << 16), g->size - (t << 16) - 1);
+    n->lin = old;
+    gfree(n);
+    return ghandle(g->sel);
 }
 
 /* the selectors GlobalDOSAlloc gave out: GlobalFree releases their DOS
@@ -187,22 +167,23 @@ static void dos_mark(u16 sel, int on)
         dos_sels[sel >> 6] &= (u8)~(1u << ((sel >> 3) & 7));
 }
 
+/* 0 when freed, else the selector (Windows 98). A caller that still has
+ * the selector in DS or ES gets 0 there on return, as after FreeSelector. */
+static u32 GlobalDOSFree16(struct w16frame *f)
+{
+    u16 sel = A(f, 0);
+    if (w16_dos_free(sel))
+        return sel;
+    dos_mark(sel, 0);
+    return 0;
+}
+
 static u32 GlobalFree16(struct w16frame *f)
 {
-    int i = gfind(A(f, 0));
-    if (i < 0 && dos_sel(A(f, 0))) {
-        u16 sel = A(f, 0);
-        if (w16_dos_free(sel))
-            return sel;
-        dos_mark(sel, 0);
-        return 0;
-    }
-    if (i < 0)
-        return A(f, 0);
-    for (u32 t = 0; t < glob[i].tiles; t++)
-        w16_sel_free((u16)(glob[i].sel + 8 * t));
-    mem_free((void *)glob[i].lin);
-    glob[i].sel = 0;
+    struct gblk *g = gfind(A(f, 0));
+    if (!g)
+        return dos_sel(A(f, 0)) ? GlobalDOSFree16(f) : A(f, 0);
+    gfree(g);
     return 0;
 }
 
@@ -210,13 +191,13 @@ static u32 GlobalFree16(struct w16frame *f)
  * GlobalLock only on discardable ones. The low byte wraps at 256. */
 static u32 global_lock(u16 h, int wire)
 {
-    int i = gfind(h);
-    if (i >= 0) {
-        if (!glob[i].size)
+    struct gblk *g = gfind(h);
+    if (g) {
+        if (!g->size)
             return 0;
-        if (wire || glob[i].discardable)
-            glob[i].locks++;
-        return SEGPTR(glob[i].sel, 0);
+        if (wire || g->discardable)
+            g->locks++;
+        return SEGPTR(g->sel, 0);
     }
     if (h && !(h & 1) && w16_by_sel(h))
         return SEGPTR(h | 1, 0);
@@ -225,23 +206,21 @@ static u32 global_lock(u16 h, int wire)
 static u32 GlobalLock16(struct w16frame *f) { return global_lock(A(f, 0), 0); }
 static u32 GlobalUnlock16(struct w16frame *f)
 {
-    int i = gfind(A(f, 0));
-    if (i < 0 || !glob[i].discardable || !glob[i].locks)
-        return 0;
-    return --glob[i].locks;
+    struct gblk *g = gfind(A(f, 0));
+    return g && g->discardable && g->locks ? --g->locks : 0;
 }
 static u32 GlobalSize16(struct w16frame *f)
 {
     u16 h = A(f, 0);
-    int i = gfind(h);
-    return i >= 0 ? glob[i].size : h ? w16_sel_limit(h) + 1 : 0;
+    struct gblk *g = gfind(h);
+    return g ? g->size : h ? w16_sel_limit(h) + 1 : 0;
 }
 static u32 GlobalHandle16(struct w16frame *f)
 {
     u16 sel = A(f, 0);
     if (!sel || sel == 0xFFFF)
         return 0;
-    if (gfind(sel) >= 0 || w16_by_sel(sel))
+    if (gfind(sel) || w16_by_sel(sel))
         return SEGPTR(sel | 1, ghandle(sel));
     return SEGPTR(sel, sel);
 }
@@ -254,24 +233,21 @@ static u32 segment_handle(struct w16frame *f)
     return ghandle(sel == 0xFFFF ? (u16)f->ds : sel);
 }
 static u32 ret_arg0(struct w16frame *f) { return A(f, 0); }
-static u32 ret_one(struct w16frame *f) { (void)f; return 1; }
-static u32 ret_zero(struct w16frame *f) { (void)f; return 0; }
+u32 w16_ret0(struct w16frame *f) { return 0; }
+u32 w16_ret1(struct w16frame *f) { return 1; }
 
 /* ------------------------------------------------------------ selectors */
 
 static u32 FreeSelector16(struct w16frame *f) { w16_sel_free(A(f, 0)); return 0; }
 
-static u32 AllocCStoDSAlias16(struct w16frame *f)
+/* a new selector over the same memory */
+static u16 alias(u16 s, int code)
 {
-    u16 s = A(f, 0);
-    return w16_sel_new(w16_sel_base(s), w16_sel_limit(s), w16_sel_rights(s) & 0x4000 ? 2 : 0);
+    return w16_sel_new(w16_sel_base(s), w16_sel_limit(s), code | (w16_sel_rights(s) & 0x4000 ? 2 : 0));
 }
 
-static u32 AllocDStoCSAlias16(struct w16frame *f)
-{
-    u16 s = A(f, 0);
-    return w16_sel_new(w16_sel_base(s), w16_sel_limit(s), 1 | (w16_sel_rights(s) & 0x4000 ? 2 : 0));
-}
+static u32 AllocCStoDSAlias16(struct w16frame *f) { return alias(A(f, 0), 0); }
+static u32 AllocDStoCSAlias16(struct w16frame *f) { return alias(A(f, 0), 1); }
 
 static int set_rights(u16 sel, u32 rights)
 {
@@ -368,21 +344,19 @@ static u32 GlobalDOSAlloc16(struct w16frame *f)
     return ((ax & 0xFFFF) << 16) | (dx & 0xFFFF);
 }
 
-/* 0 when freed, else the selector (Windows 98). A caller that still has
- * the selector in DS or ES gets 0 there on return, as after FreeSelector. */
-static u32 GlobalDOSFree16(struct w16frame *f)
-{
-    u16 sel = A(f, 0);
-    if (w16_dos_free(sel))
-        return sel;
-    dos_mark(sel, 0);
-    return 0;
-}
 
 /* -------------------------------------------------------------- modules */
 
-u16 w16_mod_handle(struct w16mod *m) { return m->autods ? m->seg[m->autods - 1].sel : m->hmod; }
-#define mod_handle w16_mod_handle
+u16 w16_mod_handle(struct w16mod *m) { return m->autods ? w16_ds_of(m) : m->hmod; }
+
+/* the name of a file without its extension, as a module's; n: room */
+static void stem(char *d, const char *file, u32 n)
+{
+    u32 i = 0;
+    for (; file[i] && file[i] != '.' && i < n - 1; i++)
+        d[i] = file[i];
+    d[i] = 0;
+}
 
 static u32 GetModuleHandle16(struct w16frame *f)  /* (name) */
 {
@@ -392,20 +366,14 @@ static u32 GetModuleHandle16(struct w16frame *f)  /* (name) */
         return m ? m->hmod : 0;
     }
     char name[16];
-    const char *s = w16_lin(p);
-    int n = 0, start = 0;
-    for (int i = 0; s[i]; i++)
-        if (s[i] == '\\' || s[i] == ':')
-            start = i + 1;
-    for (int i = start; s[i] && s[i] != '.' && n < 15; i++)
-        name[n++] = s[i];
-    name[n] = 0;
+    const char *s = w16_lin(p), *file = path_base(s);
+    stem(name, file, sizeof name);
     struct w16mod *m = w16_find(name);
     if (!m && w16_builtin(name))    /* ours are always loaded */
         m = w16_open(name);
     /* MGAXDD.DRV asks for "mgapdx64.drv", whose module is called DISPLAY */
-    if (!m && s[start])
-        m = w16_find_file(s + start);
+    if (!m && *file)
+        m = w16_find_file(file);
     if (w16_trace)
         w16_log("GetModuleHandle(%x \"%s\") -> %x", p, s, m ? m->hmod : 0);
     return m ? m->hmod : 0;
@@ -441,21 +409,13 @@ static u32 GetProcAddress16(struct w16frame *f)   /* (h, name) */
 struct w16mod *w16_load_lib(const char *name, u16 caller_cs)
 {
     struct w16mod *m = 0;
-    int bare = 1;
-    for (const char *p = name; *p; p++)
-        if (*p == '\\' || *p == '/' || *p == ':')
-            bare = 0;
+    int bare = path_base(name) == name;
     if (bare) {                     /* "WIN87EM.DLL": a module loaded or built in */
         char mod[9];
-        int i = 0;
-        while (name[i] && name[i] != '.' && i < 8) {
-            mod[i] = (char)(name[i] >= 'a' && name[i] <= 'z' ? name[i] - 32 : name[i]);
-            i++;
-        }
-        mod[i] = 0;
-        if (!name[i] || name[i] == '.')
-            if (w16_find(mod) || w16_builtin(mod))
-                m = w16_open(mod);
+        stem(mod, name, sizeof mod);
+        char end = name[strlen(mod)];
+        if ((!end || end == '.') && (w16_find(mod) || w16_builtin(mod)))
+            m = w16_open(mod);
     }
     if (!m)
         m = w16_load(name);
@@ -463,13 +423,9 @@ struct w16mod *w16_load_lib(const char *name, u16 caller_cs)
     struct w16mod *caller = bare && !m ? w16_by_sel(caller_cs) : 0;
     if (caller) {
         strncpy_(path, caller->path, sizeof path - 16);
-        int cut = 0;
-        for (int i = 0; path[i]; i++)
-            if (path[i] == '\\' || path[i] == '/' || path[i] == ':')
-                cut = i + 1;
-        path[cut] = 0;
-        if (cut && strlen(path) + strlen(name) < sizeof path) {
-            strncpy_(path + cut, name, sizeof path - (unsigned)cut);
+        char *file = (char *)path_base(path);
+        if (file > path && (u32)(file - path) + strlen(name) < sizeof path) {
+            memcpy(file, name, strlen(name) + 1);
             m = w16_load(path);
         }
     }
@@ -482,13 +438,20 @@ static u32 LoadLibrary16(struct w16frame *f)
 {
     const char *name = P(f, 0);
     struct w16mod *m = name ? w16_load_lib(name, f->cs) : 0;
-    return m ? mod_handle(m) : 2;
+    return m ? w16_mod_handle(m) : 2;
 }
 
 /* ------------------------------------------------------------ resources */
 
 #define MAXRES 64
-static struct { struct w16mod *m; u32 off, len; u16 sel; } res[MAXRES];
+static struct res { struct w16mod *m; u32 off, len; u16 sel; } res[MAXRES];
+
+/* (h, hres): the resource of a handle, its number + 1 */
+static struct res *res_arg(struct w16frame *f)
+{
+    u16 i = A(f, 0);
+    return i && i <= MAXRES && res[i - 1].m ? &res[i - 1] : 0;
+}
 
 static u32 FindResource16(struct w16frame *f)     /* (h, name, type) */
 {
@@ -511,18 +474,10 @@ static u32 FindResource16(struct w16frame *f)     /* (h, name, type) */
 
 static u32 LoadResource16(struct w16frame *f)     /* (h, hres) */
 {
-    u16 i = A(f, 0);
-    if (!i || i > MAXRES || !res[i - 1].m)
-        return 0;
-    i--;
-    if (!res[i].sel) {
-        res[i].sel = galloc(res[i].len, 0);
-        int g = gfind(res[i].sel);
-        if (g < 0)
-            return 0;
-        memcpy((void *)glob[g].lin, res[i].m->image + res[i].off, res[i].len);
-    }
-    return res[i].sel;
+    struct res *r = res_arg(f);
+    if (r && !r->sel && (r->sel = galloc(r->len, 0)) != 0)
+        memcpy((void *)gfind(r->sel)->lin, r->m->image + r->off, r->len);
+    return r ? r->sel : 0;
 }
 
 void w16_res_drop(struct w16mod *m)
@@ -537,20 +492,20 @@ void w16_res_drop(struct w16mod *m)
 
 static u32 SizeofResource16(struct w16frame *f)   /* (h, hres) */
 {
-    u16 i = A(f, 0);
-    return i && i <= MAXRES && res[i - 1].m ? res[i - 1].len : 0;
+    struct res *r = res_arg(f);
+    return r ? r->len : 0;
 }
 
 /* AccessResource(h, hres): the module's file, open for reading, at the
  * resource; the caller closes it. Delphi 1 loads its forms this way. */
 static u32 AccessResource16(struct w16frame *f)
 {
-    u16 i = A(f, 0);
-    if (!i || i > MAXRES || !res[i - 1].m)
+    struct res *r = res_arg(f);
+    if (!r)
         return 0xFFFF;
-    HANDLE h = CreateFileA(res[i - 1].m->path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    HANDLE h = w16_open_read(r->m->path);
     if (h != INVALID_HANDLE_VALUE)
-        SetFilePointer(h, (LONG)res[i - 1].off, NULL, FILE_BEGIN);
+        SetFilePointer(h, (LONG)r->off, NULL, FILE_BEGIN);
     return w16_file_new(h);
 }
 
@@ -560,17 +515,15 @@ static u32 lstrcpy16(struct w16frame *f)          /* (dst, src) */
 {
     char *d = P(f, 4), *s = P(f, 0);
     if (d && s)
-        while ((*d++ = *s++)) { }
+        memcpy(d, s, strlen(s) + 1);
     return D(f, 4);
 }
 
 static u32 lstrcat16(struct w16frame *f)
 {
     char *d = P(f, 4), *s = P(f, 0);
-    if (d && s) {
-        while (*d) d++;
-        while ((*d++ = *s++)) { }
-    }
+    if (d && s)
+        memcpy(d + strlen(d), s, strlen(s) + 1);
     return D(f, 4);
 }
 
@@ -596,10 +549,10 @@ static u32 OutputDebugString16(struct w16frame *f)
 
 static u32 GetPrivateProfileInt16(struct w16frame *f)     /* (app, key, def, file) */
 {
-    u32 r = (u16)GetPrivateProfileIntA(P(f, 10), P(f, 6), (s16)A(f, 4), P(f, 0));
+    u32 r = (u16)GetPrivateProfileIntA(P(f, 10), P(f, 6), S(f, 4), P(f, 0));
     if (w16_trace)
-        w16_log("GetPrivateProfileInt([%s] %s, %d, %s) -> %d", P(f, 10) ? P(f, 10) : "", P(f, 6) ? P(f, 6) : "",
-                (s16)A(f, 4), P(f, 0) ? P(f, 0) : "", (int)r);
+        w16_log("GetPrivateProfileInt([%s] %s, %d, %s) -> %d", nz(P(f, 10)), nz(P(f, 6)),
+                S(f, 4), nz(P(f, 0)), (int)r);
     return r;
 }
 
@@ -611,16 +564,16 @@ static u32 GetPrivateProfileString16(struct w16frame *f)  /* (app, key, def, buf
 static u32 WritePrivateProfileString16(struct w16frame *f) /* (app, key, s, file) */
 {
     if (w16_trace)
-        w16_log("WritePrivateProfileString([%s] %s=%s, %s)", P(f, 12) ? P(f, 12) : "", P(f, 8) ? P(f, 8) : "",
-                P(f, 4) ? P(f, 4) : "", P(f, 0) ? P(f, 0) : "");
+        w16_log("WritePrivateProfileString([%s] %s=%s, %s)", nz(P(f, 12)), nz(P(f, 8)),
+                nz(P(f, 4)), nz(P(f, 0)));
     return WritePrivateProfileStringA(P(f, 12), P(f, 8), P(f, 4), P(f, 0));
 }
 
 static u32 GetProfileInt16(struct w16frame *f)            /* (app, key, def) */
 {
-    u32 r = (u16)GetProfileIntA(P(f, 6), P(f, 2), (s16)A(f, 0));
+    u32 r = (u16)GetProfileIntA(P(f, 6), P(f, 2), S(f, 0));
     if (w16_trace)
-        w16_log("GetProfileInt([%s] %s, %d) -> %d", P(f, 6) ? P(f, 6) : "", P(f, 2) ? P(f, 2) : "", (s16)A(f, 0), (int)r);
+        w16_log("GetProfileInt([%s] %s, %d) -> %d", nz(P(f, 6)), nz(P(f, 2)), S(f, 0), (int)r);
     return r;
 }
 
@@ -650,38 +603,30 @@ static const char *reg_name(segptr p)
 }
 
 /* handles are 32-bit on both sides; the predefined keys are the same */
-static u32 RegOpenKey16(struct w16frame *f)       /* (hkey, sub, phkey) */
+static u32 open_key(struct w16frame *f, int create)       /* (hkey, sub, phkey) */
 {
     HKEY k = 0;
-    LONG r = RegOpenKeyA((HKEY)D(f, 8), reg_name(D(f, 4)), &k);
-    if (r == ERROR_FILE_NOT_FOUND)
+    LONG r = (create ? RegCreateKeyA : RegOpenKeyA)((HKEY)D(f, 8), reg_name(D(f, 4)), &k);
+    if (!create && r == ERROR_FILE_NOT_FOUND)
         r = ERROR_CANTOPEN;
     if (P(f, 0))
         *(u32 *)P(f, 0) = (u32)k;
     if (w16_trace)
-        w16_log("RegOpenKey(%x, %s) -> %d, %x", D(f, 8), P(f, 4) ? P(f, 4) : "", (int)r, (u32)k);
+        w16_log("Reg%sKey(%x, %s) -> %d, %x", create ? "Create" : "Open", D(f, 8), nz(P(f, 4)), (int)r, (u32)k);
     return (u32)r;
 }
+u32 RegOpenKey16(struct w16frame *f) { return open_key(f, 0); }
+u32 RegCreateKey16(struct w16frame *f) { return open_key(f, 1); }
 
-static u32 RegCreateKey16(struct w16frame *f)
-{
-    HKEY k = 0;
-    LONG r = RegCreateKeyA((HKEY)D(f, 8), reg_name(D(f, 4)), &k);
-    if (P(f, 0))
-        *(u32 *)P(f, 0) = (u32)k;
-    if (w16_trace)
-        w16_log("RegCreateKey(%x, %s) -> %d, %x", D(f, 8), P(f, 4) ? P(f, 4) : "", (int)r, (u32)k);
-    return (u32)r;
-}
 
-static u32 RegCloseKey16(struct w16frame *f)
+u32 RegCloseKey16(struct w16frame *f)
 {
     if (w16_trace)
         w16_log("RegCloseKey(%x)", D(f, 0));
     return (u32)RegCloseKey((HKEY)D(f, 0));
 }
 
-static u32 RegQueryValue16(struct w16frame *f)    /* (hkey, sub, buf, pcb) */
+u32 RegQueryValue16(struct w16frame *f)    /* (hkey, sub, buf, pcb) */
 {
     /* data goes through our own buffer: only what the value holds is
      * written back, whatever *pcb claims (see RegEnumKey16) */
@@ -691,7 +636,7 @@ static u32 RegQueryValue16(struct w16frame *f)    /* (hkey, sub, buf, pcb) */
     LONG r = RegQueryValueA((HKEY)D(f, 12), reg_name(D(f, 8)), data, &cb);
     if (!r && P(f, 4)) {
         if (!pcb || (u32)cb > *pcb)
-            r = 234;                /* ERROR_MORE_DATA */
+            r = ERROR_MORE_DATA;
         else
             memcpy(P(f, 4), data, (u32)cb);
     }
@@ -720,13 +665,13 @@ static u32 RegQueryValueEx16(struct w16frame *f)  /* (hkey, name, res, ptype, da
     }
     if (!r && out) {
         if (!pcb || cb > *pcb)
-            r = 234;                /* ERROR_MORE_DATA */
+            r = ERROR_MORE_DATA;
         else
             memcpy(out, data, cb);
     }
     if (w16_trace)
-        w16_log("RegQueryValueEx(%x, %s) -> %d", D(f, 20), P(f, 16) ? P(f, 16) : "", (int)r);
-    if (!r || r == 234) {
+        w16_log("RegQueryValueEx(%x, %s) -> %d", D(f, 20), nz(P(f, 16)), (int)r);
+    if (!r || r == ERROR_MORE_DATA) {
         if (P(f, 8))
             *(u32 *)P(f, 8) = type;
         if (pcb)
@@ -738,7 +683,7 @@ static u32 RegQueryValueEx16(struct w16frame *f)  /* (hkey, name, res, ptype, da
 static u32 RegSetValueEx16(struct w16frame *f)    /* (hkey, name, res, type, data, cb) */
 {
     if (w16_trace)
-        w16_log("RegSetValueEx(%x, %s, type %d, %d bytes%s%s)", D(f, 20), P(f, 16) ? P(f, 16) : "", D(f, 8), D(f, 0),
+        w16_log("RegSetValueEx(%x, %s, type %d, %d bytes%s%s)", D(f, 20), nz(P(f, 16)), D(f, 8), D(f, 0),
                 D(f, 8) == 1 ? ": " : "", D(f, 8) == 1 && P(f, 4) ? P(f, 4) : "");
     if (w16_trace && D(f, 8) == 4 && P(f, 4))
         w16_log("  = %x", *(u32 *)P(f, 4));
@@ -762,7 +707,7 @@ static u32 RegSetValueEx16(struct w16frame *f)    /* (hkey, name, res, type, dat
     return (u32)r;
 }
 
-static u32 RegEnumKey16(struct w16frame *f)       /* (hkey, index, buf, cb) */
+u32 RegEnumKey16(struct w16frame *f)       /* (hkey, index, buf, cb) */
 {
     /* through our own buffer: a driver may pass cb larger than what is
      * left of its stack segment, and only the name is written back */
@@ -773,7 +718,7 @@ static u32 RegEnumKey16(struct w16frame *f)       /* (hkey, index, buf, cb) */
     if (!r) {
         u32 n = (u32)strlen(name) + 1;
         if (!buf || n > cb)
-            r = 234;                /* ERROR_MORE_DATA */
+            r = ERROR_MORE_DATA;
         else
             memcpy(buf, name, n);
     }
@@ -782,11 +727,11 @@ static u32 RegEnumKey16(struct w16frame *f)       /* (hkey, index, buf, cb) */
     return r;
 }
 
-static u32 RegDeleteKey16(struct w16frame *f)
+u32 RegDeleteKey16(struct w16frame *f)
 {
     LONG r = RegDeleteKeyA((HKEY)D(f, 4), reg_name(D(f, 0)));
     if (w16_trace)
-        w16_log("RegDeleteKey(%x, %s) -> %d", D(f, 4), P(f, 0) ? P(f, 0) : "", (int)r);
+        w16_log("RegDeleteKey(%x, %s) -> %d", D(f, 4), nz(P(f, 0)), (int)r);
     return (u32)r;
 }
 
@@ -794,12 +739,12 @@ static u32 RegDeleteValue16(struct w16frame *f)
 {
     LONG r = RegDeleteValueA((HKEY)D(f, 4), reg_name(D(f, 0)));
     if (w16_trace)
-        w16_log("RegDeleteValue(%x, %s) -> %d", D(f, 4), P(f, 0) ? P(f, 0) : "", (int)r);
+        w16_log("RegDeleteValue(%x, %s) -> %d", D(f, 4), nz(P(f, 0)), (int)r);
     return (u32)r;
 }
 static u32 RegFlushKey16(struct w16frame *f) { return (u32)RegFlushKey((HKEY)D(f, 0)); }
 
-static u32 RegSetValue16(struct w16frame *f)      /* (hkey, sub, type, data, cb) */
+u32 RegSetValue16(struct w16frame *f)      /* (hkey, sub, type, data, cb) */
 {
     return (u32)RegSetValueA((HKEY)D(f, 16), reg_name(D(f, 12)), D(f, 8), P(f, 4), D(f, 0));
 }
@@ -814,7 +759,7 @@ static u32 RegEnumValue16(struct w16frame *f)
     LONG r = RegEnumValueA((HKEY)D(f, 28), D(f, 24), name, &cn, 0, &type, data, &cd);
     if (!r) {
         if (!P(f, 20) || !pcn || cn + 1 > *pcn || (P(f, 4) && (!pcd || cd > *pcd)))
-            r = 234;                /* ERROR_MORE_DATA */
+            r = ERROR_MORE_DATA;
         else {
             memcpy(P(f, 20), name, cn + 1);
             if (P(f, 4))
@@ -823,7 +768,7 @@ static u32 RegEnumValue16(struct w16frame *f)
     }
     if (w16_trace)
         w16_log("RegEnumValue(%x, %u) -> %d %s", D(f, 28), D(f, 24), (int)r, r ? "" : name);
-    if (!r || r == 234) {
+    if (!r || r == ERROR_MORE_DATA) {
         if (pcn)
             *pcn = cn;
         if (P(f, 8))
@@ -860,7 +805,7 @@ static u32 FreeLibrary32W16(struct w16frame *f)
 static u32 GetProcAddress32W16(struct w16frame *f) /* (hmod, name) */
 {
     segptr p = D(f, 0);
-    const char *n = SELOF(p) ? (const char *)w16_lin(p) : (const char *)(u32)OFFOF(p);
+    const char *n = w16_name(p);
     HMODULE h = (HMODULE)D(f, 4);
     f->eax = (u32)GetProcAddress(h, n);
     if (w16_trace && SELOF(p) && n)
@@ -873,29 +818,15 @@ static u32 GetVDMPointer32W16(struct w16frame *f)  /* (segptr, mode): flat addre
     return (u32)w16_lin(D(f, 2));
 }
 
-/* CallProc32W(p1, ..., pn, proc, convert, n), Pascal, so the 16-bit caller
- * pushes p1 first: calls the 32-bit proc(p1, ..., pn); bit i of convert
- * marks parameter n - i as a 16:16 pointer to translate */
-static u32 CallProc32W16(struct w16frame *f)
+static u32 param32(u32 v, u32 convert) { return convert & 1 ? (u32)w16_lin(v) : v; }
+
+/* a 32-bit procedure, stdcall or cdecl; 0 without one */
+static u32 call32(u32 proc, const u32 *a, u32 n)
 {
-    u32 n = D(f, 0), conv = D(f, 4), proc = D(f, 8);
-    if (n > 32)
-        n = 32;
-    u32 a[32];
-    for (u32 i = 0; i < n; i++) {
-        u32 v = D(f, 12 + 4 * (n - 1 - i));            /* parameter i + 1 */
-        if (conv & (1u << (n - 1 - i)))
-            v = (u32)w16_lin(v);
-        a[i] = v;
-    }
-    w16_pop = (int)(12 + 4 * n);
-    if (w16_trace)
-        w16_log("CallProc32W(%x, %u params, convert %x)", proc, n, conv);
+    u32 r;
     if (!proc)
         return 0;
-    u32 r;
-    /* stdcall: push the parameters last to first */
-    __asm__ volatile(
+    __asm__ volatile(                       /* push the parameters last to first */
         "movl %%esp, %%esi\n\t"
         "1: testl %%ecx, %%ecx\n\t"
         "jz 2f\n\t"
@@ -904,10 +835,24 @@ static u32 CallProc32W16(struct w16frame *f)
         "jmp 1b\n\t"
         "2: call *%%ebx\n\t"
         "movl %%esi, %%esp"
-        : "=a"(r)
-        : "c"(n), "d"(a), "b"(proc)
+        : "=a"(r), "+c"(n), "+d"(a)
+        : "b"(proc)
         : "esi", "edi", "memory", "cc");
     return r;
+}
+
+/* CallProc32W(p1, ..., pn, proc, convert, n), Pascal, so the 16-bit caller
+ * pushes p1 first: calls the 32-bit proc(p1, ..., pn); bit i of convert
+ * marks parameter n - i as a 16:16 pointer to translate */
+static u32 CallProc32W16(struct w16frame *f)
+{
+    u32 n = D(f, 0) > 32 ? 32 : D(f, 0), conv = D(f, 4), proc = D(f, 8), a[32];
+    for (u32 i = 0; i < n; i++)
+        a[i] = param32(D(f, 12 + 4 * (n - 1 - i)), conv >> (n - 1 - i));    /* parameter i + 1 */
+    w16_pop = (int)(12 + 4 * n);
+    if (w16_trace)
+        w16_log("CallProc32W(%x, %u params, convert %x)", proc, n, conv);
+    return call32(proc, a, n);
 }
 
 /* ----------------------------------------------------------- local heap */
@@ -978,11 +923,8 @@ static u16 lalloc(struct lheap *h, u32 size, int zero)
         return 0;
     u32 at = h->start;
     int i = 0;
-    for (; i < h->n; i++) {
-        if (h->b[i].off - at >= size)
-            break;
+    for (; i < h->n && h->b[i].off - at < size; i++)
         at = h->b[i].off + h->b[i].size;
-    }
     if (at + size > h->end)
         return 0;
     memmove(&h->b[i + 1], &h->b[i], (u32)(h->n - i) * sizeof h->b[0]);
@@ -994,15 +936,19 @@ static u16 lalloc(struct lheap *h, u32 size, int zero)
     return (u16)at;
 }
 
+static void ldelete(struct lheap *h, int i)
+{
+    memmove(&h->b[i], &h->b[i + 1], (u32)(h->n - i - 1) * sizeof h->b[0]);
+    h->n--;
+}
+
 /* LocalInit(segment, start, end): segment 0 is the caller's DS; start 0
  * puts the heap after the segment's data, end then being its size */
 static u32 LocalInit16(struct w16frame *f)
 {
     u16 sel = A(f, 4) ? A(f, 4) : (u16)f->ds;
     u32 start = A(f, 2), end = A(f, 0);
-    struct lheap *h = lheap_of(sel, 0);
-    if (!h)
-        h = lheap_of(sel, 1);
+    struct lheap *h = lheap_of(sel, 1);
     if (!h) {                       /* a segment with no heap in its header */
         for (int i = 0; i < MAXLHEAP && !h; i++)
             if (!lheaps[i].sel)
@@ -1038,8 +984,7 @@ static u32 LocalFree16(struct w16frame *f)
     int i = h ? lfind(h, A(f, 0)) : -1;
     if (i < 0)
         return A(f, 0);
-    memmove(&h->b[i], &h->b[i + 1], (u32)(h->n - i - 1) * sizeof h->b[0]);
-    h->n--;
+    ldelete(h, i);
     return 0;
 }
 
@@ -1067,9 +1012,7 @@ static u32 LocalReAlloc16(struct w16frame *f)     /* (h, size, flags) */
         return 0;
     u8 *base = (u8 *)w16_sel_base(h->sel);
     memmove(base + n, base + old, osize);
-    i = lfind(h, old);
-    memmove(&h->b[i], &h->b[i + 1], (u32)(h->n - i - 1) * sizeof h->b[0]);
-    h->n--;
+    ldelete(h, lfind(h, old));
     return n;
 }
 
@@ -1082,16 +1025,12 @@ static u32 LocalSize16(struct w16frame *f)
 
 /* ------------------------------------------------------------ files */
 
-static HANDLE fh(u16 h) { return w16_file(h); }
-
-static u32 small_handle(HANDLE h) { return w16_file_new(h); }
-
 static u32 rw(u16 h, void *buf, u32 n, int write)
 {
     DWORD done = 0;
     if (!buf && n)
         return 0xFFFFFFFFu;
-    BOOL ok = write ? WriteFile(fh(h), buf, n, &done, NULL) : ReadFile(fh(h), buf, n, &done, NULL);
+    BOOL ok = write ? WriteFile(w16_file(h), buf, n, &done, NULL) : ReadFile(w16_file(h), buf, n, &done, NULL);
     return ok ? done : 0xFFFFFFFFu;
 }
 
@@ -1103,14 +1042,19 @@ static u32 fit(segptr p, u32 n)
     u32 lim = w16_sel_limit(SELOF(p));
     u32 room = OFFOF(p) <= lim ? lim - OFFOF(p) + 1 : 0;
     if (n > room) {
-        w16_log("file I/O of %x bytes at %x:%x cut to %x (the end of the block)", n, SELOF(p), OFFOF(p), room);
+        w16_log("file I/O of %x bytes at %x:%x cut to %x (the end of the block)", n, DW(p), room);
         n = room;
     }
     return n;
 }
 
-static u32 lread16(struct w16frame *f) { u32 r = rw(A(f, 6), P(f, 2), fit(D(f, 2), A(f, 0)), 0); return r == 0xFFFFFFFFu ? 0xFFFF : r; }
-static u32 lwrite16(struct w16frame *f) { u32 r = rw(A(f, 6), P(f, 2), fit(D(f, 2), A(f, 0)), 1); return r == 0xFFFFFFFFu ? 0xFFFF : r; }
+static u32 lrw(struct w16frame *f, int write)
+{
+    u32 r = rw(A(f, 6), P(f, 2), fit(D(f, 2), A(f, 0)), write);
+    return r == 0xFFFFFFFFu ? 0xFFFF : r;
+}
+static u32 lread16(struct w16frame *f) { return lrw(f, 0); }
+static u32 lwrite16(struct w16frame *f) { return lrw(f, 1); }
 static u32 hread16(struct w16frame *f)
 {
     u32 got = rw(A(f, 8), P(f, 4), fit(D(f, 4), D(f, 0)), 0);
@@ -1122,8 +1066,7 @@ static u32 hwrite16(struct w16frame *f) { return rw(A(f, 8), P(f, 4), fit(D(f, 4
 
 static u32 llseek16(struct w16frame *f)          /* (h, offset, origin) */
 {
-    DWORD r = SetFilePointer(fh(A(f, 6)), (LONG)D(f, 2), NULL, A(f, 0));
-    return r;
+    return SetFilePointer(w16_file(A(f, 6)), (LONG)D(f, 2), NULL, A(f, 0));
 }
 
 static u32 lcreat16(struct w16frame *f)          /* (path, attributes) */
@@ -1131,7 +1074,7 @@ static u32 lcreat16(struct w16frame *f)          /* (path, attributes) */
     const char *path = P(f, 2);
     if (!path)
         return 0xFFFF;
-    return small_handle(CreateFileA(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+    return w16_file_new(CreateFileA(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
                                     CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL));
 }
 
@@ -1144,14 +1087,14 @@ static u32 OpenFile16(struct w16frame *f)
     u16 style = A(f, 0);
     if (!of)
         return 0xFFFF;
-    HFILE r = OpenFile(name ? name : "", of, style);
+    HFILE r = OpenFile(nz(name), of, style);
     if (w16_trace)
-        w16_log("OpenFile(%s, %x) -> %x", name ? name : "", style, (u32)r);
+        w16_log("OpenFile(%s, %x) -> %x", nz(name), style, (u32)r);
     if (r == HFILE_ERROR)
         return 0xFFFF;
     if (style & (OF_EXIST | OF_PARSE | OF_DELETE))
         return 1;
-    return small_handle((HANDLE)r);
+    return w16_file_new((HANDLE)r);
 }
 
 /* --------------------------------------------------- pointers, modules */
@@ -1184,10 +1127,7 @@ static u32 IsBadCodePtr16(struct w16frame *f) { return (u32)bad_ptr(D(f, 0), 1, 
 /* GetExePtr(handle): the module of an instance, module or segment handle */
 static u32 GetExePtr16(struct w16frame *f)
 {
-    u16 h = A(f, 0);
-    struct w16mod *m = w16_by_handle(h);
-    if (!m)
-        m = w16_by_sel(h);
+    struct w16mod *m = w16_of_inst(A(f, 0));
     return m ? m->hmod : 0;
 }
 
@@ -1202,11 +1142,8 @@ static u32 GetFreeSpace16(struct w16frame *f)
 
 static u32 GlobalFlags16(struct w16frame *f)
 {
-    int i = gfind(A(f, 0));
-    if (i < 0)
-        return 0;
-    return (glob[i].size ? 0 : GMEM_DISCARDED) |
-           (glob[i].discardable ? GMEM_DISCARDABLE : 0) | glob[i].locks;
+    struct gblk *g = gfind(A(f, 0));
+    return g ? (g->size ? 0 : GMEM_DISCARDED) | (g->discardable ? GMEM_DISCARDABLE : 0) | g->locks : 0;
 }
 
 /* hmemcpy(dest, src, count): our huge pointers are flat behind one selector */
@@ -1236,15 +1173,8 @@ static u32 UnMapLS16(struct w16frame *f)
 /* lstrcpyn(dest, src, n): at most n - 1 characters and a zero; dest */
 static u32 lstrcpyn16(struct w16frame *f)
 {
-    char *d = P(f, 6);
-    const char *src = P(f, 2);
-    int n = (s16)A(f, 0);
-    if (!d || n <= 0)
-        return D(f, 6);
-    int i = 0;
-    for (; src && i < n - 1 && src[i]; i++)
-        d[i] = src[i];
-    d[i] = 0;
+    if (P(f, 6) && S(f, 0) > 0)
+        strncpy_(P(f, 6), nz(P(f, 2)), A(f, 0));
     return D(f, 6);
 }
 
@@ -1266,33 +1196,13 @@ static u32 WriteProfileString16(struct w16frame *f)  /* (app, key, string) */
  * says the 32-bit procedure is cdecl, which makes no difference here. */
 static u32 CallProcEx32W16(struct w16frame *f)
 {
-    u32 n = D(f, 0) & 0x7FFFFFFFu, conv = D(f, 4), proc = D(f, 8);
+    u32 n = D(f, 0) & 0x7FFFFFFFu, conv = D(f, 4), a[32];
     if (n > 32)
         n = 32;
-    u32 a[32];
-    for (u32 i = 0; i < n; i++) {
-        u32 v = D(f, 12 + 4 * i);
-        if (conv & (1u << i))
-            v = (u32)w16_lin(v);
-        a[i] = v;
-    }
+    for (u32 i = 0; i < n; i++)
+        a[i] = param32(D(f, 12 + 4 * i), conv >> i);
     w16_pop = 0;
-    if (!proc)
-        return 0;
-    u32 r;
-    __asm__ volatile(
-        "movl %%esp, %%esi\n\t"
-        "1: testl %%ecx, %%ecx\n\t"
-        "jz 2f\n\t"
-        "decl %%ecx\n\t"
-        "pushl (%%edx,%%ecx,4)\n\t"
-        "jmp 1b\n\t"
-        "2: call *%%ebx\n\t"
-        "movl %%esi, %%esp"
-        : "=a"(r)
-        : "c"(n), "d"(a), "b"(proc)
-        : "esi", "edi", "memory", "cc");
-    return r;
+    return call32(D(f, 8), a, n);
 }
 
 /* ----------------------------------------------------------------- misc */
@@ -1308,7 +1218,7 @@ static u32 FatalExit16(struct w16frame *f)
 static u32 FatalAppExit16(struct w16frame *f)
 {
     const char *m = P(f, 0);
-    w16_log("FatalAppExit(%x, %s)", A(f, 4), m ? m : "");
+    w16_log("FatalAppExit(%x, %s)", A(f, 4), nz(m));
     ExitProcess(0xFF);
     return 0;
 }
@@ -1316,7 +1226,6 @@ static u32 FatalAppExit16(struct w16frame *f)
 /* GetDOSEnvironment(): an empty environment */
 static u32 GetDOSEnvironment16(struct w16frame *f)
 {
-    (void)f;
     static u16 sel;
     static char env[4];
     if (w16_task_env())                 /* a task's own (task16.c) */
@@ -1356,6 +1265,21 @@ static u32 DOS3Call16(struct w16frame *f)
     return (f->eax & 0xFFFF) | (f->edx << 16);
 }
 
+int w16_run(const char *exe, char *cmd, DWORD *code)
+{
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof si);
+    si.cb = sizeof si;
+    if (!CreateProcessA(exe, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+        return 0;
+    UNLOCKED(WaitForSingleObject(pi.hProcess, INFINITE));
+    GetExitCodeProcess(pi.hProcess, code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return 1;
+}
+
 /* GetVersionEx(lpInfo): OSVERSIONINFO of Windows 98 (4.10.1998) */
 static u32 GetVersionEx16(struct w16frame *f)
 {
@@ -1380,7 +1304,7 @@ static u32 lopen16(struct w16frame *f)
     HANDLE h = path ? CreateFileA(path, acc, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL)
                     : INVALID_HANDLE_VALUE;
     if (w16_trace)
-        w16_log("_lopen(%s, %x) -> %x", path ? path : "", mode, (u32)h);
+        w16_log("_lopen(%s, %x) -> %x", nz(path), mode, (u32)h);
     return w16_file_new(h);
 }
 
@@ -1421,12 +1345,10 @@ static void tdb_name(char name[8])
     path[0] = 0;
     GetModuleFileNameA(NULL, path, sizeof path);
     path[sizeof path - 1] = 0;
-    const char *b = path;
-    for (const char *p = path; *p; p++)
-        if (*p == '\\' || *p == ':')
-            b = p + 1;
-    for (u32 i = 0; i < 8 && b[i] && b[i] != '.'; i++)
-        name[i] = b[i] >= 'a' && b[i] <= 'z' ? (char)(b[i] - 32) : b[i];
+    char file[9];
+    stem(file, path_base(path), sizeof file);
+    upcase(file);
+    memcpy(name, file, strlen(file));
 }
 
 static u16 task_handle(void)
@@ -1462,16 +1384,16 @@ static u16 task_handle(void)
     return tdbs[k].sel;
 }
 
-static u32 GetCurrentTask16(struct w16frame *f) { (void)f; return task_handle(); }
+static u32 GetCurrentTask16(struct w16frame *f) { return task_handle(); }
 
-static u32 GetVersion16(struct w16frame *f) { (void)f; return 0x070A5F03u; }  /* DOS 7.10, Windows 3.95 */
+static u32 GetVersion16(struct w16frame *f) { return 0x070A5F03u; }  /* DOS 7.10, Windows 3.95 */
 
 /* As Windows 98 SE answers on a Pentium-class board (2C29h, observed;
  * docs/cleanroom/win16-display.md): WF_PMODE, WF_CPU486, WF_ENHANCED,
  * WF_80x87, WF_PAGING (800h) and 2000h. */
 #define WINFLAGS 0x2C29
 
-static u32 GetWinFlags16(struct w16frame *f) { (void)f; return WINFLAGS; }
+static u32 GetWinFlags16(struct w16frame *f) { return WINFLAGS; }
 
 static u32 ThunkConnect16(struct w16frame *f);
 static u32 C16ThkSL01(struct w16frame *f);
@@ -1479,7 +1401,6 @@ static u32 C16ThkSL01(struct w16frame *f);
 /* Yield: other threads run (the driver waits for its hardware) */
 static u32 Yield16(struct w16frame *f)
 {
-    (void)f;
     int l = w16_lock_drop();
     Sleep(0);
     w16_lock_take(l);
@@ -1491,24 +1412,17 @@ static u32 SetErrorMode16(struct w16frame *f) { return (u16)SetErrorMode(arg_w(f
 static u32 GlobalWire16(struct w16frame *f) { return global_lock(A(f, 0), 1); }
 static u32 GlobalUnWire16(struct w16frame *f)
 {
-    int i = gfind(A(f, 0));
-    if (i < 0)
+    struct gblk *g = gfind(A(f, 0));
+    if (!g)
         return A(f, 0) != 0;
-    if (glob[i].locks)
-        glob[i].locks--;
-    return glob[i].locks ? 0 : 0xFFFF;
+    if (g->locks)
+        g->locks--;
+    return g->locks ? 0 : 0xFFFF;
 }
 
 /* WaitEvent(task): a task waits until it has an event; one thread runs
  * here, so it only lets others run (0: did not wait) */
-static u32 WaitEvent16(struct w16frame *f)
-{
-    (void)f;
-    int l = w16_lock_drop();
-    Sleep(0);
-    w16_lock_take(l);
-    return 0;
-}
+#define WaitEvent16 Yield16
 
 /* MakeProcInstance(proc, instance): our modules' prologues load DS
  * themselves (patch_prologues), so the procedure is its own instance
@@ -1536,7 +1450,7 @@ static u32 GetDriveType16(struct w16frame *f)
 
 static u32 GetFileAttributes16(struct w16frame *f) { return GetFileAttributesA(P(f, 0)); }
 static u32 SetFileAttributes16(struct w16frame *f) { return (u16)SetFileAttributesA(P(f, 4), D(f, 0)); }
-static u32 GetLastError16(struct w16frame *f) { (void)f; return GetLastError(); }
+static u32 GetLastError16(struct w16frame *f) { return GetLastError(); }
 static u32 IsDBCSLeadByte16(struct w16frame *f) { return (u16)IsDBCSLeadByte((BYTE)A(f, 0)); }
 
 /* IsBadHugeReadPtr(ptr, size): a huge block is a run of tiled selectors */
@@ -1557,10 +1471,6 @@ static u32 IsBadHugeReadPtr16(struct w16frame *f)
 
 
 /* ------------------------------------------- files and tasks (Win95's) */
-
-u16 h16(u32 h);                     /* user16.c */
-u32 h32(u16 h);
-void h16_drop(u32 h);
 
 static u32 CreateDirectory16(struct w16frame *f) { return (u16)CreateDirectoryA(P(f, 4), NULL); }
 static u32 RemoveDirectory16(struct w16frame *f) { return (u16)RemoveDirectoryA(P(f, 0)); }
@@ -1592,7 +1502,6 @@ static u32 FindClose16(struct w16frame *f)
 static u32 GetTempDrive16(struct w16frame *f)
 {
     char t[MAX_PATH];
-    (void)f;
     u8 d = GetTempPathA(sizeof t, t) && t[1] == ':' ? (u8)(t[0] & ~0x20) : 'C';
     return d | (u32)':' << 8;
 }
@@ -1652,7 +1561,7 @@ static const struct w16entry kernel_e[] = {
     { 29, 0, "Yield", Yield16, 0 },
     { 30, 2, "WaitEvent", WaitEvent16, 0 },
     { 51, 6, "MakeProcInstance", MakeProcInstance16, 0 },
-    { 52, 4, "FreeProcInstance", ret_zero, 0 },
+    { 52, 4, "FreeProcInstance", w16_ret0, 0 },
     { 111, 2, "GlobalWire", GlobalWire16, 0 },
     { 112, 2, "GlobalUnWire", GlobalUnWire16, 0 },
     { 136, 2, "GetDriveType", GetDriveType16, 0 },
@@ -1670,7 +1579,7 @@ static const struct w16entry kernel_e[] = {
     { 6, 6, "LocalReAlloc", LocalReAlloc16, 0 },
     { 7, 2, "LocalFree", LocalFree16, 0 },
     { 8, 2, "LocalLock", ret_arg0, 0 },
-    { 9, 2, "LocalUnlock", ret_zero, 0 },
+    { 9, 2, "LocalUnlock", w16_ret0, 0 },
     { 10, 2, "LocalSize", LocalSize16, 0 },
     { 15, 6, "GlobalAlloc", GlobalAlloc16, 0 },
     { 16, 8, "GlobalReAlloc", GlobalReAlloc16, 0 },
@@ -1693,7 +1602,7 @@ static const struct w16entry kernel_e[] = {
     { 60, 10, "FindResource", FindResource16, 0 },
     { 61, 4, "LoadResource", LoadResource16, 0 },
     { 62, 2, "LockResource", GlobalLock16, 0 },
-    { 63, 2, "FreeResource", ret_zero, 0 },
+    { 63, 2, "FreeResource", w16_ret0, 0 },
     { 64, 4, "AccessResource", AccessResource16, 0 },
     { 65, 4, "SizeofResource", SizeofResource16, 0 },
     { 74, 10, "OpenFile", OpenFile16, 0 },
@@ -1709,7 +1618,7 @@ static const struct w16entry kernel_e[] = {
     { 90, 4, "lstrlen", lstrlen16, 0 },
     { 91, 0, "InitTask", InitTask16, 0 },
     { 95, 4, "LoadLibrary", LoadLibrary16, 0 },
-    { 96, 2, "FreeLibrary", ret_zero, 0 },
+    { 96, 2, "FreeLibrary", w16_ret0, 0 },
     { 102, 0, "DOS3Call", DOS3Call16, 0 },
     { 113, 0, "__AHSHIFT", 0, 3 },
     { 114, 0, "__AHINCR", 0, 8 },
@@ -1745,15 +1654,15 @@ static const struct w16entry kernel_e[] = {
     { 188, 2, "GetSelectorLimit", GetSelectorLimit16, 0 },
     { 189, 6, "SetSelectorLimit", SetSelectorLimit16, 0 },
     { 190, 0, "__E000H", 0, W16_SEG | 0xE000 },
-    { 191, 2, "GlobalPageLock", ret_one, 0 },
-    { 192, 2, "GlobalPageUnlock", ret_zero, 0 },
+    { 191, 2, "GlobalPageLock", w16_ret1, 0 },
+    { 192, 2, "GlobalPageUnlock", w16_ret0, 0 },
     { 193, 0, "__0040H", 0, W16_SEG | 0x0040 },
     { 194, 0, "__F000H", 0, W16_SEG | 0xF000 },
     { 195, 0, "__C000H", 0, W16_SEG | 0xC000 },
     { 196, 6, "SelectorAccessRights", SelectorAccessRights16, 0 },
-    { 197, 2, "GlobalFix", ret_zero, 0 },
+    { 197, 2, "GlobalFix", w16_ret0, 0 },
     { 199, 2, "SetHandleCount", SetHandleCount16, 0 },
-    { 198, 2, "GlobalUnfix", ret_zero, 0 },
+    { 198, 2, "GlobalUnfix", w16_ret0, 0 },
     { 216, 16, "RegEnumKey", RegEnumKey16, 0 },
     { 217, 12, "RegOpenKey", RegOpenKey16, 0 },
     { 218, 12, "RegCreateKey", RegCreateKey16, 0 },
@@ -1766,8 +1675,8 @@ static const struct w16entry kernel_e[] = {
     { 225, 24, "RegQueryValueEx", RegQueryValueEx16, 0 },
     { 226, 24, "RegSetValueEx", RegSetValueEx16, 0 },
     { 227, 4, "RegFlushKey", RegFlushKey16, 0 },
-    { 230, 2, "GlobalSmartPageLock", ret_one, 0 },
-    { 231, 2, "GlobalSmartPageUnlock", ret_zero, 0 },
+    { 230, 2, "GlobalSmartPageLock", w16_ret1, 0 },
+    { 231, 2, "GlobalSmartPageUnlock", w16_ret0, 0 },
     { 334, 6, "IsBadReadPtr", IsBadReadPtr16, 0 },
     { 335, 6, "IsBadWritePtr", IsBadWritePtr16, 0 },
     { 336, 4, "IsBadCodePtr", IsBadCodePtr16, 0 },
@@ -1789,12 +1698,8 @@ static const struct w16entry kernel_e[] = {
     { 651, 24, "ThunkConnect16", ThunkConnect16, 0 },
 };
 
-const struct w16builtin w16_kernel = { "KERNEL", kernel_e, sizeof kernel_e / sizeof kernel_e[0] };
+const struct w16builtin w16_kernel = BUILTIN("KERNEL", kernel_e);
 
-/* USER: always there for a display driver (it is USER that loads it) */
-
-/* LoadString(h, id, buf, max): string id is entry id % 16 of the RT_STRING
- * block id / 16 + 1, each entry a length byte and the characters */
 /* ------------------------------------------------- 16 -> 32 flat thunks
  * (docs/cleanroom/win16-thunks.md, 6.5). The 16-bit half's thunk data
  * ("SL01"): magic, checksum, flags1 at 8, at 10h the flat pointer to the
@@ -1828,7 +1733,7 @@ static struct sl_conn *sl_new(const char *dll32, u32 checksum)
 {
     if (!dll32)
         dll32 = "";
-    for (u32 i = 0; i < sizeof sl_pool / sizeof sl_pool[0]; i++) {
+    for (u32 i = 0; i < COUNT(sl_pool); i++) {
         struct sl_conn *c = &sl_pool[i];
         if (c->api && (c->checksum != checksum || lstrcmpiA(c->dll32, dll32)))
             continue;
@@ -1958,7 +1863,8 @@ static u32 C16ThkSL01(struct w16frame *f)
     return (eax & 0xFFFF) | out[0] << 16;
 }
 
-u32 LoadString16(struct w16frame *f);
+/* LoadString(h, id, buf, max): string id is entry id % 16 of the RT_STRING
+ * block id / 16 + 1, each entry a length byte and the characters */
 u32 LoadString16(struct w16frame *f)
 {
     struct w16mod *m = w16_by_handle(A(f, 8));
@@ -1983,41 +1889,4 @@ u32 LoadString16(struct w16frame *f)
     }
     buf[n] = 0;
     return n;
-}
-
-/* USER's table is in user16.c */
-
-const struct w16builtin *w16_builtin(const char *name)
-{
-    if (!stricmp_(name, "USER"))
-        return &w16_user;
-    if (!stricmp_(name, "KERNEL"))
-        return &w16_kernel;
-    if (!stricmp_(name, "DIBENG"))
-        return &w16_dibeng;
-    if (!stricmp_(name, "W16DDHAL"))
-        return &w16_ddhal;
-    if (!stricmp_(name, "GDI"))
-        return &w16_gdi;
-    if (!stricmp_(name, "MMSYSTEM"))
-        return &w16_mmsystem;
-    if (!stricmp_(name, "TOOLHELP"))
-        return &w16_toolhelp;
-    if (!stricmp_(name, "SETUPX"))
-        return &w16_setupx;
-    if (!stricmp_(name, "WIN87EM"))
-        return &w16_win87em;
-    static const struct w16builtin *const more[] = { &w16_commctrl, &w16_ver, &w16_lzexpand, &w16_shell,
-                                                     &w16_ole2nls, &w16_keyboard, &w16_commdlg, &w16_ddeml };
-    for (u32 i = 0; i < sizeof more / sizeof more[0]; i++)
-        if (!stricmp_(name, more[i]->name))
-            return more[i];
-    /* the other system modules (SYSTEM, SOUND): every entry a stub */
-    static struct w16builtin empty[16];
-    for (int i = 0; i < w16_nknown && i < 16; i++)
-        if (!stricmp_(name, w16_known[i].name)) {
-            empty[i].name = w16_known[i].name;
-            return &empty[i];
-        }
-    return 0;
 }

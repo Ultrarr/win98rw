@@ -416,14 +416,16 @@ EXPORT DWORD WINAPI SuspendThread(HANDLE h)
     return old;
 }
 
-EXPORT DWORD WINAPI ResumeThread(HANDLE h)
+EXPORT_TURN DWORD WINAPI ResumeThread(HANDLE h)
 {
     struct thread *t = thread_of(h);
     if (!t || t->state != T_RUN)
         return (DWORD)-1;
     DWORD old = t->suspend;
-    if (old && !--t->suspend && !t->dbg_frozen)
-        set_running(t, 1);
+    if (old && !--t->suspend && !t->dbg_frozen) {
+        set_running(t, 3);              /* soon, as Windows 98 */
+        K32_TURN();
+    }
     return old;
 }
 
@@ -716,7 +718,7 @@ static int run_apcs(void)
     return n;
 }
 
-EXPORT DWORD WINAPI QueueUserAPC(PAPCFUNC fn, HANDLE h, ULONG_PTR arg)
+EXPORT_TURN DWORD WINAPI QueueUserAPC(PAPCFUNC fn, HANDLE h, ULONG_PTR arg)
 {
     struct thread *t = thread_of(h);
     if (!t || t->state != T_RUN || !fn) {
@@ -730,7 +732,8 @@ EXPORT DWORD WINAPI QueueUserAPC(PAPCFUNC fn, HANDLE h, ULONG_PTR arg)
     t->apc[t->napc].fn = fn;
     t->apc[t->napc].arg = arg;
     t->napc++;
-    k32_wake(t->tid);
+    k32_signal(t->tid);
+    K32_TURN();
     return 1;
 }
 
@@ -854,15 +857,47 @@ static int cs_take(LPCRITICAL_SECTION cs)
     return 1;
 }
 
+/* A thread that finds it taken is not run until the owner leaves it
+ * (cs_signal). It looks again after CS_SLICE ms at the latest: the owner
+ * may have ended, or memory with the section in it was written over. */
+#define CS_SLICE 20
+static u32 cs_waiters, wait_count;
 EXPORT VOID WINAPI EnterCriticalSection(LPCRITICAL_SECTION cs)
 {
-    while (!cs_take(cs))
-        k32_yield();
+    if (cs_take(cs))
+        return;
+    struct thread *me = k32_self();
+    u32 no = ++wait_count;
+    do {
+        void *outer = me->cs_wait;      /* a message sent to it is handled in k32_wait */
+        me->cs_wait = cs;
+        me->wait_no = no;
+        cs_waiters++;
+        k32_wait(CS_SLICE, 0);
+        cs_waiters--;
+        me->cs_wait = outer;
+    } while (!cs_take(cs));
+}
+
+/* the first of the threads of the highest priority that wait for cs goes on */
+static void cs_signal(LPCRITICAL_SECTION cs)
+{
+    struct thread *best = NULL;
+    for (u32 i = 0; i < threads_top; i++) {
+        struct thread *t = &threads[i];
+        if (t->state != T_RUN || t->cs_wait != cs || (t->proc != cur && (u32)cs < SHARED_ARENA))
+            continue;
+        u32 p = prio_level(t), b = best ? prio_level(best) : 0;
+        if (p > b || (p == b && (int)(t->wait_no - best->wait_no) < 0))
+            best = t;
+    }
+    if (best)
+        k32_signal(best->tid);
 }
 
 EXPORT BOOL WINAPI TryEnterCriticalSection(LPCRITICAL_SECTION cs) { return cs_take(cs); }
 
-EXPORT VOID WINAPI LeaveCriticalSection(LPCRITICAL_SECTION cs)
+EXPORT_TURN VOID WINAPI LeaveCriticalSection(LPCRITICAL_SECTION cs)
 {
     if ((DWORD)(u32)cs->OwningThread != k32_self()->tid || cs->RecursionCount <= 0)
         return;
@@ -870,6 +905,10 @@ EXPORT VOID WINAPI LeaveCriticalSection(LPCRITICAL_SECTION cs)
     if (!--cs->RecursionCount) {
         cs->OwningThread = NULL;
         cs->LockCount = -1;
+        if (cs_waiters) {
+            cs_signal(cs);
+            K32_TURN();
+        }
     }
 }
 
@@ -1089,6 +1128,8 @@ EXPORT HANDLE WINAPI CreateEventW(LPSECURITY_ATTRIBUTES sa, BOOL manual, BOOL in
     return CreateEventA(sa, manual, init, name ? n : NULL);
 }
 
+static void obj_signal(struct kobj *o, u32 n);
+
 EXPORT HANDLE WINAPI OpenEventA(DWORD acc, BOOL inh, LPCSTR name) { (void)acc; (void)inh; return obj_open(H_EVENT, name); }
 
 EXPORT_TURN BOOL WINAPI SetEvent(HANDLE h)
@@ -1097,7 +1138,7 @@ EXPORT_TURN BOOL WINAPI SetEvent(HANDLE h)
     if (!o)
         return FALSE;
     o->signaled = 1;
-    obj_wake();
+    obj_signal(o, o->manual ? 0 : 1);
     K32_TURN();
     return TRUE;
 }
@@ -1134,7 +1175,7 @@ EXPORT BOOL WINAPI PulseEvent(HANDLE h)
     if (!o)
         return FALSE;
     o->signaled = 1;
-    obj_wake();
+    obj_signal(o, 0);
     for (u32 i = 0; i < threads_top; i++)     /* a turn round the threads */
         k32_yield();
     o->signaled = 0;
@@ -1174,7 +1215,7 @@ EXPORT_TURN BOOL WINAPI ReleaseMutex(HANDLE h)
     }
     if (!--o->rec) {
         o->owner = NULL;
-        obj_wake();
+        obj_signal(o, 1);
     }
     K32_TURN();
     return TRUE;
@@ -1218,7 +1259,7 @@ EXPORT_TURN BOOL WINAPI ReleaseSemaphore(HANDLE h, LONG n, LPLONG prev)
     if (prev)
         *prev = o->count;
     o->count += n;
-    obj_wake();
+    obj_signal(o, (u32)n);
     K32_TURN();
     return TRUE;
 }
@@ -1379,7 +1420,7 @@ EXPORT BOOL WINAPI SetWaitableTimer(HANDLE h, const LARGE_INTEGER *due, LONG per
     o->apc_arg = arg;
     o->apc_tid = fn ? k32_self()->tid : 0;
     o->armed = 1;
-    obj_wake();                         /* waiters cut their wait to the new due time */
+    obj_signal(o, 0);                   /* waiters cut their wait to the new due time */
     if (resume)
         SETERR(ERROR_NOT_SUPPORTED);
     return TRUE;
@@ -1403,14 +1444,75 @@ EXPORT BOOL WINAPI CancelWaitableTimer(HANDLE h)
 #define OBJ_SLICE 50                    /* ms a blocked wait looks again at most */
 static u32 obj_waiters;                 /* threads blocked in WaitForMultipleObjects */
 
-/* something was signalled: the threads blocked on objects look again */
+/* What a thread waits for, so that a signal wakes only those it is for:
+ * the others would take the CPU from this one just to wait again. */
+static void obj_waits(struct thread *me, DWORD n, const HANDLE *h, BOOL all)
+{
+    static const u8 types[] = { H_EVENT, H_MUTEX, H_SEM, H_TIMER };
+    me->obj_n = (u8)n;
+    me->obj_all = all != 0;
+    for (DWORD i = 0; n <= OBJ_REFS && i < n; i++) {
+        int r = -1;
+        for (u32 k = 0; k < sizeof types && r <= 0; k++)
+            r = h_ref(h[i], types[k]);
+        me->obj_ref[i] = r > 0 ? (u16)r : OBJ_ENDS;
+    }
+}
+
+/* whether t can go on, or has to look, now that object ref was signalled
+ * (OBJ_ENDS: a process or thread ended, which may have owned a mutex) */
+static int obj_for(const struct thread *t, u16 ref)
+{
+    int mine = 0;
+    if (t->obj_n > OBJ_REFS)
+        return 1;
+    for (u32 i = 0; i < t->obj_n; i++) {
+        u16 r = t->obj_ref[i];
+        const struct kobj *o = r == OBJ_ENDS ? NULL : &objs[r - 1];
+        mine |= r == ref || (ref == OBJ_ENDS && o->type == H_MUTEX);
+        if (t->obj_all && o && (o->type == H_MUTEX ? o->owner && o->owner != t && o->owner->state == T_RUN :
+                                o->type == H_SEM ? o->count <= 0 : o->type == H_EVENT && !o->signaled))
+            return 0;
+    }
+    return mine;
+}
+
+/* o was signalled for n waiting threads (0: for all): they look again, on
+ * Windows 98 by priority and then in the order in which they came. One that
+ * waits for other objects too is not counted: it may go on by another. */
+static void obj_signal(struct kobj *o, u32 n)
+{
+    if (!obj_waiters)
+        return;
+    u16 ref = (u16)(o - objs + 1);
+    u32 all = !n;
+    while (all || n) {
+        struct thread *best = NULL;
+        for (u32 i = 0; i < threads_top; i++) {
+            struct thread *t = &threads[i];
+            if (t->state != T_RUN || !t->obj_wait || t->obj_told || !obj_for(t, ref))
+                continue;
+            u32 p = prio_level(t), b = best ? prio_level(best) : 0;
+            if (p > b || (p == b && (int)(t->wait_no - best->wait_no) < 0))
+                best = t;
+        }
+        if (!best)
+            return;
+        best->obj_told = 1;
+        k32_signal(best->tid);
+        if (best->obj_n == 1)
+            n--;
+    }
+}
+
+/* a process or thread ended: those that wait for one look again */
 void obj_wake(void)
 {
     if (!obj_waiters)
         return;
     for (u32 i = 0; i < threads_top; i++)
-        if (threads[i].state == T_RUN && threads[i].obj_wait)
-            k32_wake(threads[i].tid);
+        if (threads[i].state == T_RUN && threads[i].obj_wait && obj_for(&threads[i], OBJ_ENDS))
+            k32_signal(threads[i].tid);
 }
 
 /* 1: signalled (taken when take), 2: an abandoned mutex, 0: not, -1: bad */
@@ -1482,6 +1584,7 @@ static DWORD wait_objs(DWORD n, const HANDLE *h, BOOL all, DWORD ms, BOOL alerta
             return WAIT_FAILED;
         }
     DWORD end = GetTickCount() + ms;
+    u32 no = 0;
     for (;;) {
         if (alertable && run_apcs())
             return WAIT_IO_COMPLETION;
@@ -1505,7 +1608,7 @@ static DWORD wait_objs(DWORD n, const HANDLE *h, BOOL all, DWORD ms, BOOL alerta
         if (ms != INFINITE && (int)(now - end) >= 0)
             return WAIT_TIMEOUT;
         /* blocked, not polling: the thread runs again when something it
-         * may wait for is signalled (obj_wake) or after OBJ_SLICE ms at
+         * may wait for is signalled (obj_signal) or after OBJ_SLICE ms at
          * most, for what changes without telling (a handle of a file is
          * always signalled, a process or thread that ended, an event a
          * VxD set from ring 0 wakes all, see the kernel). A thread that
@@ -1518,7 +1621,12 @@ static DWORD wait_objs(DWORD n, const HANDLE *h, BOOL all, DWORD ms, BOOL alerta
             slice = end - now;
         slice = timer_limit(slice, n, h, alertable);
         struct thread *me = k32_self();
+        if (!no)
+            no = ++wait_count;
+        obj_waits(me, n, h, all);       /* each time: a message handled in k32_wait may have waited too */
         me->obj_wait = 1;
+        me->obj_told = 0;
+        me->wait_no = no;
         obj_waiters++;
         k32_wait(slice, 0);
         obj_waiters--;
@@ -1650,7 +1758,6 @@ EXPORT BOOL WINAPI FindCloseChangeNotification(HANDLE h)
 
 void k32_files_changed(const char *path)
 {
-    int any = 0;
     for (int i = 0; i < MAX_CHN; i++)
         if (chn[i].ref) {
             if (!k32_proc_alive(chn[i].pid)) {
@@ -1661,10 +1768,8 @@ void k32_files_changed(const char *path)
             if (objs[chn[i].ref - 1].signaled || (path && !chn_covers(chn[i].dir, chn[i].sub, path)))
                 continue;
             objs[chn[i].ref - 1].signaled = 1;
-            any = 1;
+            obj_signal(&objs[chn[i].ref - 1], 0);
         }
-    if (any)
-        obj_wake();
 }
 
 EXPORT BOOL WINAPI DuplicateHandle(HANDLE sp, HANDLE src, HANDLE tp, LPHANDLE dst, DWORD acc, BOOL inh, DWORD opt)

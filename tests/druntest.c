@@ -196,7 +196,9 @@ void __stdcall start(void)
     DWORD in[8];
     CHECK(info(in), "W98RW_DosRunInfo");
     DWORD count0 = in[6];
-    CHECK(run("XMSTEST.COM", in) == 0, "XMSTEST failed");
+    Sleep(700);                     /* as in handover: XMSTEST compares the free memory too */
+    DWORD code = run("XMSTEST.COM", in);
+    CHECK(code == 0, "XMSTEST failed with %lu", code);
     CHECK(in[6] == count0, "a handover for a program without DPMI");
 
     handover("AUTO", -1);

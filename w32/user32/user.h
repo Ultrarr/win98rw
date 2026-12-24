@@ -208,6 +208,7 @@ static inline __attribute__((always_inline)) void user_turn_end(const int *progr
 #define EXPORT_TURN __attribute__((noinline)) EXPORT
 BOOL k32_start_use(DWORD flag, DWORD v[2]);  /* W98RW_StartUse: a part of the STARTUPINFO, for the first window that can use it */
 void wake(DWORD tid);                   /* msg.c: thread tid (0: all) waits no more */
+void wake_now(DWORD tid);               /* msg.c: a message came for it */
 void input_poll(void);
 void queue_window_gone(HWND h);          /* msg.c: forget what is posted to a window */
 void pointer_recheck(void);                     /* msg.c: windows under the pointer changed */

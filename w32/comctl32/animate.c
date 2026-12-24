@@ -69,24 +69,17 @@ static void an_close(struct an *a)
 
 static int add_frame(struct an *a, u32 at, u32 n)
 {
-    if (a->nframes == a->cap) {
-        u32 cap = a->cap ? a->cap * 2 : 64;
-        u32 *x = mem_alloc(cap * 4), *y = mem_alloc(cap * 4);
-        if (!x || !y) {
-            mem_free(x);
-            mem_free(y);
-            return 0;
-        }
-        if (a->nframes) {
-            memcpy(x, a->at, a->nframes * 4);
-            memcpy(y, a->size, a->nframes * 4);
-        }
-        mem_free(a->at);
-        mem_free(a->size);
-        a->at = x;
-        a->size = y;
-        a->cap = cap;
-    }
+    int cap = a->cap;
+    u32 *x = cc_grow(a->at, &cap, a->nframes, a->nframes + 1, sizeof *x);
+    if (!x)
+        return 0;
+    a->at = x;
+    cap = a->cap;
+    x = cc_grow(a->size, &cap, a->nframes, a->nframes + 1, sizeof *x);
+    if (!x)
+        return 0;
+    a->size = x;
+    a->cap = cap;
     a->at[a->nframes] = at;
     a->size[a->nframes++] = n;
     return 1;
@@ -229,7 +222,7 @@ static int an_open(HWND h, struct an *a, HINSTANCE inst, LPCSTR name, int wide)
     a->tcolor = a->pix[b->biHeight > 0 ? (a->h - 1) * a->stride : 0];
     a->bi.h.biCompression = BI_RGB;     /* what pix holds */
     a->bi.h.biSizeImage = 0;
-    if (!(GetWindowLongA(h, GWL_STYLE) & ACS_CENTER))
+    if (!(cc_style(h) & ACS_CENTER))
         SetWindowPos(h, NULL, 0, 0, (int)a->w, (int)a->h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     InvalidateRect(h, NULL, TRUE);
     return TRUE;
@@ -339,11 +332,11 @@ static void paint(HWND h, struct an *a, HDC dc, HBRUSH bk)
         return;
     }
     int x = 0, y = 0;
-    if (GetWindowLongA(h, GWL_STYLE) & ACS_CENTER) {
+    if (cc_style(h) & ACS_CENTER) {
         x = (r.right - (int)a->w) / 2;
         y = (r.bottom - (int)a->h) / 2;
     }
-    if (!(GetWindowLongA(h, GWL_STYLE) & ACS_TRANSPARENT) || a->bi.h.biBitCount != 8 || !a->bi.h.biClrUsed ||
+    if (!(cc_style(h) & ACS_TRANSPARENT) || a->bi.h.biBitCount != 8 || !a->bi.h.biClrUsed ||
         !paint_transparent(a, dc, &r, bk, x, y)) {
         FillRect(dc, &r, bk);
         SetDIBitsToDevice(dc, x, y, a->w, a->h, 0, 0, 0, a->h, a->pix, (BITMAPINFO *)&a->bi, DIB_RGB_COLORS);
@@ -464,7 +457,7 @@ static LRESULT play(HWND h, struct an *a, int times, int from, int to)
     InvalidateRect(h, NULL, FALSE);
     if (!times)
         return TRUE;
-    if (!(GetWindowLongA(h, GWL_STYLE) & ACS_TIMER) && !start_thread(h, a))
+    if (!(cc_style(h) & ACS_TIMER) && !start_thread(h, a))
         return FALSE;
     EnterCriticalSection(&a->cs);
     a->playing = 1;
@@ -541,7 +534,7 @@ LRESULT WINAPI animate_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         EnterCriticalSection(&a->cs);
         int ok = an_open(h, a, (HINSTANCE)wp, (LPCSTR)lp, m == ACM_OPENW);
         LeaveCriticalSection(&a->cs);
-        if (ok && a->pix && (GetWindowLongA(h, GWL_STYLE) & ACS_AUTOPLAY))
+        if (ok && a->pix && (cc_style(h) & ACS_AUTOPLAY))
             play(h, a, -1, 0, -1);
         return ok;
     }

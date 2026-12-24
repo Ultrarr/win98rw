@@ -133,6 +133,7 @@ They are outside the main group. Some explicitly check failures in the starting 
 | CALLGAP | [callgap.c](../../tools/diskbg/callgap.c) | [pauses in long calls into system DLLs](../testing/win32.md#pauses-in-long-dll-calls), switches at every instruction of a text conversion, comparison or mapping |
 | WNDGAP | [wndgap.c](../../tools/diskbg/wndgap.c) | [pauses in 43 window operations](../testing/win32.md#pauses-in-window-operations) |
 | CPUSHARE | [cpushare.c](../../tools/diskbg/cpushare.c) | [how the processor is divided](../testing/win32.md#sharing-the-processor) between programs of one priority |
+| SIGNALS | [signals.c](../../tools/diskbg/signals.c) | [how soon a thread runs](../testing/win32.md#answers-to-signals) that waits for a signal of a busy one, and who runs first |
 | GDIGAP | [gdigap.c](../../tools/diskbg/gdigap.c) | [pauses in 64 drawing operations](../testing/win32.md#pauses-in-drawing) |
 | SCRPROBE | [scrprobe.c](../../tools/scrprobe/scrprobe.c), keys pressed by [keys.py](../../tools/scrprobe/keys.py) | [full-screen programs](../testing/display.md#who-has-the-screen): surfaces after exclusive mode, the pointer in a picture read back, the taskbar, what holds Alt+Tab and Ctrl+Esc, on Windows 98 SE and win98rw |
 | INVPROBE | [invprobe.c](../../tools/diskbg/invprobe.c) | [time and pixels of `InvertRect` and `DrawFocusRect`](../testing/win32.md#inverting-rectangles), focus frames of controls |

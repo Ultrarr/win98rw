@@ -8,30 +8,39 @@
 #define WIN32_LEAN_AND_MEAN
 #include "../lib/mini.h"
 
-EXPORT BOOL WINAPI EnumPrintersA(DWORD f, LPSTR name, DWORD level, LPBYTE buf, DWORD n, LPDWORD need, LPDWORD ret)
+static BOOL fail(DWORD e)
+{
+    SetLastError(e);
+    return FALSE;
+}
+
+/* nothing to list: no bytes needed, no entries */
+static BOOL none(LPDWORD need, LPDWORD ret)
 {
     if (need) *need = 0;
     if (ret) *ret = 0;
     return TRUE;
 }
+
+EXPORT BOOL WINAPI EnumPrintersA(DWORD f, LPSTR name, DWORD level, LPBYTE buf, DWORD n, LPDWORD need, LPDWORD ret)
+{
+    return none(need, ret);
+}
 EXPORT BOOL WINAPI OpenPrinterA(LPSTR name, LPHANDLE h, LPVOID d)
 {
     if (h) *h = NULL;
-    SetLastError(ERROR_INVALID_PRINTER_NAME);
-    return FALSE;
+    return fail(ERROR_INVALID_PRINTER_NAME);
 }
-EXPORT BOOL WINAPI ClosePrinter(HANDLE h) { SetLastError(ERROR_INVALID_HANDLE); return FALSE; }
+EXPORT BOOL WINAPI ClosePrinter(HANDLE h) { return fail(ERROR_INVALID_HANDLE); }
 EXPORT BOOL WINAPI GetPrinterA(HANDLE h, DWORD l, LPBYTE b, DWORD n, LPDWORD need)
 {
-    if (need) *need = 0;
-    SetLastError(ERROR_INVALID_HANDLE);
-    return FALSE;
+    none(need, NULL);
+    return fail(ERROR_INVALID_HANDLE);
 }
 EXPORT BOOL WINAPI GetPrinterDriverA(HANDLE h, LPSTR env, DWORD l, LPBYTE b, DWORD n, LPDWORD need)
 {
-    if (need) *need = 0;
-    SetLastError(ERROR_INVALID_HANDLE);
-    return FALSE;
+    none(need, NULL);
+    return fail(ERROR_INVALID_HANDLE);
 }
 EXPORT LONG WINAPI DocumentPropertiesA(HWND w, HANDLE h, LPSTR name, PDEVMODEA out, PDEVMODEA in, DWORD mode) { return -1; }
 EXPORT LONG WINAPI AdvancedDocumentPropertiesA(HWND w, HANDLE h, LPSTR name, PDEVMODEA out, PDEVMODEA in) { return 0; }
@@ -40,12 +49,10 @@ __asm__(".section .drectve\n.ascii \" -export:DeviceCapabilitiesA=dev_caps@20\"\
 int WINAPI dev_caps(LPCSTR dev, LPCSTR port, WORD cap, LPSTR out, const DEVMODEA *dm) { return -1; }
 EXPORT BOOL WINAPI EnumJobsA(HANDLE h, DWORD first, DWORD n, DWORD l, LPBYTE b, DWORD cb, LPDWORD need, LPDWORD ret)
 {
-    if (need) *need = 0;
-    if (ret) *ret = 0;
-    SetLastError(ERROR_INVALID_HANDLE);
-    return FALSE;
+    none(need, ret);
+    return fail(ERROR_INVALID_HANDLE);
 }
-EXPORT DWORD WINAPI StartDocPrinterA(HANDLE h, DWORD l, LPBYTE d) { SetLastError(ERROR_INVALID_HANDLE); return 0; }
+EXPORT DWORD WINAPI StartDocPrinterA(HANDLE h, DWORD l, LPBYTE d) { return fail(ERROR_INVALID_HANDLE); }
 EXPORT BOOL WINAPI EndDocPrinter(HANDLE h) { return FALSE; }
 EXPORT BOOL WINAPI StartPagePrinter(HANDLE h) { return FALSE; }
 EXPORT BOOL WINAPI EndPagePrinter(HANDLE h) { return FALSE; }
@@ -58,8 +65,5 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r) { return TRUE; }
 /* the ports printers could use: none (InstallShield 5 asks while it sets up) */
 EXPORT BOOL WINAPI EnumPortsA(LPSTR name, DWORD level, LPBYTE buf, DWORD n, LPDWORD need, LPDWORD ret)
 {
-    (void)name; (void)level; (void)buf; (void)n;
-    if (need) *need = 0;
-    if (ret) *ret = 0;
-    return TRUE;
+    return none(need, ret);
 }

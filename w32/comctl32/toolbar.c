@@ -63,7 +63,7 @@ struct tb {
     struct blk *blk;
     int nblk;
     char **strings;
-    int nstr;
+    int nstr, capstr;
     int pressed, hot_i;     /* indices or -1 */
     int dropped;            /* the pressed button has dropped down: it is not drawn pressed */
     int focus;              /* the bar has the keyboard */
@@ -96,6 +96,15 @@ static LRESULT notify(HWND h, struct tb *t, UINT code, NMHDR *nm)
     nm->code = code;
     HWND p = parent_of(h, t);
     return p ? SendMessageA(p, WM_NOTIFY, nm->idFrom, (LPARAM)nm) : 0;
+}
+
+/* a notification with nothing but the button's command */
+static void tell(HWND h, struct tb *t, UINT code, int cmd)
+{
+    NMTOOLBARA nm;
+    memset(&nm, 0, sizeof nm);
+    nm.iItem = cmd;
+    notify(h, t, code, &nm.hdr);
 }
 
 static const char *btn_text(struct tb *t, const struct btn *b)
@@ -132,32 +141,11 @@ static const char *seen_text(struct tb *t, const struct btn *b, char *buf)
     return buf;
 }
 
-static HFONT font_of(struct tb *t) { return t->font ? t->font : cc_font(); }
-
 static int text_w(HWND h, struct tb *t, const struct btn *b)
 {
     char buf[SEEN];
     const char *s = seen_text(t, b, buf);
-    if (!s || !*s || !t->maxrows)
-        return 0;
-    HDC dc = GetDC(h);
-    HGDIOBJ o = SelectObject(dc, font_of(t));
-    SIZE sz = { 0, 0 };
-    GetTextExtentPoint32A(dc, s, (int)strlen(s), &sz);
-    SelectObject(dc, o);
-    ReleaseDC(h, dc);
-    return sz.cx;
-}
-
-static int font_h(HWND h, struct tb *t)
-{
-    HDC dc = GetDC(h);
-    HGDIOBJ o = SelectObject(dc, font_of(t));
-    TEXTMETRICA tm;
-    GetTextMetricsA(dc, &tm);
-    SelectObject(dc, o);
-    ReleaseDC(h, dc);
-    return tm.tmHeight;
+    return t->maxrows ? cc_text_width(h, t->font, s) : 0;
 }
 
 static int has_text(struct tb *t, const struct btn *b)
@@ -288,7 +276,7 @@ static void measure(HWND h, struct tb *t, int *w, int *ht)
         }
     if (!t->n && t->nstr && t->maxrows)
         any = 1;
-    int fh = any ? font_h(h, t) : 0;
+    int fh = any ? cc_font_height(h, t->font, NULL) : 0;
     if ((t->style & TBSTYLE_LIST) && any) {
         *w = t->iw + t->padx + 4 + tw + 4;
         *ht = imax(t->ih, fh) + t->pady;
@@ -485,8 +473,7 @@ static void tip_rects(HWND h, struct tb *t)
 
 static void make_tip(HWND h, struct tb *t)
 {
-    t->tip = CreateWindowExA(0, TOOLTIPS_CLASSA, NULL, WS_POPUP, CW_USEDEFAULT, CW_USEDEFAULT,
-                             CW_USEDEFAULT, CW_USEDEFAULT, cc_parent(h), NULL, cc_inst, NULL);
+    t->tip = cc_make_tip(cc_parent(h), 0, WS_POPUP, 0, NULL);
     if (!t->tip)
         return;
     t->tip_own = 1;
@@ -681,7 +668,7 @@ static void draw_btn(HWND h, HDC dc, struct tb *t, int i)
             fmt |= DT_CENTER | DT_TOP;
         }
         fmt = (fmt & ~t->dtmask) | (t->dtflags & t->dtmask);
-        HGDIOBJ o = SelectObject(dc, font_of(t));
+        HGDIOBJ o = SelectObject(dc, cc_use(t->font));
         SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
         cc_text(dc, txt, &tr, fmt, !enabled);
         SelectObject(dc, o);
@@ -779,33 +766,14 @@ static void free_btn(struct btn *b)
     b->own = NULL;
 }
 
-static char *wide_copy(const WCHAR *s)
-{
-    int n = WideCharToMultiByte(CP_ACP, 0, s, -1, NULL, 0, NULL, NULL);
-    char *c = mem_alloc((unsigned)(n > 0 ? n : 1));
-    if (c) {
-        c[0] = 0;
-        WideCharToMultiByte(CP_ACP, 0, s, -1, c, n, NULL, NULL);
-    }
-    return c;
-}
-
 static int insert(HWND h, struct tb *t, int at, const BYTE *src, int n, int wide)
 {
     if (n <= 0 || !src)
         return FALSE;
-    if (t->n + n > t->cap) {
-        int cap = t->n + n + 8;
-        struct btn *nb = mem_alloc((unsigned)cap * sizeof *nb);
-        if (!nb)
-            return FALSE;
-        if (t->b) {
-            memcpy(nb, t->b, (unsigned)t->n * sizeof *nb);
-            mem_free(t->b);
-        }
-        t->b = nb;
-        t->cap = cap;
-    }
+    struct btn *all = cc_grow(t->b, &t->cap, t->n, t->n + n, sizeof *all);
+    if (!all)
+        return FALSE;
+    t->b = all;
     if (at < 0 || at > t->n)
         at = t->n;
     memmove(&t->b[at + n], &t->b[at], (unsigned)(t->n - at) * sizeof *t->b);
@@ -824,7 +792,7 @@ static int insert(HWND h, struct tb *t, int at, const BYTE *src, int n, int wide
         if (is_sep(b) && b->image <= 0)
             b->image = 8;
         if (wide && b->text >= 0x10000)
-            b->own = wide_copy((const WCHAR *)b->text);
+            b->own = cc_ansi((const WCHAR *)b->text);
         if (btn_text(t, b) || b->text >= 0x10000)
             text = 1;
     }
@@ -848,10 +816,7 @@ static int delete(HWND h, struct tb *t, int i)
     cc_event(EVENT_OBJECT_DESTROY, h, i + 1);
     if (DATA(h) != t || i >= t->n)
         return FALSE;
-    NMTOOLBARA nm;
-    memset(&nm, 0, sizeof nm);
-    nm.iItem = t->b[i].cmd;
-    notify(h, t, TBN_DELETINGBUTTON, &nm.hdr);
+    tell(h, t, TBN_DELETINGBUTTON, t->b[i].cmd);
     if (DATA(h) != t || i >= t->n)
         return FALSE;
     tip_tool(h, t, i, TTM_DELTOOLA);
@@ -1188,7 +1153,7 @@ static LRESULT button_info(HWND h, struct tb *t, UINT m, WPARAM wp, TBBUTTONINFO
     if (bi->dwMask & TBIF_SIZE) b->cx = bi->cx;
     if ((bi->dwMask & TBIF_TEXT) && bi->pszText) {
         free_btn(b);
-        b->own = wide ? wide_copy((LPCWSTR)bi->pszText) : cc_strdup(bi->pszText);
+        b->own = wide ? cc_ansi((LPCWSTR)bi->pszText) : cc_strdup(bi->pszText);
     }
     relayout(h, t);
     if (other)
@@ -1223,14 +1188,10 @@ static int add_string(HWND h, struct tb *t, WPARAM wp, LPARAM lp, int wide)
     }
     int first = t->nstr;
     for (; s && *s; s += strlen(s) + 1) {
-        char **ns = mem_alloc((unsigned)(t->nstr + 1) * sizeof(char *));
-        if (!ns)
+        char **all = cc_grow(t->strings, &t->capstr, t->nstr, t->nstr + 1, sizeof *all);
+        if (!all)
             break;
-        if (t->strings) {
-            memcpy(ns, t->strings, (unsigned)t->nstr * sizeof(char *));
-            mem_free(t->strings);
-        }
-        t->strings = ns;
+        t->strings = all;
         t->strings[t->nstr++] = cc_strdup(s);
         if (res)
             break;
@@ -1291,7 +1252,6 @@ LRESULT WINAPI toolbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         t = mem_alloc(sizeof *t);
         if (!t)
             return FALSE;
-        memset(t, 0, sizeof *t);
         t->iw = t->ih = 16;
         t->padx = 7;
         t->pady = 6;
@@ -1300,7 +1260,7 @@ LRESULT WINAPI toolbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         t->maxrows = 1;
         t->bsize = sizeof(TBBUTTON);
         t->pressed = t->hot_i = -1;
-        t->style = (DWORD)GetWindowLongA(h, GWL_STYLE);
+        t->style = cc_style(h);
         SET_DATA(h, t);
         LRESULT r = DefWindowProcA(h, m, wp, lp);
         DWORD st = t->style;
@@ -1310,14 +1270,14 @@ LRESULT WINAPI toolbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             st |= TBSTYLE_TRANSPARENT;
         if (st != t->style)
             SetWindowLongA(h, GWL_STYLE, (LONG)st);
-        t->style = (DWORD)GetWindowLongA(h, GWL_STYLE);
+        t->style = cc_style(h);
         margin(t);
         return r;
     }
     case WM_CREATE:
         t->unicode = cc_notifyformat(h);
         /* WS_VISIBLE is set only after WM_CREATE: keep the asked one */
-        t->style = (DWORD)GetWindowLongA(h, GWL_STYLE) |
+        t->style = cc_style(h) |
                    (((const CREATESTRUCTA *)lp)->style & WS_VISIBLE);
         if (t->style & TBSTYLE_TOOLTIPS)
             make_tip(h, t);
@@ -1402,10 +1362,7 @@ LRESULT WINAPI toolbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         }
         if (DATA(h) != t || i >= t->n)
             return 0;
-        NMTOOLBARA nm;
-        memset(&nm, 0, sizeof nm);
-        nm.iItem = t->b[i].cmd;
-        notify(h, t, TBN_BEGINDRAG, &nm.hdr);
+        tell(h, t, TBN_BEGINDRAG, t->b[i].cmd);
         if (DATA(h) == t)
             mouse_notify(h, t, NM_LDOWN, i, lp);
         return 0;
@@ -1425,10 +1382,7 @@ LRESULT WINAPI toolbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             if (o != b->state) {
                 redraw(h, t, t->pressed);
                 if (!(b->state & TBSTATE_PRESSED)) {
-                    NMTOOLBARA nm;
-                    memset(&nm, 0, sizeof nm);
-                    nm.iItem = b->cmd;
-                    notify(h, t, TBN_DRAGOUT, &nm.hdr);
+                    tell(h, t, TBN_DRAGOUT, b->cmd);
                 }
                 if (DATA(h) == t && t->pressed >= 0)
                     changed(h, t->pressed);
@@ -1454,10 +1408,7 @@ LRESULT WINAPI toolbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             BYTE was = t->b[i].state;
             t->b[i].state &= ~TBSTATE_PRESSED;
             redraw(h, t, i);
-            NMTOOLBARA nm;
-            memset(&nm, 0, sizeof nm);
-            nm.iItem = t->b[i].cmd;
-            notify(h, t, TBN_ENDDRAG, &nm.hdr);
+            tell(h, t, TBN_ENDDRAG, t->b[i].cmd);
             clicked = DATA(h) == t && i < t->n && at == i && ((was & TBSTATE_PRESSED) || t->dropped);
             if (clicked)
                 click(h, t, i);
@@ -1751,18 +1702,10 @@ LRESULT WINAPI toolbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     }
     case TB_GETIMAGELIST:
         return (LRESULT)t->il;
-    case TB_SETDISABLEDIMAGELIST: {
-        HIMAGELIST o = t->dis;
-        t->dis = (HIMAGELIST)lp;
-        return (LRESULT)o;
-    }
+    case TB_SETDISABLEDIMAGELIST: return (LRESULT)cc_swap(t->dis, (HIMAGELIST)lp);
     case TB_GETDISABLEDIMAGELIST:
         return (LRESULT)t->dis;
-    case TB_SETHOTIMAGELIST: {
-        HIMAGELIST o = t->hot;
-        t->hot = (HIMAGELIST)lp;
-        return (LRESULT)o;
-    }
+    case TB_SETHOTIMAGELIST: return (LRESULT)cc_swap(t->hot, (HIMAGELIST)lp);
     case TB_GETHOTIMAGELIST:
         return (LRESULT)t->hot;
     case TB_ADDSTRINGA:
@@ -1826,11 +1769,7 @@ LRESULT WINAPI toolbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return t->hot_i;
     case TB_SETHOTITEM:
         return set_hot(h, t, (int)wp, HICF_OTHER);
-    case TB_SETANCHORHIGHLIGHT: {
-        int o = t->anchor;
-        t->anchor = wp != 0;
-        return o;
-    }
+    case TB_SETANCHORHIGHLIGHT: return cc_swap(t->anchor, wp != 0);
     case TB_GETANCHORHIGHLIGHT:
         return t->anchor;
     case TB_MAPACCELERATORA: case TB_MAPACCELERATORW: {
@@ -1845,11 +1784,7 @@ LRESULT WINAPI toolbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return button_info(h, t, m, wp, (TBBUTTONINFOA *)lp, 0);
     case TB_GETBUTTONINFOW: case TB_SETBUTTONINFOW:
         return button_info(h, t, m, wp, (TBBUTTONINFOA *)lp, 1);
-    case CCM_SETUNICODEFORMAT: {
-        int o = t->unicode;
-        t->unicode = wp != 0;
-        return o;
-    }
+    case CCM_SETUNICODEFORMAT: return cc_swap(t->unicode, wp != 0);
     case CCM_GETUNICODEFORMAT:
         return t->unicode;
     case CCM_SETVERSION:

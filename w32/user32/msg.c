@@ -90,6 +90,7 @@ static u8 bios_flags(void)
  * for another thread wakes it: a message posted or sent to it, its
  * windows invalidated, a timer set. */
 static void (WINAPI *k32_wake)(DWORD);
+static void (WINAPI *k32_signal)(DWORD);            /* W98RW_Signal: a message came for it, it need not wait for its turn */
 static DWORD (WINAPI *k32_waitmsg)(DWORD);
 static DWORD (WINAPI *k32_sendwait)(DWORD, DWORD);  /* W98RW_SendWait: wake, switch to it, wait */
 static void (WINAPI *k32_reply)(DWORD);             /* W98RW_Reply: wake and switch to it */
@@ -109,6 +110,7 @@ static void link_wait(void)
     looked = 1;
     HMODULE k = GetModuleHandleA("KERNEL32.DLL");
     k32_wake = (void *)GetProcAddress(k, "W98RW_Wake");
+    k32_signal = (void *)GetProcAddress(k, "W98RW_Signal");
     k32_waitmsg = (void *)GetProcAddress(k, "W98RW_WaitMessage");
     k32_sendwait = (void *)GetProcAddress(k, "W98RW_SendWait");
     k32_reply = (void *)GetProcAddress(k, "W98RW_Reply");
@@ -166,6 +168,16 @@ PROCESS_END void wake(DWORD tid)
     link_wait();
     if (k32_wake && tid != MET())
         k32_wake(tid);
+}
+/* the same when a message came for it: it runs once the call is over
+ * (USER_TURN), as on Windows 98, not when this thread's quantum ends */
+void wake_now(DWORD tid)
+{
+    link_wait();
+    if (!k32_signal)
+        wake(tid);
+    else if (tid != MET())
+        k32_signal(tid);
 }
 
 /* GetQueueStatus' "new since the last look" bits, per thread: set when
@@ -239,6 +251,8 @@ static UINT qs_kind(UINT m)
     return QS_POSTMESSAGE | QS_ALLPOSTMESSAGE;
 }
 
+static int no_hurry;                    /* what is posted now waits for its thread's turn (shell_notify) */
+
 /* 0 when the queue, or tid's share of it (QCAP), is full */
 static int post_to(HWND h, DWORD pid, DWORD tid, UINT m, WPARAM wp, LPARAM lp)
 {
@@ -251,7 +265,10 @@ static int post_to(HWND h, DWORD pid, DWORD tid, UINT m, WPARAM wp, LPARAM lp)
         if (n >= QCAP)
             return 0;
     }
-    wake(tid);
+    if (no_hurry)
+        wake(tid);
+    else
+        wake_now(tid);
     qs_mark(tid, qs_kind(m));
     qpid[(qhead + qlen) % QLEN] = pid;
     qtid[(qhead + qlen) % QLEN] = tid;
@@ -325,8 +342,9 @@ int key_waiting(void)
 static int is_bcast(HWND h) { return h == HWND_BROADCAST || h == HWND_TOPMOST; }
 static int bcast_private(UINT m) { return m >= WM_USER && m < 0xC000; }
 
-EXPORT BOOL WINAPI PostMessageA(HWND h, UINT m, WPARAM wp, LPARAM lp)
+EXPORT_TURN BOOL WINAPI PostMessageA(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
+    USER_TURN;
     if (is_bcast(h)) {
         wnd_init();
         for (struct wnd *c = bcast_private(m) ? NULL : desktop->child; c; c = c->next)
@@ -347,8 +365,9 @@ EXPORT BOOL WINAPI PostMessageA(HWND h, UINT m, WPARAM wp, LPARAM lp)
     }
     return TRUE;
 }
-EXPORT BOOL WINAPI PostThreadMessageA(DWORD t, UINT m, WPARAM wp, LPARAM lp)
+EXPORT_TURN BOOL WINAPI PostThreadMessageA(DWORD t, UINT m, WPARAM wp, LPARAM lp)
 {
+    USER_TURN;
     if (!post_to(NULL, t == MET() ? ME() : 0, t, m, wp, lp)) {
         SetLastError(ERROR_NOT_ENOUGH_QUOTA);
         return FALSE;
@@ -519,9 +538,10 @@ static BOOL send_async(HWND h, UINT m, WPARAM wp, LPARAM lp, SENDASYNCPROC cb, U
         hooks_callwnd(h, m, wp, lp);
     return wsend_async(w, m, wp, lp, cb, d);
 }
-EXPORT BOOL WINAPI SendNotifyMessageA(HWND h, UINT m, WPARAM wp, LPARAM lp) { return send_async(h, m, wp, lp, NULL, 0); }
-EXPORT BOOL WINAPI SendMessageCallbackA(HWND h, UINT m, WPARAM wp, LPARAM lp, SENDASYNCPROC cb, ULONG_PTR d)
+EXPORT_TURN BOOL WINAPI SendNotifyMessageA(HWND h, UINT m, WPARAM wp, LPARAM lp) { USER_TURN; return send_async(h, m, wp, lp, NULL, 0); }
+EXPORT_TURN BOOL WINAPI SendMessageCallbackA(HWND h, UINT m, WPARAM wp, LPARAM lp, SENDASYNCPROC cb, ULONG_PTR d)
 {
+    USER_TURN;
     return send_async(h, m, wp, lp, cb, d);
 }
 EXPORT BOOL WINAPI InSendMessage(void) { return in_send > 0; }
@@ -674,7 +694,7 @@ static void xanswer(struct xmsg *x, LRESULT r)
     if (x->cb) {
         x->state = X_CALLBACK;
         xcallbacks++;
-        wake(x->from);
+        wake_now(x->from);
         return;
     }
     if (x->orphan) {
@@ -738,7 +758,7 @@ int xsend_async(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, SENDASYNCPROC cb, U
     x->state = X_WAIT;
     xwaiting++;
     qs_mark(x->to, QS_SENDMESSAGE);
-    wake(x->to);
+    wake_now(x->to);
     return 1;
 }
 
@@ -2827,8 +2847,13 @@ EXPORT BOOL WINAPI DeregisterShellHookWindow(HWND h)
 
 void shell_notify(int code, HWND h)
 {
-    if (shell_hook && h != shell_hook && W(shell_hook))
-        post(shell_hook, shell_msg, (WPARAM)code, (LPARAM)h);
+    if (!shell_hook || h == shell_hook || !W(shell_hook))
+        return;
+    /* the taskbar need not interrupt a program at each window that it
+     * creates, activates and destroys: most are gone when its turn comes */
+    no_hurry = 1;
+    post(shell_hook, shell_msg, (WPARAM)code, (LPARAM)h);
+    no_hurry = 0;
 }
 
 /* --------------------------------------------------- moving and sizing */

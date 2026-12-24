@@ -9,184 +9,55 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "crt.h"
 
-typedef long time_t_;
-struct tm_ { int sec, min, hour, mday, mon, year, wday, yday, isdst; };
-
-K32 HANDLE FindFirstFileA(const char *, void *);
-K32 int FindNextFileA(HANDLE, void *);
-K32 int FindClose(HANDLE);
-K32 u32 GetLogicalDrives(void);
-K32 int GetDiskFreeSpaceA(const char *, u32 *, u32 *, u32 *, u32 *);
-K32 u32 SearchPathA(const char *, const char *, const char *, u32, char *, char **);
-K32 u32 GetTempPathA(u32, char *);
-K32 int SetFileAttributesA(const char *, u32);
-K32 int SetFileTime(HANDLE, const u32 *, const u32 *, const u32 *);
-K32 int CreateProcessA(const char *, char *, void *, void *, int, u32, void *, const char *, void *, void *);
-K32 u32 WaitForSingleObject(HANDLE, u32);
-K32 int GetExitCodeProcess(HANDLE, u32 *);
-K32 u32 GetCurrentProcessId(void);
-K32 u32 GetCurrentThreadId(void);
-K32 HANDLE GetCurrentThread(void);
-K32 HANDLE CreateThread(void *, u32, void *, void *, u32, u32 *);
 K32 void ExitThread(u32) __attribute__((noreturn));
-K32 HANDLE LoadLibraryA(const char *);
-K32 int FreeLibrary(HANDLE);
-K32 void *GetProcAddress(HANDLE, const char *);
-K32 int SetLocalTime(const void *);
-K32 u32 SetErrorMode(u32);
-K32 int Beep(u32, u32);
-K32 HANDLE GetStdHandle(u32);
-K32 int GetConsoleMode(HANDLE, u32 *);
-K32 int SetConsoleMode(HANDLE, u32);
-K32 int ReadConsoleInputA(HANDLE, void *, u32, u32 *);
-K32 int PeekConsoleInputA(HANDLE, void *, u32, u32 *);
-K32 int WriteConsoleA(HANDLE, const void *, u32, u32 *, void *);
-K32 int GetTimeZoneInformation(void *);
 
-char *CDECL strcpy(char *, const char *);
-char *CDECL strcat(char *, const char *);
-char *CDECL strchr(const char *, int);
-char *CDECL strrchr(const char *, int);
-int CDECL strcmp(const char *, const char *);
-int CDECL _stricmp(const char *, const char *);
-int CDECL _strnicmp(const char *, const char *, size_t);
-int CDECL strncmp(const char *, const char *, size_t);
-char *CDECL strncpy(char *, const char *, size_t);
-char *CDECL getenv(const char *);
-char *CDECL _strdup(const char *);
-void *CDECL memmove(void *, const void *, size_t);
-int CDECL memcmp(const void *, const void *, size_t);
-int CDECL sprintf(char *, const char *, ...);
-int CDECL vsprintf(char *, const char *, va_list);
-int CDECL _vsnprintf(char *, size_t, const char *, va_list);
-int CDECL vsscanf(const char *, const char *, va_list);
-int CDECL toupper(int);
-int CDECL tolower(int);
-int CDECL isalnum(int);
-int CDECL isalpha(int);
-int CDECL isdigit(int);
-int CDECL isupper(int);
-int CDECL islower(int);
-int CDECL isspace(int);
-int CDECL ispunct(int);
-int CDECL isprint(int);
-int CDECL isgraph(int);
-int CDECL _getdrive(void);
-time_t_ CDECL time(time_t_ *);
-struct tm_ *CDECL localtime(const time_t_ *);
-time_t_ CDECL mktime(struct tm_ *);
-char *CDECL strerror(int);
 void CDECL exit(int) __attribute__((noreturn));
 void CDECL _exit(int) __attribute__((noreturn));
-int CDECL fflush(void *);
-int CDECL _flushall(void);
-double CDECL strtod(const char *, char **);
-double CDECL sqrt(double);
-double CDECL log(double);
-double CDECL exp(double);
-double CDECL sin(double);
-double CDECL cos(double);
-double CDECL atan(double);
-double CDECL asin(double);
-double CDECL fabs(double);
-double CDECL frexp(double, int *);
-double CDECL ldexp(double, int);
-int CDECL _isnan(double);
-int CDECL _finite(double);
-long CDECL strtol(const char *, char **, int);
-int CDECL _open(const char *, int, ...);
-int CDECL _close(int);
-HANDLE CDECL _get_osfhandle(int);
 
 /* --------------------------------------------------------- finding */
 
-struct w32find {
-    u32 attr;
-    u32 ctime[2], atime[2], mtime[2];
-    u32 size_hi, size_lo, r0, r1;
-    char name[260], alt[14];
-};
-struct finddata { u32 attrib; time_t_ create, access, write; u32 size; char name[260]; };
-struct finddatai64 { u32 attrib; time_t_ create, access, write, pad; s64 size; char name[260]; };
-
-static time_t_ ft_secs(const u32 *ft)
+/* what KERNEL32 found, for the caller: d or d64 */
+static void find_give(const struct w32find *w, struct finddata *d, struct finddatai64 *d64)
 {
-    u64 v = ((u64)ft[1] << 32) | ft[0];
-    return v ? (time_t_)(v / 10000000u - 11644473600ull) : -1;
+    u32 attr = w->attr & 0x3F;                  /* _A_RDONLY .. _A_ARCH */
+    time_t_ c = crt_ft_secs(w->ctime, -1), a = crt_ft_secs(w->atime, -1), m = crt_ft_secs(w->mtime, -1);
+    if (d)
+        *d = (struct finddata){ attr, c, a, m, w->size_lo, { 0 } };
+    else
+        *d64 = (struct finddatai64){ attr, c, a, m, 0, (s64)((u64)w->size_hi << 32 | w->size_lo), { 0 } };
+    strcpy(d ? d->name : d64->name, w->name);
 }
 
-static void find_fill(const struct w32find *w, u32 *attr, time_t_ *t3, char *name)
+static long find_first(const char *spec, struct finddata *d, struct finddatai64 *d64)
 {
-    *attr = w->attr & 0x3F;                     /* _A_RDONLY .. _A_ARCH */
-    t3[0] = ft_secs(w->ctime);
-    t3[1] = ft_secs(w->atime);
-    t3[2] = ft_secs(w->mtime);
-    strcpy(name, w->name);
-}
-
-static int find_first(const char *spec, struct w32find *w, HANDLE *h)
-{
-    *h = FindFirstFileA(spec, w);
-    if (*h == (HANDLE)-1) {
+    struct w32find w;
+    HANDLE h = FindFirstFileA(spec, &w);
+    if (h == (HANDLE)-1) {
         u32 e = GetLastError();
-        crt_errno = e == 2 || e == 3 || e == 18 ? ENOENT : EINVAL;
-        return -1;
+        return crt_err(e == 2 || e == 3 || e == 18 ? ENOENT : EINVAL);
     }
-    return 0;
-}
-
-EXPORT long CDECL _findfirst(const char *spec, struct finddata *d)
-{
-    struct w32find w;
-    HANDLE h;
-    if (find_first(spec, &w, &h))
-        return -1;
-    find_fill(&w, &d->attrib, &d->create, d->name);
-    d->size = w.size_lo;
+    find_give(&w, d, d64);
     return (long)h;
 }
 
-EXPORT int CDECL _findnext(long h, struct finddata *d)
+static int find_next(long h, struct finddata *d, struct finddatai64 *d64)
 {
     struct w32find w;
-    if (!FindNextFileA((HANDLE)h, &w)) {
-        crt_errno = ENOENT;
-        return -1;
-    }
-    find_fill(&w, &d->attrib, &d->create, d->name);
-    d->size = w.size_lo;
+    if (!FindNextFileA((HANDLE)h, &w))
+        return crt_err(ENOENT);
+    find_give(&w, d, d64);
     return 0;
 }
 
-EXPORT long CDECL _findfirsti64(const char *spec, struct finddatai64 *d)
-{
-    struct w32find w;
-    HANDLE h;
-    if (find_first(spec, &w, &h))
-        return -1;
-    find_fill(&w, &d->attrib, &d->create, d->name);
-    d->size = (s64)((u64)w.size_hi << 32 | w.size_lo);
-    return (long)h;
-}
-
-EXPORT int CDECL _findnexti64(long h, struct finddatai64 *d)
-{
-    struct w32find w;
-    if (!FindNextFileA((HANDLE)h, &w)) {
-        crt_errno = ENOENT;
-        return -1;
-    }
-    find_fill(&w, &d->attrib, &d->create, d->name);
-    d->size = (s64)((u64)w.size_hi << 32 | w.size_lo);
-    return 0;
-}
+EXPORT long CDECL _findfirst(const char *spec, struct finddata *d) { return find_first(spec, d, NULL); }
+EXPORT int CDECL _findnext(long h, struct finddata *d) { return find_next(h, d, NULL); }
+EXPORT long CDECL _findfirsti64(const char *spec, struct finddatai64 *d) { return find_first(spec, NULL, d); }
+EXPORT int CDECL _findnexti64(long h, struct finddatai64 *d) { return find_next(h, NULL, d); }
 
 EXPORT int CDECL _findclose(long h)
 {
-    if (!FindClose((HANDLE)h)) {
-        crt_errno = ENOENT;
-        return -1;
-    }
+    if (!FindClose((HANDLE)h))
+        return crt_err(ENOENT);
     return 0;
 }
 
@@ -202,10 +73,8 @@ EXPORT int CDECL _getdrive(void)
 EXPORT int CDECL _chdrive(int d)
 {
     char p[3] = { (char)('A' + d - 1), ':', 0 };
-    if (d < 1 || d > 26 || !SetCurrentDirectoryA(p)) {
-        crt_errno = EACCES;
-        return -1;
-    }
+    if (d < 1 || d > 26 || !SetCurrentDirectoryA(p))
+        return crt_err(EACCES);
     return 0;
 }
 
@@ -382,20 +251,14 @@ EXPORT int CDECL _umask(int m)
 EXPORT int CDECL _chmod(const char *p, int mode)
 {
     u32 a = GetFileAttributesA(p);
-    if (a == 0xFFFFFFFFu) {
-        crt_errno = ENOENT;
-        return -1;
-    }
+    if (a == 0xFFFFFFFFu)
+        return crt_err(ENOENT);
     a = (mode & 0200) ? a & ~1u : a | 1u;
-    if (!SetFileAttributesA(p, a)) {
-        crt_seterr_win(GetLastError());
-        return -1;
-    }
+    if (!SetFileAttributesA(p, a))
+        return crt_win_err();
     return 0;
 }
 
-struct utimbuf_ { time_t_ actime, modtime; };
-int CDECL _futime(int, struct utimbuf_ *);
 EXPORT int CDECL _utime(const char *p, struct utimbuf_ *t)
 {
     int fd = _open(p, 0x8002);                  /* _O_RDWR | _O_BINARY */
@@ -404,43 +267,6 @@ EXPORT int CDECL _utime(const char *p, struct utimbuf_ *t)
     int r = _futime(fd, t);
     _close(fd);
     return r;
-}
-
-struct stat_ {
-    u32 dev;
-    u16 ino, mode;
-    short nlink, uid, gid, pad;
-    u32 rdev;
-    long size;
-    time_t_ atime, mtime, ctime;
-};
-struct stati64_ {
-    u32 dev;
-    u16 ino, mode;
-    short nlink, uid, gid, pad;
-    u32 rdev, pad2;
-    s64 size;
-    time_t_ atime, mtime, ctime, pad3;
-};
-int CDECL _stat(const char *, struct stat_ *);
-EXPORT int CDECL _stati64(const char *p, struct stati64_ *st)
-{
-    struct stat_ s;
-    if (_stat(p, &s))
-        return -1;
-    memset(st, 0, sizeof *st);
-    st->dev = s.dev; st->rdev = s.rdev; st->mode = s.mode; st->nlink = s.nlink;
-    st->atime = s.atime; st->mtime = s.mtime; st->ctime = s.ctime;
-    st->size = (u32)s.size;
-    if (!(s.mode & 0040000)) {                  /* the whole size of a big file */
-        struct w32find w;
-        HANDLE h = FindFirstFileA(p, &w);
-        if (h != (HANDLE)-1) {
-            st->size = (s64)((u64)w.size_hi << 32 | w.size_lo);
-            FindClose(h);
-        }
-    }
-    return 0;
 }
 
 /* -------------------------------------------------------- console */
@@ -725,15 +551,22 @@ static int find_prog(const char *name, int path, char *out)
     return 0;
 }
 
+u32 crt_wait(HANDLE p)
+{
+    u32 code = 0;
+    WaitForSingleObject(p, 0xFFFFFFFFu);
+    GetExitCodeProcess(p, &code);
+    CloseHandle(p);
+    return code;
+}
+
 /* modes: _P_WAIT 0 (the exit code), _P_NOWAIT 1 and _P_NOWAITO 3 (the
  * process handle), _P_OVERLAY 2 (this process ends), _P_DETACH 4 */
 static long spawn(int mode, const char *name, const char *const *av, const char *const *envp, int path)
 {
     char prog[260];
-    if (!find_prog(name, path, prog)) {
-        crt_errno = ENOENT;
-        return -1;
-    }
+    if (!find_prog(name, path, prog))
+        return crt_err(ENOENT);
     char *line = join_args(av && av[0] ? av : (const char *const[]) { name, NULL });
     char *env = env_block(envp);
     u32 si[17], pi[4];
@@ -752,13 +585,8 @@ static long spawn(int mode, const char *name, const char *const *av, const char 
     CloseHandle((HANDLE)pi[1]);
     if (mode == 2)
         _exit(0);
-    if (mode == 0) {
-        u32 code = 0;
-        WaitForSingleObject((HANDLE)pi[0], 0xFFFFFFFFu);
-        GetExitCodeProcess((HANDLE)pi[0], &code);
-        CloseHandle((HANDLE)pi[0]);
-        return (long)code;
-    }
+    if (mode == 0)
+        return (long)crt_wait((HANDLE)pi[0]);
     if (mode == 4) {
         CloseHandle((HANDLE)pi[0]);
         return 0;
@@ -766,121 +594,61 @@ static long spawn(int mode, const char *name, const char *const *av, const char 
     return (long)pi[0];
 }
 
-/* the argument lists of the l functions, up to their NULL (and then the
- * environment for the le ones) */
-#define LIST_ARGS(first, envp_out)                                          \
-    const char *av_[64];                                                    \
-    int n_ = 0;                                                             \
-    va_list ap_;                                                            \
-    va_start(ap_, first);                                                   \
-    av_[n_++] = first;                                                      \
-    while (n_ < 63 && (av_[n_] = va_arg(ap_, const char *)))                \
-        n_++;                                                               \
-    av_[n_] = NULL;                                                         \
-    envp_out;                                                               \
-    va_end(ap_)
-
-EXPORT long CDECL _spawnv(int m, const char *n, const char *const *av) { return spawn(m, n, av, NULL, 0); }
-EXPORT long CDECL _spawnve(int m, const char *n, const char *const *av, const char *const *e) { return spawn(m, n, av, e, 0); }
-EXPORT long CDECL _spawnvp(int m, const char *n, const char *const *av) { return spawn(m, n, av, NULL, 1); }
-EXPORT long CDECL _spawnvpe(int m, const char *n, const char *const *av, const char *const *e) { return spawn(m, n, av, e, 1); }
-EXPORT long CDECL _spawnl(int m, const char *n, const char *a0, ...)
-{
-    LIST_ARGS(a0, (void)0);
-    return spawn(m, n, av_, NULL, 0);
-}
-EXPORT long CDECL _spawnlp(int m, const char *n, const char *a0, ...)
-{
-    LIST_ARGS(a0, (void)0);
-    return spawn(m, n, av_, NULL, 1);
-}
-EXPORT long CDECL _spawnle(int m, const char *n, const char *a0, ...)
-{
-    const char *const *e = NULL;
-    LIST_ARGS(a0, e = va_arg(ap_, const char *const *));
-    return spawn(m, n, av_, e, 0);
-}
-EXPORT long CDECL _spawnlpe(int m, const char *n, const char *a0, ...)
-{
-    const char *const *e = NULL;
-    LIST_ARGS(a0, e = va_arg(ap_, const char *const *));
-    return spawn(m, n, av_, e, 1);
-}
-EXPORT long CDECL _execv(const char *n, const char *const *av) { return spawn(2, n, av, NULL, 0); }
-EXPORT long CDECL _execve(const char *n, const char *const *av, const char *const *e) { return spawn(2, n, av, e, 0); }
-EXPORT long CDECL _execvp(const char *n, const char *const *av) { return spawn(2, n, av, NULL, 1); }
-EXPORT long CDECL _execvpe(const char *n, const char *const *av, const char *const *e) { return spawn(2, n, av, e, 1); }
-EXPORT long CDECL _execl(const char *n, const char *a0, ...)
-{
-    LIST_ARGS(a0, (void)0);
-    return spawn(2, n, av_, NULL, 0);
-}
-EXPORT long CDECL _execlp(const char *n, const char *a0, ...)
-{
-    LIST_ARGS(a0, (void)0);
-    return spawn(2, n, av_, NULL, 1);
-}
-EXPORT long CDECL _execle(const char *n, const char *a0, ...)
-{
-    const char *const *e = NULL;
-    LIST_ARGS(a0, e = va_arg(ap_, const char *const *));
-    return spawn(2, n, av_, e, 0);
-}
-EXPORT long CDECL _execlpe(const char *n, const char *a0, ...)
-{
-    const char *const *e = NULL;
-    LIST_ARGS(a0, e = va_arg(ap_, const char *const *));
-    return spawn(2, n, av_, e, 1);
-}
+SPAWN_CALLS(char, spawn, _spawn, _exec)
 
 /* _cwait(status, process handle, action): waits for it */
 EXPORT long CDECL _cwait(int *status, long h, int action)
 {
     u32 code = 0;
-    if (WaitForSingleObject((HANDLE)h, 0xFFFFFFFFu) || !GetExitCodeProcess((HANDLE)h, &code)) {
-        crt_errno = 10;                         /* ECHILD */
-        return -1;
-    }
+    if (WaitForSingleObject((HANDLE)h, 0xFFFFFFFFu) || !GetExitCodeProcess((HANDLE)h, &code))
+        return crt_err(10);                         /* ECHILD */
     if (status)
         *status = (int)code;
     CloseHandle((HANDLE)h);
     return h;
 }
 
+HANDLE crt_shell(const char *c, HANDLE in, HANDLE out)
+{
+    const char *sh = getenv("COMSPEC");
+    if (!sh)
+        sh = "COMMAND.COM";
+    char *line = malloc(strlen(sh) + strlen(c) + 8);
+    if (!line)
+        return NULL;
+    strcpy(line, sh);
+    strcat(line, " /c ");
+    strcat(line, c);                            /* the command as it is, not quoted */
+    u32 si[17], pi[4];
+    memset(si, 0, sizeof si);
+    si[0] = sizeof si;
+    if (in || out) {
+        si[11] = 0x100;                         /* STARTF_USESTDHANDLES */
+        si[14] = (u32)(in ? in : GetStdHandle((u32)-10));
+        si[15] = (u32)(out ? out : GetStdHandle((u32)-11));
+        si[16] = (u32)GetStdHandle((u32)-12);
+    }
+    int ok = CreateProcessA(NULL, line, NULL, NULL, 1, 0, NULL, NULL, si, pi);
+    if (!ok)
+        crt_seterr_win(GetLastError());
+    free(line);
+    if (!ok)
+        return NULL;
+    CloseHandle((HANDLE)pi[1]);
+    return (HANDLE)pi[0];
+}
+
 /* system(command): COMSPEC /c command, waited for; system(NULL) asks
  * whether there is a command interpreter */
 int CDECL crt_system(const char *c)
 {
-    const char *sh = getenv("COMSPEC");
-    if (!c)
+    if (!c) {
+        const char *sh = getenv("COMSPEC");
         return sh && GetFileAttributesA(sh) != 0xFFFFFFFFu;
-    if (!sh)
-        sh = "COMMAND.COM";
-    const char *av[] = { sh, "/c", c, NULL };
-    char *line = malloc(strlen(sh) + strlen(c) + 8);
-    if (!line) {
-        crt_errno = ENOMEM;
-        return -1;
     }
-    strcpy(line, sh);
-    strcat(line, " /c ");
-    strcat(line, c);                            /* the command as it is, not quoted */
-    (void)av;
-    u32 si[17], pi[4], code = 0;
-    memset(si, 0, sizeof si);
-    si[0] = sizeof si;
     _flushall();
-    int ok = CreateProcessA(NULL, line, NULL, NULL, 1, 0, NULL, NULL, si, pi);
-    free(line);
-    if (!ok) {
-        crt_errno = ENOENT;
-        return -1;
-    }
-    CloseHandle((HANDLE)pi[1]);
-    WaitForSingleObject((HANDLE)pi[0], 0xFFFFFFFFu);
-    GetExitCodeProcess((HANDLE)pi[0], &code);
-    CloseHandle((HANDLE)pi[0]);
-    return (int)code;
+    HANDLE p = crt_shell(c, NULL, NULL);
+    return p ? (int)crt_wait(p) : crt_err(crt_errno == ENOMEM ? ENOMEM : ENOENT);
 }
 
 /* _beginthread(start, stack, arg): start is cdecl and returns nothing;
@@ -944,37 +712,20 @@ EXPORT void CDECL _seterrormode(int m) { SetErrorMode((u32)m); }
 
 /* ------------------------------------------------- time and zones */
 
-struct systime { u16 y, mo, wd, d, h, mi, s, ms; };
-
 /* _getsystime(tm): the local time, its milliseconds returned */
 EXPORT unsigned CDECL _getsystime(struct tm_ *t)
 {
     struct systime st;
     GetLocalTime(&st);
-    memset(t, 0, sizeof *t);
-    t->year = st.y - 1900;
-    t->mon = st.mo - 1;
-    t->mday = st.d;
-    t->hour = st.h;
-    t->min = st.mi;
-    t->sec = st.s;
-    t->wday = st.wd;
-    t->isdst = -1;
+    *t = (struct tm_){ st.s, st.mi, st.h, st.d, st.mo - 1, st.y - 1900, st.wd, 0, -1 };
     mktime(t);
     return st.ms;
 }
 
 EXPORT unsigned CDECL _setsystime(struct tm_ *t, unsigned ms)
 {
-    struct systime st;
-    st.y = (u16)(t->year + 1900);
-    st.mo = (u16)(t->mon + 1);
-    st.d = (u16)t->mday;
-    st.h = (u16)t->hour;
-    st.mi = (u16)t->min;
-    st.s = (u16)t->sec;
-    st.ms = (u16)ms;
-    st.wd = 0;
+    struct systime st = { (u16)(t->year + 1900), (u16)(t->mon + 1), 0, (u16)t->mday,
+                          (u16)t->hour, (u16)t->min, (u16)t->sec, (u16)ms };
     if (!SetLocalTime(&st))
         return GetLastError();
     return 0;
@@ -1083,8 +834,7 @@ static char *cvt(double v, int ndig, int *dec, int *sign, int frac)
     } else if (!frac && !ndig) {
         cvt_buf[0] = 0;
     } else if (v == 0) {
-        int want = frac ? ndig : ndig;
-        for (o = 0; o < want; o++)
+        for (o = 0; o < ndig; o++)
             cvt_buf[o] = '0';
         cvt_buf[o] = 0;
     }
@@ -1138,7 +888,7 @@ int CDECL crt_i10_output(long double v, int ndig, unsigned flags, struct i10 *o)
     int dec, sign;
     if (ndig > 21)
         ndig = 21;
-    char *d = cvt((double)v, (flags & 1) ? ndig : ndig, &dec, &sign, (flags & 1) != 0);
+    char *d = cvt((double)v, ndig, &dec, &sign, (flags & 1) != 0);
     o->sign = sign ? '-' : ' ';
     o->exp = (short)dec;
     int n = (int)strlen(d);
@@ -1159,7 +909,6 @@ EXPORT unsigned long CDECL _lrotr(unsigned long v, int n) { return _rotr(v, n); 
 
 EXPORT double _HUGE = __builtin_inf();
 struct complex_ { double x, y; };
-double CDECL _hypot(double, double);
 EXPORT double CDECL _cabs(struct complex_ c) { return _hypot(c.x, c.y); }
 EXPORT double CDECL _chgsign(double v) { return -v; }
 EXPORT double CDECL _logb(double v)
@@ -1206,6 +955,16 @@ EXPORT int CDECL _fpclass(double v)
     return neg ? 8 : 0x100;
 }
 
+/* Jn(x), y: Yn(x), for a large x: the first terms of its asymptotic series */
+static double bessel_far(int n, double x, int y)
+{
+    double mu = 4.0 * n * n, z = 8 * x;
+    double p = 1 - (mu - 1) * (mu - 9) / (2 * z * z) + (mu - 1) * (mu - 9) * (mu - 25) * (mu - 49) / (24 * z * z * z * z);
+    double q = (mu - 1) / z - (mu - 1) * (mu - 9) * (mu - 25) / (6 * z * z * z);
+    double w = x - (2 * n + 1) * 0.78539816339744830962;
+    return sqrt(0.63661977236758134308 / x) * (y ? p * sin(w) + q * cos(w) : p * cos(w) - q * sin(w));
+}
+
 /* Bessel functions of the first and second kind: the series for small
  * x, the asymptotic form for large (accuracy about 1e-8, our choice) */
 static double bessel_j(int n, double x)
@@ -1223,11 +982,7 @@ static double bessel_j(int n, double x)
         }
         return sum;
     }
-    double mu = 4.0 * n * n, z = 8 * ax;
-    double p = 1 - (mu - 1) * (mu - 9) / (2 * z * z) + (mu - 1) * (mu - 9) * (mu - 25) * (mu - 49) / (24 * z * z * z * z);
-    double q = (mu - 1) / z - (mu - 1) * (mu - 9) * (mu - 25) / (6 * z * z * z);
-    double w = ax - (2 * n + 1) * 0.78539816339744830962;
-    double r = sqrt(0.63661977236758134308 / ax) * (p * cos(w) - q * sin(w));
+    double r = bessel_far(n, ax, 0);
     return x < 0 && (n & 1) ? -r : r;
 }
 
@@ -1262,11 +1017,7 @@ static double bessel_y01(int n, double x)
         return 0.63661977236758134308 * (lg * bessel_j(1, x) - 1 / x) - 0.31830988618379067154 * sum +
                0.31830988618379067154 * h;
     }
-    double mu = 4.0 * n * n, z = 8 * x;
-    double p = 1 - (mu - 1) * (mu - 9) / (2 * z * z) + (mu - 1) * (mu - 9) * (mu - 25) * (mu - 49) / (24 * z * z * z * z);
-    double q = (mu - 1) / z - (mu - 1) * (mu - 9) * (mu - 25) / (6 * z * z * z);
-    double w = x - (2 * n + 1) * 0.78539816339744830962;
-    return sqrt(0.63661977236758134308 / x) * (p * sin(w) + q * cos(w));
+    return bessel_far(n, x, 1);
 }
 
 EXPORT double CDECL _j0(double x) { return bessel_j(0, x); }
@@ -1293,30 +1044,6 @@ EXPORT double CDECL _yn(int n, double x)
     }
     return b;
 }
-
-/* _CIxxx: the argument on the FPU stack, the result there too */
-static double sinh_(double x) { double e = exp(x); return (e - 1 / e) / 2; }
-static double cosh_(double x) { double e = exp(x); return (e + 1 / e) / 2; }
-static double tanh_(double x)
-{
-    if (x > 20)
-        return 1;
-    if (x < -20)
-        return -1;
-    double e = exp(2 * x);
-    return (e - 1) / (e + 1);
-}
-double crt_ci_asin(double x) { return asin(x); }
-double crt_ci_sinh(double x) { return sinh_(x); }
-double crt_ci_cosh(double x) { return cosh_(x); }
-double crt_ci_tanh(double x) { return tanh_(x); }
-#define CI(name, fn)                                                        \
-    __asm__(".globl _" #name "\n_" #name ":\n\t"                            \
-            "subl $8, %esp\n\tfstpl (%esp)\n\tcall _" #fn "\n\taddl $8, %esp\n\tret\n")
-CI(_CIasin, crt_ci_asin);
-CI(_CIsinh, crt_ci_sinh);
-CI(_CIcosh, crt_ci_cosh);
-CI(_CItanh, crt_ci_tanh);
 
 /* The Pentium FDIV helpers: code compiled with /QIfdiv calls these for
  * divisions; the CPUs we run on divide correctly, so each is the plain
@@ -1372,9 +1099,6 @@ EXPORT char *CDECL _strnset(char *s, int c, size_t n)
     return s;
 }
 
-/* the C locale only: collating is comparing */
-EXPORT int CDECL _strncoll(const char *a, const char *b, size_t n) { return strncmp(a, b, n); }
-EXPORT int CDECL _strnicoll(const char *a, const char *b, size_t n) { return _strnicmp(a, b, n); }
 EXPORT size_t CDECL strxfrm(char *d, const char *s, size_t n)
 {
     size_t l = strlen(s);
@@ -1443,51 +1167,19 @@ EXPORT int CDECL __toascii(int c) { return c & 0x7F; }
 /* _ctype: 257 entries (EOF first) of the C locale's classes: upper 1,
  * lower 2, digit 4, space 8, punct 10h, control 20h, blank 40h, hex 80h */
 EXPORT u16 _ctype[257];
-static void ctype_init(void)
-{
-    for (int c = 0; c < 256; c++) {
-        u16 f = 0;
-        if (c < 128) {
-            if (c >= 'A' && c <= 'Z') f |= 1;
-            if (c >= 'a' && c <= 'z') f |= 2;
-            if (c >= '0' && c <= '9') f |= 4;
-            if (c == ' ' || (c >= 9 && c <= 13)) f |= 8;
-            if (c > 32 && c < 127 && !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')))
-                f |= 0x10;
-            if (c < 32 || c == 127) f |= 0x20;
-            if (c == ' ') f |= 0x40;
-            if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f')) f |= 0x80;
-        }
-        _ctype[c + 1] = f;
-    }
-}
 
 /* _ismbb (bytes) and _ismbc (characters) in the single-byte code page:
  * no lead or trail bytes, no kana, the ASCII classes otherwise */
-EXPORT int CDECL _ismbbalnum(unsigned c) { return c < 256 && isalnum((int)c); }
-EXPORT int CDECL _ismbbalpha(unsigned c) { return c < 256 && isalpha((int)c); }
-EXPORT int CDECL _ismbbgraph(unsigned c) { return c < 256 && isgraph((int)c); }
-EXPORT int CDECL _ismbbprint(unsigned c) { return c < 256 && isprint((int)c); }
-EXPORT int CDECL _ismbbpunct(unsigned c) { return c < 256 && ispunct((int)c); }
-EXPORT int CDECL _ismbbkalnum(unsigned c) { return 0; }
-EXPORT int CDECL _ismbbkana(unsigned c) { return 0; }
-EXPORT int CDECL _ismbbkprint(unsigned c) { return 0; }
-EXPORT int CDECL _ismbbkpunct(unsigned c) { return 0; }
-EXPORT int CDECL _ismbbtrail(unsigned c) { return 0; }
-EXPORT int CDECL _ismbcalnum(unsigned c) { return c < 256 && isalnum((int)c); }
-EXPORT int CDECL _ismbcalpha(unsigned c) { return c < 256 && isalpha((int)c); }
-EXPORT int CDECL _ismbcgraph(unsigned c) { return c < 256 && isgraph((int)c); }
-EXPORT int CDECL _ismbcprint(unsigned c) { return c < 256 && isprint((int)c); }
-EXPORT int CDECL _ismbcpunct(unsigned c) { return c < 256 && ispunct((int)c); }
-EXPORT int CDECL _ismbclower(unsigned c) { return c < 256 && islower((int)c); }
-EXPORT int CDECL _ismbcupper(unsigned c) { return c < 256 && isupper((int)c); }
-EXPORT int CDECL _ismbcsymbol(unsigned c) { return 0; }
-EXPORT int CDECL _ismbchira(unsigned c) { return 0; }
-EXPORT int CDECL _ismbckata(unsigned c) { return 0; }
-EXPORT int CDECL _ismbcl0(unsigned c) { return 0; }
-EXPORT int CDECL _ismbcl1(unsigned c) { return 0; }
-EXPORT int CDECL _ismbcl2(unsigned c) { return 0; }
-EXPORT int CDECL _ismbclegal(unsigned c) { return 0; }
+#define MB_CLASS(name, is) EXPORT int CDECL name(unsigned c) { return c < 256 && is((int)c); }
+#define MB_NONE(name) EXPORT int CDECL name(unsigned c) { return 0; }
+MB_CLASS(_ismbbalnum, isalnum) MB_CLASS(_ismbbalpha, isalpha) MB_CLASS(_ismbbgraph, isgraph)
+MB_CLASS(_ismbbprint, isprint) MB_CLASS(_ismbbpunct, ispunct)
+MB_CLASS(_ismbcalnum, isalnum) MB_CLASS(_ismbcalpha, isalpha) MB_CLASS(_ismbcgraph, isgraph)
+MB_CLASS(_ismbcprint, isprint) MB_CLASS(_ismbcpunct, ispunct) MB_CLASS(_ismbclower, islower)
+MB_CLASS(_ismbcupper, isupper) MB_CLASS(_ismbcdigit, isdigit) MB_CLASS(_ismbcspace, isspace)
+MB_NONE(_ismbbkalnum) MB_NONE(_ismbbkana) MB_NONE(_ismbbkprint) MB_NONE(_ismbbkpunct) MB_NONE(_ismbbtrail)
+MB_NONE(_ismbcsymbol) MB_NONE(_ismbchira) MB_NONE(_ismbckata) MB_NONE(_ismbclegal)
+MB_NONE(_ismbcl0) MB_NONE(_ismbcl1) MB_NONE(_ismbcl2)
 EXPORT int CDECL _ismbslead(const u8 *s, const u8 *p) { return 0; }
 EXPORT int CDECL _ismbstrail(const u8 *s, const u8 *p) { return 0; }
 EXPORT int CDECL _mbbtype(u8 c, int t) { return t == 1 ? -1 : 0; }     /* _MBC_ILLEGAL / _MBC_SINGLE */
@@ -1511,19 +1203,6 @@ EXPORT u8 *CDECL __p__mbcasemap(void) { return _mbcasemap; }
 extern u8 _mbctype[257];
 EXPORT u8 *CDECL __p__mbctype(void) { return _mbctype; }
 EXPORT void CDECL _mbccpy(u8 *d, const u8 *s) { *d = *s; }
-EXPORT u8 *CDECL _mbscpy(u8 *d, const u8 *s) { return (u8 *)strcpy((char *)d, (const char *)s); }
-EXPORT u8 *CDECL _mbscat(u8 *d, const u8 *s) { return (u8 *)strcat((char *)d, (const char *)s); }
-EXPORT u8 *CDECL _mbsdup(const u8 *s) { return (u8 *)_strdup((const char *)s); }
-EXPORT int CDECL _mbscoll(const u8 *a, const u8 *b) { return strcmp((const char *)a, (const char *)b); }
-EXPORT int CDECL _mbsicoll(const u8 *a, const u8 *b) { return _stricmp((const char *)a, (const char *)b); }
-EXPORT int CDECL _mbsncmp(const u8 *a, const u8 *b, size_t n) { return strncmp((const char *)a, (const char *)b, n); }
-EXPORT int CDECL _mbsnicmp(const u8 *a, const u8 *b, size_t n) { return _strnicmp((const char *)a, (const char *)b, n); }
-EXPORT int CDECL _mbsncoll(const u8 *a, const u8 *b, size_t n) { return strncmp((const char *)a, (const char *)b, n); }
-EXPORT int CDECL _mbsnicoll(const u8 *a, const u8 *b, size_t n) { return _strnicmp((const char *)a, (const char *)b, n); }
-EXPORT int CDECL _mbsnbcoll(const u8 *a, const u8 *b, size_t n) { return strncmp((const char *)a, (const char *)b, n); }
-EXPORT int CDECL _mbsnbicoll(const u8 *a, const u8 *b, size_t n) { return _strnicmp((const char *)a, (const char *)b, n); }
-EXPORT u8 *CDECL _mbsncpy(u8 *d, const u8 *s, size_t n) { return (u8 *)strncpy((char *)d, (const char *)s, n); }
-EXPORT u8 *CDECL _mbsnbcpy(u8 *d, const u8 *s, size_t n) { return (u8 *)strncpy((char *)d, (const char *)s, n); }
 EXPORT u8 *CDECL _mbsncat(u8 *d, const u8 *s, size_t n)
 {
     size_t l = strlen((char *)d), i;
@@ -1541,7 +1220,6 @@ EXPORT size_t CDECL _mbsnbcnt(const u8 *s, size_t n)
     return i;
 }
 EXPORT size_t CDECL _mbsnccnt(const u8 *s, size_t n) { return _mbsnbcnt(s, n); }
-EXPORT size_t CDECL _mbstrlen(const char *s) { return strlen(s); }
 EXPORT unsigned CDECL _mbsnextc(const u8 *s) { return *s; }
 EXPORT u8 *CDECL _mbsninc(const u8 *s, size_t n)
 {
@@ -1549,22 +1227,12 @@ EXPORT u8 *CDECL _mbsninc(const u8 *s, size_t n)
         return NULL;
     return (u8 *)s + _mbsnbcnt(s, n);
 }
-EXPORT u8 *CDECL _mbsset(u8 *s, unsigned c)
-{
-    for (u8 *p = s; *p; p++)
-        *p = (u8)c;
-    return s;
-}
-EXPORT u8 *CDECL _mbsnset(u8 *s, unsigned c, size_t n) { return (u8 *)_strnset((char *)s, (int)c, n); }
-EXPORT u8 *CDECL _mbsnbset(u8 *s, unsigned c, size_t n) { return (u8 *)_strnset((char *)s, (int)c, n); }
 size_t CDECL strspn(const char *, const char *);
-char *CDECL strtok(char *, const char *);
 EXPORT u8 *CDECL _mbsspnp(const u8 *s, const u8 *set)
 {
     s += strspn((const char *)s, (const char *)set);
     return *s ? (u8 *)s : NULL;
 }
-EXPORT u8 *CDECL _mbstok(u8 *s, const u8 *d) { return (u8 *)strtok((char *)s, (const char *)d); }
 
 /* ------------------------------------------- data and accessors */
 
@@ -1614,13 +1282,13 @@ EXPORT int CDECL _callnewh(size_t n)
 
 void crt_more98_init(void)
 {
-    ctype_init();
+    for (int i = 0; i < 257; i++)               /* without the ALPHA bit of _pctype */
+        _ctype[i] = _pctype[i - 1] & 0xFF;
     errlist_init();
     _tzset();
 }
 
 __asm__(".section .drectve\n\t"
-        ".ascii \" -export:_CIasin -export:_CIsinh -export:_CIcosh -export:_CItanh\"\n\t"
         ".ascii \" -export:_adj_fdiv_m32 -export:_adj_fdiv_m64 -export:_adj_fdiv_m16i -export:_adj_fdiv_m32i\"\n\t"
         ".ascii \" -export:_adj_fdivr_m32 -export:_adj_fdivr_m64 -export:_adj_fdivr_m16i -export:_adj_fdivr_m32i\"\n\t"
         ".ascii \" -export:_adj_fdiv_r -export:_adj_fpatan -export:_adj_fprem -export:_adj_fprem1 -export:_adj_fptan\"\n\t"

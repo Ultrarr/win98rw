@@ -74,10 +74,6 @@ static int has_strings(HWND h, int kind)
 
 /* ---------------------------------------------------------- 16 -> 32 */
 
-/* A message from 16-bit code to a window of USER32 (SendMessage,
- * PostMessage, SendDlgItemMessage, DefWindowProc, a 32-bit procedure
- * through CallWindowProc): what = 0 send, 1 post, 2 DefWindowProc, 3
- * DefDlgProc, 4 the 32-bit procedure proc32. Returns the 16-bit result. */
 /* Messages w16_call_wndproc is handing to a 16-bit procedure with a
  * 16-bit copy of their structure: when the procedure passes the same
  * message on (DefWindowProc, DefDlgProc, CallWindowProc), the original
@@ -115,6 +111,28 @@ static void mmi_to16(const MINMAXINFO *mi, void *t)
         ((s16 *)t)[i] = (s16)src[i];
 }
 
+/* what: 0 send, 1 post, 2 DefWindowProc, 3 DefDlgProc, 4 the 32-bit
+ * procedure proc32 */
+static LRESULT deliver(int what, WNDPROC proc32, HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    switch (what) {
+    case 1: return U(BOOL, PostMessageA, (HWND, UINT, WPARAM, LPARAM), h, m, wp, lp);
+    case 2: return U(LRESULT, DefWindowProcA, (HWND, UINT, WPARAM, LPARAM), h, m, wp, lp);
+    case 3: return U(LRESULT, DefDlgProcA, (HWND, UINT, WPARAM, LPARAM), h, m, wp, lp);
+    case 4: return U(LRESULT, CallWindowProcA, (WNDPROC, HWND, UINT, WPARAM, LPARAM), proc32, h, m, wp, lp);
+    }
+    /* to another thread (another task, a 32-bit program, a broadcast):
+     * it waits for that thread, which may need the Win16 lock first
+     * to answer (Windows 98 lets go of the Win16Mutex in such a wait) */
+    int l = U(DWORD, GetWindowThreadProcessId, (HWND, LPDWORD), h, NULL) != GetCurrentThreadId() ? w16_lock_drop() : 0;
+    LRESULT res = U(LRESULT, SendMessageA, (HWND, UINT, WPARAM, LPARAM), h, m, wp, lp);
+    w16_lock_take(l);
+    return res;
+}
+
+/* A message from 16-bit code to a window of USER32 (SendMessage,
+ * PostMessage, SendDlgItemMessage, DefWindowProc, a 32-bit procedure
+ * through CallWindowProc). Returns the 16-bit result. */
 static u32 msg16to32(HWND h, u16 m16, u16 wp16, u32 lp16, int what, WNDPROC proc32)
 {
     UINT m = m16;
@@ -126,12 +144,7 @@ static u32 msg16to32(HWND h, u16 m16, u16 wp16, u32 lp16, int what, WNDPROC proc
     void *flat = what != 1 ? w16_lin(lp16) : 0;
     LPARAM orig;
     if (what >= 2 && pass_find(m16, lp16, &orig)) {
-        LRESULT res;
-        switch (what) {
-        case 2: res = U(LRESULT, DefWindowProcA, (HWND, UINT, WPARAM, LPARAM), h, m16, wp, orig); break;
-        case 3: res = U(LRESULT, DefDlgProcA, (HWND, UINT, WPARAM, LPARAM), h, m16, wp, orig); break;
-        default: res = U(LRESULT, CallWindowProcA, (WNDPROC, HWND, UINT, WPARAM, LPARAM), proc32, h, m16, wp, orig);
-        }
+        LRESULT res = deliver(what, proc32, h, m16, wp, orig);
         if (m16 == WM_GETMINMAXINFO && flat)
             mmi_to16((const MINMAXINFO *)orig, flat);   /* what the system filled in */
         return (u32)res;
@@ -209,22 +222,7 @@ static u32 msg16to32(HWND h, u16 m16, u16 wp16, u32 lp16, int what, WNDPROC proc
             lp = (LPARAM)flat;
         break;
     }
-    LRESULT res;
-    switch (what) {
-    case 1: res = U(BOOL, PostMessageA, (HWND, UINT, WPARAM, LPARAM), h, m, wp, lp); break;
-    case 2: res = U(LRESULT, DefWindowProcA, (HWND, UINT, WPARAM, LPARAM), h, m, wp, lp); break;
-    case 3: res = U(LRESULT, DefDlgProcA, (HWND, UINT, WPARAM, LPARAM), h, m, wp, lp); break;
-    case 4: res = U(LRESULT, CallWindowProcA, (WNDPROC, HWND, UINT, WPARAM, LPARAM), proc32, h, m, wp, lp); break;
-    default: {
-        /* to another thread (another task, a 32-bit program, a broadcast):
-         * it waits for that thread, which may need the Win16 lock first
-         * to answer (Windows 98 lets go of the Win16Mutex in such a wait) */
-        int l = U(DWORD, GetWindowThreadProcessId, (HWND, LPDWORD), h, NULL) != GetCurrentThreadId() ? w16_lock_drop() : 0;
-        res = U(LRESULT, SendMessageA, (HWND, UINT, WPARAM, LPARAM), h, m, wp, lp);
-        w16_lock_take(l);
-        break;
-    }
-    }
+    LRESULT res = deliver(what, proc32, h, m, wp, lp);
     if (rect_back && flat)
         rect_to16(&r, flat);
     if (ints_back && flat && res != LB_ERR)
@@ -247,8 +245,22 @@ u32 w16_send_from16(struct w16frame *f, HWND h, int o)
 
 static u32 call5(segptr proc, HWND h, u16 m, u16 w, u32 l)
 {
-    u16 a[5] = { (u16)(u32)h, m, w, (u16)(l >> 16), (u16)l };
+    u16 a[5] = { (u16)(u32)h, m, w, DW(l) };
     return w16_call(proc, NULL, a, 5);
+}
+
+/* lParam a 16:16 pointer to n bytes at p, for the call; orig: the 32-bit
+ * structure they are a copy of (pass), 0 none */
+static u32 call_ptr(segptr proc, HWND h, u16 m, u16 w, const void *p, u32 n, LPARAM orig)
+{
+    segptr sp = tmp_ptr(p, n);
+    if (orig)
+        pass_push(m, sp, orig);
+    u32 r = call5(proc, h, m, w, sp);
+    if (orig)
+        pass_pop();
+    tmp_free(sp);
+    return r;
 }
 
 /* CREATESTRUCT16 (Windows 3.1 SDK): lpCreateParams, hInstance, hMenu,
@@ -303,9 +315,6 @@ u32 w16_call_wndproc(segptr proc, HWND h, UINT m, WPARAM wp, LPARAM lp, int *han
     case WM_ACTIVATEAPP:
         l = 0;
         break;
-    case WM_INITDIALOG:
-        w = (u16)wp;
-        break;
     case WM_MENUSELECT: case WM_MENUCHAR:
         l = MAKELONG(HIWORD(wp), h16((u32)lp));
         break;
@@ -315,34 +324,24 @@ u32 w16_call_wndproc(segptr proc, HWND h, UINT m, WPARAM wp, LPARAM lp, int *han
         break;
     case WM_SETTEXT: {
         const char *s = (const char *)lp;
-        segptr p = tmp_ptr(s, s ? strlen(s) + 1 : 0);
-        u32 r = call5(proc, h, m16, w, p);
-        tmp_free(p);
-        return (u32)(s32)(s16)r;
+        return (u32)(s32)(s16)call_ptr(proc, h, m16, w, s, s ? strlen(s) + 1 : 0, 0);
     }
-    case WM_GETTEXT: {
-        segptr p = tmp_ptr((void *)lp, (u32)wp);
-        u32 r = call5(proc, h, m16, w, p);
-        tmp_free(p);
-        return (u16)r;
-    }
+    case WM_GETTEXT:
+        return (u16)call_ptr(proc, h, m16, w, (void *)lp, (u32)wp, 0);
     case WM_GETTEXTLENGTH:
         return (u16)call5(proc, h, m16, w, 0);
     case WM_CREATE: case WM_NCCREATE: {
         const CREATESTRUCTA *c = (const CREATESTRUCTA *)lp;
         u8 cs[34];
-        segptr name = c && c->lpszName ? tmp_ptr(c->lpszName, strlen(c->lpszName) + 1) : 0;
-        segptr cls = c && (u32)c->lpszClass >= 0x10000 ? tmp_ptr(c->lpszClass, strlen(c->lpszClass) + 1)
-                                                        : (u32)(c ? c->lpszClass : 0);
-        if (c)
-            cs_to16(c, cs, name, cls);
-        segptr p = c ? tmp_ptr(cs, sizeof cs) : 0;
-        pass_push(m16, p, lp);
-        u32 r = call5(proc, h, m16, w, p);
-        pass_pop();
-        tmp_free(p);
+        if (!c)
+            return (u32)(s32)(s16)call5(proc, h, m16, w, 0);
+        int str = (u32)c->lpszClass >= 0x10000;
+        segptr name = c->lpszName ? tmp_ptr(c->lpszName, strlen(c->lpszName) + 1) : 0;
+        segptr cls = str ? tmp_ptr(c->lpszClass, strlen(c->lpszClass) + 1) : (u32)c->lpszClass;
+        cs_to16(c, cs, name, cls);
+        u32 r = call_ptr(proc, h, m16, w, cs, sizeof cs, lp);
         tmp_free(name);
-        if ((u32)c->lpszClass >= 0x10000)
+        if (str)
             tmp_free(cls);
         return (u32)(s32)(s16)r;
     }
@@ -350,11 +349,7 @@ u32 w16_call_wndproc(segptr proc, HWND h, UINT m, WPARAM wp, LPARAM lp, int *han
         MINMAXINFO *mi = (MINMAXINFO *)lp;
         s16 t[10];
         mmi_to16(mi, t);
-        segptr p = tmp_ptr(t, sizeof t);
-        pass_push(m16, p, lp);
-        call5(proc, h, m16, w, p);
-        pass_pop();
-        tmp_free(p);
+        call_ptr(proc, h, m16, w, t, sizeof t, lp);
         LONG *dst = (LONG *)mi;
         for (int i = 0; i < 10; i++)
             dst[i] = t[i];
@@ -372,12 +367,7 @@ u32 w16_call_wndproc(segptr proc, HWND h, UINT m, WPARAM wp, LPARAM lp, int *han
         *(u16 *)(t + 12) = h16((u32)d->hDC);
         rect_to16(&d->rcItem, t + 14);
         *(u32 *)(t + 22) = (u32)d->itemData;
-        segptr p = tmp_ptr(t, sizeof t);
-        pass_push(m16, p, lp);
-        u32 r = call5(proc, h, m16, w, p);
-        pass_pop();
-        tmp_free(p);
-        return (u16)r;
+        return (u16)call_ptr(proc, h, m16, w, t, sizeof t, lp);
     }
     case WM_MEASUREITEM: {              /* MEASUREITEMSTRUCT16: five words, data */
         MEASUREITEMSTRUCT *mi = (MEASUREITEMSTRUCT *)lp;
@@ -388,11 +378,7 @@ u32 w16_call_wndproc(segptr proc, HWND h, UINT m, WPARAM wp, LPARAM lp, int *han
         *(u16 *)(t + 6) = (u16)mi->itemWidth;
         *(u16 *)(t + 8) = (u16)mi->itemHeight;
         *(u32 *)(t + 10) = (u32)mi->itemData;
-        segptr p = tmp_ptr(t, sizeof t);
-        pass_push(m16, p, lp);
-        u32 r = call5(proc, h, m16, w, p);
-        pass_pop();
-        tmp_free(p);
+        u32 r = call_ptr(proc, h, m16, w, t, sizeof t, lp);
         mi->itemWidth = *(u16 *)(t + 6);
         mi->itemHeight = *(u16 *)(t + 8);
         return (u16)r;
@@ -411,10 +397,7 @@ u32 w16_call_wndproc(segptr proc, HWND h, UINT m, WPARAM wp, LPARAM lp, int *han
         *(u16 *)(t + 2) = (u16)nh->idFrom;
         *(u16 *)(t + 4) = (u16)nh->code;
         *(u32 *)(t + 6) = (u32)((const PSHNOTIFY *)lp)->lParam;
-        segptr p = tmp_ptr(t, sizeof t);
-        u32 r = call5(proc, h, m16, w, p);
-        tmp_free(p);
-        return (u32)(s32)(s16)r;
+        return (u32)(s32)(s16)call_ptr(proc, h, m16, w, t, sizeof t, 0);
     }
     case WM_NCCALCSIZE: case WM_WINDOWPOSCHANGING: case WM_WINDOWPOSCHANGED: case WM_STYLECHANGING:
     case WM_STYLECHANGED: case WM_SETTINGCHANGE: case WM_COPYDATA: case WM_DELETEITEM: case WM_COMPAREITEM:
@@ -597,23 +580,15 @@ u32 DefDlgProc16(struct w16frame *f) { return msg16to32(HW(f, 8), A(f, 6), A(f, 
  * class (a byte of 80h and up for the predefined ones, else a string),
  * a text (a string, or FFh + ordinal), and BYTE n of creation data.
  * Made into a 32-bit DLGTEMPLATE (Win32 SDK) in a buffer from mem_alloc. */
-static u32 wstr(u8 *o, u32 at, const char *s, u32 n)
+static u32 copy_sz(u8 *o, u32 at, const u8 *t, u32 *pos, u32 end)
 {
     u16 *w = (u16 *)(o + at);
-    for (u32 i = 0; i < n; i++)
-        w[i] = (u8)s[i];        /* ANSI as Latin-1; our USER32 does the same */
-    w[n] = 0;
-    return at + 2 * n + 2;
-}
-
-static u32 rd_sz(const u8 *t, u32 at, u32 end, const char **s, u32 *n)
-{
-    *s = (const char *)t + at;
-    u32 i = at;
+    u32 i = *pos;
     while (i < end && t[i])
-        i++;
-    *n = i - at;
-    return i < end ? i + 1 : end;
+        *w++ = t[i++];          /* ANSI as Latin-1; our USER32 does the same */
+    *w++ = 0;
+    *pos = i < end ? i + 1 : end;
+    return (u32)((u8 *)w - o);
 }
 
 static u8 *template32(const u8 *t, u32 len)
@@ -625,31 +600,26 @@ static u8 *template32(const u8 *t, u32 len)
     u8 *o = mem_alloc(64 + len * 3 + cnt * 32);
     if (!o)
         return 0;
-    memset(o, 0, 64 + len * 3 + cnt * 32);
     *(u32 *)o = style;
     *(u16 *)(o + 8) = cnt;
     memcpy(o + 10, t + 5, 8);   /* x, y, cx, cy */
     u32 at = 18, i = 13;
-    const char *s;
-    u32 n;
     /* menu: a 16-bit menu is not loaded (none of the dialogs seen has one) */
     if (t[i] == 0xFF) {
         i += 3;
         w16_log("dialog template with a menu: left out");
     } else {
-        i = rd_sz(t, i, len, &s, &n);
+        while (i < len && t[i++]) { }
     }
     *(u16 *)(o + at) = 0;
     at += 2;
-    i = rd_sz(t, i, len, &s, &n);           /* class */
-    at = wstr(o, at, s, n);
-    i = rd_sz(t, i, len, &s, &n);           /* caption */
-    at = wstr(o, at, s, n);
+    at = copy_sz(o, at, t, &i, len);           /* class */
+    at = copy_sz(o, at, t, &i, len);           /* caption */
     if (style & DS_SETFONT) {
         *(u16 *)(o + at) = i + 2 <= len ? *(const u16 *)(t + i) : 8;
         at += 2;
-        i = rd_sz(t, i + 2, len, &s, &n);
-        at = wstr(o, at, s, n);
+        i += 2;
+        at = copy_sz(o, at, t, &i, len);
     }
     for (u8 k = 0; k < cnt && i + 14 <= len; k++) {
         at = (at + 3) & ~3u;
@@ -665,8 +635,7 @@ static u8 *template32(const u8 *t, u32 len)
             at += 4;
             i++;
         } else {
-            i = rd_sz(t, i, len, &s, &n);
-            at = wstr(o, at, s, n);
+            at = copy_sz(o, at, t, &i, len);
         }
         if (i < len && t[i] == 0xFF) {                  /* text: an ordinal */
             *(u16 *)(o + at) = 0xFFFF;
@@ -674,8 +643,7 @@ static u8 *template32(const u8 *t, u32 len)
             at += 4;
             i += 3;
         } else {
-            i = rd_sz(t, i, len, &s, &n);
-            at = wstr(o, at, s, n);
+            at = copy_sz(o, at, t, &i, len);
         }
         u8 extra = i < len ? t[i] : 0;
         i++;
@@ -701,38 +669,36 @@ static INT_PTR dlg_call(segptr p, HWND h, UINT m, WPARAM wp, LPARAM lp)
     return (INT_PTR)(u16)r;
 }
 
+/* the 16-bit procedure of a dialog's window, answering a message to it */
+static INT_PTR wnd_call(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    int i = wnd_slot(h);
+    if (i < 0)
+        return FALSE;
+    segptr p = wnds[i].proc;
+    if (m == WM_NCDESTROY)
+        forget_window(h);
+    return dlg_call(p, h, m, wp, lp);
+}
+
 /* the dialog being created, until its first message names its window */
 static segptr pending_proc;
 static u32 pending_param;
 
 static INT_PTR CALLBACK dlg_thunk(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
-    int i = wnd_slot(h);
-    if (i < 0 && pending_proc) {
+    if (pending_proc && wnd_slot(h) < 0) {
         set_wnd(h, pending_proc, 1);
         pending_proc = 0;
-        i = wnd_slot(h);
     }
-    if (i < 0)
-        return FALSE;
-    segptr p = wnds[i].proc;
-    if (m == WM_NCDESTROY)
-        forget_window(h);
-    if (m == WM_INITDIALOG)
-        lp = (LPARAM)pending_param;
-    return dlg_call(p, h, m, wp, lp);
+    return wnd_call(h, m, wp, m == WM_INITDIALOG ? (LPARAM)pending_param : lp);
 }
 
-static struct w16mod *inst_mod(u16 inst)
-{
-    struct w16mod *m = w16_by_handle(inst);
-    return m ? m : w16_by_sel(inst);
-}
 
 /* the template of a module's dialog resource, as a 32-bit one */
 static u8 *find_template(u16 inst, segptr name)
 {
-    struct w16mod *m = inst_mod(inst);
+    struct w16mod *m = w16_of_inst(inst);
     u32 off, len;
     if (!m || !w16_resource(m, 5, name, &off, &len)) {   /* RT_DIALOG */
         w16_log("dialog %x of instance %x not found", name, inst);
@@ -761,26 +727,17 @@ static u32 run_dialog(u8 *t32, HWND parent, segptr proc, u32 param, int modal)
     return r;
 }
 
-/* DialogBox(inst, template, parent, proc), DialogBoxParam(+ param) */
-u32 DialogBox16(struct w16frame *f)
+/* DialogBox and CreateDialog (inst, template, parent, proc); the ...Param
+ * forms have the parameter after that: par = 4 */
+static u32 dialog(struct w16frame *f, u8 *t32, int par, int modal)
 {
-    return run_dialog(find_template(A(f, 10), D(f, 6)), HW(f, 4), D(f, 0), 0, 1);
+    return run_dialog(t32, HW(f, 4 + par), D(f, par), par ? D(f, 0) : 0, modal);
 }
 
-u32 DialogBoxParam16(struct w16frame *f)
-{
-    return run_dialog(find_template(A(f, 14), D(f, 10)), HW(f, 8), D(f, 4), D(f, 0), 1);
-}
-
-u32 CreateDialog16(struct w16frame *f)
-{
-    return run_dialog(find_template(A(f, 10), D(f, 6)), HW(f, 4), D(f, 0), 0, 0);
-}
-
-u32 CreateDialogParam16(struct w16frame *f)
-{
-    return run_dialog(find_template(A(f, 14), D(f, 10)), HW(f, 8), D(f, 4), D(f, 0), 0);
-}
+u32 DialogBox16(struct w16frame *f) { return dialog(f, find_template(A(f, 10), D(f, 6)), 0, 1); }
+u32 DialogBoxParam16(struct w16frame *f) { return dialog(f, find_template(A(f, 14), D(f, 10)), 4, 1); }
+u32 CreateDialog16(struct w16frame *f) { return dialog(f, find_template(A(f, 10), D(f, 6)), 0, 0); }
+u32 CreateDialogParam16(struct w16frame *f) { return dialog(f, find_template(A(f, 14), D(f, 10)), 4, 0); }
 
 /* the ...Indirect forms: a global block (handle) or a far pointer */
 static u8 *template_at(segptr p)
@@ -792,25 +749,11 @@ static u8 *template_at(segptr p)
     return template32(t, lim + 1 - OFFOF(p));
 }
 
-u32 DialogBoxIndirect16(struct w16frame *f)     /* (inst, hTemplate, parent, proc) */
-{
-    return run_dialog(template_at(SEGPTR(A(f, 6), 0)), HW(f, 4), D(f, 0), 0, 1);
-}
-
-u32 DialogBoxIndirectParam16(struct w16frame *f)
-{
-    return run_dialog(template_at(SEGPTR(A(f, 10), 0)), HW(f, 8), D(f, 4), D(f, 0), 1);
-}
-
-u32 CreateDialogIndirect16(struct w16frame *f)  /* (inst, lpTemplate, parent, proc) */
-{
-    return run_dialog(template_at(D(f, 6)), HW(f, 4), D(f, 0), 0, 0);
-}
-
-u32 CreateDialogIndirectParam16(struct w16frame *f)
-{
-    return run_dialog(template_at(D(f, 10)), HW(f, 8), D(f, 4), D(f, 0), 0);
-}
+/* DialogBoxIndirect takes a handle, CreateDialogIndirect a pointer */
+u32 DialogBoxIndirect16(struct w16frame *f) { return dialog(f, template_at(SEGPTR(A(f, 6), 0)), 0, 1); }
+u32 DialogBoxIndirectParam16(struct w16frame *f) { return dialog(f, template_at(SEGPTR(A(f, 10), 0)), 4, 1); }
+u32 CreateDialogIndirect16(struct w16frame *f) { return dialog(f, template_at(D(f, 6)), 0, 0); }
+u32 CreateDialogIndirectParam16(struct w16frame *f) { return dialog(f, template_at(D(f, 10)), 4, 0); }
 
 /* IsDialogMessage(hwnd, MSG16 FAR *) */
 u32 IsDialogMessage16(struct w16frame *f)
@@ -819,14 +762,7 @@ u32 IsDialogMessage16(struct w16frame *f)
     if (!o)
         return 0;
     MSG m;
-    memset(&m, 0, sizeof m);
-    m.hwnd = (HWND)(u32) * (const u16 *)o;
-    m.message = *(const u16 *)(o + 2);
-    m.wParam = *(const u16 *)(o + 4);
-    m.lParam = (LPARAM) * (const u32 *)(o + 6);
-    m.time = *(const u32 *)(o + 10);
-    m.pt.x = *(const s16 *)(o + 14);
-    m.pt.y = *(const s16 *)(o + 16);
+    w16_msg_from16(o, &m);
     return (u16)U(BOOL, IsDialogMessageA, (HWND, LPMSG), HW(f, 4), &m);
 }
 
@@ -846,8 +782,7 @@ struct page32 {
 
 static INT_PTR CALLBACK page_thunk(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
-    int i = wnd_slot(h);
-    if (i < 0) {                /* messages before WM_INITDIALOG are not passed on */
+    if (wnd_slot(h) < 0) {                /* messages before WM_INITDIALOG are not passed on */
         if (m != WM_INITDIALOG || !lp)
             return FALSE;
         const struct page32 *pg = (const struct page32 *)((const PROPSHEETPAGEA *)lp)->lParam;
@@ -855,14 +790,9 @@ static INT_PTR CALLBACK page_thunk(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (!ps)
             return FALSE;
         set_wnd(h, *(const u32 *)(ps + PSP16_PROC), 1);
-        if ((i = wnd_slot(h)) < 0)
-            return FALSE;
         lp = (LPARAM)pg->psp;
     }
-    segptr p = wnds[i].proc;
-    if (m == WM_NCDESTROY)
-        forget_window(h);
-    return dlg_call(p, h, m, wp, lp);
+    return wnd_call(h, m, wp, lp);
 }
 
 /* PSPCB_CREATE goes to the 16-bit page's callback; PSPCB_RELEASE (the
@@ -875,7 +805,7 @@ static UINT CALLBACK page_cb(HWND h, UINT msg, PROPSHEETPAGEA *p)
         return 1;
     u32 fl = *(const u32 *)(ps + PSP16_FLAGS), cb = *(const u32 *)(ps + PSP16_CALLBACK);
     if (msg == PSPCB_CREATE && (fl & PSP_USECALLBACK) && cb) {
-        u16 a[4] = { (u16)(u32)h, PSPCB_CREATE, (u16)(pg->psp >> 16), (u16)pg->psp };
+        u16 a[4] = { (u16)(u32)h, PSPCB_CREATE, DW(pg->psp) };
         return (u16)w16_call(cb, 0, a, 4);
     }
     if (msg == PSPCB_RELEASE) {

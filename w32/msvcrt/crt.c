@@ -21,6 +21,12 @@ void crt_seterr_win(u32 e)
     }
 }
 
+int crt_win_err(void)
+{
+    crt_seterr_win(GetLastError());
+    return -1;
+}
+
 /* ------------------------------------------------------------ memory */
 
 static HANDLE heap(void)
@@ -134,8 +140,6 @@ EXPORT int CDECL strncmp(const char *a, const char *b, size_t n)
     return 0;
 }
 
-EXPORT int CDECL strcoll(const char *a, const char *b) { return strcmp(a, b); }
-
 static int lower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
 static int upper(int c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
 
@@ -158,9 +162,13 @@ EXPORT int CDECL _strnicmp(const char *a, const char *b, size_t n)
     return 0;
 }
 
-EXPORT int CDECL _stricoll(const char *a, const char *b) { return _stricmp(a, b); }
-EXPORT int CDECL _strcmpi(const char *a, const char *b) { return _stricmp(a, b); }
-EXPORT int CDECL _memicmp(const void *a, const void *b, size_t n) { return _strnicmp(a, b, n); }
+EXPORT int CDECL _memicmp(const void *a, const void *b, size_t n)
+{
+    for (const u8 *x = a, *y = b; n; n--, x++, y++)
+        if (lower(*x) != lower(*y))
+            return lower(*x) - lower(*y);
+    return 0;
+}
 
 EXPORT char *CDECL strchr(const char *s, int c)
 {
@@ -290,15 +298,6 @@ EXPORT int CDECL wcscmp(const u16 *a, const u16 *b)
 
 /* ------------------------------------------------------------- ctype */
 
-#define C_UP 0x1
-#define C_LO 0x2
-#define C_DG 0x4
-#define C_SP 0x8
-#define C_PU 0x10
-#define C_CT 0x20
-#define C_BL 0x40
-#define C_HX 0x80
-#define C_AL 0x100
 static u16 ctab[257];                   /* [0] is EOF */
 EXPORT u16 *_pctype = ctab + 1;
 EXPORT u16 *_pwctype = ctab + 1;
@@ -465,38 +464,30 @@ EXPORT u64 CDECL _strtoui64(const char *s, char **end, int base)
     return neg ? -(u64)v : (u64)v;
 }
 
-/* The wide forms parse the ASCII part of the string (digits, signs and
- * spaces are all ASCII) with the narrow ones. */
-static const u16 *wide_num(const u16 *s, char *b, int n)
+/* the wide forms parse the ASCII part of the string (digits, signs and
+ * spaces are all ASCII) with the narrow ones */
+int crt_narrow_num(const wc *s, char *b, int n)
 {
     int i = 0;
-    while (i < n - 1 && s[i] && s[i] < 128) {
+    for (; i < n - 1 && s[i] && s[i] < 128; i++)
         b[i] = (char)s[i];
-        i++;
-    }
     b[i] = 0;
-    return s;
+    return i;
 }
 
-EXPORT long CDECL wcstol(const u16 *s, u16 **end, int base)
-{
-    char b[80], *e;
-    wide_num(s, b, sizeof b);
-    long v = strtol(b, &e, base);
-    if (end)
-        *end = (u16 *)s + (e - b);
-    return v;
+#define WIDE_NUM(type, name, params, call)                                  \
+EXPORT type CDECL name params                                               \
+{                                                                           \
+    char b[128], *e;                                                        \
+    crt_narrow_num(s, b, sizeof b);                                         \
+    type v = call;                                                          \
+    if (end)                                                                \
+        *end = (wc *)s + (e - b);                                           \
+    return v;                                                               \
 }
-
-EXPORT unsigned long CDECL wcstoul(const u16 *s, u16 **end, int base)
-{
-    char b[80], *e;
-    wide_num(s, b, sizeof b);
-    unsigned long v = strtoul(b, &e, base);
-    if (end)
-        *end = (u16 *)s + (e - b);
-    return v;
-}
+WIDE_NUM(long, wcstol, (const wc *s, wc **end, int base), strtol(b, &e, base))
+WIDE_NUM(unsigned long, wcstoul, (const wc *s, wc **end, int base), strtoul(b, &e, base))
+WIDE_NUM(double, wcstod, (const wc *s, wc **end), strtod(b, &e))
 
 EXPORT int CDECL atoi(const char *s) { return (int)strtol(s, NULL, 10); }
 EXPORT long CDECL atol(const char *s) { return strtol(s, NULL, 10); }
@@ -689,7 +680,6 @@ EXPORT int CDECL _putenv(const char *s)
     return 0;
 }
 
-
 /* ----------------------------------------------------- startup, exit */
 
 EXPORT int __argc;
@@ -755,8 +745,6 @@ static void args_init(void)
     _pgmptr = path;
 }
 
-void crt_more98_init(void);
-void crt_cxx98_init(void);
 static int inited;
 static void crt_init(void)
 {
@@ -771,8 +759,7 @@ static void crt_init(void)
     crt_cxx98_init();
 }
 
-typedef struct { int newmode; } startupinfo_t;
-EXPORT int CDECL __getmainargs(int *argc, char ***argv, char ***envp, int glob, startupinfo_t *si)
+EXPORT int CDECL __getmainargs(int *argc, char ***argv, char ***envp, int glob, void *si)
 {
     (void)glob; (void)si;
     crt_init();
@@ -938,23 +925,19 @@ EXPORT char *CDECL setlocale(int cat, const char *l)
 
 /* -------------------------------------------------------------- time */
 
-typedef long time_t_;
-struct tm_ { int tm_sec, tm_min, tm_hour, tm_mday, tm_mon, tm_year, tm_wday, tm_yday, tm_isdst; };
-struct systime { u16 y, mo, wd, d, h, mi, s, ms; };
-
 static int leap(int y) { return (y % 4 == 0 && y % 100) || y % 400 == 0; }
 static const u16 mdays[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
 
 static time_t_ mk(const struct tm_ *t)
 {
-    int y = t->tm_year + 1900;
+    int y = t->year + 1900;
     long days = 0;
     for (int i = 1970; i < y; i++)
         days += 365 + leap(i);
-    for (int m = 0; m < t->tm_mon; m++)
+    for (int m = 0; m < t->mon; m++)
         days += mdays[m] + (m == 1 && leap(y));
-    days += t->tm_mday - 1;
-    return ((days * 24 + t->tm_hour) * 60 + t->tm_min) * 60 + t->tm_sec;
+    days += t->mday - 1;
+    return ((days * 24 + t->hour) * 60 + t->min) * 60 + t->sec;
 }
 
 EXPORT time_t_ CDECL time(time_t_ *out)
@@ -975,19 +958,19 @@ EXPORT struct tm_ *CDECL gmtime(const time_t_ *tp)
     static struct tm_ t;
     long v = *tp, days = v / 86400, rem = v % 86400;
     if (rem < 0) { rem += 86400; days--; }
-    t.tm_hour = (int)(rem / 3600);
-    t.tm_min = (int)(rem % 3600 / 60);
-    t.tm_sec = (int)(rem % 60);
-    t.tm_wday = (int)((days + 4) % 7);
+    t.hour = (int)(rem / 3600);
+    t.min = (int)(rem % 3600 / 60);
+    t.sec = (int)(rem % 60);
+    t.wday = (int)((days + 4) % 7);
     int y = 1970;
     while (days >= 365 + leap(y)) { days -= 365 + leap(y); y++; }
-    t.tm_year = y - 1900;
-    t.tm_yday = (int)days;
+    t.year = y - 1900;
+    t.yday = (int)days;
     int m = 0;
     while (days >= mdays[m] + (m == 1 && leap(y))) { days -= mdays[m] + (m == 1 && leap(y)); m++; }
-    t.tm_mon = m;
-    t.tm_mday = (int)days + 1;
-    t.tm_isdst = 0;
+    t.mon = m;
+    t.mday = (int)days + 1;
+    t.isdst = 0;
     return &t;
 }
 
@@ -995,22 +978,19 @@ EXPORT struct tm_ *CDECL localtime(const time_t_ *tp) { return gmtime(tp); }   /
 EXPORT double CDECL difftime(time_t_ a, time_t_ b) { return (double)(a - b); }
 EXPORT long CDECL clock(void) { static u32 t0; if (!t0) t0 = GetTickCount(); return (long)(GetTickCount() - t0); }
 
-static const char *const wd_[7] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
-static const char *const mo_[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
-
 static char *two(char *p, int v) { *p++ = (char)('0' + v / 10 % 10); *p++ = (char)('0' + v % 10); return p; }
 
 EXPORT char *CDECL asctime(const struct tm_ *t)
 {
     static char b[26];
     char *p = b;
-    memcpy(p, wd_[t->tm_wday % 7], 3); p += 3; *p++ = ' ';
-    memcpy(p, mo_[t->tm_mon % 12], 3); p += 3; *p++ = ' ';
-    p = two(p, t->tm_mday); *p++ = ' ';
-    p = two(p, t->tm_hour); *p++ = ':';
-    p = two(p, t->tm_min); *p++ = ':';
-    p = two(p, t->tm_sec); *p++ = ' ';
-    int y = t->tm_year + 1900;
+    memcpy(p, crt_days[t->wday % 7 * 2], 3); p += 3; *p++ = ' ';
+    memcpy(p, crt_months[t->mon % 12 * 2], 3); p += 3; *p++ = ' ';
+    p = two(p, t->mday); *p++ = ' ';
+    p = two(p, t->hour); *p++ = ':';
+    p = two(p, t->min); *p++ = ':';
+    p = two(p, t->sec); *p++ = ' ';
+    int y = t->year + 1900;
     p = two(p, y / 100); p = two(p, y % 100);
     *p++ = '\n'; *p = 0;
     return b;
@@ -1027,15 +1007,15 @@ EXPORT size_t CDECL strftime(char *s, size_t max, const char *f, const struct tm
         const char *add = tmp;
         char *p = tmp;
         switch (*++f) {
-        case 'Y': { int y = t->tm_year + 1900; p = two(two(p, y / 100), y % 100); break; }
-        case 'y': p = two(p, t->tm_year % 100); break;
-        case 'm': p = two(p, t->tm_mon + 1); break;
-        case 'd': p = two(p, t->tm_mday); break;
-        case 'H': p = two(p, t->tm_hour); break;
-        case 'M': p = two(p, t->tm_min); break;
-        case 'S': p = two(p, t->tm_sec); break;
-        case 'a': add = wd_[t->tm_wday % 7]; break;
-        case 'b': add = mo_[t->tm_mon % 12]; break;
+        case 'Y': { int y = t->year + 1900; p = two(two(p, y / 100), y % 100); break; }
+        case 'y': p = two(p, t->year % 100); break;
+        case 'm': p = two(p, t->mon + 1); break;
+        case 'd': p = two(p, t->mday); break;
+        case 'H': p = two(p, t->hour); break;
+        case 'M': p = two(p, t->min); break;
+        case 'S': p = two(p, t->sec); break;
+        case 'a': add = crt_days[t->wday % 7 * 2]; break;
+        case 'b': add = crt_months[t->mon % 12 * 2]; break;
         case 'c': add = asctime(t); break;
         case '%': *p++ = '%'; break;
         default: *p++ = '%'; *p++ = *f; break;
@@ -1147,7 +1127,13 @@ EXPORT double CDECL frexp(double x, int *e)
 
 EXPORT double CDECL sinh(double x) { double e = exp(x); return (e - 1 / e) / 2; }
 EXPORT double CDECL cosh(double x) { double e = exp(x); return (e + 1 / e) / 2; }
-EXPORT double CDECL tanh(double x) { double e = exp(2 * x); return (e - 1) / (e + 1); }
+EXPORT double CDECL tanh(double x)
+{
+    if (x > 20 || x < -20)              /* where e^2x would run over */
+        return x > 0 ? 1 : -1;
+    double e = exp(2 * x);
+    return (e - 1) / (e + 1);
+}
 EXPORT double CDECL _hypot(double x, double y) { return sqrt(x * x + y * y); }
 EXPORT double CDECL _copysign(double x, double y) { return (y < 0) != (x < 0) ? -x : x; }
 EXPORT int CDECL _isnan(double x) { return x != x; }
@@ -1174,22 +1160,18 @@ __asm__(".globl __CIsqrt\n__CIsqrt: fsqrt\n ret\n"
         " .ascii \" -export:_CIlog=_CIlog -export:_CIlog10=_CIlog10 -export:_ftol=_ftol\"\n"
         ".text\n");
 
-/* _CIpow, _CIexp, _CIfmod: called with values on the x87 stack */
-double CDECL crt_pow2(double x, double y);
-double CDECL crt_fmod2(double x, double y);
-double CDECL crt_pow2(double x, double y) { return pow(x, y); }
-double CDECL crt_fmod2(double x, double y) { return fmod(x, y); }
-__asm__(".globl __CIpow\n__CIpow:\n"
-        " subl $16, %esp\n fstpl 8(%esp)\n fstpl (%esp)\n"   /* ST0 = y, ST1 = x */
-        " call _crt_pow2\n addl $16, %esp\n ret\n"
-        ".globl __CIfmod\n__CIfmod:\n"
-        " subl $16, %esp\n fstpl 8(%esp)\n fstpl (%esp)\n"
-        " call _crt_fmod2\n addl $16, %esp\n ret\n"
-        ".globl __CIexp\n__CIexp:\n"
-        " subl $8, %esp\n fstpl (%esp)\n call _exp\n addl $8, %esp\n ret\n"
-        ".section .drectve\n"
-        " .ascii \" -export:_CIpow=_CIpow -export:_CIfmod=_CIfmod -export:_CIexp=_CIexp\"\n"
-        ".text\n");
+/* The other ones store the values and call the function: ST(1) is the first
+ * argument of two */
+#define CI1(fn)                                                             \
+    __asm__(".globl __CI" #fn "\n__CI" #fn ":\n subl $8, %esp\n fstpl (%esp)\n" \
+            " call _" #fn "\n addl $8, %esp\n ret\n"                        \
+            ".section .drectve\n .ascii \" -export:_CI" #fn "\"\n.text\n")
+#define CI2(fn)                                                             \
+    __asm__(".globl __CI" #fn "\n__CI" #fn ":\n subl $16, %esp\n fstpl 8(%esp)\n fstpl (%esp)\n" \
+            " call _" #fn "\n addl $16, %esp\n ret\n"                       \
+            ".section .drectve\n .ascii \" -export:_CI" #fn "\"\n.text\n")
+CI1(exp); CI1(asin); CI1(acos); CI1(sinh); CI1(cosh); CI1(tanh);
+CI2(pow); CI2(fmod);
 
 /* DLL entry: the runtime is set up here, so DLLs that use it work too */
 int __stdcall DllMain(HANDLE h, u32 reason, void *res)
