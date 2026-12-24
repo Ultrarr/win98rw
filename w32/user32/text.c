@@ -30,7 +30,7 @@ static __attribute__((noinline)) int ask_w(struct dt *t, u8 c)
 {
     INT w = 0;
     GetCharWidth32A(t->dc, c, c, &w);
-    t->gdi.adv[c] = (u8)w;
+    t->gdi.adv[c] = (u8)(w < 256 ? w : 0);
     return w;
 }
 static inline __attribute__((always_inline)) int char_w(struct dt *t, char ch)

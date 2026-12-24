@@ -17,11 +17,14 @@
 
 #define BANK_BOTH 0x10000u              /* the bytes that the two windows show */
 #define BANK_NONE 0xFFFFFFFFu
+#define BANK_FINE 0x100000u             /* so far steps of 4 KiB reach */
 
 struct bankwin {
     const volatile struct w98rw_bankwin *k;
     u32 base, at;                       /* VFlatD's range; the windows show it from at on, or BANK_NONE: as VFlatD has them */
     u32 pitch, inverse;                 /* 2^32 / pitch, rounded up */
+    u32 mode;                           /* GR0B while the windows are ours */
+    int shift;                          /* they move in steps of 1 << shift bytes then */
     int irq;                            /* were interrupts on? */
     u8 index;                           /* the chip's index register before */
 };
@@ -49,6 +52,9 @@ static inline int bank_open(struct bankwin *b, const volatile struct w98rw_bankw
 
     if (!k || !k->base || (u32)bits - k->base >= k->size || k->size < BANK_BOTH || pitch <= 0 || pitch > (int)BANK_BOTH / 4)
         return 0;
+    b->shift = k->size > BANK_FINE ? 14 : 12;
+    if (k->size & ((1u << b->shift) - 1))
+        return 0;                       /* the last window would not end where it does */
     b->k = k;
     b->base = k->base;
     if (last != (u32)pitch) {
@@ -58,6 +64,7 @@ static inline int bank_open(struct bankwin *b, const volatile struct w98rw_bankw
     b->pitch = last;
     b->inverse = inverse;
     b->at = BANK_NONE;
+    b->mode = (k->mode & ~0x20u) | (b->shift == 14 ? 0x20 : 0);
     b->irq = irq_on();
     return 1;
 }
@@ -86,8 +93,9 @@ static inline int bank_rows(const struct bankwin *b, u32 n)
 }
 
 /* While they are ours the windows move in steps of 4 KiB, whatever VFlatD
- * found: they reach a few rows further then, and VFlatD has 1 MiB at most. */
-#define BANK_STEP 4096u
+ * found: they reach a few rows further then. GR9 and GR0A have 8 bits, so
+ * with more than 1 MiB the steps are 16 KiB. */
+static inline u32 bank_step(const struct bankwin *b) { return 1u << b->shift; }
 static inline void bank_ports(u32 at0, u32 at1, int shift)
 {
     outw(0x3CE, (u16)(0x09 | (at0 >> shift) << 8));
@@ -105,10 +113,10 @@ static inline u8 *bank_move(struct bankwin *b, u32 at)
     if (b->at != at) {
         if (b->at == BANK_NONE) {
             b->index = inb(0x3CE);
-            if (b->k->mode & 0x20)
-                outw(0x3CE, (u16)(0x0B | (b->k->mode & ~0x20u) << 8));
+            if (b->k->mode != b->mode)
+                outw(0x3CE, (u16)(0x0B | b->mode << 8));
         }
-        bank_ports(at, at + BANK_BOTH / 2, 12);
+        bank_ports(at, at + BANK_BOTH / 2, b->shift);
         b->at = at;
     }
     return BANK_SEEN - at;
@@ -120,7 +128,7 @@ static inline void bank_close(struct bankwin *b)
         return;
     irq_off();
     if (b->k->base == b->base) {
-        if (b->k->mode & 0x20)
+        if (b->k->mode != b->mode)
             outw(0x3CE, (u16)(0x0B | b->k->mode << 8));
         bank_ports(b->k->at[0] ? b->k->at[0] - 1 : 0, b->k->at[1] ? b->k->at[1] - 1 : 0, b->k->mode & 0x20 ? 14 : 12);
         outb(0x3CE, b->index);

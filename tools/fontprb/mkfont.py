@@ -53,10 +53,14 @@ fonts = [
     [fnt('Fprb0000', 12, 10, 2, 0, 8, 8, charset=255, fixed=8)],
     [fnt('Fprb0000', 15, 12, 2, 0, 7, 12, italic=1)],
     [fnt('Fprb0000', 20, 16, 4, 0, 11, 11, fixed=11), fnt('Fprb0000', 12, 10, 2, 0, 8, 8, fixed=8)],
+    # for characters of more than 255 pixels
+    [fnt('Fprb0000', 36, 28, 6, 1, 30, 62)],
+    [fnt('Fprb0000', 130, 100, 20, 0, 12, 15)],
+    [fnt('Fprb0000', 300, 240, 40, 0, 10, 14)],
 ]
 print('/* made by tools/fontprb/mkfont.py */')
 print('static const struct { char id; int n; const BYTE *d; } fon[] = {')
-for name, f in zip('OMFBDIR', fonts):
+for name, f in zip('OMFBDIRTHN', fonts):
     fdir = struct.pack('<H', len(f))
     for i, (d, face) in enumerate(f):
         fdir += struct.pack('<H', i + 1) + mkfon.fontdir_entry(d, face)

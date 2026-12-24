@@ -131,6 +131,7 @@ static void mat_proj(D3DMATRIX *m)
 
 static IDirect3DDevice8 *dev;
 static D3DFORMAT back_fmt;
+static D3DFORMAT fmt16;             /* the 16-bit format listed for 640x480 */
 
 /* the colour at (x, y) of the back buffer as 0xRRGGBB */
 static DWORD px(int x, int y)
@@ -145,6 +146,10 @@ static DWORD px(int x, int y)
         WORD v = *(WORD *)lr.pBits;
         DWORD R = (v >> 11) & 31, G = (v >> 5) & 63, B = v & 31;
         c = (R << 3 | R >> 2) << 16 | (G << 2 | G >> 4) << 8 | (B << 3 | B >> 2);
+    } else if (back_fmt == D3DFMT_X1R5G5B5) {
+        WORD v = *(WORD *)lr.pBits;
+        DWORD R = (v >> 10) & 31, G = (v >> 5) & 31, B = v & 31;
+        c = (R << 3 | R >> 2) << 16 | (G << 3 | G >> 2) << 8 | (B << 3 | B >> 2);
     } else {
         c = *(DWORD *)lr.pBits & 0xFFFFFF;
     }
@@ -200,14 +205,14 @@ static void t_adapter(IDirect3D8 *d3d)
     note("adapter: %s", id.Description);
     UINT nm = IDirect3D8_GetAdapterModeCount(d3d, 0);
     CHECK(nm > 0, "no display modes");
-    int have640 = 0;
     for (UINT i = 0; i < nm; i++) {
         D3DDISPLAYMODE m;
         HR(IDirect3D8_EnumAdapterModes(d3d, 0, i, &m), D3D_OK);
-        if (m.Width == W && m.Height == H && m.Format == D3DFMT_R5G6B5)
-            have640 = 1;
+        if (m.Width == W && m.Height == H && (m.Format == D3DFMT_R5G6B5 || m.Format == D3DFMT_X1R5G5B5))
+            fmt16 = m.Format;
     }
-    CHECK(have640, "no 640x480 R5G6B5 mode");
+    CHECK(fmt16 != D3DFMT_UNKNOWN, "no 640x480 mode of 16 bits");
+    note("the list has %s at 16 bits", fmt16 == D3DFMT_R5G6B5 ? "5-6-5" : "5-5-5");
     D3DDISPLAYMODE dm;
     CHECK(IDirect3D8_GetAdapterModeCount(d3d, 1) == 0, "invalid adapter has modes");
     HR(IDirect3D8_EnumAdapterModes(d3d, 0, nm, &dm), D3DERR_INVALIDCALL);
@@ -677,6 +682,51 @@ static void t_states(IDirect3D8 *d3d, D3DPRESENT_PARAMETERS *pp)
     IDirect3DSurface8_Release(z);
 }
 
+/* A program asks for one of the two 16-bit formats. The screen may have
+ * the other one: the buffer is still in the program's format, and what
+ * Present shows has its colours. The device returns with *pp. */
+static void t_formats(D3DPRESENT_PARAMETERS *pp)
+{
+    static const D3DFORMAT f[2] = { D3DFMT_R5G6B5, D3DFMT_X1R5G5B5 };
+    static const DWORD col[4] = { 0xFF0000, 0x00FF00, 0x0000FF, 0x808080 };
+    D3DFORMAT was = back_fmt;
+    for (int i = 0; i < 2; i++)
+        for (int copy = 0; copy < 2; copy++) {
+            D3DPRESENT_PARAMETERS q = *pp;
+            q.BackBufferFormat = f[i];
+            q.SwapEffect = copy ? D3DSWAPEFFECT_COPY : D3DSWAPEFFECT_FLIP;
+            HR(IDirect3DDevice8_Reset(dev, &q), D3D_OK);
+            back_fmt = f[i];
+            IDirect3DSurface8 *bb = NULL, *img = NULL;
+            HR(IDirect3DDevice8_GetBackBuffer(dev, 0, D3DBACKBUFFER_TYPE_MONO, &bb), D3D_OK);
+            D3DSURFACE_DESC sd;
+            HR(IDirect3DSurface8_GetDesc(bb, &sd), D3D_OK);
+            CHECK(sd.Format == f[i], "the back buffer's format is %u, want %u", (unsigned)sd.Format, (unsigned)f[i]);
+            IDirect3DSurface8_Release(bb);
+            clear(0);
+            for (int k = 0; k < 4; k++) {
+                D3DRECT r = { k * W / 4, 0, (k + 1) * W / 4, H };
+                HR(IDirect3DDevice8_Clear(dev, 1, &r, D3DCLEAR_TARGET, col[k], 1.0f, 0), D3D_OK);
+                PX(k * W / 4 + 80, 240, col[k], 8);
+            }
+            HR(IDirect3DDevice8_Present(dev, NULL, NULL, NULL, NULL), D3D_OK);
+            HR(IDirect3DDevice8_CreateImageSurface(dev, W, H, D3DFMT_A8R8G8B8, &img), D3D_OK);
+            HR(IDirect3DDevice8_GetFrontBuffer(dev, img), D3D_OK);
+            D3DLOCKED_RECT lr;
+            HR(IDirect3DSurface8_LockRect(img, &lr, NULL, D3DLOCK_READONLY), D3D_OK);
+            for (int k = 0; k < 4; k++)
+                for (int y = 0; y < H; y += H - 1) {
+                    DWORD c = ((DWORD *)((BYTE *)lr.pBits + y * lr.Pitch))[k * W / 4 + 81] & 0xFFFFFF;
+                    CHECK(near_col(c, col[k], 8), "format %u, copy %d: the screen shows %x, want %x", (unsigned)f[i], copy,
+                          (unsigned)c, (unsigned)col[k]);
+                }
+            IDirect3DSurface8_UnlockRect(img);
+            IDirect3DSurface8_Release(img);
+        }
+    HR(IDirect3DDevice8_Reset(dev, pp), D3D_OK);
+    back_fmt = was;
+}
+
 /* --------------------------------------------------------------- speed */
 
 #define GRID 24                     /* GRID x GRID quads, 2 triangles each */
@@ -836,6 +886,7 @@ void __stdcall start(void)
     t_texture();
     t_shaders();
     t_states(d3d, &pp);
+    t_formats(&pp);
     t_speed();
     if (!test_mode)
         t_demo();
