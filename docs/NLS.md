@@ -115,7 +115,8 @@ GDI32 (0BF000000h), one copy for all processes.
   them and kept in the raster font layout, so drawing them costs what a
   `.FON` glyph costs. All sizes together keep at most 1/128 of the memory
   in glyphs (96 to 512 KiB, 160 KiB on a 20 MiB machine); past it the
-  sizes used longest ago are dropped and made again when needed.
+  sizes used longest ago are dropped and made again when needed. Characters above
+  255 pixels are [drawn from the outline](cleanroom/large-text.md#how-win98rw-draws-it) and mostly not kept.
 - `W98TTF.DLL` reads a font in blocks of 8 KiB into the disk cache, since the
   glyphs of one text lie all over the file. When the program's own code draws or
   measures text, the blocks are read before the call begins, and others run
@@ -131,15 +132,15 @@ GDI32 (0BF000000h), one copy for all processes.
 - Arial, Helvetica, Times New Roman, Times and Courier New get the
   ascent, descent, average and maximum width Windows 98 SE reports for
   its own fonts at each size (`w32/gdi32/ttsizes.inc`, measured with
-  `GetTextMetrics` for 4 to 60 pixels an em, regular and bold; the italics
-  use the same numbers, above 60 they grow evenly). The Liberation fonts
+  `GetTextMetrics` for 4 to 255 pixels an em, regular and bold; the italics
+  use the same numbers, [above 255 they grow evenly](cleanroom/large-text.md#truetype-fonts)). The Liberation fonts
   have the same widths of characters, but cells up to 3 pixels lower, and
   programs lay out their windows by them. A cell height picks the smallest
   size with just that height, or else the largest that is lower (TTTEST 40).
   Other fonts, and all at an angle, grow evenly: the size nearest to the height, or the next one that is not higher.
 - `lfWidth` other than 0 (its sign does not count) is the average width, and the glyphs are stretched or
   squeezed to it as on Windows 98 SE: with p the pixels an em and a the average width at that size in whole pixels,
-  they are hinted for ⌊p·f⌋ pixels an em across, f = width/a rounded to 1/256, at most 250. The widths of 1677 stretched fonts
+  they are hinted for ⌊p·f⌋ pixels an em across, f = width/a rounded to 1/256. The widths of 1677 stretched fonts
   measured on SE are all the same here. SE's cells
   are often a pixel lower for a stretched font, ours stay as without a width. The system's faces below, which
   are raster fonts on Windows, ignore it (SE repeats their pixels a whole number of times). TTTEST 61.

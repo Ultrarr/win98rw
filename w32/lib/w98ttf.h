@@ -60,6 +60,11 @@ typedef int (WINAPI *w98tt_outline_t)(void *face, int ppem, int flags, unsigned 
 /* the same at an angle, the bitmap or (g NULL) the outline; adv and lin_adv are along the baseline, at t->size */
 typedef int (WINAPI *w98tt_turned_t)(void *face, const struct w98tt_turn *t, int flags, unsigned code,
                                      struct w98tt_glyph *g, struct w98tt_outline *o);
+/* The same glyph (t NULL: upright, at size) without its bits (g->bits NULL), however large it is */
+typedef int (WINAPI *w98tt_shape_t)(void *face, int size, const struct w98tt_turn *t, int flags, unsigned code, struct w98tt_glyph *g);
+/* A part of the bitmap of the glyph of the last w98tt_shape_t call, before any other call: h rows of w
+ * pixels, the first pixel left and top from the origin as in w98tt_glyph. bits is all 0 before. */
+typedef int (WINAPI *w98tt_rows_t)(void *face, int left, int top, int w, int h, int pitch, unsigned char *bits);
 typedef void (WINAPI *w98tt_hold_t)(void *face, int on);   /* keep the file open across calls (one process) */
 typedef int (WINAPI *w98tt_kern_t)(void *face, int ppem, unsigned left, unsigned right);   /* pixels */
 typedef unsigned (WINAPI *w98tt_index_t)(void *face, int flags, unsigned code);   /* the glyph index of a character, 0: none */

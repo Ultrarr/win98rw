@@ -13,7 +13,8 @@
  * font (font.c, draw.c): its glyphs are 1-bit bitmaps in the same layout,
  * made the first time a string needs them and kept per size, within a
  * memory budget (TT_BUDGET): past it the glyphs of the sizes used longest
- * ago are dropped and made again when needed. Text is drawn as Windows 98
+ * ago are dropped and made again when needed. Characters too large for
+ * that layout are in ttlarge.inc. Text is drawn as Windows 98
  * draws TrueType without "smooth edges": hinted, not anti-aliased.
  *
  * When W98RW_TRUETYPE is on (the default; the environment, else
@@ -61,11 +62,11 @@ struct ttinst {
     signed char left[256];      /* of a glyph made: its first column with ink, NO_LEFT: ask the font */
     u8 ink[256];                /* and how many columns it has from there */
     struct chunk *pool;         /* their bits */
+    struct shape **shapes;      /* of a large face, in place of gt (ttlarge.inc) */
     u32 bytes, stamp;
     struct ttinst *next;
 };
 #define NO_LEFT (-128)
-#define XPPEM_MAX 250           /* a glyph's width is kept in a byte */
 struct chunk { struct chunk *next; unsigned used, size; u8 d[]; };
 static struct ttinst *insts;
 static u32 tt_bytes, tt_clock;
@@ -75,6 +76,8 @@ static w98tt_open_t ft_open;
 static w98tt_glyph_t ft_glyph;
 static w98tt_outline_t ft_outline;
 static w98tt_turned_t ft_turned;
+static w98tt_shape_t ft_shape;
+static w98tt_rows_t ft_rows;
 static w98tt_hold_t ft_hold;
 static w98tt_index_t ft_index;
 static w98tt_ahead_t ft_ahead;
@@ -310,6 +313,8 @@ static int load_dll(void)
     ft_glyph = (void *)GetProcAddress(h, "W98TT_Glyph");
     ft_outline = (void *)GetProcAddress(h, "W98TT_Outline");
     ft_turned = (void *)GetProcAddress(h, "W98TT_Turned");
+    ft_shape = (void *)GetProcAddress(h, "W98TT_Shape");
+    ft_rows = (void *)GetProcAddress(h, "W98TT_Rows");
     ft_hold = (void *)GetProcAddress(h, "W98TT_Hold");
     ft_index = (void *)GetProcAddress(h, "W98TT_Index");    /* GetKerningPairs only */
     ft_ahead = (void *)GetProcAddress(h, "W98TT_Ahead");
@@ -532,7 +537,7 @@ static int like_of(const char *name, const struct ttfont *t)
     return SE_NONE;
 }
 
-/* the ascent and the descent at ppem; past the table they grow evenly */
+/* the ascent and the descent at ppem; outside the table they grow evenly */
 static void cell_of(const struct ttfont *t, int ppem, int like, int bold, int *asc, int *desc)
 {
     int up = t->upem, wa = be16(t->os2 + 74), wd = be16(t->os2 + 76);
@@ -541,17 +546,13 @@ static void cell_of(const struct ttfont *t, int ppem, int like, int bold, int *a
         *desc = DLG_DESCENT;
         return;
     }
-    if (like && like != SE_DIALOG && ppem >= SE_PPEM_MIN) {
-        const struct se_size *s = &se_sizes[like - 1][bold];
-        if (ppem <= SE_PPEM_MAX) {
-            *asc = s->m[ppem - SE_PPEM_MIN][0];
-            *desc = s->m[ppem - SE_PPEM_MIN][1];
-            return;
-        }
-        wa = s->m[SE_PPEM_MAX - SE_PPEM_MIN][0];
-        wd = s->m[SE_PPEM_MAX - SE_PPEM_MIN][1];
-        up = SE_PPEM_MAX;
-    } else if (!wa && !wd)
+    if (like && like != SE_DIALOG && ppem >= SE_PPEM_MIN && ppem <= SE_PPEM_MAX) {
+        const u8 *m = se_sizes[like - 1][bold].m[ppem - SE_PPEM_MIN];
+        *asc = m[0];
+        *desc = m[1];
+        return;
+    }
+    if (!wa && !wd)
         wa = bes16(t->hhea + 4), wd = -bes16(t->hhea + 6);
     *asc = mul_div(wa, ppem, up);
     *desc = mul_div(wd, ppem, up);
@@ -628,45 +629,47 @@ static void inst_metrics(struct face *f, const struct ttfont *t, int ppem, int f
     strncpy_(f->name, t->family, LF_FACESIZE);
 }
 
+#define PIXELS_MAX 32767        /* of a cell and of an em */
+
 /* the pixels per em for lfHeight h (Windows: negative the em, positive the cell) */
 static int ppem_for(const struct ttfont *t, int h, int like, int bold)
 {
     int cell = be16(t->os2 + 74) + be16(t->os2 + 76);
     if (cell <= 0)
         cell = t->upem;
-    int p = h < 0 ? -h : mul_div(h, t->upem, cell);
-    int max = 250 * t->upem / cell;
-    if (like == SE_DIALOG)
-        return h == DLG_ASCENT + DLG_DESCENT ? DLG_PPEM : p < 1 ? 1 : p > max ? max : p;
-    if (!h)
-        return 16;
+    int p = h < 0 ? -h : h ? mul_div(h, t->upem, cell) : 16, a, d;
+    if (like == SE_DIALOG && h == DLG_ASCENT + DLG_DESCENT)
+        return DLG_PPEM;
     if (h > 0 && !like) {
         /* the size nearest to it with just that cell; when there is none,
          * the largest whose cell is lower */
-        int a, d;
-        p = p < 1 ? 1 : p > max ? max : p;
+        p = imax(p, 1);
         while (p > 1 && (cell_of(t, p, like, bold, &a, &d), a + d > h))
             p--;
-        while (p < max && (cell_of(t, p, like, bold, &a, &d), a + d < h) && (cell_of(t, p + 1, like, bold, &a, &d), a + d <= h))
+        while ((cell_of(t, p, like, bold, &a, &d), a + d < h) && (cell_of(t, p + 1, like, bold, &a, &d), a + d <= h))
             p++;
-        return p;
-    }
-    if (h > 0) {
-        /* Windows takes the smallest size whose cell is that high; when
-         * there is none, the largest whose cell is lower */
-        int below = 1, a, d;
-        for (int q = 1; q <= max; q++) {
+    } else if (h > 0 && like != SE_DIALOG) {
+        /* Windows takes a size whose cell is that high: the smallest, or
+         * for a cell of more rows than the table has sizes the one nearest
+         * to p. When there is none, the largest whose cell is lower. An em
+         * is more than 3/4 of its cell, and where the table ends the cells
+         * are up to 7 rows lower again. */
+        int want = h > SE_PPEM_MAX ? p : 0, best = 0x7FFFFFFF;
+        p = 1;
+        for (int q = imax(1, h * 3 / 4 - 4);; q++) {
             cell_of(t, q, like, bold, &a, &d);
-            if (a + d == h)
-                return q;
-            if (a + d < h)
-                below = q;
-            else if (q > SE_PPEM_MAX)
+            if (a + d > h + 8)
                 break;
+            int off = a + d == h ? iabs(q - want) : 0x7FFFFFFF;
+            if (off < best || (a + d < h && off == best))
+                best = off, p = q;
         }
-        return below;
     }
-    return p < 1 ? 1 : p > max ? max : p;
+    p = imax(p, 1);
+    /* our choice: in Windows the sizes of a higher cell turn negative */
+    while (cell_of(t, p, like, bold, &a, &d), a + d > PIXELS_MAX)
+        p--;
+    return p;
 }
 
 /* v pixels of an em at the average width asked for, own being the font's:
@@ -677,12 +680,14 @@ static int wider(int v, int width, int own)
 }
 
 /* The width asked for is the average one. Windows stretches by it over the
- * font's own average in whole pixels, and hints with whole pixels an em. */
+ * font's own average in whole pixels, and hints with whole pixels an em. A
+ * ratio that is 0 in 8.8 bits, or does not fit them, does not count. */
 static int xppem_for(int own_width, int ppem, int width)
 {
-    if (width <= 0 || width == own_width)
+    int ratio = ((width << 9) / own_width + 1) >> 1;
+    if (width <= 0 || width == own_width || !ratio || ratio > 0xFFFF)
         return 0;
-    return imax(1, imin(wider(ppem, width, own_width), XPPEM_MAX));
+    return imax(1, imin(wider(ppem, width, own_width), PIXELS_MAX));
 }
 
 /* The sine of a tenths of a degree by 10000: that of whole degrees
@@ -741,6 +746,7 @@ static const struct face *instance(struct ttfont *t, int ppem, int width, int fl
         i->f.avgw = width;
         i->f.pixw = t->fixed ? width : 0;
     }
+    i->f.large = i->f.h > 255 || imax(ppem, xppem) > 255;
     i->f.charset = charset;
     i->f.tt = i;
     i->next = insts;
@@ -820,14 +826,17 @@ const struct face *tt_match(const LOGFONTA *lf, int *score)
     int like = like_of(want, best);
     /* a name that stands for a raster font keeps its width: Windows only
      * repeats such a font's pixels */
-    int width = raster_name(want) ? 0 : imax(0, imin(iabs(lf->lfWidth), XPPEM_MAX));
-    return instance(best, ppem_for(best, lf->lfHeight, esc && like != SE_DIALOG ? SE_NONE : like, bold), width, flags, cp, charset, like, esc);
+    int width = raster_name(want) ? 0 : imin(iabs((s16)lf->lfWidth), PIXELS_MAX);
+    return instance(best, ppem_for(best, imax((s16)lf->lfHeight, -PIXELS_MAX), esc && like != SE_DIALOG ? SE_NONE : like, bold), width, flags, cp, charset, like, esc);
 }
 
 /* ------------------------------------------------------------ glyphs */
 
+static void drop_shapes(struct ttinst *i);
+
 static void inst_flush(struct ttinst *i)
 {
+    drop_shapes(i);
     while (i->pool) {
         struct chunk *c = i->pool;
         i->pool = c->next;
@@ -841,11 +850,13 @@ static void inst_flush(struct ttinst *i)
     memset(i->ready, 0, sizeof i->ready);
 }
 
-/* the glyph table of a TrueType face (font.c's face_glyphs) */
+/* the glyph table of a TrueType face (font.c's face_glyphs); NULL: a large one */
 const struct gtab *tt_table(const struct face *f)
 {
     struct ttinst *i = f->tt;
     if (!i->gt) {
+        if (f->large)
+            return NULL;
         static struct gtab none;
         i->gt = mem_alloc(sizeof *i->gt);
         if (!i->gt)
@@ -857,8 +868,7 @@ const struct gtab *tt_table(const struct face *f)
     return i->gt;
 }
 
-/* over the budget: the glyphs of the sizes used longest ago go */
-static void budget(struct ttinst *keep)
+static u32 budget_size(void)
 {
     if (!tt_budget) {
         MEMORYSTATUS ms;
@@ -868,6 +878,13 @@ static void budget(struct ttinst *keep)
         tt_budget = (u32)(ms.dwTotalPhys / 128);
         tt_budget = tt_budget < (96u << 10) ? 96u << 10 : tt_budget > (512u << 10) ? 512u << 10 : tt_budget;
     }
+    return tt_budget;
+}
+
+/* over the budget: the glyphs of the sizes used longest ago go */
+static void budget(struct ttinst *keep)
+{
+    budget_size();
     while (tt_bytes > tt_budget) {
         struct ttinst *old = NULL;
         for (struct ttinst *i = insts; i; i = i->next)
@@ -977,7 +994,7 @@ static int stretch(const struct ttinst *i, int v)
 {
     if (!i->xppem)
         return v;
-    return i->xppem < XPPEM_MAX ? wider(v, i->f.avgw - (i->flags & W98TT_BOLD), i->own) : div_down(v * i->xppem, i->ppem);
+    return i->xppem < PIXELS_MAX ? wider(v, i->f.avgw - (i->flags & W98TT_BOLD), i->own) : div_down(v * i->xppem, i->ppem);
 }
 
 /* The size a glyph at i's angle is hinted at, and what its points then go
@@ -1026,10 +1043,13 @@ static struct tglyph *turned_glyph(struct ttinst *i, int fl, unsigned code, int 
     return o;
 }
 
+#include "ttlarge.inc"
+
 /* glyph c of i into its table, in the layout of a raster font: columns of
  * eight pixels, f.h bytes each, the origin at the left of column 0 (further
- * on when the glyph has ink left of it: tt_cols) and the cell's top at row 0 */
-static void make(struct ttinst *i, u8 c)
+ * on when the glyph has ink left of it: tt_cols) and the cell's top at row 0.
+ * 0: it is too large for the table */
+static int make(struct ttinst *i, u8 c)
 {
     struct gtab *gt = i->gt;
     struct w98tt_glyph g;
@@ -1041,29 +1061,31 @@ static void make(struct ttinst *i, u8 c)
     i->left[c] = NO_LEFT;
     if (!ft_glyph(i->font->ft, size_of(i), fl, code, &g)) {
         gt->w[c] = gt->adv[c] = (u8)imin(255, i->f.avgw);
-        return;
+        return 1;
     }
-    int adv = imin(255, imax(0, g.adv)), w = imin(255, imax(adv, g.left + g.w)), h = i->f.h;
+    int adv = imax(0, g.adv), w = imax(adv, g.left + g.w), h = i->f.h;
+    if (w >= W_ASK || g.w >= W_ASK || g.left <= NO_LEFT)
+        return 0;
     gt->adv[c] = (u8)adv;
     gt->w[c] = (u8)w;
-    if (adv == g.adv && g.w < 256 && g.left > NO_LEFT && g.left < 128) {
+    if (adv == g.adv && g.left < 128) {
         i->left[c] = (signed char)(g.w ? g.left : 0);
         i->ink[c] = (u8)g.w;
     }
     if (turned(&i->f)) {
         gt->w[c] = (u8)adv;
         gt->bits[c] = (const u8 *)turned_glyph(i, fl, code, 1, NULL);
-        return;
+        return 1;
     }
     if (w - adv > i->f.over)
         i->f.over = w - adv;
     if (!g.w || !g.h || !w)
-        return;
+        return 1;
     int lead = i->left[c] != NO_LEFT && i->left[c] < 0 ? -i->left[c] : 0;
     w += lead;
     u8 *b = pool_get(i, (unsigned)((w + 7) / 8 * h));
     if (!b)
-        return;
+        return 1;
     if (lead) {
         gt->w[c] = W_ASK;
         i->f.under = imax(i->f.under, lead);
@@ -1094,6 +1116,7 @@ static void make(struct ttinst *i, u8 c)
         gt->top[c] = (u8)top;
         gt->bot[c] = (u8)bot;
     }
+    return 1;
 }
 
 /* how many of the first characters of s have their glyphs made */
@@ -1149,6 +1172,16 @@ void tt_prep(const struct face *cf, const u8 *s, int n)
     int k = made(i->ready, s, n);
     if (k == n)
         return;
+    if (cf->large) {
+        if (font_open(i->font))
+            ft_hold(i->font->ft, 1);
+        for (; k < n; k++)
+            tt_shape(cf, s[k]);
+        if (i->font->ft)
+            ft_hold(i->font->ft, 0);
+        budget(i);
+        return;
+    }
     struct gtab *gt = (struct gtab *)tt_table(cf);
     if (!font_open(i->font)) {
         for (; k < n; k++) {
@@ -1161,9 +1194,15 @@ void tt_prep(const struct face *cf, const u8 *s, int n)
     }
     ft_hold(i->font->ft, 1);
     for (; k < n; k++)
-        if (i->ready[s[k]] != 1)
-            make(i, s[k]);
+        if (i->ready[s[k]] != 1 && !make(i, s[k]))
+            break;
     ft_hold(i->font->ft, 0);
+    if (k < n) {                /* what is made has to be made again */
+        inst_flush(i);
+        i->f.large = 1;
+        tt_prep(cf, s, n);
+        return;
+    }
     budget(i);
 }
 
@@ -1404,6 +1443,8 @@ static DWORD glyph_answer(struct ttinst *i, const struct w98tt_glyph *g, const s
             return GDI_ERROR;
         u8 *o = buf;
         memset(o, 0, size);
+        if (!g->bits)
+            return whole_bitmap(i->font->ft, g, o, (int)pitch, gray ? level : 0) ? size : GDI_ERROR;
         for (int y = 0; y < g->h; y++) {
             const u8 *src = g->pitch > 0 ? g->bits + y * g->pitch : g->bits + (g->h - 1 - y) * -g->pitch;
             if (gray) {
@@ -1449,14 +1490,16 @@ DWORD tt_glyph_outline(const struct face *f, UINT ch, UINT fmt, LPGLYPHMETRICS g
     fl &= ~W98TT_BOLD;                              /* as on Windows 98 SE */
     fmt &= ~(UINT)(GGO_GLYPH_INDEX | GGO_UNHINTED);
     struct w98tt_glyph g;
-    if (!ft_glyph(i->font->ft, size_of(i), fl, code, &g))
-        return GDI_ERROR;
     struct tglyph *turn = NULL;
     struct w98tt_turn m;
-    if (turned(f)) {
+    if (turned(f))
+        turn_of(i, &m);
+    if (f->large ? !ft_shape(i->font->ft, size_of(i), turned(f) ? &m : NULL, turned(f) ? fl & ~W98TT_ITALIC : fl, code, &g)
+                 : !ft_glyph(i->font->ft, size_of(i), fl, code, &g))
+        return GDI_ERROR;
+    if (turned(f) && !f->large) {
         if (!(turn = turned_glyph(i, fl, code, 0, &g.adv)))
             return GDI_ERROR;
-        turn_of(i, &m);
         g.left = turn->left;
         g.top = turn->top;
         g.w = turn->w;
@@ -1473,6 +1516,10 @@ DWORD tt_glyph_outline(const struct face *f, UINT ch, UINT fmt, LPGLYPHMETRICS g
 int tt_reach(const struct face *f, u8 ch)
 {
     const struct ttinst *i = f->tt;
+    if (f->large) {
+        const struct shape *s = tt_shape(f, ch);
+        return s->left + s->w;
+    }
     return i->ready[ch] == 1 && i->left[ch] != NO_LEFT ? i->left[ch] + i->ink[ch] : i->gt->w[ch];
 }
 
@@ -1481,6 +1528,11 @@ int tt_cols(const struct face *f, u8 ch, int *lead)
     const struct ttinst *i = f->tt;
     const struct gtab *gt = i->gt;
     *lead = 0;
+    if (f->large) {
+        const struct shape *s = tt_shape(f, ch);
+        *lead = imax(0, -s->left);
+        return *lead + imax(s->adv, s->left + s->w);
+    }
     if (gt->w[ch] != W_ASK || i->left[ch] == NO_LEFT || i->left[ch] >= 0)
         return gt->w[ch];
     *lead = -i->left[ch];
@@ -1492,14 +1544,14 @@ int tt_abc(const struct face *f, UINT ch, ABC *abc)
     struct ttinst *i = f->tt;
     struct w98tt_glyph g;
     int fl, fat = i->flags & W98TT_BOLD;    /* the pixel of made up bold does not count */
-    if (i->ready[(u8)ch] == 1 && i->left[(u8)ch] != NO_LEFT) {
+    if (!f->large && i->ready[(u8)ch] == 1 && i->left[(u8)ch] != NO_LEFT) {
         abc->abcA = i->left[(u8)ch];
         abc->abcB = i->ink[(u8)ch] ? (UINT)(i->ink[(u8)ch] - fat) : 0;
         abc->abcC = i->gt->adv[(u8)ch] - fat - abc->abcA - (int)abc->abcB;
         return 1;
     }
     unsigned code = code_of(i, (u8)ch, &fl);
-    if (!font_open(i->font) || !ft_glyph(i->font->ft, size_of(i), fl, code, &g))
+    if (!font_open(i->font) || !(f->large ? shape_of(i, (u8)ch, 1, &g) : ft_glyph(i->font->ft, size_of(i), fl, code, &g)))
         return 0;
     abc->abcA = g.w ? g.left : 0;
     abc->abcB = (UINT)(g.w ? g.w - fat : 0);

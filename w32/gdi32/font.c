@@ -24,7 +24,7 @@
 static struct face faces[MAX_FACES];
 static int nfaces;
 static int fonts_ready;
-static struct gtab none;        /* gt of a face with a width over 255 */
+static struct gtab none;        /* gt of a face with a width or height over 255 */
 
 /* ------------------------------------------------------- font files */
 
@@ -65,7 +65,7 @@ static int add_fnt(const u8 *f, u32 len, u32 file)
     a->brk = f[98] + a->first;
     a->points = rd16(f + 68);
     a->aspx = a->aspy = 96;
-    if (a->last < a->first || !a->h || a->h > 255)
+    if (a->last < a->first || !a->h || a->h > 0x7FFF)
         goto bad;
     a->table = ver == 0x300 ? 148 : 118;
     a->esize = ver == 0x300 ? 6 : 4;
@@ -372,9 +372,13 @@ int glyph(const struct face *f, u8 c, const u8 **bits)
     if (f->tt || f->big) {
         if (f->tt)
             tt_prep(f, &c, 1);
-        else
+        else if (!f->large)
             big_prep(f, &c, 1);
         const struct gtab *t = face_glyphs(f);
+        if (f->large) {         /* no whole bitmap: draw_large */
+            *bits = NULL;
+            return f->tt ? tt_reach(f, c) : big_adv(f, c) + f->over;
+        }
         *bits = t ? t->bits[c] : NULL;
         return t ? t->w[c] : 0;
     }
@@ -396,8 +400,8 @@ int glyph(const struct face *f, u8 c, const u8 **bits)
 
 /* The table of a face's 256 characters, made when text in it is first
  * measured or drawn: a character is then a few table looks, and the
- * rows above and below its ink are never walked. NULL when a width does
- * not fit a byte. */
+ * rows above and below its ink are never walked. NULL when a width or the
+ * height does not fit a byte. */
 const struct gtab *face_glyphs(const struct face *cf)
 {
     struct face *f = (struct face *)cf;
@@ -406,7 +410,11 @@ const struct gtab *face_glyphs(const struct face *cf)
     if (f->gt)
         return f->gt == &none ? NULL : f->gt;
     if (f->big)
-        return big_table(f);
+        return f->large ? NULL : big_table(f);
+    if (f->h > 255) {
+        f->gt = &none;
+        return NULL;
+    }
     struct gtab *t = mem_alloc(sizeof *t);
     if (!t)
         return NULL;
@@ -422,7 +430,7 @@ const struct gtab *face_glyphs(const struct face *cf)
         t->bits[c] = g;
         int top = f->h, bot = 0;
         for (int k = 0; g && k < (w + 7) / 8; k++)
-            for (int r = 0; r < f->h && r < 255; r++)
+            for (int r = 0; r < f->h; r++)
                 if (g[k * f->h + r]) {
                     if (r < top) top = r;
                     if (r + 1 > bot) bot = r + 1;
@@ -441,8 +449,10 @@ int glyph_adv(const struct face *f, u8 c)
 {
     if (f->tt) {
         tt_prep(f, &c, 1);
-        return tt_table(f)->adv[c];
+        return f->large ? tt_shape(f, c)->adv : tt_table(f)->adv[c];
     }
+    if (f->large)
+        return big_adv(f, c);
     const struct gtab *gt = face_glyphs(f);
     const u8 *g;
     return gt ? gt->adv[c] : glyph(f, c, &g);
@@ -498,16 +508,12 @@ static int face_cost(const struct face *f, const struct wanted *w, int *sx, int 
         }
         x = !w->width ? y : 2 * w->width == 3 * av ? 1 : (2 * w->width + av) / (2 * av);
         x = imax(1, imin(x, 5));
-        while (y > 1 && f->h * y > 255)             /* our limits (struct gtab) */
-            y--;
-        while (x > 1 && f->maxw * x + (f->h * y + 1) / 2 > 255)
-            x--;
     }
     *sx = x;
     *sy = y;
     int d = rows * y - w->height;
     c += d > 0 ? 600 + 150 * d : -150 * d;
-    c += 50 * (w->width ? iabs(w->width - x * av) : iabs(x - y) * av);
+    c += w->width ? 50 * iabs(w->width - x * av) : 300 * (y - x);   /* no width asked: x is y, but at most 5 */
     if (x * y > 1)
         c += 50 + 20 * (x + y);
     if (x != y)
@@ -531,7 +537,7 @@ static int face_cost(const struct face *f, const struct wanted *w, int *sx, int 
 
 /* TrueType wins when the name is one of its fonts or stands for one
  * (ttf.c); otherwise the raster fonts are weighed against it */
-#define TT_UNNAMED 13000        /* against a raster font that has the name: enlarged to its limit and still too small */
+#define TT_UNNAMED 10000        /* against a raster font that has the name: enlarged to its limit and still too small */
 const struct face *font_match(const LOGFONTA *lf)
 {
     font_init();

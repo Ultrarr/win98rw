@@ -88,7 +88,7 @@ static int char_ink(const struct face *fc, u8 c)
 {
     const struct gtab *gt = face_glyphs(fc);
     const u8 *g;
-    return gt ? gt->w[c] : glyph(fc, c, &g);
+    return gt ? gt->w[c] : fc->tt ? tt_reach(fc, c) : glyph(fc, c, &g);
 }
 
 static int text_width(struct dc *d, const struct face *fc, const char *s, int n, const INT *dx)
@@ -101,9 +101,12 @@ static int text_width(struct dc *d, const struct face *fc, const char *s, int n,
         w += n * d->extra;
         if (d->extra < 0 && !fc->tt && n)       /* as on Windows 98 */
             w -= d->extra;
-    } else
+    } else {
         for (int i = 0; i < n; i++)
             w += dx ? dx[i] : char_w(fc, (u8)s[i]) + d->extra;
+        if (!dx && d->extra < 0 && !fc->tt && n)
+            w -= d->extra;
+    }
     return n ? w + fc->hang : 0;
 }
 
@@ -113,6 +116,14 @@ static inline int step(struct dc *d, const struct face *fc, u8 c, const INT *dx,
 {
     int w = dx ? dx[i] : char_w(fc, c) + d->extra;
     return w < 0 && fc->tt && !dx ? 0 : w;
+}
+
+static __attribute__((noinline)) int all_steps(struct dc *d, const struct face *fc, const char *s, int n, const INT *dx)
+{
+    int w = 0;
+    for (int i = 0; i < n; i++)
+        w += step(d, fc, (u8)s[i], dx, i);
+    return w;
 }
 
 /* the dword p with the colour f4 where the mask m is 0 */
@@ -294,6 +305,68 @@ static void glyph_rows(struct dc *d, const u8 *g, int w, int h, int gx, int y, i
     }
 }
 
+/* a bitmap of h rows of pitch bytes, its top left pixel at (x, y), what is inside e */
+static void bitmap_rows(struct surf *sf, const u8 *from, int pitch, int h, int x, int y, const RECT *e, u32 fg)
+{
+    for (int r = imax(0, e->top - y); r < imin(h, e->bottom - y); r++) {
+        const u8 *b = from + r * pitch;
+        for (int c = imax(0, (e->left - x) >> 3); c < pitch; c++) {
+            u32 bits = b[c];
+            int px = x + c * 8;
+            if (px >= e->right)
+                break;
+            if (!bits || px + 8 <= e->left)
+                continue;
+            if (px < e->left)
+                bits &= 0xFFu >> (e->left - px);
+            if (px + 8 > e->right)
+                bits &= 0xFFu << (px + 8 - e->right);
+            if (sf->bpp >= 8 && sf->bpp != 24)
+                put_bits(row(sf, y + r) + px * (sf->bpp / 8), sf->bpp, bits, fg);
+            else
+                for (int k = 0; bits & 0xFF; bits <<= 1, k++)
+                    if (bits & 0x80)
+                        px_put(sf, px + k, y + r, fg);
+        }
+    }
+}
+
+/* The character c of a large face, q the box of its bitmap, what is inside
+ * clip (NULL: all) and the visible region. A bitmap that is not kept is
+ * made in parts of BAND bytes, only what is seen of it. */
+#define BAND 16384
+static __attribute__((noinline)) void large_char(struct dc *d, const struct face *fc, u8 c, const RECT *q, const RECT *clip, u32 fg)
+{
+    struct surf *sf = d->s;
+    const u8 *bits = NULL;
+    u8 *buf = NULL;
+    RECT e;
+    for (int k = 0; k < d->eff.n; k++) {
+        if (!rc_and(&e, &d->eff.r[k], q) || (clip && !rc_and(&e, &e, clip)))
+            continue;
+        if (!buf && !bits) {            /* the first part */
+            bits = fc->tt ? tt_shape_bits(fc, c) : NULL;
+            if (!bits && !(buf = mem_alloc_raw(BAND)))
+                return;
+        }
+        if (bits) {
+            bitmap_rows(sf, bits, (q->right - q->left + 7) / 8, q->bottom - q->top, q->left, q->top, &e, fg);
+            continue;
+        }
+        int x = (e.left - q->left) & ~7, pitch = imin((e.right - q->left - x + 7) / 8, BAND), rows = BAND / pitch;
+        for (int y = e.top; y < e.bottom; y += rows) {
+            int n = imin(rows, e.bottom - y);
+            memset(buf, 0, (unsigned)(n * pitch));
+            if (fc->tt)
+                tt_shape_rows(fc, c, x, y - q->top, n, pitch, buf);
+            else
+                big_rows(fc, c, x, y - q->top, n, pitch, buf);
+            bitmap_rows(sf, buf, pitch, n, q->left + x, y, &e, fg);
+        }
+    }
+    mem_free(buf);
+}
+
 static inline int lined(const struct font *f) { return f->lf.lfUnderline | f->lf.lfStrikeOut; }
 
 /* The underline (k 0) or the strikeout (k 1): *th rows from the one
@@ -322,6 +395,13 @@ static __attribute__((noinline)) void line_part(struct dc *d, const struct font 
         int th, top = text_lines(f, k, &th);
         /* under a made up italic a line is moved, it does not lean */
         int right = fc->big && fc->over ? (fc->h - top) / 2 : 0;
+        if (fc->h > 255) {      /* many pixels */
+            RECT q;
+            rc_set(&q, x0 + right, y + top, x + right, y + top + th);
+            if (rc_and(&q, &q, e))
+                fill_rect(d, &q, fg, R2_COPYPEN);
+            continue;
+        }
         for (int r = imax(y + top, e->top); r < imin(y + top + th, e->bottom); r++)
             for (int c = imax(x0 + right, e->left); c < imin(x + right, e->right); c++)
                 px_put(d->s, c, r, fg);
@@ -372,6 +452,34 @@ static void text_part(struct dc *d, struct font *f, int x, int y, const char *s,
         line_part(d, f, x0, x - back, y, e, fg);
 }
 
+/* draw_text for a large face: each character inside clip and the visible
+ * region, then the lines, inside box too */
+static __attribute__((noinline)) void draw_large(struct dc *d, const struct font *f, int x, int y, const char *s, int n, const INT *dx,
+                                                 const RECT *box, const RECT *clip, u32 fg)
+{
+    const struct face *fc = f->face;
+    const int x0 = x;
+    int end = x;
+    RECT e;
+    for (int i = 0; i < n; i++) {
+        u8 c = (u8)s[i];
+        RECT q;
+        if (fc->tt) {
+            const struct shape *o = tt_shape(fc, c);
+            int top = y + fc->ascent - o->top;
+            rc_set(&q, x + o->left, top, x + o->left + o->w, top + o->h);
+        } else
+            rc_set(&q, x, y, x + big_adv(fc, c) + fc->over, y + fc->h);
+        if (q.left < q.right && q.top < q.bottom)
+            large_char(d, fc, c, &q, clip, fg);
+        end += dx ? dx[i] : char_w(fc, c) + d->extra;
+        x += step(d, fc, c, dx, i);
+    }
+    for (int k = 0; lined(f) && k < d->eff.n; k++)
+        if (rc_and(&e, &d->eff.r[k], box) && (!clip || rc_and(&e, &e, clip)))
+            line_part(d, f, x0, end, y, &e, fg);
+}
+
 /* Text on a surface in video memory: waiting for the chip and short stores
  * all over it, in bytes written (drv_weigh) for each of the string's box */
 #define TEXT_WEIGHT 3
@@ -381,21 +489,21 @@ static int text_right(struct dc *d, const struct face *fc, int x, const char *s,
 {
     int right = x + w;
     const struct gtab *gt = fc->tt || fc->over ? face_glyphs(fc) : NULL;
-    if (gt && !dx && d->extra >= 0) {   /* TrueType, italic: the bits may reach past the advance */
+    if ((gt || fc->large) && !dx && d->extra >= 0) {   /* TrueType, italic: the bits may reach past the advance */
         if (fc->over)
             for (int i = 0, x1 = x; i < n; i++) {
                 u8 c = (u8)s[i];
-                int reach = x1 + fc->hang + (gt->w[c] == W_ASK && fc->tt ? tt_reach(fc, c) : gt->w[c]);
+                int reach = x1 + fc->hang + (!gt ? char_ink(fc, c) : gt->w[c] == W_ASK && fc->tt ? tt_reach(fc, c) : gt->w[c]);
                 if (reach > right)
                     right = reach;
-                x1 += gt->adv[c] + d->extra;
+                x1 += (gt ? gt->adv[c] : char_w(fc, c)) + d->extra;
             }
     } else if (dx || d->extra < 0 || fc->tt || fc->over) {   /* a glyph may reach past the next one's start */
         int x1 = x;
         if (!fc->tt)
             right = x;
         for (int i = 0; i < n; i++) {
-            int gw = gt && fc->tt ? tt_reach(fc, (u8)s[i]) + (dx ? 0 : fc->hang) : char_ink(fc, (u8)s[i]);
+            int gw = fc->tt ? tt_reach(fc, (u8)s[i]) + (dx ? 0 : fc->hang) : char_ink(fc, (u8)s[i]);
             right = imax(right, x1 + gw);
             x1 += step(d, fc, (u8)s[i], dx, i);
             if (!fc->tt)
@@ -412,7 +520,7 @@ static int text_left(struct dc *d, const struct face *fc, int x, const char *s, 
     if (fc->under)
         for (int i = 0; i < n; i++) {
             u8 c = (u8)s[i];
-            if (fc->gt->w[c] == W_ASK) {
+            if (fc->large || fc->gt->w[c] == W_ASK) {
                 int lead;
                 tt_cols(fc, c, &lead);
                 left = imin(left, x - lead);
@@ -436,7 +544,7 @@ static void draw_text(struct dc *d, struct font *f, int x, int y, const char *s,
     if (!xm_ok)
         xm_init();
     u32 fg = dc_color(d, d->text);
-    if (fc->big)
+    if (fc->big && !fc->large)
         big_prep(fc, (const u8 *)s, n);
     if (!right)
         right = text_right(d, fc, x, s, n, dx, w);
@@ -454,6 +562,10 @@ static void draw_text(struct dc *d, struct font *f, int x, int y, const char *s,
         gdi_over(d, &box);
     else if (rc_and(&e, &box, clip))
         gdi_over(d, &e);
+    if (fc->large) {
+        draw_large(d, f, x, y, s, n, dx, &box, clip, fg);
+        return;
+    }
     for (int k = 0; k < d->eff.n; k++)
         if (rc_and(&e, &d->eff.r[k], &box) && (!clip || rc_and(&e, &e, clip)))
             text_part(d, f, x, y, s, n, dx, &e, fg);
@@ -652,31 +764,6 @@ static void turned_back(struct dc *d, const struct face *fc, POINT at, int w, co
     area_free(&a);
 }
 
-/* a glyph at an angle, its top left pixel at (x, y), what is inside e */
-static void turned_rows(struct surf *sf, const struct tglyph *g, int x, int y, const RECT *e, u32 fg)
-{
-    int pitch = (g->w + 7) / 8;
-    for (int r = imax(0, e->top - y); r < imin(g->h, e->bottom - y); r++) {
-        const u8 *b = g->bits + r * pitch;
-        for (int c = 0; c < pitch; c++) {
-            u32 bits = b[c];
-            int px = x + c * 8;
-            if (!bits || px + 8 <= e->left || px >= e->right)
-                continue;
-            if (px < e->left)
-                bits &= 0xFFu >> (e->left - px);
-            if (px + 8 > e->right)
-                bits &= 0xFFu << (px + 8 - e->right);
-            if (sf->bpp >= 8 && sf->bpp != 24)
-                put_bits(row(sf, y + r) + px * (sf->bpp / 8), sf->bpp, bits, fg);
-            else
-                for (int k = 0; bits & 0xFF; bits <<= 1, k++)
-                    if (bits & 0x80)
-                        px_put(sf, px + k, y + r, fg);
-        }
-    }
-}
-
 /* Text at an angle (docs/cleanroom/rotated-text.md), its top left corner at
  * at, w wide. The glyphs stand where whole pixels of advance along the
  * text put them. */
@@ -694,20 +781,29 @@ static void draw_turned(struct dc *d, const struct font *f, POINT at, const char
         int along = 0;
         for (int i = 0; i < n; i++) {
             u8 c = (u8)s[i];
-            const struct tglyph *g = (const struct tglyph *)gt->bits[c];
             POINT o = text_at(fc, base, along, 0);
             along += step(d, fc, c, dx, i);
-            if (!g || !g->w)
+            RECT q = { 0, 0, 0, 0 };
+            const struct tglyph *g = gt ? (const struct tglyph *)gt->bits[c] : NULL;
+            if (g)
+                rc_set(&q, o.x + g->left, o.y - g->top, o.x + g->left + g->w, o.y - g->top + g->h);
+            else if (!gt) {
+                const struct shape *l = tt_shape(fc, c);
+                rc_set(&q, o.x + l->left, o.y - l->top, o.x + l->left + l->w, o.y - l->top + l->h);
+            }
+            if (q.left >= q.right)
                 continue;
-            RECT q;
-            rc_set(&q, o.x + g->left, o.y - g->top, o.x + g->left + g->w, o.y - g->top + g->h);
             if (!pass) {
                 rc_set(&box, imin(box.left, q.left), imin(box.top, q.top), imax(box.right, q.right), imax(box.bottom, q.bottom));
                 continue;
             }
+            if (!g) {
+                large_char(d, fc, c, &q, clip, fg);
+                continue;
+            }
             for (int k = 0; k < d->eff.n; k++)
                 if (rc_and(&e, &d->eff.r[k], &q) && (!clip || rc_and(&e, &e, clip)))
-                    turned_rows(d->s, g, q.left, q.top, &e, fg);
+                    bitmap_rows(d->s, g->bits, (g->w + 7) / 8, g->h, q.left, q.top, &e, fg);
         }
         if (pass || box.left >= box.right || (clip && !rc_and(&box, &box, clip)))
             break;
@@ -867,20 +963,24 @@ static BOOL text_out(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UI
         fill_rect(d, &cl, dc_color(d, d->bk), R2_COPYPEN);
     if (turned(fc)) {
         if (d->bkmode == OPAQUE) {
-            int wide = 0;               /* not less than the steps together */
-            for (UINT i = 0; i < n; i++)
-                wide += step(d, fc, (u8)s[i], dx, (int)i);
-            turned_back(d, fc, at, imax(w - fc->hang, wide), clip);
+            /* not less than the steps together */
+            turned_back(d, fc, at, imax(w - fc->hang, all_steps(d, fc, s, (int)n, dx)), clip);
         }
         draw_turned(d, f, at, s, (int)n, dx, w, clip);
         goto moved;
     }
-    /* TrueType: the background as far as the characters' bits, on both sides */
+    /* TrueType: the background as far as the characters' bits, on both
+     * sides; of a font larger than 255 pixels only as far as the steps */
     int right = 0;
     if (fc->tt && n) {
-        box.right = right = text_right(d, fc, at.x, s, (int)n, dx, w);
-        /* the pixel of made up bold is not in it on the left */
-        box.left = imin(at.x, text_left(d, fc, at.x, s, (int)n, dx) + fc->hang);
+        right = text_right(d, fc, at.x, s, (int)n, dx, w);
+        if (!fc->large || (fc->h - fc->ilead < 256 && fc->avgw < 256)) {
+            box.right = right;
+            /* the pixel of made up bold is not in it on the left */
+            box.left = imin(at.x, text_left(d, fc, at.x, s, (int)n, dx) + fc->hang);
+        } else                  /* here the last step may go back */
+            box.right = at.x + imax(w, all_steps(d, fc, s, (int)n - 1, dx) + fc->hang +
+                                       (dx ? dx[n - 1] : char_w(fc, (u8)s[n - 1]) + d->extra));
     }
     /* also with ETO_OPAQUE, where the text reaches out of the rectangle */
     if (d->bkmode == OPAQUE && !(rc && (opt & ETO_OPAQUE) &&
