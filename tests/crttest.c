@@ -80,9 +80,8 @@ static void more_checks(const char *self)
     long h = F(24, long (*)(const char *, struct fdata *), "_findfirst")("C:\\*.*", &fd);
     if (h == -1)
         fail(24, "_findfirst C:\\*.*", NULL);
-    int found = 0, n = 0;
+    int found = 0;
     do {
-        n++;
         if (!_stricmp(fd.name, "CRTTEST.EXE") && fd.size > 1000 && fd.write > 0)
             found = 1;
     } while (!F(24, int (*)(long, struct fdata *), "_findnext")(h, &fd));
