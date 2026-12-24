@@ -90,17 +90,6 @@ static __attribute__((noinline)) void near_row(u8 *q, const u8 *p, int step, int
         near_run(q, p, 4, n);
 }
 
-static __attribute__((noinline)) void high_row(u8 *q, const u8 *p, int step, int n, int green6)
-{
-    u16 *o = (u16 *)q;
-    if (green6)
-        for (; n > 0; n--, p += step)
-            *o++ = (u16)((p[2] & 0xF8) << 8 | (p[1] & 0xFC) << 3 | p[0] >> 3);
-    else
-        for (; n > 0; n--, p += step)
-            *o++ = (u16)((p[2] & 0xF8) << 7 | (p[1] & 0xF8) << 2 | p[0] >> 3);
-}
-
 /* n pixels at p, of src's more than 8 bits, as those of 8 bits that map has
  * for their cells to q; ask(what, cell) for a cell where it has 0 */
 static __attribute__((noinline)) void cell_row(u8 *q, const u8 *map, u32 (*ask)(void *, u32), void *what,
@@ -146,9 +135,66 @@ int pal_row(const struct dc *d, u8 *q, const struct surf *src, const u8 *p, int 
     return 1;
 }
 
+/* 16-bit pixels as r << 16 | g << 8 | b, a channel at a time: as px_rgb
+ * gives them, or (blt) as BitBlt does (blt_rgb16) */
+static const u32 *wide16_table(struct surf *s, int blt)
+{
+    static struct { u32 gmask, t[32 + 64 + 32]; } tables[2];
+    u32 *t = tables[blt].t;
+    if (tables[blt].gmask != s->gmask) {
+        tables[blt].gmask = s->gmask;
+        int green = s->gmask == 0x7E0 ? 64 : 32, red = green * 32;
+        for (int i = 0; i < 32 + 64 + 32; i++) {
+            u32 v = i < 32 ? (u32)(i * red) : i < 96 ? (u32)((i - 32) % green) << 5 : (u32)(i - 96);
+            COLORREF c = blt ? 0 : px_rgb(s, v);
+            t[i] = blt ? blt_rgb16(s, v) : (u32)(GetRValue(c) << 16 | GetGValue(c) << 8 | GetBValue(c));
+        }
+    }
+    return t;
+}
+
+/* 16-bit pixels as BitBlt widens them (blt_rgb16), for pix16.h. spare: bit 15
+ * of RGB555 goes to bit 24 */
+static const u32 *blt_table(struct surf *s)
+{
+    static struct { int made; u32 t[512]; } tables[2];
+    int six = s->gmask == 0x7E0;
+    u32 *t = tables[six].t;
+    if (!tables[six].made) {
+        for (u32 i = 0; i < 256; i++) {
+            t[i] = blt_rgb16(s, i);
+            t[256 + i] = blt_rgb16(s, i << 8) | (six ? 0 : i >> 7 << 24);
+        }
+        tables[six].made = 1;
+    }
+    return t;
+}
+
+/* n pixels at p, between 16 bits and 24 or 32, as BitBlt converts them. 0: not
+ * these two */
+static __attribute__((noinline)) int blt_row(struct surf *dst, u8 *q, struct surf *src, const u8 *p, int n, int spare)
+{
+    if (src->bpp == 16 && dst->bpp >= 24 && cell_source(src)) {
+        u32 keep = src->gmask == 0x7E0 || (spare && dst->bpp == 32) ? ~0u : 0x7FFF7FFF;
+        if (dst->bpp == 32)
+            row_16_32((u32 *)q, p, n, blt_table(src), keep);
+        else
+            row_16_24(q, p, n, blt_table(src), keep, on_chip(src));
+        return 1;
+    }
+    if (dst->bpp == 16 && src->bpp >= 24 && cell_source(dst)) {
+        if (src->bpp == 32)
+            row_32_16(q, p, n, dst->gmask == 0x7E0, spare);
+        else
+            row_24_16(q, p, n, dst->gmask == 0x7E0, on_chip(src));
+        return 1;
+    }
+    return 0;
+}
+
 /* n pixels at p, src's and of more than 8 bits, as dst's to q: what
- * conv_pixels makes of them. 0: not for these two. */
-int direct_row(struct surf *dst, u8 *q, const struct surf *src, const u8 *p, int n)
+ * conv_pixels makes of them by BitBlt's rule. 0: not for these two. */
+static int direct_row(struct surf *dst, u8 *q, const struct surf *src, const u8 *p, int n)
 {
     if (dst->bpp == 8 && own_table(dst) && cell_source(src)) {
         struct own_cells *o = own_of(dst);
@@ -165,13 +211,9 @@ int direct_row(struct surf *dst, u8 *q, const struct surf *src, const u8 *p, int
             row_32_24(q, (const u32_ *)p, n);
         return 1;
     }
-    if (src->bpp < 24)
-        return 0;
-    if (dst->bpp == 16 && (dst->gmask == 0x7E0 || dst->gmask == 0x3E0)) {
-        high_row(q, p, src->bpp / 8, n, dst->gmask == 0x7E0);
-        return 1;
-    }
-    if (!static_screen(dst))
+    if (dst->bpp > 8)
+        return blt_row(dst, q, (struct surf *)src, p, n, 0);
+    if (src->bpp < 24 || !static_screen(dst))
         return 0;
     if (near16.gen != screen_pal_gen + 1)
         near16_init();
@@ -179,6 +221,18 @@ int direct_row(struct surf *dst, u8 *q, const struct surf *src, const u8 *p, int
         return 0;
     near_cells_init();
     near_row(q, p, src->bpp / 8, n);
+    return 1;
+}
+
+/* The same as SetDIBits and GetDIBits convert them: they widen 16 bits in
+ * proportion */
+int dib_row(struct surf *dst, u8 *q, struct surf *src, const u8 *p, int n)
+{
+    if (src->bpp != 16 || dst->bpp < 24)
+        return direct_row(dst, q, src, p, n);
+    if (!cell_source(src))
+        return 0;
+    row_16_rgb(q, dst->bpp, p, n, wide16_table(src, 0), src->gmask == 0x7E0);
     return 1;
 }
 

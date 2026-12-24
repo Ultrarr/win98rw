@@ -119,24 +119,6 @@ static void pack_row(u8 *p, int bpp, int x, int n, const u32 *v)
     }
 }
 
-/* 16-bit pixels as r << 16 | g << 8 | b, a channel at a time: as px_rgb
- * gives them, or (blt) as BitBlt does (blt_rgb16) */
-static const u32 *wide16_table(struct surf *s, int blt)
-{
-    static struct { u32 gmask, t[32 + 64 + 32]; } tables[2];
-    u32 *t = tables[blt].t;
-    if (tables[blt].gmask != s->gmask) {
-        tables[blt].gmask = s->gmask;
-        int green = s->gmask == 0x7E0 ? 64 : 32, red = green * 32;
-        for (int i = 0; i < 32 + 64 + 32; i++) {
-            u32 v = i < 32 ? (u32)(i * red) : i < 96 ? (u32)((i - 32) % green) << 5 : (u32)(i - 96);
-            COLORREF c = blt ? 0 : px_rgb(s, v);
-            t[i] = blt ? blt_rgb16(s, v) : (u32)(GetRValue(c) << 16 | GetGValue(c) << 8 | GetBValue(c));
-        }
-    }
-    return t;
-}
-
 /* n pixel values of src, more than 8 bits each, become dst's: the colours
  * of a bitmap on dst (bmp_color). blt: BitBlt's rule from 16 bits to 24. */
 void conv_pixels(struct surf *dst, struct surf *src, int blt, u32 *v, int n)
@@ -1086,7 +1068,7 @@ static void convert_run16(const struct blit_conv *c, struct surf *src, struct su
         conv_run(c, q, p, n);
         return;
     }
-    if ((!simple || src->bpp == 24) && direct_row(dst, q, src, p, n))
+    if (blt_row(dst, q, src, p, n, simple))
         return;
     int bypp = dst->bpp / 8;
     u32 old = ~transfer_pixel(p, 0, src->bpp), value = 0;
@@ -1336,10 +1318,12 @@ static const u32 *stretch_make(const struct stretch_rows *w, struct surf *src, s
     return line;
 }
 
-/* the n pixels of line, stretch_line or stretch_from, to (x, y) */
-static void stretch_put(struct dc *dd, int x, int y, int n, const u32 *line, const struct rop *rop, const struct brush_fill *f)
+/* the n pixels of line, stretch_line or stretch_from, to (x, y). spare: the bits of
+ * the fourth byte of 32 that the operation works on too, the others are 0 then */
+static void stretch_put(struct dc *dd, int x, int y, int n, const u32 *line, const struct rop *rop, const struct brush_fill *f, u32 spare)
 {
     int bypp = dd->s->bpp / 8, most = PACKED / bypp;
+    const u32 mask = bypp == 4 ? 0xFFFFFF | spare : ~0u;
     u8 *q = row(dd->s, y) + x * bypp;
     const u8 *s = (const u8 *)line;
     u32 brush[PACKED / 4];
@@ -1348,10 +1332,10 @@ static void stretch_put(struct dc *dd, int x, int y, int n, const u32 *line, con
         return;
     }
     if (!f && fast_rop(rop->code)) {
-        same_row(q, s, n * bypp, rop->code, bypp == 4 ? 0xFFFFFF : ~0u);
+        same_row(q, s, n * bypp, rop->code, mask);
         return;
     }
-    const struct mix *m = mix_line(dd, f, rop, y, bypp, n * bypp);
+    const struct mix *m = spare ? NULL : mix_line(dd, f, rop, y, bypp, n * bypp);
     if (m) {
         mix_row(q, s, x, n, bypp, m);
         return;
@@ -1360,7 +1344,7 @@ static void stretch_put(struct dc *dd, int x, int y, int n, const u32 *line, con
         int k = imin(n - off, most);
         if (f)
             brush_pack(dd, f, x + off, y, k, bypp, (u8 *)brush);
-        rop_bytes(q + off * bypp, f ? (u8 *)brush : s + off * bypp, s + off * bypp, k * bypp, rop, bypp == 4 ? 0xFFFFFF : ~0u);
+        rop_bytes(q + off * bypp, f ? (u8 *)brush : s + off * bypp, s + off * bypp, k * bypp, rop, mask);
     }
 }
 
@@ -1479,7 +1463,7 @@ static __attribute__((noinline)) void stretch_all(const struct stretch_rows *w, 
                 continue;
             }
             for (; k > 0; k--, y += t->dir)
-                stretch_put(t->dd, t->x, y, t->width, (u32 *)line, t->rop, t->brush);
+                stretch_put(t->dd, t->x, y, t->width, (u32 *)line, t->rop, t->brush, 0);
         }
         return;
     }
@@ -1500,8 +1484,73 @@ static __attribute__((noinline)) void stretch_all(const struct stretch_rows *w, 
             q = put_rows(q, dp, made, len, k);
         else
             for (int i = 0; i < k; i++, y += t->dir)
-                stretch_put(t->dd, t->x, y, t->width, made, t->rop, t->brush);
+                stretch_put(t->dd, t->x, y, t->width, made, t->rop, t->brush, 0);
     }
+}
+
+/* An unscaled copy between 16 bits and 24 or 32 (convert_run16), of two
+ * surfaces that have no memory in common */
+static void convert_rect(struct dc *dd, const RECT *clip, int dx, int dy, struct surf *src, int sx, int sy, const struct rop *rop,
+                         const struct brush_fill *f)
+{
+    struct surf *dst = dd->s;
+    int from = src->bpp / 8, to = dst->bpp / 8, most = STRETCH_BYTES / 4;
+    int left = imax(clip->left, dx - sx), n = imin(clip->right, dx - sx + src->w) - left;
+    int y = imax(clip->top, dy - sy), bottom = imin(clip->bottom, dy - sy + src->h);
+    if (n <= 0)
+        return;
+    for (; y < bottom; y++) {
+        const u8 *p = row(src, sy + y - dy) + (sx + left - dx) * from;
+        if (rop->code == 0xCC) {
+            convert_run16(NULL, src, dst, row(dst, y) + left * to, p, n, 1);
+            continue;
+        }
+        for (int i = 0, k; i < n; i += k) {
+            k = imin(n - i, most);
+            convert_run16(NULL, src, dst, (u8 *)stretch_line, p + i * from, k, 1);
+            stretch_put(dd, left + i, y, k, stretch_line, rop, f, ~0u);
+        }
+    }
+}
+
+/* A stretch from 16 bits to 32: the fourth byte of a pixel is red or green of
+ * the pixel before it (previous_rgb16, docs/cleanroom/ati-base.md), which for the first one
+ * is not in the clip. mode: how pixels are joined, 0: not. u and v: the first
+ * column and row. 0: a pixel or a row is missing. */
+static int stretch_carry(struct dc *dd, const RECT *clip, int dx, int dy, int dw, int dh, struct surf *src, int sx, int sy, int sw, int sh,
+                         const struct rop *rop, const struct brush_fill *f, int mirror, int mode, struct stretch_rows *w,
+                         struct blit_axis u, struct blit_axis v)
+{
+    int n = clip->right - clip->left, rows = clip->bottom - clip->top, x = clip->left - dx, flip = mirror & MIRROR_X;
+    int joined = !mode ? JOIN_NONE : mode == BLACKONWHITE ? JOIN_AND : JOIN_OR, last = -1;
+    if (n <= 0 || rows <= 0)
+        return 1;
+    if (mode && !group_span16(src, sx, sw, dw, &u, n, flip, &w->lo, &w->hi))
+        return 0;
+    if (sy + v.pos < (mode && mirror ? sample_count(&v) - 1 : 0) || sy + axis_at(&v, rows - 1, (u32)dh) >= src->h)
+        return 0;
+    w->c = NULL;
+    w->table = NULL;
+    w->mask = ~0u;
+    stretch_plan(w, src, src, n, u.pos, 1, u, sx, sw, dw, flip, joined, 0, 0, imin(imin(sh, dh), dd->eff.box.bottom - dd->eff.box.top));
+    for (int i = 0; i < rows; i++, blit_advance(&v, (u32)dh)) {
+        int y = mirror & MIRROR_Y ? clip->bottom - 1 - i : clip->top + i, yy = sy + v.pos;
+        if (yy != last) {
+            const u32 *line = stretch_make(w, src, src, yy, joined, mode ? sample_count(&v) : 1, 0);
+            blt_row(dd->s, (u8 *)stretch_from, src, (const u8 *)line, n, 0);
+            u32 before = stretch_from[0];
+            for (int k = 1; k < n; k++) {
+                u32 now = stretch_from[k];
+                stretch_from[k] = now | (before << ((x + k) & 1 ? 8 : 16) & 0xFF000000);
+                before = now;
+            }
+            last = yy;
+        }
+        u32 before = previous_rgb16(src, sx, sy, sw, sh, dw, dh, x, y - dy, mirror, mode);
+        stretch_from[0] = (stretch_from[0] & 0xFFFFFF) | (before << (x & 1 ? 8 : 16) & 0xFF000000);
+        stretch_put(dd, clip->left, y, n, stretch_from, rop, f, ~0u);
+    }
+    return 1;
 }
 
 /* map: by the index of an 8-bit source, NULL: none. c: how pixels are
@@ -1524,6 +1573,10 @@ static void stretch16(struct dc *dd, RECT *clip, int dx, int dy, int dw, int dh,
         rop_set(&rop, code);
     int mirror = flags & (MIRROR_X | MIRROR_Y);
     int simple = flags & COPY_EDGES, direct = flags & PACKED_COPY;
+    if (simple && !c && !map && dw == sw && dh == sh && (flags & APART) && src->bpp != dd->s->bpp) {
+        convert_rect(dd, clip, dx, dy, src, sx, sy, &rop, brush);
+        return;
+    }
     int combine = !simple && !direct && (sw > dw || sh > dh) &&
                   (dd->stretch == BLACKONWHITE || dd->stretch == WHITEONBLACK);
     int convert = c ? !c->raw : src->gmask != dd->s->gmask;
@@ -1560,6 +1613,9 @@ static void stretch16(struct dc *dd, RECT *clip, int dx, int dy, int dw, int dh,
                 (dd->s->bpp == 24 || (dd->s->bpp == 16 && src->bpp == 24));
     struct stretch_rows w;
     w.lo = w.hi = 0;
+    if (carry && fits && (flags & APART) && (u32)dw < AXIS_MOST && (clip->right - clip->left) * bypp <= STRETCH_BYTES &&
+        stretch_carry(dd, clip, dx, dy, dw, dh, src, sx, sy, sw, sh, &rop, brush, mirror, combine ? dd->stretch : 0, &w, start, v))
+        return;
     if (whole && combine)
         whole = group_span16(src, sx, sw, dw, &start, clip->right - clip->left, mirror & MIRROR_X, &w.lo, &w.hi);
     int into = 0;
@@ -1626,7 +1682,7 @@ static void stretch16(struct dc *dd, RECT *clip, int dx, int dy, int dw, int dh,
                 made->line = stretch_make(&w, src, dd->s, yy, joined, h, simple);
             }
             made->y = yy;
-            stretch_put(dd, clip->left, y, n, made->line, &rop, brush);
+            stretch_put(dd, clip->left, y, n, made->line, &rop, brush, 0);
             continue;
         }
         int paired = (flags & SHARED_DIB) && s == d;
@@ -2334,7 +2390,7 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
                         made_for = i;
                         made_y = syy;
                     }
-                    stretch_put(dd, x.left + made_skip, y, made_n, stretch_line, &r3, with_brush ? &f : NULL);
+                    stretch_put(dd, x.left + made_skip, y, made_n, stretch_line, &r3, with_brush ? &f : NULL, 0);
                     continue;
                 }
                 struct blit_axis u = first_x;
@@ -2512,7 +2568,7 @@ static BOOL blit16(struct dc *d, int dx, int dy, int dw, int dh, struct surf *sr
     struct made made = { -1, 0, 0, NULL };
     /* whole rows without groups are as quick as stretch_row's */
     int quick = !(flags & SHARED_DIB) && (d->stretch == COLORONCOLOR || d->stretch == HALFTONE || (flags & (COPY_EDGES | PACKED_COPY))) &&
-                (src->bpp != 16 || d->s->bpp != 32) && (d->s->bpp != 16 || (sx >= 0 && sx + sw <= src->w)) && d->s->w * (d->s->bpp / 8) <= STRETCH_BYTES;
+                (src->bpp != 16 || d->s->bpp != 32 || (flags & APART)) && ((d->s->bpp != 16 && src->bpp != 16) || (sx >= 0 && sx + sw <= src->w)) && d->s->w * (d->s->bpp / 8) <= STRETCH_BYTES;
     /* the code for a row looks the pixels up and joins them as it goes */
     int light = conv.dd ? conv.raw || conv.map : src->gmask == d->s->gmask;
     int band = quick ? light ? 4 * BAND_LINES : BAND_LINES : light && code == 0xCC && !(flags & SHARED_DIB) ? 3 * BAND_PIXELS : BAND_PIXELS;

@@ -1545,3 +1545,116 @@ void test_text24(HDC screen)
         DeleteObject(own);
     }
 }
+
+/* a channel of so many bits as BitBlt widens it: its lowest bit again and again */
+static DWORD widened(DWORD v, int bits)
+{
+    return v << (8 - bits) | (v & 1 ? (1u << (8 - bits)) - 1 : 0);
+}
+
+/* Copies between 16 bits, both formats, and 32, plain, with a raster
+ * operation and through a region, have the pixels worked out one by one:
+ * with the spare bit of RGB555, which is bit 24 at 32 bits. A stretched
+ * copy has the colours of one to 24 bits. */
+void test_rows16(HDC screen)
+{
+    enum { MW = 256, MH = 64, SW = 99, SH = 41 };
+    static struct { BITMAPINFOHEADER h; DWORD mask[3]; } bi = { { sizeof(BITMAPINFOHEADER), MW, -MH, 1, 0, BI_BITFIELDS, 0, 0, 0, 0, 0 }, { 0 } };
+    static const DWORD rops[3] = { SRCCOPY, SRCINVERT, SRCERASE };
+    char msg[100];
+    HDC dc[4];                          /* 555, 565, 32 bits, 24 bits */
+    WORD *in[2];
+    BYTE *small;
+    DWORD *px;
+    for (int six = 0; six < 2; six++) {
+        for (int i = 0; i < 4; i++) {
+            int deep = i >= 2;
+            void *bits;
+            bi.h.biBitCount = (WORD)(i == 2 ? 32 : deep ? 24 : 16);
+            bi.h.biCompression = i == 3 ? BI_RGB : BI_BITFIELDS;
+            bi.mask[0] = deep ? 0xFF0000 : i ? 0xF800 : 0x7C00;
+            bi.mask[1] = deep ? 0xFF00 : i ? 0x7E0 : 0x3E0;
+            bi.mask[2] = deep ? 0xFF : 31;
+            dc[i] = CreateCompatibleDC(screen);
+            if (!dc[i] || !SelectObject(dc[i], CreateDIBSection(screen, (BITMAPINFO *)&bi, DIB_RGB_COLORS, &bits, NULL, 0)))
+                fail(294, "16-bit rows setup");
+            if (i == 2) px = bits; else if (deep) small = bits; else in[i] = bits;
+        }
+        HRGN hole = CreateRectRgn(0, 0, MW, MH), cut = CreateRectRgn(31, 5, 60, 50);
+        CombineRgn(hole, hole, cut, RGN_DIFF);
+        for (int k = 0; k < 4 * 3 * 2; k++) {
+            int x0 = k & 3, w = MW - 3 - k % 5, op = k / 4 % 3, clip = k >= 12;
+            for (int i = 0; i < MW * MH; i++) {     /* every value of 16 bits in four rounds */
+                in[six][i] = (WORD)((i * 4 + (k & 3)) * 0x6255u + 1);
+                px[i] = (DWORD)i * 0x9E3779B1u;
+            }
+            SelectClipRgn(dc[2], clip ? hole : NULL);
+            BitBlt(dc[2], x0, 0, w, MH, dc[six], 1, 0, rops[op]);
+            GdiFlush();
+            for (int i = 0; i < MW * MH; i++) {
+                int x = i % MW, y = i / MW, n = x - x0;
+                DWORD was = (DWORD)i * 0x9E3779B1u, want = was;
+                if (n >= 0 && n < w && !(clip && x >= 31 && x < 60 && y >= 5 && y < 50)) {
+                    DWORD v = in[six][y * MW + n + 1];
+                    v = six ? widened(v >> 11, 5) << 16 | widened(v >> 5 & 63, 6) << 8 | widened(v & 31, 5)
+                            : (v >> 15) << 24 | widened(v >> 10 & 31, 5) << 16 | widened(v >> 5 & 31, 5) << 8 | widened(v & 31, 5);
+                    want = op == 0 ? v : op == 1 ? was ^ v : v & ~was;
+                }
+                if (px[i] != want) {
+                    wsprintfA(msg, "16 to 32 bits, %d, case %d: (%d,%d) is %08lX, not %08lX", 555 + 10 * six, k, x, y, px[i], want);
+                    fail(294, msg);
+                }
+            }
+            for (int i = 0; i < MW * MH; i++) {
+                px[i] = (DWORD)i * 0x9E3779B1u;
+                in[six][i] = (WORD)(i * 7);
+            }
+            SelectClipRgn(dc[six], clip ? hole : NULL);
+            BitBlt(dc[six], x0, 0, w, MH, dc[2], 1, 0, rops[op]);
+            GdiFlush();
+            for (int i = 0; i < MW * MH; i++) {
+                int x = i % MW, y = i / MW, n = x - x0;
+                WORD was = (WORD)(i * 7), want = was;
+                if (n >= 0 && n < w && !(clip && x >= 31 && x < 60 && y >= 5 && y < 50)) {
+                    DWORD p = px[y * MW + n + 1];
+                    WORD v = six ? (WORD)((p >> 8 & 0xF800) | (p >> 5 & 0x7E0) | (p >> 3 & 31))
+                                 : (WORD)((p >> 9 & 0xFC00) | (p >> 6 & 0x3E0) | (p >> 3 & 31));
+                    want = op == 0 ? v : op == 1 ? was ^ v : v & (WORD)~was;
+                }
+                if (in[six][i] != want) {
+                    wsprintfA(msg, "32 to 16 bits, %d, case %d: (%d,%d) is %04X, not %04X", 555 + 10 * six, k, x, y, in[six][i], want);
+                    fail(294, msg);
+                }
+            }
+            SelectClipRgn(dc[six], NULL);
+        }
+        SelectClipRgn(dc[2], NULL);
+        for (int k = 0; k < 8; k++) {   /* larger, smaller, mirrored, with pixels joined */
+            int w = k & 1 ? SW : MW, h = k & 1 ? SH : MH, sw = k & 1 ? MW : SW, sh = k & 1 ? MH : SH, mode = k & 2 ? BLACKONWHITE : COLORONCOLOR;
+            for (int i = 0; i < 2; i++) {
+                SetStretchBltMode(dc[2 + i], mode);
+                PatBlt(dc[2 + i], 0, 0, MW, MH, BLACKNESS);
+                StretchBlt(dc[2 + i], k & 4 ? w - 1 : 0, 0, k & 4 ? -w : w, h, dc[six], 0, 0, sw, sh, SRCCOPY);
+            }
+            GdiFlush();
+            for (int i = 0; i < MW * MH; i++) {
+                DWORD want = small[i * 3] | (DWORD)small[i * 3 + 1] << 8 | (DWORD)small[i * 3 + 2] << 16;
+                if (i % MW >= w || i / MW >= h)
+                    want = 0;
+                else if (i)             /* the fourth byte: green or red of the pixel before */
+                    want |= (px[i % MW ? i - 1 : i - MW + w - 1] << (i % MW & 1 ? 8 : 16)) & 0xFF000000;
+                if (px[i] != want) {
+                    wsprintfA(msg, "16 bits stretched to 32, %d, case %d: (%d,%d) is %08lX, not %08lX", 555 + 10 * six, k, i % MW, i / MW, px[i], want);
+                    fail(294, msg);
+                }
+            }
+        }
+        DeleteObject(hole);
+        DeleteObject(cut);
+        for (int i = 0; i < 4; i++) {
+            HBITMAP own = GetCurrentObject(dc[i], OBJ_BITMAP);
+            DeleteDC(dc[i]);
+            DeleteObject(own);
+        }
+    }
+}
