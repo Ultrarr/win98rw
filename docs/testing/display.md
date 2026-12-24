@@ -41,8 +41,7 @@ Windows 98 packages have them:
 
 Checked in emulators: the Cirrus 5446 in QEMU works (the same
 `CIRRUSMM.DRV` as for the 7548). On [Rage Pro in 86Box](rage-pro.md)
-the Windows 98 SE driver passes a fixed-depth GDI check with two
-experimental settings. ATI's `ATI2DRAE.DRV` still fails to enable.
+the Windows 98 SE driver and ATI's `ATI2DRAE.DRV` both work.
 There is no emulation of the C&T, NeoMagic or Rage Mobility
 chips (the NeoMagic driver loads in QEMU, its mini-VDD wants the chip's
 BIOS).
@@ -212,6 +211,37 @@ test includes `DISPCHK /T /D /32` with W16RECT. Expect a pitch of 2560 in the ac
 restoration. HALTEST writes the bottom right pixel through GDI and
 reads it through DirectDraw, then repeats in the other direction.
 See the [BASE comparison](../cleanroom/ati-base.md#the-32-bpp-desktop).
+
+Add `/D` to open DirectDraw before testing the desktop. The probe
+holds the object until after the GDI changes and readback, then
+releases it before reporting PASS. It requests no exclusive access
+and creates no DirectDraw surfaces. Without /D the executable has
+no dependency on DDRAW.DLL.
+
+On win98rw the probe logs whether the display driver's HAL is active
+at creation. If W98RW_DDHAL explicitly selects 0 or 1, check for
+that value in the log. A mismatch fails the test. The Windows 98
+runtime has no W98RW_DDHalCalls export, so there the log shows
+the result of DirectDrawCreate and the same GDI checks. The main
+QEMU test repeats the W16RECT case with /D and both HAL settings.
+
+The probe records the initial mode, tests 640×480×16 (640×480×8
+with `/8`) with CDS_TEST and
+requests it with ChangeDisplaySettingsA without updating the registry.
+It checks the actual width, height and depth with a fresh screen DC,
+fills a red source rectangle and a green destination and reads a pixel
+from each. It then copies all 200×120 pixels with BitBlt (SRCCOPY).
+A pass requires both initial COLORREFs (000000FFh and 0000FF00h),
+red samples in both rectangles after copying and a return to the
+initial width, height and depth. The mode must stay unchanged after
+CDS_TEST. Both fills and the copy are checked again after restoration.
+Run on an idle
+desktop because another window painting over the test area can spoil
+the readback. On win98rw the probe uses W98RW_DispInfo to log the
+frame buffer, pitch, red mask and driver flag. When W98RW_DISPLAY is
+set, it requires the Win16 driver to own the screen at all three stages.
+On Windows 98 check the active driver and device separately. The
+SYSTEM.INI description can be stale.
 
 Add `/G` to test [GDI gamma ramps](../cleanroom/win16-display.md#gdi-gamma-ramps)
 on drivers with eight bits per channel at 16 bpp and no gamma
@@ -606,37 +636,6 @@ must restore the GDI curve. Check all 768 components, allowing the
 driver to drop the low byte only on the screen. The QEMU test requires
 `HALTEST: primary gamma` to pass alongside both 8 bpp HAL runs.
 
-Add `/D` to open DirectDraw before testing the desktop. The probe
-holds the object until after the GDI changes and readback, then
-releases it before reporting PASS. It requests no exclusive access
-and creates no DirectDraw surfaces. Without /D the executable has
-no dependency on DDRAW.DLL.
-
-On win98rw the probe logs whether the display driver's HAL is active
-at creation. If W98RW_DDHAL explicitly selects 0 or 1, check for
-that value in the log. A mismatch fails the test. The Windows 98
-runtime has no W98RW_DDHalCalls export, so there the log shows
-the result of DirectDrawCreate and the same GDI checks. The main
-QEMU test repeats the W16RECT case with /D and both HAL settings.
-
-The probe records the initial mode, tests 640×480×16 (640×480×8
-with `/8`) with CDS_TEST and
-requests it with ChangeDisplaySettingsA without updating the registry.
-It checks the actual width, height and depth with a fresh screen DC,
-fills a red source rectangle and a green destination and reads a pixel
-from each. It then copies all 200×120 pixels with BitBlt (SRCCOPY).
-A pass requires both initial COLORREFs (000000FFh and 0000FF00h),
-red samples in both rectangles after copying and a return to the
-initial width, height and depth. The mode must stay unchanged after
-CDS_TEST. Both fills and the copy are checked again after restoration.
-Run on an idle
-desktop because another window painting over the test area can spoil
-the readback. On win98rw the probe uses W98RW_DispInfo to log the
-frame buffer, pitch, red mask and driver flag. When W98RW_DISPLAY is
-set, it requires the Win16 driver to own the screen at all three stages.
-On Windows 98 check the active driver and device separately. The
-SYSTEM.INI description can be stale.
-
 ## The desktop on the Windows 98 driver
 
 GDI32 can use such a driver as the screen instead of a VESA mode
@@ -647,8 +646,9 @@ installed in the registry as in the [driver setup](#native-windows-98-display-dr
     SET W98RW_DISPLAY=C:\DRV\CIRRUSMM.DRV
     C:\WINDOWS\W32RUN C:\WINDOWS\SHELL.EXE
 
-The driver sets the mode and does screen to screen copies. It also
-handles solid fills and plain text at 8 bpp. GDI32 draws the rest. Without the
+The driver sets the mode, copies on the screen, draws plain text at
+8 bpp, [fills](../cleanroom/win16-display.md#fills-through-the-driver) and
+[lines](../cleanroom/win16-display.md#lines-through-the-driver). GDI32 draws the rest. Without the
 variable the driver in the registry starts by itself, mini-VDD included,
 so neither line is needed after an installation with DRVINST
 ([rules](../cleanroom/vdd.md#loading-the-installed-driver)). If the

@@ -10,7 +10,8 @@ allows a single peer to run during a wait.
 
 The anchors of `queue.py` match the kernel of 23 December 2026 (#680).
 Those of `queue_k32.py` are KERNEL32's of #544; it refuses today's
-`w32/kernel32` until they are updated.
+`w32/kernel32` until they are updated. `mkcopies.py` and `bench.py`
+refuse today's `kernel/dioc.c` for the same reason.
 
 ## Build from the repository root
 

@@ -308,7 +308,7 @@ version, in these ways (from the SDK documentation and observation):
 
 The installer of a game typically runs the bundled DirectX setup if the
 installed version is lower than the one it carries. **Our approach:**
-report `4.09.00.0904` (9.0c) **(verify the string)** in the registry and in
+report `4.09.00.0904` (9.0c) in the registry and in
 the file versions of our DLLs, so installers skip the setup; provide our
 own `dsetup.dll` that reports success without copying anything, so an
 installer that runs it anyway does not overwrite our DLLs with
@@ -317,15 +317,15 @@ Microsoft's.
 ## 12. Runtime files (overview)
 
 The versions, files and registry entries of the reference runtime are in
-[files.md](files.md), with what win98rw reports. Our set is smaller. The files we plan to provide, by stage of [plan.md](plan.md):
+[files.md](files.md), with what win98rw reports. Our set is smaller. Our files, by stage of [plan.md](plan.md):
 
 | Our file | Provides | Stage |
 |---|---|---|
 | `DDRAW.DLL` | DirectDraw 1 to 7, Direct3D 2 to 7 front end | DX-2, DX-6 |
-| `D3DIM.DLL` or inside `DDRAW.DLL` | Direct3D 2 to 7 (our choice: one DLL, fewer pages) | DX-6 |
+| `D3DIM.DLL` | Direct3D 2 to 7 behind `DDRAW.DLL`, loaded when a program asks for it | DX-6 |
 | `DSOUND.DLL` | DirectSound 1 to 8, DirectSound3D | DX-3 |
 | `DINPUT.DLL`, `DINPUT8.DLL` | DirectInput 3 to 7, 8 | DX-4 |
 | `DPLAYX.DLL`, `DPLAY.DLL`, `DPNET.DLL` | Stubs | DX-2 |
 | `DSETUP.DLL` | Stub | DX-2 |
 | `D3D8.DLL`, `D3D9.DLL` | Direct3D 8 and 9 | DX-8 |
-| `DMUSIC.DLL` and friends, `QUARTZ.DLL`, `D3DRM.DLL` | Later, as needed | DX-9 |
+| `DMUSIC.DLL` and friends, `QUARTZ.DLL`, `D3DRM.DLL` | DirectMusic, DirectShow, Direct3D Retained Mode | DX-9 |

@@ -81,10 +81,11 @@ directory: installers bring their own.
 ## What win98rw reports
 
 `w32/directx/DIRECTX.INF`, installed with `DRVINST /S DefaultInstall`
-(the test disks' registry gets it in `scripts/mkimages.sh`):
+(`scripts/mkimages.sh` for the test disks, `scripts/mksystem.sh` for the
+system disk):
 
 - `Version` = `4.09.00.0904` and `InstalledVersion` = `00 00 00 09 00 00
-  00 00`, DirectX 9.0c, because Direct3D 9 is planned (DX-8). DirectX
+  00 00`, DirectX 9.0c, because there is a Direct3D 9. DirectX
   8.1 would be `4.08.01.0810`, 8.1b `4.08.01.0901`.
 - The keys `DirectDraw`, `Direct3D`, `DirectSound`, `DirectInput`,
   `DirectPlay\Service Providers`, `DirectPlay\Applications`,

@@ -22,14 +22,21 @@ reported `SPI_GETMOUSE` 0, 0, 0 and `SPI_GETMOUSESPEED` 10. In the
 Porsche menu a PS/2 packet of (67,51) moved the pointer from the top
 left to (67,51) on SE. GUITEST 213 checks the same relative move.
 
-`SPI_SETMOUSE` changes the two thresholds and acceleration level for
-the session. With level 1 the first threshold doubles movement. With
+`SPI_SETMOUSE` changes the two thresholds and the acceleration level.
+With level 1 the first threshold doubles movement. With
 level 2 crossing both thresholds quadruples it. As on Windows 98 SE the
 three values are kept as signed 16-bit words, which `SPI_GETMOUSE`
 returns, and any other level but 0 works as 1: Unreal's level of 10000h
 becomes 0, no acceleration. The PS/2 queue and
 relative `mouse_event` use the same settings. Absolute input bypasses
-them. The speed slider stays at 10. These settings are not persisted.
+them.
+
+`SPI_SETMOUSESPEED` takes a speed from 1 to 20. At 10, the default, a
+count is one pixel. Each speed is a number of 32nds of that, and what is
+left over goes into the next movement. Both calls save their values when
+the program asks for it (`SPIF_UPDATEINIFILE`): `MouseThreshold1`,
+`MouseThreshold2`, `MouseSpeed` and `MouseSensitivity` in
+`HKCU\Control Panel\Mouse`, which USER32 reads at the start.
 
 With a DOS driver (CuteMouse) the desktop reads INT 33h as before: the
 two drivers would fight over the port, so the kernel's driver then stays

@@ -85,9 +85,8 @@ is a separate part of the RV100 comparison.
 
 Each Mach64 model sets the revision in the top byte of its
 `CONFIG_CHIP_ID`. The values are 5Ch for Rage Pro, 27h for XL, DCh for
-LT Pro, 48h for 3D Rage, 9Ah for GT-B and 3Ah for IIC. The
-[observed IDs](testing/rage-pro.md) for build 11669 are
-in TESTING.md. The ISA, VLB, EISA and MCA cards (Mach8, Mach32,
+LT Pro, 48h for 3D Rage, 9Ah for GT-B and 3Ah for IIC. Build
+11669 gave these [observed IDs](testing/rage-pro.md). The ISA, VLB, EISA and MCA cards (Mach8, Mach32,
 Mach64GX) have no PCI ID. DXATI installs them through legacy IDs:
 `*PNP0916` Mach64 with ati64, `*PNP090A` Mach32 with ati32 and
 `*PNP090B` Mach8. DRVINST `/F` reads only PCI and the PnP BIOS, so

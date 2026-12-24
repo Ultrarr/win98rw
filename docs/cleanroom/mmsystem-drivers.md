@@ -39,7 +39,7 @@ exported names:
 | `widMessage` | same | wave in |
 | `modMessage`, `mxdMessage` | same | MIDI out, mixer (section 6) |
 | `midMessage` | same | MIDI in (section 5.3) |
-| `auxMessage` | same | aux (not used yet) |
+| `auxMessage` | same | aux (not called: WINMM's aux devices use the card's mixer) |
 
 So after the prologue (`push bp; mov bp, sp`, far return address at bp+2)
 a device entry sees p2 at bp+6, p1 at bp+10, dwUser at bp+14, msg at bp+18,
@@ -314,5 +314,6 @@ the samples by WINMM.
   the driver plays.
 - Windows 98's `MSSNDSYS` WSS driver expects a WSS ID port, which QEMU's
   `cs4231a` does not have, and fails CONFIG_START.
-- Recording is implemented but unverified with a native driver: QEMU's
-  sb16 has no ADC.
+- Recording works with Yamaha's DS-XG driver on 86Box
+  ([RECTEST](../testing/sound.md)). With a Sound Blaster driver it is
+  unverified: QEMU's sb16 has no ADC.

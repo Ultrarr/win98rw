@@ -124,7 +124,7 @@ The kernel cannot make a Win32 process; the DOS window's program
   (`W98RW_DOSRUN`), or from a DOS VM without a window.
 - The `START` options `/D` and `/I` of later Windows versions; `START`
   with no program (a new DOS window).
-- INT 2Fh AX=17xxh (the clipboard) is a separate function of the DOS
-  box, not done; the window title (168Eh) and critical sections
+- INT 2Fh AX=17xxh (the clipboard) is in [dosclip.md](dosclip.md), the
+  window title (168Eh) and critical sections
   (1681h/1682h) are described in
   [../DOSRUN.md](../DOSRUN.md#16-bit-clients-and-windows-ms-dos-extensions).

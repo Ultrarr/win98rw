@@ -25,15 +25,16 @@ InquireInfo replace `/E /D` with `/I`. Use `/N` to call both Enable
 stages without drawing.
 
 On build 11669 both IDs had revision 5Ch. Each mini-VDD reported
-chip ID 64h. These are win98rw results with the complete packages and
-default settings.
+chip ID 64h. These are the first results with the complete packages and
+default settings, before the fixes of #446 to #478.
 
 | Package | Files installed | Mini-VDD functions | Last stage on AGP and PCI |
 |---|---:|---:|---|
 | Windows 98 SE | 15 | 29 of 62 | InquireInfo returned 6Eh in AX, 640×480×8, PDEVICE size 458h. General protection fault during EnableDevice. |
 | BASE | 69 | 21 of 62 | General protection fault during InquireInfo. |
 
-Neither reached the drawing checks. See the
+Neither reached the drawing checks then. Both packages now pass on both
+buses with the [default start](../plan/display.md#c01-rage-pro). See the
 [observed calls and separate HAL control](../cleanroom/win16-display.md#rage-pro-in-86box-build-11669).
 
 For the experimental ATIR3 probe on a separate test disk, use

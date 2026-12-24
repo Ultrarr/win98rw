@@ -4,10 +4,9 @@ This file describes, in words, how a set of Windows 95/98 services behave
 as a VxD sees them. It is written under [CLEANROOM.md](../CLEANROOM.md)
 from published documentation, published headers, open-source projects
 and Ralf Brown's Interrupt List only. No Microsoft binary was
-disassembled, dumped or read for it. Nothing in this file was learned by
-running Windows drivers: no behaviour was observed for it (there are no
-Windows 98 VxDs in this environment), except one note taken from
-`docs/PLAN.md` of the current tree, marked as such.
+disassembled, dumped or read for it. Some behaviour was observed from
+outside, by running test programs and test drivers of our own on Windows
+98 SE, and unmodified drivers on win98rw. Those passages say so.
 
 Every statement names its source in square brackets. Where no public
 source says something, the text says **not documented**; where this file
@@ -1127,9 +1126,7 @@ PCI interrupt.
   every VM) or as instanced: **not documented**. The KB text implies
   "global" for the EBIOS approach (mapping the physical pages into VMs),
   but does not say so.
-- Recorded in this tree (observed, `docs/PLAN.md`, "Stage 3. VxD
-  drivers"): the
-  page holding the EBDA is private to each VM in our kernel, because
+- Observed on win98rw: the page holding the EBDA is private to each VM in our kernel, because
   COMMAND.COM was seen keeping per-VM state there; the EBDA bytes are
   carried across VM switches.
 

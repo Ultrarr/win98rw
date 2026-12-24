@@ -2,7 +2,7 @@
 
 Stage DX-5 (existing 2D support) of [plan.md](plan.md). Sources:
 `w32/gdi32/accel.c` (the common part, PCI, the lock), one file per chip
-family (`w32/gdi32/cirrus.c`, `radeon.c`, `mach64.c`), `w32/ddraw/hal.c` (the DirectDraw side),
+family (`w32/gdi32/cirrus.c`, `radeon.c`, `mach64.c`, `ct.c`, `neomagic.c`), `w32/ddraw/hal.c` (the DirectDraw side),
 the interface `struct w98rw_accel` in `w32/lib/w98disp.h`. Written from
 the chip makers' public documentation and from emulators' and free
 drivers' sources as descriptions of the hardware (QEMU, 86Box, XFree86 /

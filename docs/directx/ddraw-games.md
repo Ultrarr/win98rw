@@ -59,7 +59,6 @@ What is known from earlier runs and from the executables.
 |---|---|---|---|
 | Dune Runner (Windows) | 5 | Logged (B05): intro and menus are exclusive 640x480x8 with a flip chain, a system memory buffer, `Blt` and `Flip(WAIT)`; `IsLost` is polled in a loop. Before a race it enumerates the modes again. Without a 320x240x8 mode (the VBE desktop in QEMU) it releases its surfaces, returns to `DDSCL_NORMAL` and draws the race in a window with a DIB section and `BitBlt`, no DirectDraw. SE with `CIRRUSMM.DRV` lists 320x240 and races full screen; so does win98rw on that driver with its HAL (#496) | menus, a race |
 | Parkan | 3–5 | `NGI32.DLL` loads DirectDraw by name (`DirectDrawCreate`, `DirectDrawEnumerate`) | intro and cockpit (86Box, CD audio check) |
-| Half-Life 1.0 (software), in a game | 6 | `sw.dll` draws; only the menu is logged (a game needs CD audio, which QEMU cannot give from an ISO) | menus, a new game on 86Box |
 | GTA 1 (Windows) | 3 | SciTech MGL: WinDirect through Win16, DirectDraw for the modes | menu and game |
 | Carmageddon 2 (software) | 6 | GOG copy: DirectDraw 640x480x8, DirectSound; the keyboard through DirectInput `GetDeviceState`, several times a frame, so a key held less than a frame is missed in a race. The CD version does not start (SafeDisc 1) | intro, menus, a race |
 
@@ -76,8 +75,8 @@ What is known from earlier runs and from the executables.
   uses a destination key, a key range or both keys at once.
   [A03](../plan/games.md#a-directdraw-and-gdi) remains covered by synthetic probes.
 - **Overlays, gamma, colour controls and clippers are unused** in these
-  scenes. Both Need for Speed executables contain the string `YUY2`. Whether
-  they use an overlay when a HAL offers one is open ([B09](../plan/games.md#b-games)).
+  scenes. Both Need for Speed executables contain the string `YUY2`, but
+  neither creates an overlay when a HAL offers one ([B09](../plan/games.md#b-games), below).
 - **Modes:** 640x480 in 8 and 16 bits, and 320x200x8 (Dungeon Keeper's
   movies, X-COM, Carmageddon, MechWarrior 2). Six of the thirteen pass
   `DDSCL_ALLOWMODEX`.
@@ -163,24 +162,17 @@ systems apart from the counts. The points the plan asked for:
   [dxlog.md](dxlog.md#building-and-using-it). On SE the renderer's
   calls then went to `DXLOG2.TXT` (a short second load of the logger
   at the start takes `DXLOG1.TXT`). On win98rw the renamed copy got the
-  logger in `DDRAW.DLL` as its "real" DLL (see the `LoadLibrary` point
-  below), so the calls are in `DXLOG.TXT`. The installed registry picks
+  logger in `DDRAW.DLL` as its "real" DLL (`LoadLibrary` with a full path
+  then gave back a loaded module of the same name), so the calls are in `DXLOG.TXT`. The installed registry picks
   the software renderer; `D3DA.DLL`, the Direct3D renderer, was not
   selected and did not run.
 
-Found on the way and left for separate work:
-
-- win98rw's mouse did not move, neither the desktop pointer nor NFS III's
-  menu cursor, when 86Box moved its PS/2 mouse; SE's did. The keyboard
-  worked, so both runs were driven by keys.
-- KERNEL32 returns an already loaded module of the same base name for
-  `LoadLibrary` with a full path to another file. SE loads the other
-  file (the logger in the game's folder got SE's `C:\WINDOWS\SYSTEM\DDRAW.DLL`
-  this way, and win98rw gave it back itself, hence `DDRAW_.DLL`).
-- A second `CreateFile` for writing of a file that the same process
-  holds open with `FILE_SHARE_READ` succeeds on win98rw (the two logger
-  copies wrote into one file); the logger now takes a named mutex per
-  file, so its copies keep apart on both systems.
+Three differences that these runs showed are gone: win98rw's pointer
+follows a [PS/2 mouse](../testing/input.md) without a DOS driver,
+`LoadLibrary` with a full path loads that very file even when a module of
+the same base name is in memory, and a second `CreateFile` for writing of
+a file held open with `FILE_SHARE_READ` is refused (error 32). The logger
+keeps its copies apart with a named mutex per file.
 
 ## Need for Speed Porsche 3.0 on QEMU
 

@@ -293,8 +293,9 @@ The block cache service FSDs use for their buffers (`vcache.h`), with
   size and the IOR's offset 64h, the block size, the device's handle,
   the partition's start, the logical DCB), `IRS_GET_DRVINFO`,
   `IRS_MEDIA_CHECK_RESET` (an IOR without data), `IRS_GET_LOGICAL_DRVS`;
-  `IRS_QUERY_VOLUME_LOCK`, `MOUNT_NOTIFY`, `REAL_MODE_HANDOFF` and
-  `SET_CUR_FLP_UNIT` succeed. An IOR sent with the volume's VRP in
+  `IRS_QUERY_VOLUME_LOCK`, `REAL_MODE_HANDOFF` and
+  `SET_CUR_FLP_UNIT` succeed; `MOUNT_NOTIFY` goes to the drivers as
+  `AEP_MOUNT_NOTIFY`. An IOR sent with the volume's VRP in
   `IOR_req_vol_handle` goes to the volume's logical DCB, so
   `IORF_LOGICAL_START_SECTOR` counts from the partition.
 - A primary partition of the kernel's disks that is neither FAT nor

@@ -424,9 +424,8 @@ Any other error is 14h. INT 24h (AH, AL as returned): 10h 0408, 14h 100B
 
 ## 12. Not yet
 
-- IOS does not yet send `AEP_ASSOCIATE_DCB`, `AEP_CREATE_VRP` or
-  `AEP_MOUNT_NOTIFY`. `IRS_REAL_MODE_HANDOFF` and `IRS_MOUNT_NOTIFY`
-  do nothing.
+- IOS does not send `AEP_ASSOCIATE_DCB`, and `IRS_REAL_MODE_HANDOFF`
+  does nothing.
 - The real-mode drive map, the real-mode mapper (`RMM.PDR`) and safe
   INT 13h hook detection.
 - `ESDI_506.PDR` for the kernel's own channels (the kernel keeps them),

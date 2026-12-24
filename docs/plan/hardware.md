@@ -7,9 +7,9 @@ Done:
 - Speed and memory against Windows 98 in every full CI run
   ([BENCH.md](../BENCH.md), #45, #54, #57, #68, #76, #162). On all three
   profiles win98rw reaches the desktop in a third to two thirds of the
-  time, uses about a quarter of the memory, starts and ends a small
-  program 5 times faster, sends a message to another process 3.5 to 4
-  times faster and takes half of the idle CPU. Starting a program that
+  time, uses about a third of the memory, starts and ends a small
+  program 4 times faster, sends a message to another process 3 to 4
+  times faster and takes less of the idle CPU. Starting a program that
   opens a window and starting FM.EXE are ahead again since #248 (they
   fell behind with the icons, #195, and the erase when a window is
   shown, #203); making, painting and closing a window, which #262 had
