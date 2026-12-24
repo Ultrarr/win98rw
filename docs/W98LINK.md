@@ -244,7 +244,8 @@ limit in place of the full disk; the toolchain image has no Mono, so CI
 skips it. On Windows run
 `python -m unittest test_w98link_cs` in `tests\host`; with `W98LINK_FULL`
 set to a folder on a disk with less than 3 MB free it also tries a real
-full disk. WINRESULT
+full disk. [On Windows Server 2025](https://github.com/Ultrarr/win98rw/actions/runs/51666624176)
+all of it passed on NTFS and on FAT32, with 1 MB free for a 3 MB file.
 
 ### Serial integration
 
