@@ -136,7 +136,7 @@ IDirectSound *dm_new_dsound(HWND hwnd)
     if (!hwnd) {                        /* USER32 only if the program has it */
         HMODULE u = GetModuleHandleA("USER32.DLL");
         HWND (WINAPI *desk)(void) = u ? (void *)GetProcAddress(u, "GetDesktopWindow") : NULL;
-        hwnd = desk ? desk() : NULL;
+        hwnd = desk ? desk() : (HWND)1; /* no window: DirectSound refuses NULL */
     }
     IDirectSound_SetCooperativeLevel(ds, hwnd, DSSCL_PRIORITY);
     return ds;

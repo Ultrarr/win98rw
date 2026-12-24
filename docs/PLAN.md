@@ -42,8 +42,7 @@ damage, preserve the [H01 test order](testing/win32.md#wine-sequence-through-d3d
 
 | Order | Task | What to verify |
 |---|---|---|
-| 1 | [F07–F08 · DirectSound](plan/directx.md#f-sound) | Compare deferred 3D changes and focus handling independently of a game's own pause logic. |
-| 2 | [I09 · 486 reference](plan/hardware.md#i-performance) | Keep the fixed [I09 measurements](BENCH.md#stage-0-on-the-486) and their [boot-time variation](BENCH.md#h02b-request-7). Record a [separate reference for the pinned QEMU](testing/win32.md#establishing-a-separate-desktop-reference) and repeat the compatibility checks on that fixture. |
+| 1 | [I09 · 486 reference](plan/hardware.md#i-performance) | Keep the fixed [I09 measurements](BENCH.md#stage-0-on-the-486) and their [boot-time variation](BENCH.md#h02b-request-7). Record a [separate reference for the pinned QEMU](testing/win32.md#establishing-a-separate-desktop-reference) and repeat the compatibility checks on that fixture. |
 
 The device and game checks below can run independently. Use
 separate disk copies and build directories. Compare with Windows 98 SE

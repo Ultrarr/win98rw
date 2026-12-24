@@ -210,7 +210,7 @@ the window loses focus only with `DSBCAPS_GLOBALFOCUS`; `DSBCAPS_STATIC`
 `DSBCAPS_CTRL*` flags limit what may be changed later.
 
 For the current implementation of deferred settings and window focus,
-see [the DirectSound limits](dsound.md#deferred-3d-settings-and-focus).
+see [our DirectSound](dsound.md#deferred-3d-settings-and-focus).
 
 Hardware mixing (several streams mixed by the sound chip) existed on PCI
 chips of our period: the Yamaha DS-XG family (YMF724/740/744/754) of three

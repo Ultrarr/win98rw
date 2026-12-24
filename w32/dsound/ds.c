@@ -4,8 +4,8 @@
  * enumeration and the COM classes.
  * Semantics follow the DirectX SDK documentation and Wine's dsound tests.
  * Our choices: the primary format starts at 22.05 kHz 16-bit stereo (the
- * documented default is 8-bit) where the card has it; deferred 3D
- * settings apply at once; window focus does not mute buffers.
+ * documented default is 8-bit) where the card has it. Deferred 3D
+ * settings and window focus are Windows 98 SE's (docs/directx/dsound.md).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define INITGUID
 #include "ds.h"
@@ -309,16 +309,22 @@ static HRESULT WINAPI b_getcaps(void *self, LPDSBCAPS c)
     return DS_OK;
 }
 
+/* the card is gone, or the foreground of a program that writes the primary */
+static int primary_lost(struct dsdev *d)
+{
+    mix_update();                       /* looks at the foreground */
+    return !d->open || d->lost;
+}
+
 static HRESULT WINAPI b_getpos(void *self, LPDWORD play, LPDWORD write)
 {
     LOCKED;
     struct dsbuf *b = BUF(self);
     struct dsdev *d = b->dev;
     if (b->primary) {
-        if (!d->open)
+        if (primary_lost(d))
             return DSERR_BUFFERLOST;
         u32 p = snd.heard(), w = snd.played();
-        mix_update();
         if (play)
             *play = p % card.ring_size;
         if (write)
@@ -393,8 +399,8 @@ static HRESULT WINAPI b_getstatus(void *self, LPDWORD s)
         *s = DSBSTATUS_PLAYING | (b->looping ? DSBSTATUS_LOOPING : 0);
     if (!b->primary && (b->flags & DSBCAPS_LOCDEFER) && b->acquired)
         *s |= DSBSTATUS_LOCSOFTWARE;    /* where it plays, once it has its resources */
-    if (!b->dev->open)
-        *s |= DSBSTATUS_BUFFERLOST;
+    if (!b->dev->open || (b->primary && b->dev->lost))
+        *s = b->primary ? DSBSTATUS_BUFFERLOST : *s | DSBSTATUS_BUFFERLOST;
     return DS_OK;
 }
 
@@ -454,7 +460,7 @@ static HRESULT WINAPI b_lock(void *self, DWORD off, DWORD n, LPVOID *p1, LPDWORD
     if (b->primary) {
         if (d->level != DSSCL_WRITEPRIMARY)
             return DSERR_PRIOLEVELNEEDED;
-        if (!d->open)
+        if (primary_lost(d))
             return DSERR_BUFFERLOST;
         mem = card.ring;
         size = card.ring_size;
@@ -491,12 +497,20 @@ static HRESULT WINAPI b_lock(void *self, DWORD off, DWORD n, LPVOID *p1, LPDWORD
     return DS_OK;
 }
 
+/* every sound buffer of the process stops: the program writes the ring */
+static void stop_all(void)
+{
+    for (struct dsdev *x = card.devs; x; x = x->next)
+        for (struct dsbuf *b = x->bufs; b; b = b->next)
+            b->playing = b->ending = 0;
+}
+
 static HRESULT WINAPI b_play(void *self, DWORD r1, DWORD prio, DWORD flags)
 {
     LOCKED;
     struct dsbuf *b = BUF(self);
     struct dsdev *d = b->dev;
-    if (!d->open)
+    if (!d->open || (b->primary && primary_lost(d)))
         return DSERR_BUFFERLOST;
     if (b->primary) {
         if (!(flags & DSBPLAY_LOOPING))
@@ -505,6 +519,8 @@ static HRESULT WINAPI b_play(void *self, DWORD r1, DWORD prio, DWORD flags)
         snd.pause(FALSE);
         return DS_OK;
     }
+    if (!d->level)
+        return DSERR_PRIOLEVELNEEDED;
     if (d->level == DSSCL_WRITEPRIMARY)
         return DSERR_INVALIDCALL;
     mix_update();
@@ -656,7 +672,20 @@ static HRESULT WINAPI b_unlock(void *self, LPVOID p1, DWORD n1, LPVOID p2, DWORD
     }
     return (p1 && !lock_take(b, p1)) || (p2 && !lock_take(b, p2)) ? DSERR_INVALIDPARAM : DS_OK;
 }
-static HRESULT WINAPI b_restore(void *self) { return DS_OK; }
+/* a primary lost with the foreground comes back only with it */
+static HRESULT WINAPI b_restore(void *self)
+{
+    LOCKED;
+    struct dsbuf *b = BUF(self);
+    struct dsdev *d = b->dev;
+    if (!b->primary || !d->lost)
+        return DS_OK;
+    if (!focus_has(d))
+        return DSERR_BUFFERLOST;
+    d->lost = 0;
+    stop_all();                         /* the program writes the ring again */
+    return DS_OK;
+}
 static HRESULT WINAPI b_setfx(void *self, DWORD n, LPDSEFFECTDESC d, LPDWORD r)
 {
     LOCKED;
@@ -742,14 +771,71 @@ const void *const ks_vt[] = { k_qi, k_addref, k_release, k_get, k_set, k_query }
 
 /* ------------------------------------------------- IDirectSound3DBuffer */
 
+/* A setting is heard at once with DS3D_IMMEDIATE. With DS3D_DEFERRED it
+ * waits in the second copy, and the getters go on giving the old one. It
+ * waits until CommitDeferredSettings even if the same setting is made at
+ * once in between (Windows 98 SE). */
 #define B3 (&BUF3D(self)->p3d)
-#define DONE3 do { LOCKED; buf_3d(BUF3D(self)); return DS_OK; } while (0)
-/* a method that gives one value; one that takes a vector and then does `done` */
+#define APPLY_OK(a) ((a) == DS3D_IMMEDIATE || (a) == DS3D_DEFERRED)
+/* a buffer's setting: `field = value` in the copy that `a` names */
+#define SET3(a, bit, assign) \
+    do { \
+        LOCKED; \
+        struct dsbuf *b_ = BUF3D(self); \
+        DS3DBUFFER *p_ = (a) == DS3D_DEFERRED ? &b_->d3d : &b_->p3d; \
+        assign; \
+        if ((a) == DS3D_DEFERRED) \
+            b_->dset |= (bit); \
+        else \
+            buf_3d(b_); \
+        return DS_OK; \
+    } while (0)
+/* a method that gives one value; one that takes one, or a vector */
 #define GET(fn, T, value) \
     static HRESULT WINAPI fn(void *self, T *v) { if (!v) return DSERR_INVALIDPARAM; *v = (value); return DS_OK; }
-#define SETVEC(fn, vec, done) \
-    static HRESULT WINAPI fn(void *self, D3DVALUE x, D3DVALUE y, D3DVALUE z, DWORD a) { set_vec(&(vec), x, y, z); done; }
+#define SETVAL(fn, T, ok, set, bit, field) \
+    static HRESULT WINAPI fn(void *self, T v, DWORD a) \
+    { \
+        if (!(ok) || !APPLY_OK(a)) \
+            return DSERR_INVALIDPARAM; \
+        set(a, bit, p_->field = v); \
+    }
+#define SETVEC(fn, set, bit, field) \
+    static HRESULT WINAPI fn(void *self, D3DVALUE x, D3DVALUE y, D3DVALUE z, DWORD a) \
+    { \
+        if (!APPLY_OK(a)) \
+            return DSERR_INVALIDPARAM; \
+        set(a, bit, set_vec(&p_->field, x, y, z)); \
+    }
 static void set_vec(D3DVECTOR *v, D3DVALUE x, D3DVALUE y, D3DVALUE z) { v->x = x; v->y = y; v->z = z; }
+
+/* the settings that waited are heard from now on */
+static void commit_buf(struct dsbuf *b)
+{
+    const DS3DBUFFER *n = &b->d3d;
+    DS3DBUFFER *p = &b->p3d;
+    u32 set = b->dset;
+    if (set & D3_CONE) {
+        p->dwInsideConeAngle = n->dwInsideConeAngle;
+        p->dwOutsideConeAngle = n->dwOutsideConeAngle;
+    }
+    if (set & D3_CONEOR)
+        p->vConeOrientation = n->vConeOrientation;
+    if (set & D3_CONEVOL)
+        p->lConeOutsideVolume = n->lConeOutsideVolume;
+    if (set & D3_MAX)
+        p->flMaxDistance = n->flMaxDistance;
+    if (set & D3_MIN)
+        p->flMinDistance = n->flMinDistance;
+    if (set & D3_MODE)
+        p->dwMode = n->dwMode;
+    if (set & D3_POS)
+        p->vPosition = n->vPosition;
+    if (set & D3_VEL)
+        p->vVelocity = n->vVelocity;
+    b->dset = 0;
+}
+
 static HRESULT WINAPI t_getall(void *self, LPDS3DBUFFER p)
 {
     if (!p || p->dwSize < sizeof *p)
@@ -772,33 +858,23 @@ GET(t_getpos, D3DVECTOR, B3->vPosition)
 GET(t_getvel, D3DVECTOR, B3->vVelocity)
 static HRESULT WINAPI t_setall(void *self, LPCDS3DBUFFER p, DWORD a)
 {
-    if (!p || p->dwSize < sizeof *p)
+    if (!p || p->dwSize < sizeof *p || !APPLY_OK(a))
         return DSERR_INVALIDPARAM;
-    *B3 = *p;
-    B3->dwSize = sizeof *p;
-    DONE3;
+    SET3(a, D3_ALL, (*p_ = *p, p_->dwSize = sizeof *p));
 }
 static HRESULT WINAPI t_setcone(void *self, DWORD i, DWORD o, DWORD a)
 {
-    if (i > 360 || o > 360)
+    if (i > 360 || o > 360 || !APPLY_OK(a))
         return DSERR_INVALIDPARAM;
-    B3->dwInsideConeAngle = i;
-    B3->dwOutsideConeAngle = o;
-    DONE3;
+    SET3(a, D3_CONE, (p_->dwInsideConeAngle = i, p_->dwOutsideConeAngle = o));
 }
-SETVEC(t_setconeor, B3->vConeOrientation, DONE3)
-static HRESULT WINAPI t_setconevol(void *self, LONG v, DWORD a)
-{
-    if (v > 0 || v < DSBVOLUME_MIN)
-        return DSERR_INVALIDPARAM;
-    B3->lConeOutsideVolume = v;
-    DONE3;
-}
-static HRESULT WINAPI t_setmax(void *self, D3DVALUE v, DWORD a) { if (v <= 0) return DSERR_INVALIDPARAM; B3->flMaxDistance = v; DONE3; }
-static HRESULT WINAPI t_setmin(void *self, D3DVALUE v, DWORD a) { if (v <= 0) return DSERR_INVALIDPARAM; B3->flMinDistance = v; DONE3; }
-static HRESULT WINAPI t_setmode(void *self, DWORD v, DWORD a) { if (v > DS3DMODE_DISABLE) return DSERR_INVALIDPARAM; B3->dwMode = v; DONE3; }
-SETVEC(t_setpos, B3->vPosition, DONE3)
-SETVEC(t_setvel, B3->vVelocity, return DS_OK)
+SETVEC(t_setconeor, SET3, D3_CONEOR, vConeOrientation)
+SETVAL(t_setconevol, LONG, v <= 0 && v >= DSBVOLUME_MIN, SET3, D3_CONEVOL, lConeOutsideVolume)
+SETVAL(t_setmax, D3DVALUE, !(v <= 0), SET3, D3_MAX, flMaxDistance)
+SETVAL(t_setmin, D3DVALUE, !(v <= 0), SET3, D3_MIN, flMinDistance)
+SETVAL(t_setmode, DWORD, v <= DS3DMODE_DISABLE, SET3, D3_MODE, dwMode)
+SETVEC(t_setpos, SET3, D3_POS, vPosition)
+SETVEC(t_setvel, SET3, D3_VEL, vVelocity)
 
 const void *const b3d_vt[] = {
     t_qi, t_addref, t_release, t_getall, t_getcone, t_getconeor, t_getconevol, t_getmax, t_getmin,
@@ -815,7 +891,19 @@ static void relisten(struct dsdev *d)
         if (!b->primary && (b->flags & DSBCAPS_CTRL3D))
             buf_3d(b);
 }
-#define DONEL do { LOCKED; relisten(BUF3D(self)->dev); return DS_OK; } while (0)
+/* a listener's setting, as SET3 */
+#define SETL(a, bit, assign) \
+    do { \
+        LOCKED; \
+        struct dsdev *d_ = BUF3D(self)->dev; \
+        DS3DLISTENER *p_ = (a) == DS3D_DEFERRED ? &d_->dlis : &d_->lis; \
+        assign; \
+        if ((a) == DS3D_DEFERRED) \
+            d_->dset |= (bit); \
+        else \
+            relisten(d_); \
+        return DS_OK; \
+    } while (0)
 static HRESULT WINAPI l_getall(void *self, LPDS3DLISTENER p)
 {
     if (!p || p->dwSize < sizeof *p)
@@ -838,30 +926,57 @@ GET(l_getroll, D3DVALUE, LIS->flRolloffFactor)
 GET(l_getvel, D3DVECTOR, LIS->vVelocity)
 static HRESULT WINAPI l_setall(void *self, LPCDS3DLISTENER p, DWORD a)
 {
-    if (!p || p->dwSize < sizeof *p)
+    if (!p || p->dwSize < sizeof *p || !APPLY_OK(a))
         return DSERR_INVALIDPARAM;
-    *LIS = *p;
-    LIS->dwSize = sizeof *p;
-    DONEL;
+    SETL(a, DL_ALL, (*p_ = *p, p_->dwSize = sizeof *p));
 }
-static HRESULT WINAPI l_setdist(void *self, D3DVALUE v, DWORD a) { if (v <= 0) return DSERR_INVALIDPARAM; LIS->flDistanceFactor = v; DONEL; }
-static HRESULT WINAPI l_setdop(void *self, D3DVALUE v, DWORD a) { if (v < 0 || v > 10) return DSERR_INVALIDPARAM; LIS->flDopplerFactor = v; return DS_OK; }
+SETVAL(l_setdist, D3DVALUE, !(v <= 0), SETL, DL_DIST, flDistanceFactor)
+SETVAL(l_setdop, D3DVALUE, !(v < 0 || v > 10), SETL, DL_DOP, flDopplerFactor)
 /* The front and top vectors must be numbers, not zero and not parallel. */
 static HRESULT WINAPI l_setor(void *self, D3DVALUE xf, D3DVALUE yf, D3DVALUE zf, D3DVALUE xt, D3DVALUE yt, D3DVALUE zt, DWORD a)
 {
-    if (xf != xf || yf != yf || zf != zf || xt != xt || yt != yt || zt != zt)
+    if (xf != xf || yf != yf || zf != zf || xt != xt || yt != yt || zt != zt || !APPLY_OK(a))
         return DSERR_INVALIDPARAM;
     D3DVALUE cx = yf * zt - zf * yt, cy = zf * xt - xf * zt, cz = xf * yt - yf * xt;
     if (cx == 0 && cy == 0 && cz == 0)  /* a zero vector also gives a zero cross product */
         return DSERR_INVALIDPARAM;
-    set_vec(&LIS->vOrientFront, xf, yf, zf);
-    set_vec(&LIS->vOrientTop, xt, yt, zt);
-    DONEL;
+    SETL(a, DL_OR, (set_vec(&p_->vOrientFront, xf, yf, zf), set_vec(&p_->vOrientTop, xt, yt, zt)));
 }
-SETVEC(l_setpos, LIS->vPosition, DONEL)
-static HRESULT WINAPI l_setroll(void *self, D3DVALUE v, DWORD a) { if (v < 0 || v > 10) return DSERR_INVALIDPARAM; LIS->flRolloffFactor = v; DONEL; }
-SETVEC(l_setvel, LIS->vVelocity, return DS_OK)
-static HRESULT WINAPI l_commit(void *self) { return DS_OK; }
+SETVEC(l_setpos, SETL, DL_POS, vPosition)
+SETVAL(l_setroll, D3DVALUE, !(v < 0 || v > 10), SETL, DL_ROLL, flRolloffFactor)
+SETVEC(l_setvel, SETL, DL_VEL, vVelocity)
+
+/* what waits on the listener and on every buffer of its object, at one time */
+static HRESULT WINAPI l_commit(void *self)
+{
+    LOCKED;
+    struct dsdev *d = BUF3D(self)->dev;
+    const DS3DLISTENER *n = &d->dlis;
+    DS3DLISTENER *p = &d->lis;
+    u32 set = d->dset;
+    if (set & DL_DIST)
+        p->flDistanceFactor = n->flDistanceFactor;
+    if (set & DL_DOP)
+        p->flDopplerFactor = n->flDopplerFactor;
+    if (set & DL_OR) {
+        p->vOrientFront = n->vOrientFront;
+        p->vOrientTop = n->vOrientTop;
+    }
+    if (set & DL_POS)
+        p->vPosition = n->vPosition;
+    if (set & DL_ROLL)
+        p->flRolloffFactor = n->flRolloffFactor;
+    if (set & DL_VEL)
+        p->vVelocity = n->vVelocity;
+    d->dset = 0;
+    for (struct dsbuf *b = d->bufs; b; b = b->next) {
+        u32 waits = b->dset;
+        commit_buf(b);
+        if (!b->primary && (b->flags & DSBCAPS_CTRL3D) && (set || waits))
+            buf_3d(b);
+    }
+    return DS_OK;
+}
 
 const void *const lis_vt[] = {
     t_qi, t_addref, t_release, l_getall, l_getdist, l_getdop, l_getor, l_getpos, l_getroll, l_getvel,
@@ -1129,18 +1244,25 @@ static HRESULT WINAPI d_setcoop(void *self, HWND h, DWORD level)
         return DSERR_INVALIDPARAM;
     if (!d->inited)
         return DSERR_UNINITIALIZED;
+    if (!h)
+        return DSERR_INVALIDPARAM;
+    /* the window's thread counts from now on, also when the window goes */
+    DWORD was = d->tid;
+    d->tid = window_thread(h);
+    if (level == DSSCL_WRITEPRIMARY && !focus_has(d)) {
+        d->tid = was;
+        return DSERR_OTHERAPPHASPRIO;
+    }
     if (level == DSSCL_WRITEPRIMARY && d->level != DSSCL_WRITEPRIMARY) {
         mix_update();
-        for (struct dsdev *x = card.devs; x; x = x->next)     /* the program writes the card's ring */
-            for (struct dsbuf *b = x->bufs; b; b = b->next)
-                b->playing = b->ending = 0;
-    } else if (level != DSSCL_WRITEPRIMARY && d->level == DSSCL_WRITEPRIMARY && d->open) {
-        card.mixed = snd.played() + card.guard;
-        card.mixed = (card.mixed + card.hw_frame - 1) / card.hw_frame * card.hw_frame;
-        card.silenced = card.mixed;         /* the program's own data after it goes */
+        stop_all();
+    } else if (level != DSSCL_WRITEPRIMARY && d->level == DSSCL_WRITEPRIMARY) {
+        if (d->lost)
+            d->lost = 0;                /* the mixer has the ring already */
+        else
+            mix_resume(d);
     }
     d->level = level;
-    d->hwnd = h;
     return DS_OK;
 }
 
@@ -1216,7 +1338,6 @@ static struct dsdev *new_dev(int is8)
         d->ref = 1;
         d->all = 1;
         d->is8 = (u8)is8;
-        d->level = DSSCL_NORMAL;
         com_add();
         LOCKED;
         d->next = card.devs;

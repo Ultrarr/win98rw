@@ -89,12 +89,48 @@ listener), as on Windows 98.
 
 ### Deferred 3D settings and focus
 
-In `ds.c`, the buffer and listener setters update the active values
-even for `DS3D_DEFERRED`. `l_commit` returns `DS_OK` without publishing
-a pending set. The mixer also has no window focus check to mute an
-ordinary secondary buffer. A game can stop its own sound on a switch.
-[Checks F07 and F08](../plan/directx.md#f-sound) isolate these behaviours
-from the game.
+Both follow [what Windows 98 SE does](../testing/sound.md#deferred-3d-settings-and-focus-against-windows-98-se).
+
+A 3D setting made with `DS3D_IMMEDIATE` is heard at once. With
+`DS3D_DEFERRED` it waits in a second copy (`d3d` of a buffer, `dlis` of
+the listener) with one bit per setting, and neither the getters nor the
+mixer see it. `CommitDeferredSettings` takes what waits on the listener
+and on all buffers of its DirectSound object in one step under the
+mixer's lock. A waiting value stays for the commit when the same setting
+is made at once in between, and the commit then replaces the newer one.
+Setting something else, `Stop` and `Play` do not publish it either, and a
+duplicate gets only the values in force. Any other apply value is
+`DSERR_INVALIDPARAM`.
+
+`SetCooperativeLevel` remembers the thread of the window it is given
+(`tid`), also for a child window and after the window is destroyed.
+Every `mix_update` compares it with the foreground window's thread:
+
+| Buffer made with | Heard while |
+|---|---|
+| neither flag | a window of that thread is in front |
+| `DSBCAPS_STICKYFOCUS` | the same, or the window in front is not of a thread that another DirectSound object named |
+| `DSBCAPS_GLOBALFOCUS` | always |
+
+A buffer that is not heard plays on: its status, cursor, notifications
+and the end of a one-shot are the same (`skip` in `mix.c` moves it
+without mixing; one with effects is mixed at gain 0, so that the effects
+go on). The desktop window belongs to no thread here, so a
+program that names it hears only global and sticky buffers. A NULL window
+is `DSERR_INVALIDPARAM`, and a secondary buffer does not play before the
+first `SetCooperativeLevel` (`DSERR_PRIOLEVELNEEDED`).
+
+A program at `DSSCL_WRITEPRIMARY` loses the primary buffer with the
+foreground: the mixer silences the ring, `GetStatus` gives
+`DSBSTATUS_BUFFERLOST`, and `Lock`, `Play`, `GetCurrentPosition` and
+`Restore` give `DSERR_BUFFERLOST`. Once its window is back in front,
+`Restore` and `Play` start it again. Asking for that level without the
+foreground is `DSERR_OTHERAPPHASPRIO`.
+
+Two differences are left. Another process cannot open DirectSound while
+one has the card, so a sticky buffer is never silenced by another
+process. Secondary buffers stop when their object goes to
+`DSSCL_WRITEPRIMARY`, but are not marked lost as on Windows 98 SE.
 
 ### Locks and reference counts
 
@@ -339,6 +375,9 @@ positions, notifications, 3D buffers and the listener, DirectSound 8,
 `IKsPropertySet`, then the mixer measure and the MMX/integer comparison,
 the effects' cost (72-74) and the effects themselves (75-97: `SetFX` with
 all nine, their parameter interfaces, refusals, a tone through them).
+Check 99 moves the foreground to a window of another thread and looks into
+the card's ring for buffers of each focus kind, and check 100 does so for
+[deferred 3D settings](#deferred-3d-settings-and-focus).
 Check 98 suspends the main thread from a 5 ms timer callback and calls
 `GetCurrentPosition` there while the main thread keeps calling WINMM
 ([the mixer's thread](#the-mixers-thread)).

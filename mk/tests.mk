@@ -60,6 +60,8 @@ $(eval $(call probe,EXITPROB,exitprobe/exitprobe))
 $(eval $(call probe,STKPROBE,stkprobe/stkprobe,-mno-stack-arg-probe))
 # A window's clipper on the shared primary (docs/TESTING.md).
 $(eval $(call probe,WCLPROBE,wclprobe/wclprobe,,ddraw))
+# Deferred 3D settings and window focus of DirectSound (docs/testing/sound.md).
+$(eval $(call probe,DSPROBE,dsprobe/dsprobe,,dsound winmm))
 # Primary gamma caps and results (docs/TESTING.md).
 $(eval $(call probe,GAMPROBE,gamprobe/gamprobe))
 
