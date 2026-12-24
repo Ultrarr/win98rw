@@ -619,7 +619,7 @@ static HRESULT WINAPI fd_init(void *self, LPCGUID cg, LPCGUID rg, LPCDSCBUFFERDE
     LPDIRECTSOUNDCAPTUREBUFFER c = NULL;
     HRESULT r = DirectSoundCreate8(rg, &x->ds, NULL);
     if (!r)
-        r = IDirectSound8_SetCooperativeLevel(x->ds, h, level);
+        r = IDirectSound8_SetCooperativeLevel(x->ds, h ? h : (HWND)1, level);  /* no window: taken, as before */
     if (!r)
         r = IDirectSound8_CreateSoundBuffer(x->ds, rdesc, &b, NULL);
     if (!r)
