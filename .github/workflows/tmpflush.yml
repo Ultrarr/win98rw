@@ -1,0 +1,40 @@
+name: tmpflush
+on:
+  push:
+    branches: [claude/project-thread-lqadqq]
+permissions:
+  contents: read
+  packages: read
+jobs:
+  t:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { ref: ce08798, path: old }
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v3
+        with:
+          driver-opts: image=ghcr.io/ultrarr/buildkit:buildx-stable-1
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: win98rw-tools
+          build-args: BASE=ghcr.io/ultrarr/ubuntu:24.04
+          cache-from: type=gha,scope=tools
+      - name: build
+        run: |
+          d="docker run --rm -v $PWD:/src"
+          $d -w /src win98rw-tools make -j3 CPU=486 B=build/new images build/new/WAITPROB.EXE build/new/WAITDLL.DLL > /tmp/a.log 2>&1 & a=$!
+          $d -w /src/old win98rw-tools make -j3 CPU=486 B=build/new images > /tmp/b.log 2>&1 & b=$!
+          wait $a || { tail -30 /tmp/a.log; exit 1; }
+          wait $b || { tail -30 /tmp/b.log; exit 1; }
+          sudo cp build/new/WAITPROB.EXE build/new/WAITDLL.DLL old/build/new/
+      - name: measure
+        run: docker run --rm -v "$PWD:/src" -w /src win98rw-tools bash dev-scripts/tmpflush/run.sh
