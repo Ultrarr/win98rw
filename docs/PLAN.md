@@ -66,7 +66,7 @@ at every step.
 | [H02a–b · disk](plan/win32.md#h02b-write-checks) | Direct callers of `WriteFile` can yield after the last successful chunk if the cache was drained. [Explicit flush](BENCH.md#h02b-flush-in-the-background) uses background write-back on the kernel's ATA path. | Compare [both builds](testing/win32.md#comparing-write-completion-on-the-486) with FILECTRL. Use `-DK32_WRITE_PASS=0` for the control. Check errors, counts, handle reuse and persisted bytes as well as pauses. |
 | [H03a–b · loader](plan/win32.md#disk-and-loader-waits) | [Read ahead before taking the lock](BENCH.md#h03-reads-before-the-loader-lock). No new waits inside it. | Repeat failed imports, competing loads, owner exit and clean reload. A visible handle after [forced exit](BENCH.md#h03b-process-attach-after-forced-exit) does not prove that attach finished. |
 | [G10 · VxD calls](plan/vxd.md#blocking-vxd-calls) | G10a–d passed in the lab. [Stack samples](BENCH.md#g10b-synchronous-stack-samples) give a lower bound. Independent stacks remain disabled. | Find a real driver that blocks. Check wake order, cancellation, unload and memory with blocked callers before enabling that path. |
-| [H08a–e · system DLLs](plan/win32.md#system-dll-preemption) | Selected text and drawing calls can yield. Threads can also [give up the CPU on return](BENCH.md#sharing-the-processor). The scheduler gives [lower-priority threads](BENCH.md#below-a-busy-program) short turns. | Check [CPUSHARE](testing/win32.md#sharing-the-processor), wake latency and callback re-entry. Measure any new operation in isolation before extending preemption. |
+| [H08a–f · system DLLs](plan/win32.md#system-dll-preemption) | Selected text and drawing calls can yield. Threads can also [give up the CPU on return](BENCH.md#sharing-the-processor). The scheduler gives [lower-priority threads](BENCH.md#below-a-busy-program) short turns, one level below a busy one still fewer than SE (H08f, open). | Check [CPUSHARE](testing/win32.md#sharing-the-processor), wake latency and callback re-entry. Measure any new operation in isolation before extending preemption. |
 
 Start with explicit waits because the caller can finish updating its
 state before it yields. A VxD may wait several calls deep, so check its
@@ -134,7 +134,7 @@ Open a stage number for completed work and remaining tasks.
 | <a id="stage-2-kernel-instead-of-vmm32"></a>[2](plan/kernel.md) | Kernel instead of VMM32: V86, XMS, EMS, DPMI, VCPI, DOS machines, its own disks, CD-ROM drives, USB and the swap file | done; an outer DPMI client's interrupt handlers run while a nested client does, [as in SE](testing/dos.md#a-dpmi-program-started-by-another) (#566) |
 | <a id="stage-3-vxd-drivers"></a>[3](plan/vxd.md) | VxD drivers: LE loader, VMM services, the built-in VxDs (IOS, IFSMgr and VCACHE among them), registry and SYSTEM.INI | `SB16.VXD`, display mini-VDDs and Windows 98's disk drivers run, Win32 programs reach VxDs, file system drivers mount volumes; [stock VFAT](cleanroom/ifsmgr.md#stock-vfat-on-a-second-volume) and the [built-in FAT FSD](cleanroom/fatfsd.md) work on a second [FAT12, FAT16 or FAT32 volume](cleanroom/fatfsd.md#fat12-and-fat32). The [Windows 98 SE CD-ROM drivers](cleanroom/ios.md#g01-cd-rom-reads-on-qemu) serve ISO reads on QEMU and its [CDFS](cleanroom/isofs.md#windows-98s-cdfsvxd) mounts discs. The [real-mode part](cleanroom/vxd-services.md#22-static-loading-and-real-mode-initialisation) of static VxDs runs |
 | <a id="stage-4-win32"></a>[4](plan/win32.md) | Win32: the system DLLs, processes, threads, exceptions; the Win16 that drivers and installers need | Winamp, IrfanView, 3DMark99 Max, 3DMark2000, PCMark2002 and [tested games](GAMES.md) run on the listed profiles, most of them installed by their own InstallShield setup; the Visual C++ runtimes install, 16-bit installers and property pages of drivers run; left: see [stage 4](plan/win32.md) |
-| <a id="stage-5-shell-and-programs"></a>[5](plan/shell.md) | Shell and programs: SHELL, FM, CONTROL (with the Device Manager), REGEDIT, the DOS window | DOS games run in the DOS window or full screen ([GAMES.md](GAMES.md)). [FM](plan/shell.md#h-desktop-tools) has open data-loss cases |
+| <a id="stage-5-shell-and-programs"></a>[5](plan/shell.md) | Shell and programs: SHELL, FM, CONTROL (with the Device Manager), REGEDIT, the DOS window | DOS games run in the DOS window or full screen ([GAMES.md](GAMES.md)). [FM and `SHFileOperation`](plan/shell.md#h-desktop-tools) keep both versions of a file when a move or replacement fails (#774, #779) |
 | <a id="stage-6-directx-and-drivers"></a>[6](plan/directx.md) | DirectX 1–9 and display and sound drivers | Software rendering and sound work. The [Rage Pro HAL](directx/d3d.md#display-driver-hal) also draws through the installed driver on a tested 86Box profile. Cirrus, S3 and ATI results are profile-specific. See the [display matrix](plan/display.md), [games](plan/games.md) and [sound checks](plan/directx.md#f-sound) |
 | <a id="stage-7-real-hardware-and-speed"></a>[7](plan/hardware.md) | Real hardware and speed | [Creating, painting and closing a window](plan/hardware.md#i-performance) takes less time than on Windows 98 SE on all three QEMU profiles. CF/SD images, logging, APM and a serial link are available. Laptop validation remains open |
 
@@ -209,11 +209,12 @@ Left:
 
 ## Known problems
 
-- [FM file operations](testing/shell.md#fm-copy-and-move-failures) can
-  lose a skipped source file or an existing destination. Avoid cross-drive
-  folder moves and replacement of existing files on valuable data.
-- [Python `get`](W98LINK.md#python-download-failures) can truncate a local
-  file even if the remote read fails. Use a new destination path.
+- A file replaced by [FM or `SHFileOperation`](testing/shell.md#fm-copy-and-move-failures)
+  is not flushed before the old one goes. A disk write that fails later in
+  the background can still lose it.
+- `put` of the [serial link](W98LINK.md#python-download-failures) replaces the
+  file on the win98rw side from the first frame on, so a transfer that
+  breaks off loses the old one. Use a new name there for valuable files.
 - [File locks](plan/win32.md#other-gaps) are incomplete on other file
   system drivers. On IOS FAT drives, a locked range can prevent the
   entire mapping from opening.

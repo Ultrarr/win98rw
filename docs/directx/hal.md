@@ -344,4 +344,6 @@ and 4 KiB copied by its DMA engine into the device and back).
 - Text through the blitter's colour expansion for GDI.
 
 Check these capabilities through installed Windows 98 drivers.
-[Hardware 3D](plan.md#dx-7-hardware-3d) is the last stage.
+[Hardware 3D](plan.md#dx-7-hardware-3d) works in part, through the
+installed driver's own [Direct3D HAL](d3d.md#display-driver-hal), not
+through these chip drivers.
