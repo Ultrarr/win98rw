@@ -3,11 +3,12 @@
  * range, interleaved, one or two channels. Everything per sample is
  * integer fixed point (a Pentium without MMX or a 486 does it without
  * the FPU); coefficients are worked out with the FPU when a parameter
- * changes. Delay lines keep 16-bit samples.
+ * changes. Delay lines keep 16-bit samples. The table fx_ops at the end
+ * has each effect's functions; an effect's state starts with its delay
+ * lines.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "dsdmo.h"
 
-static inline s32 sat16(s32 v) { return v > 32767 ? 32767 : v < -32768 ? -32768 : v; }
 static inline s32 q15(float v) { return (s32)(v * 32768.0f + (v >= 0 ? 0.5f : -0.5f)); }
 static inline s32 imul15(s32 a, s32 b) { return (s32)(((s64)a * b) >> 15); }
 
@@ -29,7 +30,6 @@ static int dl_alloc(struct dline *d, u32 n)
     d->w = 0;
     return d->b != NULL;
 }
-static void dl_free(struct dline *d) { mem_free(d->b); d->b = NULL; }
 static void dl_clear(struct dline *d)
 {
     if (d->b)
@@ -136,6 +136,14 @@ static u32 lfo_inc(float hz, float rate) { return (u32)(hz / rate * 4294967296.0
  * between 0 and 1 at that rate. */
 struct gargle { u32 ph, inc; u8 square; };
 
+static void gargle_update(struct fx *x)
+{
+    struct gargle *g = x->st;
+    g->inc = lfo_inc(x->p[0], (float)x->f.rate);
+    g->square = x->p[1] != 0;
+}
+static void gargle_clear(struct fx *x) { ((struct gargle *)x->st)->ph = 0; }
+
 static void gargle_run(struct fx *x, s32 *s, u32 n)
 {
     struct gargle *g = x->st;
@@ -162,15 +170,7 @@ struct modfx {
     u8 sine;
 };
 
-static int mod_alloc(struct fx *x, float maxms)
-{
-    struct modfx *m = x->st;
-    u32 n = (u32)(maxms * 2 * x->f.rate / 1000) + 4;
-    for (u32 c = 0; c < x->f.ch; c++)
-        if (!dl_alloc(&m->d[c], n))
-            return 0;
-    return 1;
-}
+static void mod_clear(struct fx *x) { ((struct modfx *)x->st)->ph = 0; }
 static void mod_update(struct fx *x)
 {
     struct modfx *m = x->st;
@@ -212,15 +212,6 @@ struct echo {
     u8 pan;
 };
 
-static int echo_alloc(struct fx *x)
-{
-    struct echo *e = x->st;
-    u32 n = x->f.rate * 2 + 4;          /* 2000 ms */
-    for (u32 c = 0; c < x->f.ch; c++)
-        if (!dl_alloc(&e->d[c], n))
-            return 0;
-    return 1;
-}
 static void echo_update(struct fx *x)
 {
     struct echo *e = x->st;
@@ -280,6 +271,12 @@ static void dist_update(struct fx *x)
         d->shape[i] = (s16)sat16(q15(v * (1 + k) / (1 + k * v)));
     }
 }
+static void dist_clear(struct fx *x)
+{
+    struct dist *d = x->st;
+    d->lpy[0] = d->lpy[1] = 0;
+    bq_clear(&d->bp);
+}
 static void dist_run(struct fx *x, s32 *s, u32 n)
 {
     struct dist *d = x->st;
@@ -314,12 +311,15 @@ struct comp {
 static int comp_alloc(struct fx *x)
 {
     struct comp *k = x->st;
-    u32 n = x->f.rate * 4 / 1000 + 4;   /* 4 ms */
-    for (u32 c = 0; c < x->f.ch; c++)
-        if (!dl_alloc(&k->d[c], n))
-            return 0;
     k->g = k->gto = 65536;
     return 1;
+}
+static void comp_clear(struct fx *x)
+{
+    struct comp *k = x->st;
+    k->env = 0;
+    k->left = 0;
+    k->gstep = 0;
 }
 static s32 time_coef(float ms, float rate)
 {
@@ -390,11 +390,12 @@ static void peq_update(struct fx *x)
     bq_peak(&e->q, rate, c, x->p[1] / 12, x->p[2]);
     e->flat = x->p[2] == 0;
 }
+static void peq_clear(struct fx *x) { bq_clear(&((struct peq *)x->st)->q); }
 static void peq_run(struct fx *x, s32 *s, u32 n)
 {
     struct peq *e = x->st;
     if (e->flat) {                      /* 0 dB: the section passes the sound as it is */
-        bq_clear(&e->q);
+        peq_clear(x);
         return;
     }
     for (u32 i = 0; i < n; i++)
@@ -417,22 +418,20 @@ static const float er_ms[6] = { 0.0f, 3.1f, 5.3f, 7.9f, 10.7f, 13.9f };
 static const s32 er_w[6] = { 32767, 27000, 23000, 19000, 16000, 13000 };
 
 struct verb {
-    struct dline line[FDN_MAX];
+    struct dline line[FDN_MAX], dif[4];
+    struct dline pre;                   /* I3DL2: the input, for the reflections and the late part */
     u32 len[FDN_MAX];
     s32 g[FDN_MAX], h[FDN_MAX], lpy[FDN_MAX];   /* loop gain, HF shelf (Q15), shelf state */
     s32 lpc;                            /* shelf low-pass coefficient (Q15) */
     u32 n;                              /* lines in use */
-    struct dline dif[4];
     u32 difl[4], ndif;
     s32 difg;                           /* all-pass coefficient Q15 */
     /* I3DL2 only */
-    struct dline pre;                   /* the input, for the reflections and the late part */
     u32 er_tap[6], late_tap;
     s32 er_gain, late_gain, room;       /* Q15 */
     s32 room_hf, room_lp, room_y;       /* the room's HF shelf */
     /* Waves */
     s32 in_gain, mix;                   /* Q15 */
-    u8 i3dl2;
 };
 
 static int verb_alloc(struct fx *x)
@@ -445,20 +444,12 @@ static int verb_alloc(struct fx *x)
     for (int i = 0; i < 4; i++)
         if (!dl_alloc(&v->dif[i], (u32)(diff_ms[i] * r) + 2))
             return 0;
-    if (x->kind == FX_I3DL2 && !dl_alloc(&v->pre, (u32)((300 + 100 + 14) * r) + 4))
-        return 0;
-    v->i3dl2 = x->kind == FX_I3DL2;
-    return 1;
+    return x->kind != FX_I3DL2 || dl_alloc(&v->pre, (u32)((300 + 100 + 14) * r) + 4);
 }
-static void verb_clear(struct verb *v)
+static void verb_clear(struct fx *x)
 {
-    for (int i = 0; i < FDN_MAX; i++) {
-        dl_clear(&v->line[i]);
-        v->lpy[i] = 0;
-    }
-    for (int i = 0; i < 4; i++)
-        dl_clear(&v->dif[i]);
-    dl_clear(&v->pre);
+    struct verb *v = x->st;
+    memset(v->lpy, 0, sizeof v->lpy);
     v->room_y = 0;
 }
 /* the lines' lengths and gains for a decay time t (s), a high-frequency
@@ -594,38 +585,33 @@ static void waves_run(struct fx *x, s32 *s, u32 n)
 
 /* ------------------------------------------------------------- dispatch */
 
-static const u32 st_size[FX_COUNT] = {
-    sizeof(struct gargle), sizeof(struct modfx), sizeof(struct modfx), sizeof(struct echo),
-    sizeof(struct dist), sizeof(struct comp), sizeof(struct peq), sizeof(struct verb), sizeof(struct verb),
+static const struct fxops {
+    u32 size;                           /* the state's */
+    u8 lines;                           /* the delay lines it starts with */
+    u16 ms;                             /* their length, one for each channel; 0: alloc makes them */
+    int (*alloc)(struct fx *);          /* what else a new state needs */
+    void (*update)(struct fx *);        /* coefficients from the parameters */
+    void (*clear)(struct fx *);         /* to silence, without the lines */
+    void (*run)(struct fx *, s32 *, u32);
+} fx_ops[FX_COUNT] = {
+    [FX_GARGLE] = { sizeof(struct gargle), 0, 0, NULL, gargle_update, gargle_clear, gargle_run },
+    [FX_CHORUS] = { sizeof(struct modfx), 2, 40, NULL, mod_update, mod_clear, mod_run },
+    [FX_FLANGER] = { sizeof(struct modfx), 2, 8, NULL, mod_update, mod_clear, mod_run },
+    [FX_ECHO] = { sizeof(struct echo), 2, 2000, NULL, echo_update, NULL, echo_run },
+    [FX_DISTORTION] = { sizeof(struct dist), 0, 0, NULL, dist_update, dist_clear, dist_run },
+    [FX_COMPRESSOR] = { sizeof(struct comp), 2, 4, comp_alloc, comp_update, comp_clear, comp_run },
+    [FX_PARAMEQ] = { sizeof(struct peq), 0, 0, NULL, peq_update, peq_clear, peq_run },
+    [FX_I3DL2] = { sizeof(struct verb), FDN_MAX + 5, 0, verb_alloc, i3dl2_update, verb_clear, i3dl2_run },
+    [FX_WAVES] = { sizeof(struct verb), FDN_MAX + 5, 0, verb_alloc, waves_update, verb_clear, waves_run },
 };
 
 void fx_free(struct fx *x)
 {
-    if (!x->st)
+    struct dline *d = x->st;
+    if (!d)
         return;
-    switch (x->kind) {
-    case FX_CHORUS: case FX_FLANGER:
-        for (int c = 0; c < 2; c++)
-            dl_free(&((struct modfx *)x->st)->d[c]);
-        break;
-    case FX_ECHO:
-        for (int c = 0; c < 2; c++)
-            dl_free(&((struct echo *)x->st)->d[c]);
-        break;
-    case FX_COMPRESSOR:
-        for (int c = 0; c < 2; c++)
-            dl_free(&((struct comp *)x->st)->d[c]);
-        break;
-    case FX_I3DL2: case FX_WAVES: {
-        struct verb *v = x->st;
-        for (int i = 0; i < FDN_MAX; i++)
-            dl_free(&v->line[i]);
-        for (int i = 0; i < 4; i++)
-            dl_free(&v->dif[i]);
-        dl_free(&v->pre);
-        break;
-    }
-    }
+    for (u32 i = 0; i < fx_ops[x->kind].lines; i++)
+        mem_free(d[i].b);
     mem_free(x->st);
     x->st = NULL;
     x->ready = 0;
@@ -633,19 +619,15 @@ void fx_free(struct fx *x)
 
 int fx_alloc(struct fx *x)
 {
+    const struct fxops *o = &fx_ops[x->kind];
     fx_free(x);
     sintab_init();
-    x->st = mem_alloc(st_size[x->kind]);
-    if (!x->st)
-        return 0;
-    int ok = 1;
-    switch (x->kind) {
-    case FX_CHORUS: ok = mod_alloc(x, 20); break;
-    case FX_FLANGER: ok = mod_alloc(x, 4); break;
-    case FX_ECHO: ok = echo_alloc(x); break;
-    case FX_COMPRESSOR: ok = comp_alloc(x); break;
-    case FX_I3DL2: case FX_WAVES: ok = verb_alloc(x); break;
-    }
+    struct dline *d = x->st = mem_alloc(o->size);
+    int ok = d != NULL;
+    for (u32 c = 0; ok && o->ms && c < x->f.ch; c++)
+        ok = dl_alloc(&d[c], o->ms * x->f.rate / 1000 + 4);
+    if (ok && o->alloc)
+        ok = o->alloc(x);
     if (!ok) {
         fx_free(x);
         return 0;
@@ -657,77 +639,24 @@ int fx_alloc(struct fx *x)
 
 void fx_reset(struct fx *x)
 {
-    if (!x->st)
+    const struct fxops *o = &fx_ops[x->kind];
+    struct dline *d = x->st;
+    if (!d)
         return;
-    switch (x->kind) {
-    case FX_GARGLE: ((struct gargle *)x->st)->ph = 0; break;
-    case FX_CHORUS: case FX_FLANGER: {
-        struct modfx *m = x->st;
-        dl_clear(&m->d[0]);
-        dl_clear(&m->d[1]);
-        m->ph = 0;
-        break;
-    }
-    case FX_ECHO:
-        dl_clear(&((struct echo *)x->st)->d[0]);
-        dl_clear(&((struct echo *)x->st)->d[1]);
-        break;
-    case FX_DISTORTION: {
-        struct dist *d = x->st;
-        d->lpy[0] = d->lpy[1] = 0;
-        bq_clear(&d->bp);
-        break;
-    }
-    case FX_COMPRESSOR: {
-        struct comp *k = x->st;
-        dl_clear(&k->d[0]);
-        dl_clear(&k->d[1]);
-        k->env = 0;
-        k->left = 0;
-        k->gstep = 0;
-        break;
-    }
-    case FX_PARAMEQ: bq_clear(&((struct peq *)x->st)->q); break;
-    case FX_I3DL2: case FX_WAVES: verb_clear(x->st); break;
-    }
-}
-
-void fx_update(struct fx *x)
-{
-    if (!x->st)
-        return;
-    x->dirty = 0;
-    switch (x->kind) {
-    case FX_GARGLE: {
-        struct gargle *g = x->st;
-        g->inc = lfo_inc(x->p[0], (float)x->f.rate);
-        g->square = x->p[1] != 0;
-        break;
-    }
-    case FX_CHORUS: case FX_FLANGER: mod_update(x); break;
-    case FX_ECHO: echo_update(x); break;
-    case FX_DISTORTION: dist_update(x); break;
-    case FX_COMPRESSOR: comp_update(x); break;
-    case FX_PARAMEQ: peq_update(x); break;
-    case FX_I3DL2: i3dl2_update(x); break;
-    case FX_WAVES: waves_update(x); break;
-    }
+    for (u32 i = 0; i < o->lines; i++)
+        dl_clear(&d[i]);
+    if (o->clear)
+        o->clear(x);
 }
 
 void fx_run(struct fx *x, s32 *s, u32 n)
 {
+    const struct fxops *o = &fx_ops[x->kind];
     if (!x->st)
         return;
-    if (x->dirty)
-        fx_update(x);
-    switch (x->kind) {
-    case FX_GARGLE: gargle_run(x, s, n); break;
-    case FX_CHORUS: case FX_FLANGER: mod_run(x, s, n); break;
-    case FX_ECHO: echo_run(x, s, n); break;
-    case FX_DISTORTION: dist_run(x, s, n); break;
-    case FX_COMPRESSOR: comp_run(x, s, n); break;
-    case FX_PARAMEQ: peq_run(x, s, n); break;
-    case FX_I3DL2: i3dl2_run(x, s, n); break;
-    case FX_WAVES: waves_run(x, s, n); break;
+    if (x->dirty) {
+        x->dirty = 0;
+        o->update(x);
     }
+    o->run(x, s, n);
 }

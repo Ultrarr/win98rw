@@ -3,8 +3,9 @@
  * gains in Q15 fixed point, summed in 32 bits and written into the card's
  * ring a little ahead of its play position ("the lead", which grows when
  * the program lets the mixer run late). It runs on a thread of its own
- * (mix_run) and from the program's DirectSound calls. The loops over the samples are the kernels of
- * mixk.c (integer) and mixmmx.c (MMX), picked here when DSOUND loads.
+ * (mix_run) and from the program's DirectSound calls. The loops over the
+ * samples are the kernels of mixk.c (integer) and mixmmx.c (MMX), picked
+ * here on the first use.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "ds.h"
 #include "mixk.h"
@@ -26,7 +27,8 @@ static void dbtab_init(void)
     }
 }
 
-s32 db_gain(LONG mb)
+/* hundredths of dB (<= 0) to Q15 */
+static s32 db_gain(LONG mb)
 {
     if (mb >= 0)
         return 32768;
@@ -34,6 +36,13 @@ s32 db_gain(LONG mb)
         return 0;
     u32 x = (u32)-mb;
     return (s32)((dbtab[x % 602] >> (x / 602)) >> 15);
+}
+
+/* volume and pan (hundredths of dB) to the two sides' gains */
+static void side_gains(LONG vol, LONG pan, s32 *l, s32 *r)
+{
+    *l = db_gain(vol - (pan > 0 ? pan : 0));
+    *r = db_gain(vol + (pan < 0 ? pan : 0));
 }
 
 /* CPUID leaf 1: family and feature bits; 0 without CPUID (a 486) */
@@ -59,52 +68,60 @@ static int cpu_info(u32 *family, u32 *features)
 static mixk_fn kern = mixk_c;
 static putk_fn putk = putk_c;
 static u8 nearest, have_mmx;
-static const char *kern_name = "integer";
 
-static void pick_kernels(void)
+/* once: the kernels and the table of gains */
+static void mix_setup(void)
 {
+    static int once;
+    if (once)
+        return;
+    once = 1;
+    dbtab_init();
     u32 fam = 4, feat = 0;
     if (!cpu_info(&fam, &feat))
         fam = 4;
-    nearest = fam <= 4;
-    have_mmx = (feat >> 23) & 1;
     char e[16];
     DWORD n = GetEnvironmentVariableA("W98RW_DSCPU", e, sizeof e);
-    int force = n && n < sizeof e;
-    if (force && !stricmp_(e, "486"))
-        nearest = 1, have_mmx = 0;
-    else if (force && !stricmp_(e, "pentium"))
-        nearest = 0, have_mmx = 0;
-    kern = mixk_c;
-    putk = putk_c;
-    kern_name = nearest ? "integer, nearest frame" : "integer";
+    if (n && n < sizeof e) {
+        if (!stricmp_(e, "486"))
+            fam = 4, feat = 0;
+        else if (!stricmp_(e, "pentium"))
+            fam = 5, feat = 0;
+    }
+    nearest = fam <= 4;
+    have_mmx = (feat >> 23) & 1;
     if (have_mmx) {
         kern = mixk_mmx;
         putk = putk_mmx;
-        kern_name = "MMX";
     }
+    dbgout("dsound: mixer %s\n", have_mmx ? "MMX" : nearest ? "integer, nearest frame" : "integer");
 }
+
+/* silence in n bytes of the ring from off on */
+static void silence(u32 off, u32 n)
+{
+    u32 r = card.ring_size, o = off % r, a = n < r - o ? n : r - o;
+    int z = card.pfmt.wBitsPerSample == 8 ? 0x80 : 0;
+    memset(card.ring + o, z, a);
+    memset(card.ring, z, n - a);
+}
+
+/* ms of the card's sound in bytes, whole frames */
+static u32 ms_bytes(u32 ms) { return card.pfmt.nAvgBytesPerSec * ms / 1000 / card.hw_frame * card.hw_frame; }
 
 void mix_init(void)
 {
-    static int once;
-    if (!once) {
-        dbtab_init();
-        pick_kernels();
-        dbgout("dsound: mixer %s\n", kern_name);
-        once = 1;
-    }
+    mix_setup();
     card.ring = snd.ring(&card.ring_size, &card.guard);
     card.hw_frame = card.pfmt.nBlockAlign;
     u32 p = snd.played() + card.guard;
     card.mixed = (p + card.hw_frame - 1) / card.hw_frame * card.hw_frame;
-    card.lead = card.pfmt.nAvgBytesPerSec * LEAD_MS / 1000 / card.hw_frame * card.hw_frame;
+    card.lead = ms_bytes(LEAD_MS);
     if (card.lead > card.ring_size / 2)  /* a VxD can give us a smaller ring */
         card.lead = card.ring_size / 2;
     card.nearest = nearest;
-    /* silence from here on */
     int locked = snd.lock && snd.lock(0, card.ring_size);
-    memset(card.ring, card.pfmt.wBitsPerSample == 8 ? 0x80 : 0, card.ring_size);
+    silence(0, card.ring_size);
     if (locked)
         snd.unlock();
     card.silenced = p - card.guard + card.ring_size;
@@ -122,11 +139,7 @@ static void silence_ahead(u32 p)
         return;
     if (lim - from > r)
         from = lim - r;
-    u8 z = card.pfmt.wBitsPerSample == 8 ? 0x80 : 0;
-    u32 n = lim - from, o = from % r, a = n < r - o ? n : r - o;
-    memset(card.ring + o, z, a);
-    if (n > a)
-        memset(card.ring, z, n - a);
+    silence(from, lim - from);
     card.silenced = lim;
 }
 
@@ -148,8 +161,8 @@ static void ended(struct dsbuf *b, u32 at)
 /* mixes n frames of b into acc (stereo pairs); at = ring position of acc[0] */
 static void mix_one(struct dsbuf *b, s32 *acc, u32 n, u32 at)
 {
-    s32 gl = db_gain(b->vol + (b->pan > 0 ? -b->pan : 0));
-    s32 gr = db_gain(b->vol + (b->pan < 0 ? b->pan : 0));
+    s32 gl, gr;
+    side_gains(b->vol, b->pan, &gl, &gr);
     if (b->flags & DSBCAPS_CTRL3D) {
         gl = gl * b->g3l >> 15;
         gr = gr * b->g3r >> 15;
@@ -221,14 +234,11 @@ static void check_notify(struct dsbuf *b, u32 now)
 {
     if (!b->nnotify)
         return;
-    static BOOL (WINAPI *set)(HANDLE);
-    if (!set)
-        set = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "SetEvent");
     u32 from = b->last_play, to = now * b->frame;
     if (to == from - b->frame)          /* still on the frame Play started at (buf_signal_start) */
         return;
     b->last_play = to;
-    if (from == to || !set)
+    if (from == to)
         return;
     for (u32 i = 0; i < b->nnotify; i++) {
         u32 o = b->notify[i].dwOffset;
@@ -236,7 +246,7 @@ static void check_notify(struct dsbuf *b, u32 now)
             continue;
         int hit = from < to ? o >= from && o < to : o >= from || o < to;
         if (hit && b->notify[i].hEventNotify)
-            set(b->notify[i].hEventNotify);
+            SetEvent(b->notify[i].hEventNotify);
     }
 }
 
@@ -244,34 +254,29 @@ static void check_notify(struct dsbuf *b, u32 now)
  * in the frame it starts on is reached now */
 void buf_signal_start(struct dsbuf *b)
 {
-    BOOL (WINAPI *set)(HANDLE) = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "SetEvent");
     u32 at = b->pos * b->frame;
-    for (u32 i = 0; set && i < b->nnotify; i++) {
+    for (u32 i = 0; i < b->nnotify; i++) {
         u32 o = b->notify[i].dwOffset;
         if (o != (DWORD)DSBPN_OFFSETSTOP && o >= at && o < at + b->frame && b->notify[i].hEventNotify)
-            set(b->notify[i].hEventNotify);
+            SetEvent(b->notify[i].hEventNotify);
     }
     b->last_play = at + b->frame;
 }
 
 void buf_signal_stop(struct dsbuf *b)
 {
-    BOOL (WINAPI *set)(HANDLE) = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "SetEvent");
-    for (u32 i = 0; set && i < b->nnotify; i++)
+    for (u32 i = 0; i < b->nnotify; i++)
         if (b->notify[i].dwOffset == (DWORD)DSBPN_OFFSETSTOP && b->notify[i].hEventNotify)
-            set(b->notify[i].hEventNotify);
+            SetEvent(b->notify[i].hEventNotify);
 }
 
 u32 buf_play_cursor(struct dsbuf *b)
 {
-    struct dsdev *d = b->dev;
-    if (!b->playing || !d->open)
+    if (!b->playing || !b->dev->open)
         return b->pos;
     u32 p = snd.heard();
-    if (b->ending) {
-        if ((int)(p - b->end_at) >= 0)
-            return 0;
-    }
+    if (b->ending && (int)(p - b->end_at) >= 0)
+        return 0;
     if ((int)(p - b->started_at) < 0)
         return b->start_pos;
     u32 lag = (card.mixed - p) / card.hw_frame;
@@ -290,7 +295,8 @@ u32 buf_play_cursor(struct dsbuf *b)
 #define EACH_BUF(b) for (struct dsdev *d_ = card.devs; d_; d_ = d_->next) \
                         if (d_->open) for (struct dsbuf *b = d_->bufs; b; b = b->next)
 
-int card_writeprimary(void)
+/* an object of the process writes the ring itself */
+static int card_writeprimary(void)
 {
     for (struct dsdev *d = card.devs; d; d = d->next)
         if (d->open && d->level == DSSCL_WRITEPRIMARY)
@@ -320,7 +326,7 @@ void mix_update(void)
                 skip(b, n, low);
         card.mixed += n * card.hw_frame;
         u32 max = (card.ring_size / 2 < LEAD_MAX ? card.ring_size / 2 : LEAD_MAX) / card.hw_frame * card.hw_frame;
-        u32 more = card.pfmt.nAvgBytesPerSec * LEAD_STEP_MS / 1000 / card.hw_frame * card.hw_frame;
+        u32 more = ms_bytes(LEAD_STEP_MS);
         if (card.lead + more <= max)
             card.lead += more;
     }
@@ -373,15 +379,8 @@ static void bench_run(struct mixsrc *src, u32 voices, mixk_fn k, putk_fn pk, u32
 
 EXPORT DWORD WINAPI W98RW_DsMixBench(DWORD voices, DWORD rate, DWORD ms, DWORD mode, LPDWORD sum)
 {
-    static int once;
-    if (!once) {
-        dbtab_init();
-        pick_kernels();
-        once = 1;
-    }
-    if (mode == 3 && !have_mmx)
-        return 0xFFFFFFFFu;
-    if (voices > 64 || !rate || mode > 3)
+    mix_setup();
+    if (voices > 64 || !rate || mode > 3 || (mode == 3 && !have_mmx))
         return 0xFFFFFFFFu;
     mixk_fn k = mode == 0 ? kern : mode == 3 ? mixk_mmx : mixk_c;
     putk_fn pk = mode == 0 ? putk : mode == 3 ? putk_mmx : putk_c;
@@ -396,10 +395,10 @@ EXPORT DWORD WINAPI W98RW_DsMixBench(DWORD voices, DWORD rate, DWORD ms, DWORD m
         s->ch = v & 2 ? 2 : 1;
         s->frames = 2205 + 7 * v;
         u32 bytes = s->frames * s->bits / 8 * s->ch;
-        mem[v] = HeapAlloc(GetProcessHeap(), 0, bytes);
+        mem[v] = mem_alloc_raw(bytes);
         if (!mem[v]) {
             while (v--)
-                HeapFree(GetProcessHeap(), 0, mem[v]);
+                mem_free(mem[v]);
             return 0xFFFFFFFFu;
         }
         for (u32 i = 0; i < bytes; i++) {
@@ -412,8 +411,7 @@ EXPORT DWORD WINAPI W98RW_DsMixBench(DWORD voices, DWORD rate, DWORD ms, DWORD m
         s->lerp = (u8)(lerp && s->step != 65536);
         s->looping = 1;
         LONG vol = -(LONG)(v * 150 % 2000), pan = (LONG)(v * 733 % 4000) - 2000;
-        s->gl = db_gain(vol + (pan > 0 ? -pan : 0));
-        s->gr = db_gain(vol + (pan < 0 ? pan : 0));
+        side_gains(vol, pan, &s->gl, &s->gr);
     }
     struct mixsrc start[64];
     memcpy(start, src, voices * sizeof src[0]);
@@ -425,7 +423,7 @@ EXPORT DWORD WINAPI W98RW_DsMixBench(DWORD voices, DWORD rate, DWORD ms, DWORD m
     u32 h = 0;                          /* then the first 0.1 s again, for the checksum */
     bench_run(start, voices, k, pk, rate / 10, &h);
     for (u32 v = 0; v < voices; v++)
-        HeapFree(GetProcessHeap(), 0, mem[v]);
+        mem_free(mem[v]);
     if (sum)
         *sum = h;
     return (DWORD)((u64)(t1.QuadPart - t0.QuadPart) * 1000000 / (u64)f.QuadPart);
@@ -505,9 +503,8 @@ static float fsqrt(float x)
  * other channel down. No Doppler, cones or HRTF yet. */
 void buf_3d(struct dsbuf *b)
 {
-    struct dsdev *d = b->dev;
     const DS3DBUFFER *s = &b->p3d;
-    const DS3DLISTENER *l = &d->lis;
+    const DS3DLISTENER *l = &b->dev->lis;
     if (s->dwMode == DS3DMODE_DISABLE) {
         b->g3l = b->g3r = 32768;
         return;

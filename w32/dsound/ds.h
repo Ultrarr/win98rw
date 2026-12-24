@@ -8,13 +8,14 @@
 #include <windows.h>
 #include <mmsystem.h>
 #include <dsound.h>
+#include <mediaobj.h>
 #ifndef E_PROP_ID_UNSUPPORTED
 #define E_PROP_ID_UNSUPPORTED ((HRESULT)0x80070490)
 #endif
 #ifndef WAVE_FORMAT_EXTENSIBLE
 #define WAVE_FORMAT_EXTENSIBLE 0xFFFE
 #endif
-#include "../lib/mini.h"
+#include "../lib/com.h"
 
 #define DS_MAXLOCK 32
 
@@ -27,6 +28,19 @@ typedef struct {
 } DSWAVEFMTX;
 
 typedef signed int s32;
+
+/* defined in ds.c (INITGUID): our playback and capture devices (made up
+ * for win98rw), and the sample types and format of KS and DMO */
+DEFINE_GUID(W98RW_DSDEV, 0x77393872, 0x7773, 0x4453, 0x8B, 0x31, 0x36, 0x00, 0x00, 0x00, 0x00, 0x01);
+DEFINE_GUID(W98RW_DSCDEV, 0x77393872, 0x7773, 0x4453, 0x8B, 0x31, 0x36, 0x00, 0x00, 0x00, 0x00, 0x02);
+DEFINE_GUID(SUBTYPE_PCM, 0x00000001, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71);
+DEFINE_GUID(SUBTYPE_FLOAT, 0x00000003, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71);
+DEFINE_GUID(TYPE_AUDIO, 0x73647561, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71);
+DEFINE_GUID(FORMAT_WAVE, 0x05589F81, 0xC356, 0x11CE, 0xBF, 0x01, 0x00, 0xAA, 0x00, 0x55, 0x59, 0x5A);
+#define WAVE_FORMAT_FLOAT_ 3            /* WAVE_FORMAT_IEEE_FLOAT */
+
+/* the object an interface pointer belongs to: its field in the structure */
+#define OBJ(type, field, p) ((type *)((char *)(p) - __builtin_offsetof(type, field)))
 
 struct dsdata {                         /* buffer memory, shared by duplicates */
     LONG ref;
@@ -68,7 +82,7 @@ struct dsbuf {
     s32 g3l, g3r;                       /* 3D gains, Q15 */
     u8 acquired;                        /* DSBCAPS_LOCDEFER: given its resources (AcquireResources, Play) */
     /* DirectSound 8 effects (fx.c) */
-    void *fx;                           /* struct dsfx[nfx] */
+    struct dsfx *fx;                    /* nfx of them */
     u32 nfx;
     u8 *fxmem;                          /* the data after the effects, what the mixer reads */
     u32 fx_next;                        /* the next frame the effects process */
@@ -95,7 +109,7 @@ struct dscard {
     struct dsdev *devs;                 /* the DirectSound objects, inited ones first opened */
     u32 users;                          /* objects that hold the card */
     WAVEFORMATEX pfmt;                  /* the card's format */
-    DSWAVEFMTX afmt;          /* the format the program set on the primary buffer (afmt_n bytes) */
+    DSWAVEFMTX afmt;                    /* the format the program set on the primary buffer (afmt_n bytes) */
     u32 afmt_n;
     u32 hw_frame;
     LONG master;                        /* primary buffer volume */
@@ -109,8 +123,6 @@ struct dscard {
 };
 
 extern struct dscard card;
-int card_writeprimary(void);            /* an object of the process has DSSCL_WRITEPRIMARY */
-
 
 /* Threads of a process preempt each other in program code, and DSOUND is
  * program code (a private DLL). Its methods hold ds_cs. The mixer
@@ -118,9 +130,13 @@ int card_writeprimary(void);            /* an object of the process has DSSCL_WR
 extern CRITICAL_SECTION ds_cs;
 static inline void ds_lock(void) { EnterCriticalSection(&ds_cs); }
 static inline void ds_unlock(void) { LeaveCriticalSection(&ds_cs); }
+static inline void ds_left(int *p) { ds_unlock(); }
+/* in a method: the lock is held from here to the return */
+#define LOCKED __attribute__((cleanup(ds_left), unused)) int locked_ = (ds_lock(), 0)
 
-static inline void *zalloc_(u32 n) { return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, n); }
-static inline void zfree_(void *p) { if (p) HeapFree(GetProcessHeap(), 0, p); }
+/* ds.c */
+HRESULT format_out(const WAVEFORMATEX *src, DWORD n, LPWAVEFORMATEX f, DWORD size, LPDWORD written);
+int notify_ok(DWORD n, LPCDSBPOSITIONNOTIFY p, u32 size);
 
 /* fx.c */
 int fx_format_ok(const WAVEFORMATEX *f, int isfloat);
@@ -132,9 +148,10 @@ void fx_ahead(struct dsbuf *b, u32 need);       /* effects over the next `need` 
 void fx_restart(struct dsbuf *b, int play);
 
 /* capture.c */
-int cap_guid_ours(LPCGUID g);
-const GUID *cap_device_guid(void);
-HRESULT cap_new(REFIID iid, void **out, int is8);
+extern CRITICAL_SECTION cap_cs;
+int cap_guid(LPCGUID g);                /* names the capture device */
+HRESULT cap_new(REFIID iid, void **out);
+HRESULT cap_new8(REFIID iid, void **out);
 HRESULT duplex_new(REFIID iid, void **out);
 
 /* mix.c */
@@ -142,7 +159,6 @@ void mix_init(void);
 void mix_run(int on);
 void mix_update(void);                  /* mix up to the lead now (all objects' buffers) */
 u32 buf_play_cursor(struct dsbuf *b);   /* frames */
-s32 db_gain(LONG mb);                   /* hundredths of dB (<= 0) to Q15 */
 void buf_3d(struct dsbuf *b);           /* g3l/g3r from the 3D parameters */
 void buf_signal_stop(struct dsbuf *b);
 void buf_signal_start(struct dsbuf *b);   /* Play: notifications at the start position */

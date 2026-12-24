@@ -10,9 +10,10 @@
 #define DSDMO_H
 #include <windows.h>
 #include <mmsystem.h>
-#include "../lib/mini.h"
+#include "../lib/com.h"
 
 typedef signed int s32;
+static inline s32 sat16(s32 v) { return v > 32767 ? 32767 : v < -32768 ? -32768 : v; }
 
 #define FX_MAXP 12                      /* parameters of one effect (I3DL2 reverb: 12) */
 #define FX_BLOCK 256                    /* frames processed at a time */
@@ -27,8 +28,8 @@ struct fxfmt {
 };
 
 /* One effect's state. p[] are its parameters as the program set them
- * (in the order of its DSFX* structure); dirty asks fx_update to turn
- * them into coefficients before the next block. */
+ * (in the order of its DSFX* structure); dirty: they
+ * are to be turned into coefficients before the next block. */
 struct fx {
     int kind;
     struct fxfmt f;
@@ -42,7 +43,6 @@ struct fx {
 int fx_alloc(struct fx *x);             /* state for x->f; 0: out of memory */
 void fx_free(struct fx *x);
 void fx_reset(struct fx *x);            /* silence in the delay lines and filters */
-void fx_update(struct fx *x);           /* parameters to coefficients */
 void fx_run(struct fx *x, s32 *s, u32 frames);  /* in place, interleaved, 16-bit range */
 
 /* x87 helpers (every CPU we run on has an FPU: the 486DX and up) */
