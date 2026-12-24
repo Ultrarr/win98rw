@@ -4940,7 +4940,7 @@ ran, average (and longest). Before the return: how many of the 12 were answered 
   take 5.1 ms instead of 3.4. With that, `scripts/bench.sh` on the 486 differs from main by 5% at most in rows that vary by as much, the rest by 2%.
 - **Other pauses.** The gaps of WNDGAP and GDIGAP are 22 ms in the median (main 15 and 14) and at most 195 and 41 as before: a thread that
   a timer interrupts goes on with its quantum, where main gave the CPU to the next one. Timers there are 2 to 3 ms late (main 1 to 2).
-  64 boots without a crash; Wine's user32 and kernel32 thread tests as on main.
+  80 boots without a crash; Wine's user32 and kernel32 thread tests as on main.
 - **Left.** A thread of a lower priority next to a busy one still waits for up to 2 s; on SE it runs within 30 ms. A new thread starts after 9 ms on average, on SE after 4.
 
 ### Pictures of 8 bits on deeper surfaces
