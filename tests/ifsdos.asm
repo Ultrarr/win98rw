@@ -1,6 +1,6 @@
 ; IFSDOS.COM - DOS files on a drive that a file system driver serves
 ; through IFSMgr (IFSTEST.VXD on build/ifs.img): the kernel answers DOS's
-; redirector calls for it (kernel/kfs.c, kernel/ifsmgr.c).
+; redirector calls for it (kernel/kfsdos.c, kernel/ifsmgr.c).
 ;   - README.TXT opens on one of D: to H: and reads back as written,
 ;   - FindFirst/FindNext of X:\*.* with directories lists README.TXT,
 ;     LONGFI~1.TXT and SUB (a directory): three entries,

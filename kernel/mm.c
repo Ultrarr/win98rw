@@ -614,7 +614,7 @@ int mm_pinned(uptr lin)
     return 0;
 }
 
-/* n bytes at lin that a disk transfer is about to move (kfs.c disk_rw):
+/* n bytes at lin that a disk transfer is about to move (kfsvol.c disk_rw):
  * every page in memory, and kept there; 0 if one cannot be */
 int mm_user_hold(uptr lin, u32 n, int write)
 {

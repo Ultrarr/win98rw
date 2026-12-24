@@ -39,7 +39,7 @@ $(B)/host/msdtest: tests/host/msdtest.c kernel/usbmsd.c kernel/usb.h kernel/kfs.
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) -o $@ $<
 
-$(B)/host/shortwrite.inc: tests/host/shortwrite.py kernel/kfs.c
+$(B)/host/shortwrite.inc: tests/host/shortwrite.py kernel/kfs.c kernel/kfsint.h
 	@mkdir -p $(B)/host
 	python3 $< $@
 

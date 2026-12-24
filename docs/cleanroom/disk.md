@@ -3,8 +3,8 @@
 How the kernel serves IDE/ATA hard disks and their FAT file systems
 itself, for DOS programs in every VM and for Win32 programs, instead of
 leaving every file call to DOS and the BIOS in V86 mode. Written for
-`kernel/ata.c`, `kernel/bcache.c`, `kernel/fat.c`, `kernel/kfs.c` and the
-file calls of `w32/kernel32/file.c` and `path.c`.
+`kernel/ata.c`, `kernel/bcache.c`, `kernel/fat.c`, `kernel/kfs.c` with its
+parts `kfsvol.c`, `kfsdos.c`, `kfslock.c` and `kfsw32.c`, and the file calls of `w32/kernel32/file.c` and `path.c`.
 
 Sources, all public: the ATA/ATAPI standards of the T13 committee
 (ATA-4 to ATA-8: the task file registers, IDENTIFY DEVICE, the PIO and
@@ -312,7 +312,7 @@ From the FAT specification:
   437), 8.3 truncation, `*` turned into `?`, `.` and `..`
   resolved, characters `"*+,/:;<=>?[\]|` and control characters refused.
 
-## 5. DOS programs: the redirector (`kfs.c`)
+## 5. DOS programs: the redirector (`kfsdos.c`)
 
 A drive the kernel serves becomes a redirected drive for DOS, as a
 network redirector or MSCDEX makes one (Ralf Brown's list, INT 2Fh

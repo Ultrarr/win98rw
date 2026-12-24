@@ -287,7 +287,7 @@ static int is_off(void)             /* W98RW_DISKWAIT=OFF: as before (read once)
     return off;
 }
 
-/* A commit waits for the write-back (kfs.c), which goes on by itself: as
+/* A commit waits for the write-back (kfsw32.c), which goes on by itself: as
  * wait_end. spin: a drive that is quick at writing may be waited for with
  * the CPU on (the caller limits how long in all). */
 int kio_wait_write(struct regs *r, int spin)

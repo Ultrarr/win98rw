@@ -1,7 +1,7 @@
 /* MCI device "cdaudio", built into WINMM: Red Book audio of a CD-ROM
  * drive. The table of contents, the plays and the position are MSCDEX's
  * device requests (INT 2Fh AX=1510h, KERNEL32's W98RW_CdRequest), so they
- * work with whatever runs the drive: the kernel (kernel/kfs.c) or Windows
+ * work with whatever runs the drive: the kernel (kernel/mscdex.c) or Windows
  * drivers with CDFS.VXD, whose requests go through IOS.
  * A play the drive refuses (a data track, or no audio at all, like
  * QEMU's drive) is a silent play: it takes its time, the position moves

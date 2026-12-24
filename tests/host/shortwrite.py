@@ -5,14 +5,15 @@ import sys
 
 
 def nodes():
-    path = Path("kernel/kfs.c")
-    source = path.read_text(encoding="utf-8")
-    for start, stop in [
-        ("#define MAX_NODES ", "static struct fnode *node_find("),
-        ("static int node_hold(", "static u32 sync_all("),
-        ("static u32 cshift(", "static int node_read("),
-        ("static int node_grow(", "/* ------------------------------------------ the FAT code for an FSD"),
+    for name, start, stop in [
+        ("kfsint.h", "#define MAX_NODES ", "struct target {"),
+        ("kfs.c", "struct fnode nodes[", "struct fnode *node_find("),
+        ("kfs.c", "int node_hold(", "/* a file of volume i is open */"),
+        ("kfs.c", "static u32 cshift(", "int node_read("),
+        ("kfs.c", "static int node_grow(", "/* ------------------------------------------ the FAT code for an FSD"),
     ]:
+        path = Path("kernel") / name
+        source = path.read_text(encoding="utf-8")
         begin = source.index(start)
         end = source.index(stop, begin)
         line = 1 + source.count("\n", 0, begin)

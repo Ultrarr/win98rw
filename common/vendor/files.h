@@ -3,7 +3,7 @@
 #ifndef W98RW_VENDOR_FILES_H
 #define W98RW_VENDOR_FILES_H
 
-/* File handles, paths and volumes (kernel/kfs.c). */
+/* File handles, paths and volumes (kernel/kfsw32.c). */
 #define W98RW_FS_DRIVES                0x420
 #define W98RW_FS_OPEN                  0x421
 #define W98RW_FS_CLOSE                 0x422

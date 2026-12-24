@@ -14,8 +14,8 @@
  * Here the FAT volumes the kernel serves itself (kfs.c) stay with the
  * kernel; IFSMgr mounts the rest: partitions of other types, CD-ROM
  * drives that a port driver and CDTSD present, any drive IOS gives a
- * letter to. Their files are reached from Win32 (the vendor API, kfs.c),
- * from DOS (the redirector, kfs.c), and from VxDs (IFSMgr_Ring0_FileIO).
+ * letter to. Their files are reached from Win32 (the vendor API, kfsw32.c),
+ * from DOS (the redirector, kfsdos.c), and from VxDs (IFSMgr_Ring0_FileIO).
  * File system API hooks (IFSMgr_InstallFileSystemApiHook) see those
  * requests.
  *

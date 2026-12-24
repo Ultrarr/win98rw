@@ -4,7 +4,7 @@ The kernel's ISO 9660 file system driver (`kernel/isofs.c`) mounts
 CD-ROM volumes through IFSMgr and IOS (`kernel/ios.c`). The kernel's
 ATAPI driver (`kernel/ata.c`) or the Windows 98 CD-ROM drivers can
 serve the reads. DOS programs use MSCDEX's INT 2Fh calls
-(`kernel/kfs.c`). Windows 98's [CDFS.VXD](#windows-98s-cdfsvxd) is a
+(`kernel/mscdex.c`). Windows 98's [CDFS.VXD](#windows-98s-cdfsvxd) is a
 separate file system that can serve the same drives.
 
 Sources, all public: ECMA-119 (ISO 9660), the Joliet specification
@@ -183,7 +183,7 @@ out. An ordinary read puts nothing into the disk cache, so a program that stream
   two tracks the disc's length in frames on top. MCI's "identity" is the
   same number in decimal.
 
-## MSCDEX for DOS (kfs.c)
+## MSCDEX for DOS (mscdex.c)
 
 Windows 98 answers MSCDEX's calls in its virtual machines for the CD-ROM
 drives its file systems have. The kernel does the same for the CD-ROM
@@ -316,7 +316,7 @@ allocated when service 1 is first called, so it costs nothing without CDFS
 
 From then on VCDFSD is the FSD IFSMgr knows: its mount entry point calls
 the block's. CDFS answers INT 2Fh AX=15xxh for its drives itself, so the
-[kernel's MSCDEX](#mscdex-for-dos-kfsc) only sees the calls it leaves. The
+[kernel's MSCDEX](#mscdex-for-dos-mscdexc) only sees the calls it leaves. The
 device driver call does the whole request in the strategy entry, and CDFS
 makes the far return to the caller itself.
 
