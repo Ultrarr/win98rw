@@ -317,6 +317,34 @@ static void client_fault_end(struct regs *r)
     client_terminate(r, 0xFF);
 }
 
+/* The CPU will take the frame: IRET to a CS, EIP or SS that is not good
+ * enough for ring 3 faults in the kernel. */
+static int frame_ok(const struct regs *r)
+{
+    u32 cs, ss, lim;
+    __asm__ ("xorl %0, %0\n larl %1, %0" : "=&r"(cs) : "rm"(r->cs) : "cc");
+    __asm__ ("xorl %0, %0\n larl %1, %0" : "=&r"(ss) : "rm"(r->ss) : "cc");
+    __asm__ ("xorl %0, %0\n lsll %1, %0" : "=&r"(lim) : "rm"(r->cs) : "cc");
+    /* present, ring 3 (or conforming) code; present, ring 3, writable data */
+    return (cs & 0x9800) == 0x9800 && ((cs & 0x6000) == 0x6000 || (cs & 0x0400)) &&
+           (r->ss & 3) == 3 && (ss & 0xFA00) == 0xF200 && r->eip <= lim;
+}
+
+/* Before the return to the client (cpu.c). A program that lost its stack
+ * can hand the host any frame (its IRET through a default handler, its
+ * exception handler's answer). A DOS program ends, as on Windows 98 SE
+ * ("illegal operation"); of a Win32 program its process. */
+void dpmi_check_frame(struct regs *r)
+{
+    if (frame_ok(r))
+        return;
+    r->cs |= 3;
+    r->vec = 13;
+    r->err = r->cs & 0xFFFC;
+    if (DOSHOST || !exc_deliver(r) || !frame_ok(r))
+        client_fault_end(r);
+}
+
 /* The "MS-DOS" extensions' entry (INT 2Fh AX=168Ah): AX=0100h gives in AX
  * a ring-3 selector for the client's LDT, AX=0 the version 0100h; CF set
  * for anything else. RTM only reads its descriptors through it, so a DOS

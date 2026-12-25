@@ -316,17 +316,23 @@ Small programs drew three scenes through each API and took screenshots, on win98
 | API | Boards | Result |
 |---|---|---|
 | Glide 2 and 3 | Voodoo, Voodoo 2, Banshee, Voodoo 3 | the frame buffer has the same bytes |
+| Glide 2 from a DOS/4GW program (`GLIDE2X.OVL`, #PRN) | the same four | the same bytes, and the same as from a Win32 program |
 | SGL | PowerVR PCX2 next to a GD5446 with SE's `CIRRUSMM.DRV` | the same picture |
 | VeriteGL | V1000 | the same picture |
-| RRedline | V1000, V2200 | the same picture: fills and page flips |
+| RRedline (#PRN) | V1000, V2200 | the buffers have the same bytes: fills, triangles (flat and Gouraud), strips, fans, rectangles, dots and lines |
 
-The pictures differ only in the 58 or 230 pixels of the mouse pointer, which stood at the same place. RRedline takes the program's triangles but shows none on
-either system; it has no public headers, so our arguments may be wrong. Glide for DOS programs
-(`GLIDE2X.OVL`) was not tried. On the VBE desktop, without the Cirrus driver, SGL draws into system memory and nothing is seen.
+The pictures differ only in the 58 or 230 pixels of the mouse pointer, which stood at the same place. On the V2200 the chip takes
+no more RRedline commands after the first page flip, on SE too, so there it is one scene. The DOS program ran twice in one
+session with a Win32 Glide program between, full screen from a DOS window, and the desktop came back each time. On the VBE desktop, without the Cirrus driver, SGL draws into system memory and nothing is seen.
 
 What they needed:
 
 - Glide: [thread local storage in the TIB](../cleanroom/3dfx.md#8-glide).
+- Glide for DOS programs (#PRN), all in the [DPMI host of a DOS window](../DOSRUN.md#dpmi-in-dos-windows): data selectors with the B bit
+  for a 32-bit client, or `GLIDE2X.OVL` said "DLL load aborted" on the Voodoo 3 and the Banshee, and a mapping of the frame buffer
+  that [goes on as far as the mini-VDD's](../cleanroom/3dfx.md#glide-for-dos-programs), or Glide read and wrote the DOS
+  program's own memory. Two more were found on the way with a program that crashed: DOS/4GW printed no error report but faulted for ever, and
+  a return address without a segment stopped the kernel.
 - SGL: a device whose [loader is its own VxD](../cleanroom/configmg.md#7-nodes-at-work),
   [`_GetFreePageCount`](../cleanroom/vxd-services.md#page-service-reference) with the lockable pages, a flipping chain in video
   memory from a driver that [leaves the pitch 0](../cleanroom/ddhal.md#several-heaps), and [the window's steps](../directx/ddraw.md#the-window-in-exclusive-mode)

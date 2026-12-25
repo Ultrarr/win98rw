@@ -140,3 +140,19 @@ the frame buffer. win98rw gives SE's bytes ([results](../testing/drivers.md#the-
 Glide 3 keeps a pointer to its context in a TLS slot and reads the slot directly at `FS:[88h + 4 * index]`. So the slots must
 lie in the TIB, as on Windows 98 (80 of them, 88h to 1C7h; probe TLSP on SE). `TlsGetValue` and `TlsSetValue` use the same words. An
 index of 80 or more gives `ERROR_INVALID_PARAMETER`. W32TEST check 21.
+
+### Glide for DOS programs
+
+`GLIDE2X.OVL` is a DOS/4G library (an LE file). A program under DOS/4GW loads it and finds the functions by name (`_GRGLIDEINIT@0`).
+Observed with a probe on the Voodoo, Voodoo 2, Banshee and Voodoo 3, on both systems:
+
+- The library's start routine wants `ES` = the PSP. That of the Voodoo 3 and the Banshee also reads interrupt vector E9h of the
+  program (INT 21h AX=35E9h), where the loader has put the PSP's selector and a second one, and gives up with "Run-time library
+  initialization failure: DLL load aborted" if it finds anything else.
+  DOS/4GW stores such a vector right only when the program's data selectors have the B bit, as those of
+  Windows 98's DPMI host have for a 32-bit client.
+- It asks INT 2Fh AX=1684h for the device 27h (VXDLDR). Without an answer it maps the board with INT 31h AX=0800h.
+  On the Voodoo 3 and the Banshee it maps 16 MiB of the frame buffer but uses addresses up to 18 MiB from its start. On Windows 98 that
+  works: the address lies among the system's own, as if it came from the mapping that the mini-VDD made of the whole aperture. A DOS window here has
+  a mapping of its own, so that the desktop's [guard of the frame buffer](../DOSGFX.md) does not touch it; it is as long as the
+  mini-VDD's.

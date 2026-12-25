@@ -48,7 +48,11 @@ start:
         jne     .notd
         mov     byte [handed], 1
         jmp     .sw
-.notd:  cmp     al, 'b'
+.notd:  cmp     al, 'r'                 ; /R: an IRET to nowhere (see .bad)
+        jne     .notr
+        mov     byte [badstack], 3
+        jmp     .sw_done
+.notr:  cmp     al, 'b'
         jne     .sw
         mov     byte [badstack], 1
 .sw_done:
@@ -682,6 +686,47 @@ pm32:
         mov     esi, msg_vm
         call    print32
 
+        ; 31: a DOS program's DPMI client as on Windows 98: DS of a 32-bit
+        ; client has the B bit (DOS/4GW goes by it); an exception handler
+        ; runs on a stack of the host's below 64 KiB (DOS/4GW's is 16-bit
+        ; code)
+        movzx   eax, word [pm_ds]
+        lar     eax, eax
+        test    eax, 400000h
+        jz      .f31
+        mov     ax, 0202h
+        mov     bl, 13
+        int     31h
+        mov     [old31], edx
+        mov     [old31+4], cx
+        mov     ax, 0203h
+        mov     bl, 13
+        mov     cx, [code32]
+        mov     edx, exc31
+        int     31h
+        jc      .f31
+        push    es
+        mov     [esp31], esp
+        mov     dword [back31], .b31
+        mov     ax, 0FFFCh              ; no such descriptor
+        mov     es, ax
+.b31:   pop     es
+        cmp     dword [n31], 1
+        jne     .f31
+        mov     ax, ss
+        cmp     [ss31], ax
+        je      .f31
+        cmp     dword [sp31], 10000h
+        jae     .f31
+        mov     ax, 0203h
+        mov     bl, 13
+        mov     cx, [old31+4]
+        mov     edx, [old31]
+        int     31h
+        jc      .f31
+        mov     esi, msg_exc31
+        call    print32
+
         ; 27: INT 2Fh AX=1681h/1682h (a critical section) and AX=168Eh
         ; (the program's title, which its window reads with AX=D914h)
         mov     ax, 1681h
@@ -1052,6 +1097,9 @@ pm32:
 .f26:   mov     al, 26
         mov     esi, msg_f26
         jmp     fail32
+.f31:   mov     al, 31
+        mov     esi, msg_f31
+        jmp     fail32
 .f30:   mov     al, 30
         mov     esi, msg_f30
         jmp     fail32
@@ -1069,8 +1117,21 @@ pm32:
 ; arrives for its protected-mode handler, and that hands the host a
 ; pointer into the kernel. The host must end the client (a fault report
 ; in the log) and DOS must go on; getting past either is a failure.
+; /R: the host's default INT 1Ch gets a frame whose CS is no selector.
 .bad:   mov     esi, msg_bad
         call    print32
+        cmp     byte [badstack], 3
+        jne     .stk
+        mov     ax, 0204h
+        mov     bl, 1Ch
+        int     31h
+        mov     [old8], edx
+        mov     [old8+4], cx
+        pushfd
+        push    dword 0FFFCh
+        push    dword 1234h
+        jmp     far [old8]
+.stk:
         mov     ax, 0204h
         mov     bl, 08h
         int     31h
@@ -1245,6 +1306,23 @@ exc0:   push    ds
         inc     dword [exc_count]
         pop     ds
         add     dword [esp+12], 2       ; past the DIV
+        retf
+
+; exception 13 of check 31: on to [back31] with the stack pointer [esp31]
+exc31:  push    ds
+        push    eax
+        mov     ds, [cs:pm_ds]
+        inc     dword [n31]
+        mov     [ss31], ss
+        mov     [sp31], esp
+        mov     eax, [back31]
+        mov     [esp+8+12], eax
+        movzx   eax, word [code32]
+        mov     [esp+8+16], eax
+        mov     eax, [esp31]
+        mov     [esp+8+24], eax
+        pop     eax
+        pop     ds
         retf
 
 ; exception 0 passed on to the host's handler, which sends it to int0
@@ -1422,6 +1500,8 @@ msg_ret    db 'DPMITEST: a VxD hears when an interrupt of 0300h returns', 13, 10
 msg_ldt    db 'DPMITEST: thousands of LDT descriptors', 13, 10, 0
 msg_f30    db 'FAIL 30: 6000 LDT descriptors at once (0000h)', 13, 10, 0
 ldt_turns  dd 0
+msg_exc31  db 'DPMITEST: an exception handler has a stack of its own', 13, 10, 0
+msg_f31    db 'FAIL 31: a DOS VM', 39, 's exception handler and its stack', 13, 10, 0
 msg_f29    db 'FAIL 29: Call_When_VM_Returns for an interrupt of 0300h', 13, 10, 0
 title27    db 'DPMITEST title', 0
 title27_len equ $ - title27
@@ -1463,6 +1543,13 @@ rmseg      dw 0
 my_vm      dw 0
 hdr        times 16 db 0
 pm_ds      dw 0
+           align 4
+old31      dd 0, 0
+esp31      dd 0
+back31     dd 0
+n31        dd 0
+sp31       dd 0
+ss31       dw 0
 code32     dw 0
 mem_sel    dw 0
            align 4

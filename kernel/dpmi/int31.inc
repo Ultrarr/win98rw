@@ -271,8 +271,17 @@ static void int31(struct regs *r)
         }
         int b = block_new();
         /* a DOS VM's client maps into its own range: the shared arena is
-         * the system client's */
-        u32 lin = b < 0 || !size ? 0 : DOSHOST ? lin_take(npages) : shared_take(npages);
+         * the system client's. On Windows 98 it gets the VxDs' mapping too,
+         * and Voodoo 3's GLIDE2X.OVL maps 16 MB of the board's 32 and uses
+         * what is behind them: the new mapping goes on as far as theirs. */
+        u32 lin = 0;
+        if (b >= 0 && size && DOSHOST && phys + (size - 1) >= phys) {
+            u32 more = PAGES(off + size + (vmm_mapped_to(phys, phys + (size - 1)) - (phys + (size - 1))));
+            if (more > npages && (lin = lin_take(more)) != 0)
+                npages = more;
+        }
+        if (!lin)
+            lin = b < 0 || !size ? 0 : DOSHOST ? lin_take(npages) : shared_take(npages);
         if (!lin) { err(r, 0x8021); break; }
         if (!map_phys(lin, phys, npages, 0)) { err(r, 0x8013); break; }
         H->blocks[b] = (struct blk){ .lin = lin, .size = size, .npages = npages, .used = H->own, .phys_map = 1,
