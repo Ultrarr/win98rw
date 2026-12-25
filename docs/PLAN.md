@@ -191,7 +191,7 @@ registry, one program stopping the others. Done (#69–#74):
 Left:
 
 - [x] The LDT stayed at 1024 selectors per DPMI host (one per thread's
-  TEB; nested DOS clients share them). Done ([#PRNUM](https://github.com/Ultrarr/win98rw/pull/PRNUM)): it starts with 512 and
+  TEB; nested DOS clients share them). Done ([#801](https://github.com/Ultrarr/win98rw/pull/801)): it starts with 512 and
   [grows to all 8192](DOSRUN.md#dpmi-in-dos-windows) a selector can name, [as on SE](testing/dos.md#descriptors-a-program-can-have).
 - [x] Internal reads, module loads and writes stalled the desktop. Done ([#667](https://github.com/Ultrarr/win98rw/pull/667)):
   [INI files, pictures, icons, sounds, COM servers and the FAT](BENCH.md#reads-and-writes-inside-the-system)
