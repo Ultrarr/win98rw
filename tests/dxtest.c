@@ -339,10 +339,10 @@ static void t_alttab(IDirectDraw *dd, DWORD desk_w, DWORD desk_bpp)
  * driver's modes. W16RECT.DRV counts the calls (escape 7018h). */
 static void t_driver_palette(void)
 {
-    HDC dc = GetDC(NULL);
+    HDC dc = GetDC(win);           /* the screen DC changes no colours behind an active window */
     WORD r[5], r2[5];
     if (ExtEscape(dc, 0x7018, 0, NULL, sizeof r, (LPSTR)r) <= 0 || GetDeviceCaps(dc, BITSPIXEL) != 8) {
-        ReleaseDC(NULL, dc);
+        ReleaseDC(win, dc);
         return;                     /* not W16RECT.DRV at 8 bpp */
     }
     CHECK(r[0] > 0, "GDI gave the display driver no SetPalette call");
@@ -364,7 +364,7 @@ static void t_driver_palette(void)
     SelectPalette(dc, old, FALSE);
     RealizePalette(dc);
     DeleteObject(pal);
-    ReleaseDC(NULL, dc);
+    ReleaseDC(win, dc);
 }
 #endif
 
