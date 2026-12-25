@@ -134,6 +134,12 @@ up to 300 lines at double size.
 mode's virtual screen (640 wide). The window shows the system's pointer;
 the driver draws no cursor of its own in graphics modes.
 
+**Colours.** On a 256-colour screen the window realizes the DAC's 256
+colours as its palette, in the foreground when it is active, so a game
+looks as it does on the full screen. It did not until 25.12: the picture
+was drawn with the 20 colours of the system (Duke Nukem 3D on the 486
+image, whose desktop has 256 colours).
+
 **The keyboard.** The window gives the VM a key's make code when it goes
 down (again for each repeat) and its break code when it goes up, as
 USER32 reports them from the kernel's key events, so a game sees how

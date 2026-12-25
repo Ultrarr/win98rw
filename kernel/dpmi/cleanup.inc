@@ -116,6 +116,7 @@ static void cleanup(void)
     H->mouse_cb = 0;
     memset(H->rmcb, 0, sizeof H->rmcb);
     H->vif = 1;
+    H->if_steps = 0;
     H->active = 0;
 }
 

@@ -213,9 +213,17 @@ program in a DOS window nothing is allocated.
   flag, a DOS VM's client with IOPL 0. Its port I/O faults through the
   TSS bitmap and the kernel performs it with the same virtual devices a
   V86 program sees (the PIC, PIT, DMA, the keyboard controller, VGA,
-  Sound Blaster); CLI, STI, PUSHF/POPF and INT 31h AX=0900h-0902h work on
-  a virtual interrupt flag. A client that keeps interrupts off for
-  250 ms in protected mode has them turned back on (logged).
+  Sound Blaster); CLI, STI and INT 31h AX=0900h-0902h work on a virtual
+  interrupt flag. POPF does not fault at IOPL 0 and leaves IF alone, so
+  `PUSHF, CLI, ..., POPF`, which sound libraries use, would leave the
+  virtual flag off. After a CLI right behind a PUSHF (or PUSHF, POP reg)
+  the client therefore runs in single steps up to its POPF, which the
+  kernel does with the virtual flag (`if_step` in
+  `kernel/dpmi/callbacks.inc`, at most 20,000 instructions; Doom II's
+  longest way is about 5,100). DPMITEST check 12. Without it Doom II with
+  a Sound Blaster lost the keyboard after a few shots. A client that keeps
+  interrupts off for 250 ms in protected mode by another way has them
+  turned back on (logged).
 - Interrupts: an IRQ while the client runs goes to its protected-mode
   handler (or reflects to real mode); one that comes while it is in real
   mode (a DOS call, a 0300h call) and is hooked in protected mode goes up

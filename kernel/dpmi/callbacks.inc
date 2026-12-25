@@ -24,6 +24,7 @@ void dpmi_vif_watch(struct regs *r)
                 H->vm->id, vtd_ms_seen() - H->vif_off_ms, r->cs, r->eip);
     H->vif_lost = 1;
     H->vif = 1;
+    if_steps_end(r);
 }
 
 /* Protected-mode code on the locked stack, for an interrupt or a callback
@@ -176,6 +177,91 @@ static int str_mem(struct regs *r, u16 sel, u32 *off, int asz, int size, int wri
     return 1;
 }
 
+/* PUSHF, CLI, ..., POPF: how sound libraries and C runtimes turn
+ * interrupts off for a few instructions. At IOPL 0 only the CLI faults:
+ * POPF leaves IF alone without a word, and vif would stay off. So after a
+ * CLI that follows a PUSHF (its flags maybe taken off the stack at once)
+ * the client runs in single steps up to the POPF, done here with vif, as
+ * the PUSHFs on the way are (nested pairs). At most IF_STEPS (Doom II's
+ * sound code takes 5100): what takes longer has VIF_LOST_MS
+ * (dpmi_vif_watch). */
+#define IF_STEPS 20000
+
+static int cli_after_pushf(uptr a)
+{
+    if (!readable(a - 2, 2))
+        return 0;
+    u8 b = peek8(a - 1);
+    return b == 0x9C || ((b & 0xF8) == 0x58 && peek8(a - 2) == 0x9C);
+}
+
+/* PUSHF or POPF at the client's CS:EIP, n bytes long, with vif for IF */
+static int flags_insn(struct regs *r, int push, int osz, u32 n)
+{
+    uptr base = sel_base((u16)r->ss);
+    int big = sel_big((u16)r->ss);
+    u32 w = osz ? 4 : 2, sp = seg_off(big, r->esp), at = push ? seg_off(big, sp - w) : sp;
+    if (!client_mem(base + at, w, push))
+        return 0;                   /* the instruction faults by itself */
+    if (push) {
+        u32 fl = cur_flags(r) & ~EFL_TF;
+        if (osz)
+            poke32(base + at, fl & 0x00FCFFFFu);
+        else
+            poke16(base + at, (u16)fl);
+        set_off(&r->esp, big, at);
+    } else {
+        u32 fl = osz ? peek32(base + at) : peek16(base + at);
+        u32 m = FLAG_MASK | (osz ? EFL_AC | EFL_ID : 0);
+        r->eflags = (r->eflags & ~m) | (fl & m);
+        set_off(&r->esp, big, sp + w);
+        vif_set((fl & EFL_IF) != 0);
+    }
+    set_off(&r->eip, sel_big((u16)r->cs), r->eip + n);
+    return 1;
+}
+
+/* The client is about to run the instruction at CS:EIP on its way to the
+ * POPF: goes on in single steps, or ends them. */
+static void if_step(struct regs *r)
+{
+    int big = sel_big((u16)r->cs);
+    while (!H->vif && H->if_steps && --H->if_steps) {
+        uptr a = sel_base((u16)r->cs) + seg_off(big, r->eip);
+        int osz = big;
+        u32 n = 1;
+        if (!readable(a, 2))
+            break;
+        u8 op = peek8(a);
+        if (op == 0x66) {
+            osz ^= 1;
+            op = peek8(a + 1);
+            n = 2;
+        }
+        if ((op != 0x9C && op != 0x9D) || !flags_insn(r, op == 0x9C, osz, n)) {
+            r->eflags |= EFL_TF;
+            return;
+        }
+    }
+    H->if_steps = 0;
+    r->eflags &= ~EFL_TF;
+    if (H->vif)
+        vm_deliver_pending(r);
+}
+
+/* cpu.c: a debug trap of the client. 1: one of these single steps. */
+int dpmi_if_step(struct regs *r)
+{
+    if (!DOSHOST || !H->if_steps)
+        return 0;
+    dpmi_debug_trap(r);             /* a watchpoint of the client's at the same time */
+    u32 d6;                         /* B0-B3 may be left from an earlier trap; BS would be as well */
+    __asm__ volatile("mov %%dr6, %0" : "=r"(d6));
+    __asm__ volatile("mov %0, %%dr6" :: "r"(d6 & ~0x4000u));
+    if_step(r);
+    return 1;
+}
+
 /* #GP of a DOS VM's client at IOPL 0: CLI, STI, HLT, and port I/O on a
  * port the VM traps (IN, OUT, INS, OUTS, with REP), done as its V86 code
  * would have them. 0: not one of these, a fault of the client. */
@@ -207,6 +293,8 @@ static int dos_gp(struct regs *r)
     int size = (op & 1) ? (osz ? 4 : 2) : 1, port = -1;
     switch (op) {
     case 0xFA:                      /* CLI */
+        if (H->vif && !(r->eflags & EFL_TF) && cli_after_pushf(cb + seg_off(big, r->eip)))
+            H->if_steps = IF_STEPS;
         vif_set(0);
         break;
     case 0xFB:                      /* STI */
@@ -268,7 +356,9 @@ static int dos_gp(struct regs *r)
         }
     }
     set_off(&r->eip, big, r->eip + n);
-    if (op == 0xFB)
+    if (H->if_steps)                /* the next one comes without a trap */
+        if_step(r);
+    else if (op == 0xFB)
         vm_deliver_pending(r);
     else if (op == 0xF4)
         vm_yield(r);
