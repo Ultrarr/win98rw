@@ -4484,8 +4484,57 @@ gap the longest time a busy peer process did not run. ms.
 - **Cost.** One page more is in use and KERNEL32 is 1.5 KiB larger. The bench rows for files, starts, messages
   and windows changed by less than 0.5%, FM.EXE's start by −2%.
 - **Compatibility.** A main boot on the plain 486 passed with the new NLSTEST checks, and so did
-  `test-kernel32`. Not run: a physical 486, the UTF-16 forms of the
-  three calls (`GetStringTypeW` and so on), which still work out each character.
+  `test-kernel32`. Not run: a physical 486. The UTF-16 forms of the
+  three calls [followed](#utf-16-utf-7-and-memory-calls).
+
+### UTF-16, UTF-7 and memory calls
+
+The rest of [H08b](plan/win32.md#left-from-h08b): the UTF-16 forms of the text calls, UTF-7, comparing with flags,
+`HeapAlloc` with zeroing and `RtlMoveMemory`. Main `a350e77`, the change and Windows 98 SE with
+the same [CALLGAP](testing/win32.md#pauses-in-long-dll-calls), 486 with 20 MiB on the clock of
+the [bench](#how-we-measure), one run each, [all numbers](bench/wide-calls.json).
+1 MiB characters a call where nothing else is said. The gaps of `HeapAlloc` on both
+of our builds are those of memory used before. ms.
+
+| Call | Alone, main | Alone, now | Alone, SE | Gap, main | Gap, now | Gap, SE |
+|---|---:|---:|---:|---:|---:|---:|
+| `CompareStringW`, the same text | 8943 | 175 | fails | 8929 | 21 | fails |
+| `CompareStringW`, every letter in the other case | 9019 | 1300 | fails | 9009 | 21 | fails |
+| `CompareStringW` without symbols, 512 Ki | 2495 | 149 | fails | 2486 | 21 | fails |
+| `CompareStringA` without symbols, 512 KiB | 3305 | 75 | 528 | 3297 | 21 | 11 |
+| `GetStringTypeW` | 3973 | 456 | fails | 3968 | 21 | fails |
+| `LCMapStringW` to upper case | 1020 | 526 | fails | 1013 | 21 | fails |
+| UTF-16 to UTF-7, 512 Ki | 2720 | 992 | 838 | 2712 | 23 | 12 |
+| UTF-7 to UTF-16, 512 Ki | 795 | 877 | 1224 | 789 | 24 | 15 |
+| `RtlMoveMemory`, 5 MiB | 44 | 43 | 42 | 45 | 21 | 11 |
+| The same up over itself | 263 | 44 | 43 | 262 | 20 | 11 |
+| `RtlZeroMemory`, 6 MiB | 53 | 53 | 51 | 53 | 20 | 11 |
+| `HeapAlloc` with zeroing, 4 MiB | 90 | 2 | 1 | 37 | 20 | 1 |
+| The same in memory used before | 51 | 50 | 1 | 36 | 16 | 1 |
+
+- **The UTF-16 calls do not exist on SE.** `GetStringTypeW`, `LCMapStringW`, `CompareStringW`, `lstrcmpW` and
+  `lstrcmpiW` return 0 there with error 120 (`ERROR_CALL_NOT_IMPLEMENTED`), whatever the arguments. Ours work, and
+  one comparison stopped every other program for 9 s, long enough for the watchdog's report.
+- **How.** Upper case, lower case and character type come from one table that [mkcp.py](../tools/mkcp.py) makes.
+  Comparing skips the same characters four bytes at a time and takes the general walk only for hyphens, double letters and
+  flags; that walk skips the common start too. All of it, UTF-7 and the memory calls run in the
+  [code the timer may interrupt](#h08b-text-conversions) when the program itself calls.
+- **Heap.** A block's memory that no program has had reads as zero already, so `HeapAlloc`, `GlobalAlloc` and `LocalAlloc` no longer
+  clear it, as on SE. Its pages take memory when the program first touches them. The rest is cleared as the last
+  step, when the heap is whole again and the block is the caller's. SE is faster with memory used before (1 ms):
+  it seems to give a large freed block back, ours stays with the heap.
+- **Moving up over itself** went dword by dword and now goes in parts as long as the way.
+- **Results.** The old and the new source, built for the host, gave the same return values, output and error codes in
+  10 million calls for each of three system code pages: each UTF-16 unit, random strings that end at a missing page, all
+  flags. [cptest](structure/tests.md#host-tests) checks the table.
+- **Forced switches.** A diagnostic kernel let another thread take over at 1922 of the 1973 instructions of the open
+  code. The others are branches of the comparisons and the types that the 89 short calls do not take. No
+  instruction there calls code outside. The results stayed the same, also with threads and programs ended inside.
+- **Cost.** KERNEL32 is 6.5 KiB larger and one page more is in use. The bench rows for files, starts, messages and windows
+  changed by less than 1%. Short calls take up to 0.4 µs more: 100000 `lstrcmpiA` 1042 ms (1007), moves of 11 bytes 184 ms (168);
+  20000 `HeapAlloc` and `HeapFree` 477 ms (454).
+- **Compatibility.** A main boot on the plain 486, `test-kernel32` with new checks (W32TEST 150 and 151), `test-user32`,
+  `test-gdi32`, `test-w16` and `test-dlls` passed. Not run: a physical 486.
 
 ### H08c SendMessage
 
