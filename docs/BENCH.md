@@ -270,8 +270,8 @@ One day and about 95 pull requests later, compared with the reference of
 in brackets the change since the 23rd. Unrounded:
 [`base-20261224-486.json`](bench/base-20261224-486.json),
 [`base-20261224-pmmx.json`](bench/base-20261224-pmmx.json) and
-[`base-20261224-p2.json`](bench/base-20261224-p2.json). Compare later
-builds with these.
+[`base-20261224-p2.json`](bench/base-20261224-p2.json). The later
+reference is [below](#saved-reference-of-25-december-2026).
 
 | Metric | 486-20m | pentium-32m | pentium3-64m |
 |---|---:|---:|---:|
@@ -309,7 +309,8 @@ measuring the commits in between, then with
 | Listing a folder, 5 % | #630 | `lstrcmpA`'s word sort compared the long name with the short one, once per file. | Byte by byte. |
 | Boot, 486, 0.15 of 0.34 s | #618 | All of C0000h to EFFFFh was read again for each of its free pages. | It is read once. |
 
-What stays, as the price of what the changes are for:
+What stays, as the price of what the changes are for (program starts and
+memory were won back [a day later](#saved-reference-of-25-december-2026)):
 
 - starting a program takes 5 to 7 % longer: its file is looked at before
   anything is held, so that the others run while a slow disk brings it
@@ -333,6 +334,71 @@ worst, on 23 December's code as on today's. Without `sleep=off`
 (`-icount shift=5`) nine boots of one build stayed within 5 % alone and
 with six at once, and only so the real difference showed: 2.84 s on
 23 December, 3.18 s before the fix, 3.01 s after it (local builds, QEMU 8.2.2).
+
+### Saved reference of 25 December 2026
+
+A hundred pull requests after the reference of the 24th, a program's start
+on the 486 had become slower again and more memory was in use. This is what
+came back ([#827](https://github.com/Ultrarr/win98rw/pull/827)). Unrounded:
+[`base-20261225-486.json`](bench/base-20261225-486.json),
+[`base-20261225-pmmx.json`](bench/base-20261225-pmmx.json) and
+[`base-20261225-p2.json`](bench/base-20261225-p2.json). Compare later builds
+with these. "Before" is `main` at `194c1f8` (full CI run 51783007515),
+"now" the same with the change (run @RUN@), both on QEMU 11.1.0 with the
+pinned tools.
+
+@TABLE@
+
+Where it came from (`qprof.sh`, and a list of who holds each page of memory):
+
+- **Page tables.** A program's start commits, maps to its file and unmaps
+  some thousand pages, most of them never touched. The kernel looked up the
+  page table for each one; now it does so once per table. A frame that a page
+  of a file fills is not zeroed before.
+- **Exports.** A start looks up several hundred names. KERNEL32 compares
+  their first four characters as one number.
+- **Memory taken for later.** VDMAD's 128 KiB DMA buffer was taken at
+  boot; now with the first VxD that virtualizes a DMA channel or asks for the
+  version, or the first call of the Virtual DMA Services, so not at all without such a
+  driver. VM control blocks, searches with long names, VCPI's
+  page map and VxD images take memory when they are first needed, and so do
+  GDI32's notes about bitmaps in video memory (46 KiB that every start touched).
+- **The kernel's size.** Files that run when the machine, a driver or a DOS program
+  starts are compiled with `-Os` (`KERNEL_COLD` in [`mk/kernel.mk`](../mk/kernel.mk)):
+  32 KiB. The kernel's code is never paged out.
+- **Dates.** The times of a listed file are converted without the general
+  divisions.
+
+What stays: opening a file and reading 256 KB cost 5 to 8 % more on the 486
+than on 23 December, in small steps of the file calls.
+
+#### The desktop's code on fewer pages
+
+GDI32, USER32 and KERNEL32 have about 4000 functions, and the desktop with W32PROBE and LOADGAP uses 1100 of
+them. They lay all over the code, so nearly every page of it was in memory.
+Now the ones it uses come first: `w32/{gdi32,user32,kernel32}/order.txt`
+list them, and [`tools/codeorder.py`](../tools/codeorder.py) puts the list into the linker's script.
+On the 20 MiB 486 (local build) GDI32's code took 104 KiB instead of 284, USER32's 80
+instead of 188. KERNEL32 is still loaded whole by W32RUN.
+
+A list has four groups, each without the functions of those before: the
+start up to the idle desktop, the rest of W32PROBE, then LOADGAP's
+first starts and its first texts. The last two matter on a slow disk. Without them the first text
+waited 140 ms for functions that lay far apart, with the other programs
+stopped. LOADGAP on a drive with 12 ms seeks, longest gap of the busy
+neighbour, two runs each, local builds:
+
+| Step | Before, ms | Now, ms |
+|---|---:|---:|
+| First start of a program: time / gap | 169, 160 / 6, 5 | 166, 164 / 7, 5 |
+| First FM.EXE: time / gap | 520, 533 / 52, 47 | 515, 532 / 20, 21 |
+| First text: time / gap | 59, 59 / 36, 37 | 19, 21 / 4, 6 |
+
+A function that is not in a list works as before: the list only decides which
+page it is on. Write the lists anew when much code of these DLLs is new, with
+the 486 build and what `qprof.sh` needs:
+
+    CPU=486 B=build scripts/codeorder.sh
 
 ### File calls
 
@@ -8189,6 +8255,10 @@ the two. The same starts on Windows 98 SE were not counted.
 ## Where the time goes (profiling)
 
     scripts/qprof.sh pentium 5,7 30     # profile, phases, number of lines
+
+`QPROF_START=1` counts from power-on, the idle system included (as phase 1).
+[`scripts/codeorder.sh`](../scripts/codeorder.sh) makes the DLLs'
+[lists of functions](#the-desktops-code-on-fewer-pages) from such runs.
 
 `scripts/qprof.sh` boots `build/bench.img` on one profile under `-icount`
 with the QEMU plugin [`tools/qprof`](../tools/qprof/qprof.c), which counts

@@ -47,7 +47,9 @@ offset into the first page).
 Errors: CF set, AL = code. Other functions are reflected as before.
 
 The buffer is the one VDMAD gives VxDs (`VDMAD_Request_Buffer`), 128 KiB
-below 16 MiB, so one user at a time between both.
+below 16 MiB, so one user at a time between both. Ours is made with the
+first VDS call, or the first VxD that virtualizes a channel, asks for
+VDMAD's version or requests the buffer, and then kept.
 
 ## The BIOS data byte 40:7Bh
 
