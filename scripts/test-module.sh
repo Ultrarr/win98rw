@@ -60,8 +60,8 @@ case $suite in
         run=('W32RUN DOSCYCLE')
         expect=('DOSCYCLE: PASS') ;;
     exit)
-        run=('W32RUN EXITPROB /T' 'W32RUN STKPROBE /T')
-        expect=('EXITPROB: PASS' 'STKPROBE: PASS') ;;
+        run=('W32RUN EXITPROB /T' 'W32RUN STKPROBE /T' 'W32RUN GDIEND /T')
+        expect=('EXITPROB: PASS' 'STKPROBE: PASS' 'GDIEND: PASS') ;;
     apis)
         run=('W32RUN APIPROBE /T /C')
         expect=('APIPROBE: PASS') ;;

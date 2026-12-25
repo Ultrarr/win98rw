@@ -8,10 +8,10 @@ thread while a driver waits or resume a faulted call. The separate
 [WAITVXD experiment](#run-a-win32-peer-while-waitvxd-waits) below
 allows a single peer to run during a wait.
 
-The anchors of `queue.py` match the kernel of 23 December 2026 (#680).
-Those of `queue_k32.py` are KERNEL32's of #544; it refuses today's
-`w32/kernel32` until they are updated. `mkcopies.py` and `bench.py`
-refuse today's `kernel/dioc.c` for the same reason.
+The anchors of all generators match the kernel and KERNEL32 of
+25 December 2026 (#829). Every build below was made and its win98rw boots
+passed the checkers then, except [the real drivers](#real-drivers-on-a-486).
+The SE boots were not repeated.
 
 ## Build from the repository root
 
@@ -1099,6 +1099,9 @@ checker reports this as `reused_busy` and does not require it, since
 paging on 8 MiB can end the wait first. Repeat until at least one boot
 shows it. `VTE` gives the calls and pages dropped at the end of the
 Win32 session. The checker requires the exact SE trace in every round.
+In round 10 it lets win98rw's parent write `!` before the child's C: a
+thread that waits for a signal runs at once there (#729), and the two
+processes do not wait for each other at that point.
 
 ## Compare ordinary DeviceIoControl calls
 

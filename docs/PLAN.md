@@ -251,9 +251,6 @@ Left:
 - Tomb Raider II's InstallShield setup, `D:\DATA\SETUP.EXE`, stops with
   "Error 106" in 86Box. The cause is not known.
 - The pages of the Control Panel do not follow Tab and the arrow keys.
-- GDI32 keeps the palettes a program did not delete when it ends, about
-  36 KiB for one that was used on a 256-colour desktop. Seen with DOS
-  windows ended in graphics mode; other GDI objects were not checked.
 - DOS windows, left as they are for now:
   - planar VGA graphics drawn from protected mode, mode 0Fh and VESA
     modes are not shown in a window: the program waits for the full

@@ -44,7 +44,7 @@ DOS call finishes it first. If DOS takes longer than five seconds, the
 machine goes anyway and its files stay open. XMS blocks its programs left
 are freed when any DOS machine ends.
 
-`make test-dosloop` (DOSCYCLE) ends 19 such windows, more than there are
+`make test-dosloop` (DOSCYCLE) ends 21 such windows, more than there are
 machines. `DOSHANG.COM` in them never ends: it waits for a key, loops,
 loops in a graphics mode in the window or full screen, loops as a DPMI
 client, is its own parent, or runs under COMMAND.COM. It holds 256 KiB of

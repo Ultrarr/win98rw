@@ -69,7 +69,7 @@ static HFONT dlg_font(const WORD *p, int ex, const WORD **after)
         cache[ncache].weight = weight;
         cache[ncache].italic = italic;
         strncpy_(cache[ncache].face, face, sizeof cache[ncache].face);
-        cache[ncache].f = f;
+        cache[ncache].f = gdi_share(f);
         cache[ncache].bx = base_x;
         cache[ncache].by = base_y;
         ncache++;

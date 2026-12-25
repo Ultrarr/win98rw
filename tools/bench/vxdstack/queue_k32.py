@@ -15,8 +15,8 @@ def replace(text, old, new):
 
 
 def generate():
-    names = ("k32.h", "thread.c", "device.c", "proc.c", "api.c", "exc.c", "start.c", "file.c")
-    header, thread, device, proc, api, exc, start, file = (SOURCE.joinpath(name).read_text(encoding="utf-8")
+    names = ("k32.h", "thread.c", "device.c", "proc.c", "api.c", "exc.c", "file.c")
+    header, thread, device, proc, api, exc, file = (SOURCE.joinpath(name).read_text(encoding="utf-8")
                                               for name in names)
     anchor = "    u32 as, pid, exit_code, refs;"
     header = replace(header, anchor, """    u8 vq_kill;                 /* 1 requested by parent, 2 finishing in child */
@@ -44,35 +44,16 @@ void vq_finish_pending(struct proc *p, u32 code);
     # process slot is reused. Only live threads determine the first TID.
     thread = replace(thread, "threads[i].state != T_FREE && threads[i].proc == p",
                      "threads[i].state == T_RUN && threads[i].proc == p")
-    # An asynchronous child has a real primary thread. Its handle and
-    # exit code can outlive the process handle. Preserve the synthetic
-    # signalled pair only for synchronous DOS execution.
-    start = replace(start, """        pi->hThread = h_new(H_PROC, ref);
-        if (pi->hThread != INVALID_HANDLE_VALUE) {
-            handles[(u32)pi->hThread / 4].code = code;
-            if (child)
-                child->refs++;
-        }""", """        if (child) {
-            struct thread *t = thread_by_tid(child->pid + 1);
-            pi->hThread = t && t->proc == child
-                ? h_new(H_THREAD, (u16)(t - threads + 1)) : INVALID_HANDLE_VALUE;
-            if (pi->hThread != INVALID_HANDLE_VALUE)
-                t->refs++;
-        } else {
-            pi->hThread = h_new(H_PROC, ref);
-            if (pi->hThread != INVALID_HANDLE_VALUE)
-                handles[(u32)pi->hThread / 4].code = code;
-        }""")
-
     # SE preserves the explicit ExitThread code. Ending the process
     # instead gives the primary thread a separate result of -1.
-    thread = replace(thread, """    if (!others)
-        ExitProcess(code);              /* the last one: the process ends */""",
-                     """    if (!others) {
+    thread = replace(thread, """        end_ahead(wait);
+        ExitProcess(code);""", """        end_ahead(wait);
         me->vq_exit_thread = 1;
-        ExitProcess(code);
-    }""")
-    proc = replace(proc, "    t->exit_code = code;", """    t->exit_code = t->tid == me->pid + 1 && !t->vq_exit_thread ? (u32)-1 : code;""")
+        ExitProcess(code);""")
+    anchor = "    thread_done(k32_self(), code);"
+    thread = replace(thread, anchor, anchor + """
+    if (cur->ending && k32_self()->tid == cur->pid + 1 && !k32_self()->vq_exit_thread)
+        k32_self()->exit_code = (u32)-1;""")
 
     # The primary handle probe polls an event from its EXE. Timer ticks
     # often land inside KERNEL32, where a switch is deliberately excluded.
@@ -143,30 +124,34 @@ void vq_finish_pending(struct proc *p, u32 code)
 """ + anchor)
     # A controller that was waiting for the disk comes back through its
     # file call. The count and the position are final by then.
-    anchor = """    return read_file(h, buf, n, got, K32_WAITS(), 0);
-}"""
-    file = replace(file, anchor, """    u32 wait = K32_WAITS();
-    BOOL ok = read_file(h, buf, n, got, wait, 0);
+    anchor = """    if (!at_offset(h, ov))
+        return read_file(h, buf, n, got, K32_WAITS(), 0);
+    BOOL ok = read_file(h, buf, n, &c, K32_WAITS(), 0);
+"""
+    file = replace(file, anchor, """    int at = at_offset(h, ov);
+    u32 wait = K32_WAITS();
+    BOOL ok = read_file(h, buf, n, at ? &c : got, wait, 0);
     if (wait && cur->vq_kill == 1)
         vq_terminate_wait(k32_self());
-    return ok;
-}""")
+    if (!at)
+        return ok;
+""")
     # The controller may be entering its wait after SetEvent, or already
     # suspended in 318h. Check both before executing any wait hooks.
-    anchor = "    t->waiting = 1;\n    nwaiting++;\n    u32 b = ms, c = input ? 1 : 0, e;"
+    anchor = "    t->waiting = 1;\n    nwaiting++;"
     proc = replace(proc, anchor, """    if (t->proc->vq_kill == 1)
         vq_terminate_wait(t);
 """ + anchor)
-    anchor = "    while ((e = k32_vcall(W98RW_WAIT, &b, &c, NULL, NULL, NULL)) == 1) {"
+    anchor = "    while (e == 1) {"
     proc = replace(proc, anchor, anchor + """
         if (t->proc->vq_kill == 1)
             break;""")
-    anchor = "    nwaiting--;\n    proc_reap();"
+    anchor = "    nwaiting--;\n    return e;"
     proc = replace(proc, anchor, """    nwaiting--;
     if (t->proc->vq_kill == 1)
         vq_terminate_wait(t);
-    proc_reap();""")
-    anchor = "/* something was signalled: the threads blocked on objects look again */"
+    return e;""")
+    anchor = "/* a process or thread ended: those that wait for one look again */"
     thread = replace(thread, anchor, """/* The caller has unwound k32_wait. Balance the surrounding object
  * wait too, then complete the ordinary child-side 314h/311h teardown.
  * The forced exit never returns to the EXE or calls ExitProcess. */
@@ -198,11 +183,9 @@ void vq_terminate_wait(struct thread *t)
     cleanup = """    user_thread_end(t->tid);
     dbg_thread_killed(t, code);
     dbg_thread_gone(t);
-    t->exit_code = code;
-    t->state = T_DONE;
-    k32_reap_due = 1;
+    thread_done(t, code);
     obj_wake();"""
-    thread = replace(thread, "    kill_kernel_thread(t);\n" + cleanup, """    u32 k = t->kid, defer = 1;
+    thread = replace(thread, "    k32_vcall1(W98RW_THREAD_TERMINATE, t->kid);\n" + cleanup, """    u32 k = t->kid, defer = 1;
     u32 e = k32_vcall(W98RW_THREAD_TERMINATE, &k, &defer, NULL, NULL, NULL);
     if (e == ERROR_IO_PENDING) {
         t->exit_code = code;
@@ -253,7 +236,7 @@ void vq_terminate_self(struct thread *me)
     exc = replace(exc, anchor, anchor + """
     if (b->vec == 0x400 && cur->vq_kill == 1)
         vq_terminate_wait(k32_self());""")
-    return dict(zip(names, (header, thread, device, proc, api, exc, start, file)))
+    return dict(zip(names, (header, thread, device, proc, api, exc, file)))
 
 
 def main():

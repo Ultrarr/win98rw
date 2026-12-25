@@ -26,10 +26,16 @@ static int gdi_format(UINT f)
            f == CF_DSPBITMAP || f == CF_DSPENHMETAFILE || f == CF_DSPMETAFILEPICT;
 }
 
+/* memory with a METAFILEPICT, whose metafile the clipboard has too */
+static int picture_format(UINT f) { return f == CF_METAFILEPICT || f == CF_DSPMETAFILEPICT; }
+
 static void clip_drop(int i)
 {
     if (clip[i].h) {
-        if (gdi_format(clip[i].fmt))
+        if (picture_format(clip[i].fmt)) {
+            DeleteMetaFile(((METAFILEPICT *)clip[i].h)->hMF);
+            mem_free(clip[i].h);
+        } else if (gdi_format(clip[i].fmt))
             clip[i].fmt == CF_ENHMETAFILE || clip[i].fmt == CF_DSPENHMETAFILE ? DeleteEnhMetaFile(clip[i].h)
                                                                               : DeleteObject(clip[i].h);
         else
@@ -109,18 +115,24 @@ EXPORT HANDLE WINAPI SetClipboardData(UINT f, HANDLE h)
         return NULL;
     }
     HANDLE c = NULL;
-    if (h && gdi_format(f) && f != CF_METAFILEPICT && f != CF_DSPMETAFILEPICT)
-        c = h;                      /* the GDI object itself goes to the clipboard */
+    if (h && gdi_format(f) && !picture_format(f))
+        c = gdi_share(h);           /* the GDI object itself goes to the clipboard */
     else if (h) {                   /* memory: copied where every process reads it */
         SIZE_T n = GlobalSize(h);
         if (n == (SIZE_T)-1)
             n = 0;
+        if (picture_format(f) && n < sizeof(METAFILEPICT)) {
+            SetLastError(ERROR_INVALID_PARAMETER);
+            return NULL;
+        }
         c = mem_alloc((unsigned)n);
         if (!c)
             return NULL;
         memcpy(c, GlobalLock(h), (unsigned)n);
         GlobalUnlock(h);
         GlobalFree(h);
+        if (picture_format(f))
+            gdi_share(((METAFILEPICT *)c)->hMF);
     }
     if (clip[k].fmt == f)
         clip_drop(k);

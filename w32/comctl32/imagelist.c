@@ -22,6 +22,7 @@ struct _IMAGELIST {
     int table_set;              /* the first bitmap gave the list its colours */
     COLORREF bk;
     int overlay[16];
+    int common;                 /* every process uses it (W98RW_ImageListShare) */
     LONG sheet;                 /* another number for each new img and mask */
 };
 #define IL_MAGIC 0x4C4D4949u
@@ -183,6 +184,10 @@ static int resize(struct _IMAGELIST *l, int cap, int leave)
         free_sheets(l);
     l->img = img;
     l->mask = mask;
+    if (l->common) {
+        cc_share(img);
+        cc_share(mask);
+    }
     l->sheet = InterlockedIncrement(&sheets);
     l->bits = bits;
     l->cap = cap;
@@ -304,6 +309,18 @@ EXPORT HIMAGELIST WINAPI ImageList_Create(int cx, int cy, UINT flags, int initia
         return NULL;
     }
     return l;
+}
+
+/* SHELL32: its system image lists do not go with the process that asked
+ * for them first or added an icon */
+EXPORT void WINAPI W98RW_ImageListShare(HIMAGELIST h)
+{
+    struct _IMAGELIST *l = IL(h);
+    if (!l)
+        return;
+    l->common = 1;
+    cc_share(l->img);
+    cc_share(l->mask);
 }
 
 EXPORT BOOL WINAPI ImageList_Destroy(HIMAGELIST h)
@@ -803,6 +820,7 @@ EXPORT HIMAGELIST WINAPI ImageList_Duplicate(HIMAGELIST h)
     if (!l || !(c = mem_alloc(sizeof *c)))
         return NULL;
     *c = *l;
+    c->common = 0;
     if (!resize(c, l->cap, 1)) {
         mem_free(c);
         return NULL;
@@ -868,6 +886,7 @@ static struct {
     POINT at, hot;
     HWND w;
     int in, shown;              /* entered a window; drawn in it */
+    DWORD pid;                  /* whose drag it is */
     HBITMAP save;               /* what the image covers */
     RECT r;                     /* and where */
 } drag;
@@ -924,6 +943,17 @@ static void drag_paint(int show)
     ReleaseDC(drag.w, dc);
 }
 
+/* KERNEL32: a process ended, in a drag perhaps: others may drag again */
+PROCESS_END_ENTRY EXPORT void WINAPI W98RW_ProcessEnd(DWORD pid)
+{
+    if (!drag.il || drag.pid != pid)
+        return;
+    if (drag.il != drag.first)
+        ImageList_Destroy(drag.first);
+    ImageList_Destroy(drag.il);
+    memset(&drag, 0, sizeof drag);
+}
+
 EXPORT BOOL WINAPI ImageList_BeginDrag(HIMAGELIST h, int i, int x, int y)
 {
     struct _IMAGELIST *l = IL(h), *r;
@@ -940,6 +970,7 @@ EXPORT BOOL WINAPI ImageList_BeginDrag(HIMAGELIST h, int i, int x, int y)
         done(d);
     }
     drag.il = drag.first = r;
+    drag.pid = GetCurrentProcessId();
     drag.hot.x = x;
     drag.hot.y = y;
     if (drag.in)

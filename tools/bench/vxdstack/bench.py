@@ -22,11 +22,10 @@ def generate(name):
     kernel = (root / "kernel/dioc.c").read_text(encoding="utf-8")
     anchor = "static struct dioc *slot(void)"
     kernel = splice(kernel, anchor, '#include "cost.inc"\n\n' + anchor)
-    kernel = splice(kernel, "        d->hwin32 = a[5];\n        u32 got = 0;",
+    kernel = splice(kernel, "        d->hwin32 = a[5];",
                     """        d->hwin32 = a[5];
         if (v14_cost(d, r, a, in, out, &e))
-            break;
-        u32 got = 0;""")
+            break;""")
     asm = (root / "kernel/vxdcall.asm").read_text(encoding="utf-8")
     asm += "\n" + (src / "handoff.asm").read_text(encoding="utf-8")
     guest = (root / "tests/dioctest.c").read_text(encoding="utf-8")

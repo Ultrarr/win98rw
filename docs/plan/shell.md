@@ -88,6 +88,7 @@ Done:
 | H38 | Done ([#782](https://github.com/Ultrarr/win98rw/pull/782), [#814](https://github.com/Ultrarr/win98rw/pull/814)) | [Files sent over the serial link](../W98LINK.md#replacing-a-file) with `put` and `sync` arrive under another name and take their place whole, by the new REPLACE request of W98AGENT and W98SYNC. Checked on QEMU's COM1 and, for broken links, against an agent in memory; not over a cable. |
 | H39 | Done ([#826](https://github.com/Ultrarr/win98rw/pull/826)) | [A DOS window ended from outside](../testing/dos.md#a-dos-window-ended-from-outside) (`TerminateProcess`, Close Program) takes its DOS machine along: the memory, XMS blocks and open files come back and `DOSRUN` gets the machine to itself. |
 | H40 | Done ([#830](https://github.com/Ultrarr/win98rw/pull/830)) | [Control Panel from the keyboard](../testing/shell.md#control-panel-from-the-keyboard): Tab, the arrow keys, Alt+letter, Enter, Esc and Ctrl+Tab on all eight pages, looked at on 640x480 in English and Russian. A key typed ahead of a change of the focus now [goes to the new control](../testing/win32.md#keys-that-a-program-presses), as on SE. |
+| H41 | Done ([#831](https://github.com/Ultrarr/win98rw/pull/831)) | [GDI objects a program did not delete](../testing/win32.md#gdi-objects-a-program-leaves) go when it ends. Found with DOS windows ended in graphics mode, it held for every program. |
 
 See [H01–H05](win32.md#h-stability-and-compatibility) for kernel, Win32
 and Win16 diagnostics.

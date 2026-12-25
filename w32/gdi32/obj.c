@@ -38,6 +38,7 @@ HGDIOBJ obj_new(int type)
     memset(&objs[i], 0, sizeof objs[i]);
     objs[i].type = (u8)type;
     objs[i].serial = ++obj_serial;
+    objs[i].pid = GetCurrentProcessId();
     obj_low = (int)i + 1;
     if (obj_low > obj_top)
         obj_top = obj_low;
@@ -996,6 +997,56 @@ EXPORT_TURN BOOL WINAPI DeleteObject(HGDIOBJ h)
     }
     obj_free(o);
     return TRUE;
+}
+
+/* An object that the system keeps for every process (USER32's brushes and
+ * fonts, the clipboard's, a window's region) does not go with the one that
+ * happened to make it. */
+EXPORT HGDIOBJ WINAPI W98RW_GdiShare(HGDIOBJ h)
+{
+    struct gobj *o = obj_get(h, 0);
+    if (!o)
+        return h;
+    o->pid = 0;
+    if (o->type == O_BRUSH && o->u.brush.own && (o = obj_get(o->u.brush.pattern, 0)) != NULL)
+        o->pid = 0;
+    return h;
+}
+
+/* KERNEL32: process pid ended, its windows are gone. Every object it did
+ * not delete goes, as the SDK says: the DCs first, since what is selected
+ * into one stays in use. This may run in another process, which ended it. */
+PROCESS_END_ENTRY EXPORT void WINAPI W98RW_ProcessEnd(DWORD pid)
+{
+    int files = pid == GetCurrentProcessId();   /* their handles are still ours to close */
+    for (int i = 1; i < obj_top; i++) {
+        struct gobj *o = &objs[i];
+        if (o->type != O_DC && o->type != O_MEMDC)
+            continue;
+        if (o->pid == pid) {
+            if (!files)
+                mf_lose_file(o);
+            DeleteDC(I2H(i));
+            continue;
+        }
+        struct gobj *b = o->type == O_MEMDC ? obj_get(o->u.dc->bitmap, O_BITMAP) : NULL;
+        if (b && !b->stock && b->pid == pid)
+            SelectObject(I2H(i), o->u.dc->def_bitmap);
+    }
+    for (int i = 1; i < obj_top; i++) {
+        struct gobj *o = &objs[i];
+        if (o->type == O_FREE || o->pid != pid || o->stock)
+            continue;
+        HGDIOBJ h = I2H(i);
+        if (!files && (o->type == O_EMF || o->type == O_WMF))
+            mf_lose_file(o);
+        switch (o->type) {
+        case O_EMF: DeleteEnhMetaFile(h); break;
+        case O_WMF: DeleteMetaFile(h); break;
+        case O_CSPACE: DeleteColorSpace(h); break;
+        default: DeleteObject(h);
+        }
+    }
 }
 
 EXPORT DWORD WINAPI GetObjectType(HGDIOBJ h)

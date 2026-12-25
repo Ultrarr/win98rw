@@ -91,12 +91,12 @@ void v14_observe(struct ddb *dev, struct cregs *c, int result)
     if (!j)
         return;
     V14_TEST(j->device->ddb == dev && v14_inside(j, (u32)c, sizeof *c));
-    V14_TEST(c->ebp == (u32)&j->trap->edi && c->ebx == vmm_handle(vm_cur));
+    V14_TEST(c->ebp == (u32)&j->trap->edi && c->ebx == (u32)dev);
     if (result < 0) {
         V14_TEST(!j->entered && c->eax == W32_DEVICEIOCONTROL);
         struct diocparams *p = (struct diocparams *)c->esi;
         V14_TEST(v14_inside(j, (u32)p, sizeof *p) && p->pgot == j->count);
-        V14_TEST(p->vm == c->ebx && p->code == V14_CODE && p->hdevice == j->h);
+        V14_TEST(p->vm == vmm_handle(vm_cur) && p->code == V14_CODE && p->hdevice == j->h);
         V14_TEST(p->in == j->in && p->nin == V14_INPUT && p->out == j->out && p->nout == j->nout);
         V14_TEST(!p->overlapped && p->tag == j->device->tag && p->internal2 == (u32)dev);
         j->params = c->esi;

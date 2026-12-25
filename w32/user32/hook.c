@@ -219,7 +219,7 @@ EXPORT int WINAPI SetWindowRgn(HWND h, HRGN r, BOOL redraw)
     int i = r ? rgn_slot(NULL) : -1;
     if (i >= 0) {
         rgns[i].h = h;
-        rgns[i].r = r;
+        rgns[i].r = gdi_share(r);       /* the system's from now on, as in Windows */
     }
     if (redraw && ISVIS(w))
         expose(&w->wr);

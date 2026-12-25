@@ -354,3 +354,85 @@ static __attribute__((noinline)) void mix_rows_map(u8 *q, int dp, const u8 *p, i
         }
     }
 }
+
+/* the 0, 2, 3, 6 or 9 bytes of pixels at an edge */
+static inline __attribute__((always_inline)) void mix_keep(u8 *to, const u8 *from, int bytes)
+{
+    if (!bytes)
+        return;
+    if (bytes >= 6) {
+        *(dword_ *)to = *(const dword_ *)from;
+        to += 4, from += 4;
+        if (bytes == 6) {
+            *(half_ *)to = *(const half_ *)from;
+            return;
+        }
+        *(dword_ *)to = *(const dword_ *)from;
+        to[4] = from[4];
+        return;
+    }
+    *(half_ *)to = *(const half_ *)from;
+    if (bytes == 3)
+        to[2] = from[2];
+}
+
+/* mix_rows_map for a small picture under a pattern, whose rows all have
+ * their code: a row goes on over the pixels before and after it up to the
+ * dwords' edges, which then get back what they had. That takes less than to
+ * draw the edges by themselves. Not where it would be seen (the screen). The
+ * source is read so far too: its first or last row in memory may have nothing
+ * there and goes to mix_rows_map. 0: nothing is drawn. */
+static __attribute__((noinline)) int mix_rows_over(const struct surf *ds, u8 *q, const struct surf *src, const u8 *p, int x, int y,
+                                                   int n, int h, int bypp, const u32 *map)
+{
+    const int unit = mix_unit(bypp), before = x & (unit - 1), behind = -(x + n) & (unit - 1);
+    const int from = x - before, to = x + n + behind, most = (to & -8) - from;
+    if (((before | behind) && (ds->is_screen || to > ds->w)) || (from >> 3 == to >> 3 && (from & 7)))
+        return 0;
+    const int sp = src->pitch, dp = ds->pitch;
+    const u8 *low = sp < 0 ? src->bits + (src->h - 1) * sp : src->bits, *high = low + src->h * (sp < 0 ? -sp : sp);
+#define INSIDE(P) ((P) - before >= low && (P) + n + behind <= high)
+    if (!INSIDE(p)) {
+        mix_rows_map(q, 0, p, 0, x, y, n, 1, bypp, map, &mixed.line[y & 7]);
+        p += sp, q += dp, y++, h--;
+    }
+    if (h > 0 && !INSIDE(p + (h - 1) * sp)) {
+        h--;
+        mix_rows_map(q + h * dp, 0, p + h * sp, 0, x, y + h, n, 1, bypp, map, &mixed.line[(y + h) & 7]);
+    }
+#undef INSIDE
+    const int into = -most & (MIX_LOOP - 1), times = (most + into) / MIX_LOOP;
+    const int entry = into / unit, ending = (to & 7) / unit;
+    const int left = before * bypp, right = behind * bypp, end = (to - from) * bypp - right;
+    const struct mix *m = &mixed.line[y & 7];
+    const int skip = times ? into * bypp : 0;   /* what the loop's entry leaves out */
+    q -= left;
+    p -= before + (times ? into : 0);
+    for (; h > 0; h--, q += dp, p += sp) {
+        u8 was[2][12] __attribute__((aligned(4)));
+        const u8 *s = p;
+        u8 *t = q - skip;
+        u32 a, b, d;
+        mix_keep(was[0], q, left);
+        mix_keep(was[1], q + end, right);
+#define GO(CODE, TIMES) \
+        __asm__ volatile("pushl %%ebp\n\t" \
+                         "pushl %%edx\n\t" \
+                         "call *%%eax\n\t" \
+                         "popl %%edx\n\t" \
+                         "popl %%ebp" \
+                         : "=a"(a), "=b"(b), "=d"(d), "=S"(s), "=D"(t) \
+                         : "0"(CODE), "1"(0), "2"(TIMES), "3"(s), "4"(t), "c"(map) \
+                         : "cc", "memory")
+        if (times)
+            GO(m->code + m->at[entry], times);
+        if (ending)
+            GO(m->code + m->last[ending], 0);
+#undef GO
+        mix_keep(q, was[0], left);
+        mix_keep(q + end, was[1], right);
+        if (++m == mixed.line + 8)
+            m = mixed.line;
+    }
+    return 1;
+}

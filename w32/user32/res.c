@@ -250,7 +250,7 @@ static HICON new_icon(HBITMAP color, HBITMAP mask, int w, int h, int cursor, int
     while (i < icon_tab.cap && icons[i].used)
         i++;
     if (i < icon_tab.cap || dyntab_grow(&icon_tab, i + 1)) {
-        struct icon x = { 1, 0, w, h, hx, hy, cursor, color, mask, NULL, 0, 0, NULL, NULL };
+        struct icon x = { 1, 0, w, h, hx, hy, cursor, gdi_share(color), gdi_share(mask), NULL, 0, 0, NULL, NULL };
         icons[i] = x;
         return handle_of(&icons[i]);
     }
@@ -416,11 +416,15 @@ static HICON load_icon(HINSTANCE inst, LPCSTR name, int cx, int cy, int shared)
     return load_image(inst, name, cx, cy, shared, 0);
 }
 
-/* the icons from a process's own modules go when it ends */
+static void cursor_lost(HCURSOR c);
+
+/* The icons from a process's own modules go when it ends. Those it made
+ * (CreateIcon) stay, as on Windows 98 SE (tools/apiprobe/owner.c). */
 PROCESS_END void icons_end(DWORD pid)
 {
     for (u32 i = 0; i < icon_tab.cap; i++)
         if (icons[i].used && icons[i].pid == pid) {
+            cursor_lost(handle_of(&icons[i]));
             icon_free(&icons[i]);
             icons[i].used = 0;
         }
@@ -942,6 +946,17 @@ static HCURSOR cur_cursor;
 static int cur_none, cur_step;
 static DWORD cur_due;
 
+/* c goes with its process: its shape stays until the next SetCursor, which
+ * must not take a new cursor with the same handle for the one shown */
+static void cursor_lost(HCURSOR c)
+{
+    if (c != cur_cursor)
+        return;
+    cur_cursor = NULL;
+    cur_none = 0;
+    cur_due = 0;
+}
+
 static void cursor_show(struct icon *ic)
 {
     if (!gdi_cursor_shape)
@@ -1015,8 +1030,8 @@ static void cursor_put(struct icon *ic, struct icon *from)
         }
     }
     icon_free(ic);
-    ic->color = color;
-    ic->mask = mask;
+    ic->color = gdi_share(color);
+    ic->mask = gdi_share(mask);
     ic->cbits = bits;
     ic->ani = a;
     ic->hx = from->hx;
