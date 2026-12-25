@@ -45,6 +45,7 @@ group video && for m in $(machines 486:20 pentium3:64); do
         "GFXTEST: a CD's file and sector read into four planes" 'DOSPRMPT: PASS' 'ALL TESTS DONE'
     never 'mini-VDD .* PNP_NEW_DEVNODE'     # W98RW_VDD_PNP=0 on this disk
     times 2 'GUITEST: PASS'
+    times 2 'STRINGS: PASS'                 # text through the chip, then with the older chips' subset
     # the blitter did the work: copies and fills in both DXTEST runs that use it
     times 2+ 'ddraw: Cirrus Logic CL-GD5446 did [1-9][0-9]* copies and [1-9][0-9]* fills'
     report "cirrus-$id" 'DXTEST: (speed|device)|KDRVTEST: (frame|interrupt)|cursorshot'

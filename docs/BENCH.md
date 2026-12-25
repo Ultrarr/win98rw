@@ -8231,6 +8231,64 @@ A time is the median of three rounds of at least 0.3 s each. The clock is
 counter. Every line is on the disk before the next test starts, so after a
 hang the file shows how far it got.
 
+### Text and waking a thread on the 486
+
+In QEMU's 486 with 20 MB W98BENCH was slower on win98rw than on Windows
+98 SE in a few lines: text (`gdi.text`, `gdi.arial`), waking another thread
+(`thr.switch`) and the clock (`clk.ask`). `LAPPROBE`
+([source](../tools/diskbg/lapprobe.c)) has each of them alone, in
+microseconds at 32 ns an instruction (`PROBE=LAPPROBE scripts/wndgap.sh`,
+half a minute, the same numbers every time; on SE from StartUp):
+
+| | before | now | Windows 98 SE |
+|---|---:|---:|---:|
+| `wake`: SetEvent, another thread answers with SetEvent | 257.6 | 127.0 | 116.5 |
+| `own-event`: SetEvent and a wait for the same event | 32.8 | 10.7 | 27.1 |
+| `counter`: QueryPerformanceCounter | 20.2 | 4.5 | 5.3 |
+| `ticks`: GetTickCount | 19.9 | 4.1 | 0.3 |
+| `text-fixed`: a line of 62 characters, ANSI_FIXED_FONT | 421 | 193 | 184 |
+| `text-arial`: the same in Arial, 13 pixels | 444 | 220 | 213 |
+| `text-gui`: the same in DEFAULT_GUI_FONT | 400 | 186 | 184 |
+| the same three without the background | 397, 420, 377 | 191, 219, 184 | 182, 210, 181 |
+| `text-ok`: two characters | 68.6 | 64.4 | 32.5 |
+
+- **The clock.** Every `GetTickCount` and `QueryPerformanceCounter` was a call
+  into the kernel, 600 instructions, and so were the clock reads inside
+  waits: 4 of the 11 kernel calls of one `wake`. The kernel's count of timer
+  periods is now on the hint page (`struct w98rw_clock`,
+  [clock.h](../common/vendor/clock.h)), and KERNEL32 reads the timer chip
+  itself, with interrupts off for three port accesses. While the PC speaker
+  plays samples the timer has another period: KERNEL32 asks the kernel
+  then. The counter can start over a moment before its interrupt comes; a
+  first version then went back by a period in about one of 60 loops of
+  half a second on a busy host. Now the time stands still until the
+  interrupt (W32TEST 162).
+- **Waits.** A wait without a time limit does not read the clock, nor does the
+  kernel for the slices in which KERNEL32 looks at a long wait again
+  (`W98RW_WAIT_ABOUT`). `SetEvent` for a thread of the same priority that is
+  not due yet does not ask for a switch that would not happen. The calls
+  with which threads wait, wake and yield have a short way through the
+  kernel's trap handler (`dpmi_thread_call`).
+- **Text.** Four fifths of the time went into single characters: for every row
+  of each the processor read two dwords from the video memory, changed the
+  pixels and wrote them back. Now a string is put together with a bit for a
+  pixel, and [the chip gives it its colours](directx/hal.md#text). In QEMU
+  the chip's own work takes no time, as with SE's driver, which has the
+  chip do it too.
+- **Without a chip** (`W98RW_ACCEL=0`) a line with its background takes 468, 447
+  and 336 us (before: 479, 486, 426), but the video memory is no longer read,
+  which on a real card costs more than any of these instructions.
+  This model does not show that.
+- **More for a busy program:** a program that looks at the clock all the time next to
+  another one now computes 93% of the time where it was 79% (LOWPRIO's
+  `share` and `busy`); how they share is unchanged.
+- The pixels are the same: STRINGS ([strings.c](../tests/strings.c)), 600 random
+  strings on the screen at 8, 16, 24 bits, with the chip, with the older chips' subset
+  and without, and on bitmaps.
+- **Still behind SE:** short strings, whose cost is the call itself, a picture in
+  memory of 320x200 (11.8 ms, SE 7.4) and a scroll (42 us, SE 26).
+  `GetTickCount` reads the chip; SE has a counter in memory.
+
 ## The reference image
 
 The same Windows 98 installation is the reference for everything that is

@@ -161,7 +161,7 @@ DISKBG += LOADGAP:loadgap FLUSHGAP:flushgap FSDWAIT:fsdwait WRITESPD:writespd SW
 # (SAVETIME), of a list view (LVTIME), of paths, curves and regions
 # (CURVTIME); checksums of random drawing, the same on two builds of GDI32
 # (DRAWSUM)
-DISKBG += WNDGAP:wndgap GDIGAP:gdigap CPUSHARE:cpushare SIGNALS:signals LOWPRIO:lowprio INVPROBE:invprobe \
+DISKBG += WNDGAP:wndgap GDIGAP:gdigap CPUSHARE:cpushare SIGNALS:signals LOWPRIO:lowprio LAPPROBE:lapprobe INVPROBE:invprobe \
 	TEXTTIME:texttime SAVETIME:savetime CURVTIME:curvtime DRAWSUM:drawsum
 $(foreach p,$(DISKBG),$(eval $(call diskbg,$(word 1,$(subst :, ,$p)),$(word 2,$(subst :, ,$p)))))
 $(eval $(call diskbg,LVTIME,lvtime,,comctl32))
@@ -239,6 +239,9 @@ GUIPARTS := SENDTEST:sends TURNTEST:turns DEFERTST:defer EDITTEST:edits FIELDTST
 	SCROLBAR:scrollbar COMBOLK:combolook PARTEST:params UPDTEST:updates MOVETEST:moves SAVETEST:saves \
 	MDITEST:mdi PAINTTEST:paints TYPETEST:typing
 $(foreach p,$(GUIPARTS),$(eval $(call console,$(word 1,$(subst :, ,$p)),tests/guitest/$(word 2,$(subst :, ,$p)).c,-DALONE)))
+
+# text as a whole string, on the screen and on bitmaps
+$(eval $(call console,STRINGS,tests/strings.c))
 
 # --- Win32 system tests ----------------------------------------------------
 $(eval $(call console,W32TEST,tests/w32test.c))

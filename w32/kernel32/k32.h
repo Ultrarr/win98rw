@@ -474,9 +474,11 @@ void *shared_alloc_as(u32 size, u32 *handle, int reserve);
 u32 k32_ms(void);                   /* milliseconds since boot (kernel clock) */
 u64 k32_counts(void);               /* PIT counts since boot */
 void k32_yield(void);
-u32 k32_wait(u32 ms, int input);    /* until woken (0), ms passed or input (1) */
+u32 k32_wait(u32 ms, int how);      /* until woken (0), ms passed or input (1) */
+#define WAIT_ABOUT W98RW_WAIT_ABOUT /* how: a time to look again, not one to keep */
 void k32_wake(u32 tid);             /* a thread in k32_wait goes on (0: all) */
 void k32_signal(u32 tid);           /* the same, and before the end of this thread's quantum if it may */
+void thread_signal(const struct thread *t);     /* the same with the thread at hand */
 void obj_wake(void);                /* threads blocked on objects look again: a process or thread ended */
 void watch_touch(void *buf, u32 n);     /* mem.c: a read into memory with a write watch */
 int map_holds(u32 addr, u32 private);   /* mapping.c: 1 a page of a view, not VirtualAlloc's; 2 one of SEC_RESERVE */

@@ -505,6 +505,28 @@ static void vendor_call(struct regs *r)
     vendor_dispatch(r);
 }
 
+/* cpu.c, before anything else is looked at: a Win32 thread that waits,
+ * wakes another one or gives the CPU away. Two threads that wake each other
+ * do little else. Only calls that touch no memory of the program: nothing
+ * here catches a fault. 0: another call, 1: done, and the way back to the
+ * program is as ever, 2: done, and the same thread goes on as it came (on
+ * its flat stack): there is nothing to look at on the way. */
+int dpmi_thread_call(struct regs *r)
+{
+    if (r->vec != 13 || r->eip != STUB_VENDOR || (r->eflags & EFL_VM) || !is_host32(r->cs) || !(r->err & 2) || !H->active || H->if_steps)
+        return 0;
+    switch (r->eax) {
+    case W98RW_WAIT: case W98RW_WAKE: case W98RW_WAKE_AND_WAIT: case W98RW_WAKE_AND_SWITCH:
+    case W98RW_YIELD: case W98RW_TAKE_TURN: {
+        r->eip += 2;                /* on to the RETF */
+        u32 ct = H->ct_cur;
+        as_vendor_call(r);
+        return ct == H->ct_cur && sel_big((u16)r->ss) ? 2 : 1;
+    }
+    }
+    return 0;
+}
+
 static int client_trap(struct regs *r);
 
 int dpmi_trap(struct regs *r)

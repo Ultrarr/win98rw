@@ -55,6 +55,8 @@ struct pci_dev {
 struct accel_ops {
     BOOL (*fill)(DWORD off, DWORD pitch, int bypp, int w, int h, DWORD color);
     BOOL (*copy)(DWORD doff, DWORD dpitch, DWORD soff, DWORD spitch, int bypp, int w, int h, DWORD flags, DWORD key);
+    u32 expand_bpp;
+    BOOL (*expand)(DWORD off, DWORD pitch, int bypp, int w, int h, DWORD src, DWORD fg, DWORD bg, int clear);
     int (*busy)(void);
     void (*ready)(u8 *vram);
     u32 cur_off;

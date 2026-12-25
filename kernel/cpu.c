@@ -374,7 +374,12 @@ int isr_dispatch(struct regs *r)
         vm_frame = r;
         vmm_client_enter(r);
     }
-    if (to_vm && !(r->eflags & EFL_VM)) {
+    int thread_call = to_vm ? dpmi_thread_call(r) : 0;
+    if (thread_call) {
+        mm_pins_clear();
+        if (thread_call == 2)
+            return 0;
+    } else if (to_vm && !(r->eflags & EFL_VM)) {
         if (!k_setjmp(&client_jb)) {
             client_armed = r;
             dispatch(r);

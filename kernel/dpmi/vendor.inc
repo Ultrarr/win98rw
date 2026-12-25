@@ -170,7 +170,9 @@ static void as_vendor_call(struct regs *r)
          * (USER32's power thread, apm.c), bit 4 = when the count of
          * requests for the message server (hint page) is no longer EDX
          * (appy.c). Bit 2 also wakes when that server is wanted and does
-         * not run: the Close Program thread starts it. EAX = 0 when
+         * not run: the Close Program thread starts it. Bit 5: the time
+         * may be a PIT period late, it only makes the caller look again
+         * (KERNEL32's waits for objects): the PIT is not read. EAX = 0 when
          * another thread woke it, 2 when its time or an interrupt did, 1
          * when no thread can run now (the caller rests the CPU and calls
          * again) */
@@ -187,9 +189,13 @@ static void as_vendor_call(struct regs *r)
         if (!(r->ecx & 2) || t->state != CT_WAIT) {
             t->wake_irqs = irq_events;
             /* One timestamp for setting the deadline and choosing who runs. */
-            if (r->ebx != NO_DUE)
-                now = vtd_ms();
-            t->wake_ms = r->ebx == NO_DUE ? NO_DUE : now + r->ebx;
+            if (r->ecx & W98RW_WAIT_ABOUT) {
+                t->wake_ms = vtd_ms_seen() + vtd_ms_slack() + r->ebx;
+            } else {
+                if (r->ebx != NO_DUE)
+                    now = vtd_ms();
+                t->wake_ms = r->ebx == NO_DUE ? NO_DUE : now + r->ebx;
+            }
         }
         t->wake_input = r->ecx & 1;
         t->wake_cad = (r->ecx >> 2) & 1;
@@ -205,6 +211,7 @@ static void as_vendor_call(struct regs *r)
         t->wake_msgsrv = (r->ecx >> 4) & 1;
         if (t->wake_msgsrv)
             t->msgsrv_seen = r->edx;
+        t->wake_rare = t->wake_cad | t->wake_power | t->wake_msgsrv;
         t->state = CT_WAIT;
         if (ct_ready(t, &now)) {
             r->eax = t->woke;
@@ -234,6 +241,7 @@ static void as_vendor_call(struct regs *r)
         t->wake_cad = 0;
         t->wake_power = 0;
         t->wake_msgsrv = 0;
+        t->wake_rare = 0;
         t->state = CT_WAIT;
         if (a < H->ct_cap && a != H->ct_cur) {
             if (H->cts[a].state == CT_WAIT) {

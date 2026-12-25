@@ -131,8 +131,12 @@ static int text_width(struct dc *d, const struct face *fc, const char *s, int n,
     const struct gtab *gt = dx ? NULL : face_glyphs(fc);
     int w = 0;
     if (gt) {
-        for (int i = 0; i < n; i++)
-            w += gt->adv[(u8)s[i]];
+        const u8 *c = (const u8 *)s;
+        int i = n;
+        for (; i >= 4; i -= 4, c += 4)
+            w += gt->adv[c[0]] + gt->adv[c[1]] + gt->adv[c[2]] + gt->adv[c[3]];
+        for (; i > 0; i--)
+            w += gt->adv[*c++];
         w += n * d->extra;
         if (d->extra < 0 && !fc->tt && n)
             w = farthest(d, fc, s, n);
@@ -1007,6 +1011,8 @@ static void text_code_ahead(void)
     done = 1;                           /* not before: another thread may have come here meanwhile */
 }
 
+#include "textrows.inc"
+
 static BOOL text_out(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UINT n, const INT *dx, int wait)
 {
     if (wait)
@@ -1099,8 +1105,11 @@ static BOOL text_out(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UI
         part.left += fc->hang;
     }
     /* also with ETO_OPAQUE, where the text reaches out of the rectangle */
-    if (d->bkmode == OPAQUE && !(rc && (opt & ETO_OPAQUE) &&
-                                 (clip || (box.left >= cl.left && box.top >= cl.top && box.right <= cl.right && box.bottom <= cl.bottom)))) {
+    const int back = d->bkmode == OPAQUE && !(rc && (opt & ETO_OPAQUE) &&
+                                 (clip || (box.left >= cl.left && box.top >= cl.top && box.right <= cl.right && box.bottom <= cl.bottom)));
+    if (seen == clip && text_rows(d, f, at, s, (int)n, dx, w, right, &box, back, rc && (opt & ETO_OPAQUE) ? &cl : NULL, clip))
+        goto moved;
+    if (back) {
         if (clip)
             rc_and(&box, &box, &cl);
         if (fc->big && fc->over)

@@ -34,7 +34,7 @@ main_log() {
     has 'TTTEST: PASS (TrueType)' 'TTTEST: PASS (raster)' 'TTTEST: MS Sans Serif is W98RW' 'GUITEST: PASS' \
         'GUITEST: a DOS program with DPMI ran in a DOS window' 'GUITEST: Close Program ended a program that did not respond' \
         'watchdog: thread [0-9]* ended by Ctrl+Alt+Del' 'GUITEST: the watchdog ended a thread stuck in a system DLL' \
-        'PENPROBE: PASS' 'CLRPROBE: PASS' 'HATCHPRB: PASS' 'PATHPRB: PASS' 'FONTPRB: PASS' 'ROTPRB: PASS'
+        'PENPROBE: PASS' 'CLRPROBE: PASS' 'HATCHPRB: PASS' 'PATHPRB: PASS' 'FONTPRB: PASS' 'ROTPRB: PASS' 'STRINGS: PASS'
     has 'DRVINST: PASS' 'DRVFIND: PASS' 'CONTROL: PASS' 'SHELL: PASS' 'REGTEST: PASS' 'APPTEST: PASS' 'REGEDIT: PASS'
     # QEMU's VGA (1234:1111) has no driver: the standard PCI adapter of
     # Windows 98 SE, in the registry and EnumDisplayDevices (E07);
@@ -50,7 +50,7 @@ main_log() {
     times 2 '^DSTEST: PASS'
     never '^DSTEST: FAIL'
     has 'DXTEST: PASS' 'DXTEST: video memory heap: [0-9]* surfaces: PASS' 'DXTEST: blitters forced by W98RW_DDCPU=pentium: PASS' \
-        'DXTEST: windowed 16 bpp: PASS'
+        'DXTEST: windowed 16 bpp: PASS' \
         'DXTEST: frame counter: PASS'
     # HALTEST runs on W16DISP and twice on W16RECT, the second time in a
     # program that did not start the driver. All must pass, and only the
@@ -109,8 +109,8 @@ main_run() { # NAME
     cp "$b/test.img" "$hd"
     python3 "$root/scripts/qemu-input.py" "$log" "$mon" & input=$!
     start=$(date +%s%N)
-    # 156 to 215 s on CI's machines by 23.12, whose speed differs by half
-    boot 360 "$cpu" "$ram" "$log" -monitor "unix:$mon,server,nowait" \
+    # 291 to 360 s on CI's machines by 25.12, most of it the tests' own waits
+    boot 480 "$cpu" "$ram" "$log" -monitor "unix:$mon,server,nowait" \
         -audiodev "wav,id=snd,path=$wav" -device sb16,audiodev=snd \
         -drive "$ide,file=$hd" -drive "file=$b/floppy.img,format=raw,if=floppy,snapshot=on"
     rc=$?

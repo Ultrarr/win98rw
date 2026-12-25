@@ -709,6 +709,19 @@ int main(void)
     EXPECT(cirrus_vlb_probe(0x02400000u, &a, &o) && o.copy && !o.fill && !o.cur_load &&
            !o.set_start && a.vram_size == (1u << 20) && vram_bytes == (1u << 20),
            "Cirrus VLB: copy-only driver did not bind");
+    /* text: bits in the video memory, 11 x 3 pixels of 16 bits; then only the ones, 8 bits */
+    u8 saved_grs[sizeof grs];
+    memcpy(saved_grs, grs, sizeof grs);
+    grs[0x31] = 0;
+    EXPECT(o.expand_bpp == 6 && o.expand(0x12345, 1280, 2, 11, 3, 0xFF000, 0xA5C3, 0x2211, 0) && grs[0x30] == 0x90 &&
+           grs[0x01] == 0xC3 && grs[0x11] == 0xA5 && grs[0x00] == 0x11 && grs[0x10] == 0x22 && grs[0x20] == 21 &&
+           grs[0x22] == 2 && grs[0x25] == 5 && grs[0x26] == 2 && grs[0x28] == 0x45 && grs[0x2A] == 1 &&
+           grs[0x2D] == 0xF0 && grs[0x2E] == 0x0F && grs[0x32] == 0x0D && grs[0x31] == 2, "Cirrus: text registers");
+    grs[0x31] = 0;
+    EXPECT(o.expand(0, 640, 1, 8, 1, 0xFF000, 0x0F, 0, 1) && grs[0x30] == 0x88 && grs[0x01] == 0x0F &&
+           grs[0x00] == 0xF0 && grs[0x34] == 0xF0 && grs[0x35] == 0xF0 && !grs[0x38] && !grs[0x39],
+           "Cirrus: text without its background");
+    memcpy(grs, saved_grs, sizeof grs);
     struct pci_dev cl = { .vendor = 0x1013, .device = 0x0038 };
     memset(&a, 0, sizeof a);
     memset(&o, 0, sizeof o);

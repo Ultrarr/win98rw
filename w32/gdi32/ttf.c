@@ -841,6 +841,7 @@ const struct gtab *tt_table(const struct face *f)
         if (!i->gt)
             return &none;
         i->f.gt = i->gt;
+        i->gt->clean = 1;
         i->bytes += sizeof *i->gt;
         tt_bytes += sizeof *i->gt;
     }

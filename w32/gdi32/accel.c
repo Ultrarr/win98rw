@@ -29,6 +29,8 @@ static struct w98rw_accel acc;
 static struct accel_ops ops;
 static volatile LONG lock_word;
 static volatile int pending;        /* the blitter may still be drawing */
+#define SCRATCH 4096                /* card memory behind acc.vram_size, for the self test and accel_expand */
+static int scratch;                 /* it is there */
 
 /* ------------------------------------------------------------- PCI */
 
@@ -206,7 +208,7 @@ static int idle(void)
 static void hung(void)
 {
     dbgout("gdi: %s never finishes a blit: not used\n", acc.name);
-    acc.fill_bpp = acc.copy_bpp = acc.srckey_bpp = 0;
+    acc.fill_bpp = acc.copy_bpp = acc.srckey_bpp = ops.expand_bpp = 0;
 }
 
 /* the chip on the last 4 KiB it reaches: a fill, a copy and a keyed copy
@@ -224,7 +226,7 @@ static void selftest(void)
     tested = 1;
     if (acc.vram_size < 65536)
         return;
-    DWORD t = vlb_active ? acc.vram_size : (acc.vram_size - 4096) & ~1023u;
+    DWORD t = scratch ? acc.vram_size : (acc.vram_size - SCRATCH) & ~1023u;
     u16 *p = (u16 *)(acc.vram + t);
     for (int i = 0; i < 1024; i++)
         p[i] = 0x1111;
@@ -251,6 +253,28 @@ static void selftest(void)
     if (ok && !(p[384 + 5] == 0x1111 && p[384 + 4] == 4 && p[384 + 6] == 6 && p[384 + 16] == 0x1111)) {
         dbgout("gdi: %s: no source colour key\n", acc.name);
         acc.srckey_bpp = 0;
+    }
+    if (!scratch || !(ops.expand_bpp & 4)) {
+        ops.expand_bpp = 0;
+        return;
+    }
+    /* two rows of 11 bits, on row 16 with the background, on row 20 without */
+    static const u8 bits[4] = { 0xA5, 0x40, 0x3C, 0xA0 };
+    memcpy(p + 128, bits, sizeof bits);
+    ok = 1;
+    for (int k = 0; k < 2 && ok; k++) {
+        const u16 *q = p + 512 + k * 128;
+        ops.expand(t + 1024 + (DWORD)k * 256, 64, 2, 11, 2, t + 256, 0xA5C3, 0x2222, k);
+        if (!idle())
+            return hung();
+        for (int i = 0; i < 64; i++) {
+            const int x = i & 31, one = x < 11 && bits[(i >> 5) * 2 + (x >> 3)] & 0x80 >> (x & 7);
+            ok &= q[i] == (one ? 0xA5C3 : x < 11 && !k ? 0x2222 : 0x1111);
+        }
+    }
+    if (!ok) {
+        dbgout("gdi: %s: no text\n", acc.name);
+        ops.expand_bpp = 0;
     }
 }
 
@@ -285,8 +309,8 @@ void accel_vlb_leave(void)
         return;
     lock();
     sync_locked();
-    accel_on = vlb_active = tested = 0;
-    acc.fill_bpp = acc.copy_bpp = acc.srckey_bpp = 0;
+    accel_on = vlb_active = tested = scratch = 0;
+    acc.fill_bpp = acc.copy_bpp = acc.srckey_bpp = ops.expand_bpp = 0;
     unlock();
 }
 
@@ -362,11 +386,11 @@ void accel_vlb_mode(const struct w98rw_mode *m, u8 *fb)
     }
     a.size = sizeof a;
     a.vram = fb;
-    a.vram_size -= 4096;          /* offscreen self-test scratch, never a DD surface */
+    a.vram_size -= SCRATCH;         /* never a DirectDraw surface */
     set_callbacks(&a);
     acc = a;
     ops = o;
-    accel_on = vlb_active = 1;
+    accel_on = vlb_active = scratch = 1;
     selftest();
     if (acc.fill_bpp || acc.copy_bpp)
         report_accel(m->phys);
@@ -419,6 +443,12 @@ static void probe(void)
         if (vbe_vram_bytes() > ops.cur_off)
             vbe_set_vram_bytes(ops.cur_off);
         dbgout("gdi: hardware cursor at %u KiB\n", ops.cur_off >> 10);
+    }
+    if (ops.expand && acc.vram_size > 65536 + SCRATCH) {
+        acc.vram_size = (acc.vram_size - SCRATCH) & ~1023u;
+        if (vbe_vram_bytes() > acc.vram_size)
+            vbe_set_vram_bytes(acc.vram_size);
+        scratch = 1;
     }
     publish_pci(m.phys);
 }
@@ -560,4 +590,38 @@ int accel_copy(int dx, int dy, int sx, int sy, int w, int h)
     if (!screen_off(dx, dy, &d) || !screen_off(sx, sy, &s))
         return 0;
     return a_copy(d, (DWORD)screen.pitch, s, (DWORD)screen.pitch, (screen.bpp + 7) / 8, w, h, 0, 0);
+}
+
+int accel_expands(int bypp)
+{
+    DWORD off;
+    if (!scratch || !screen_off(0, 0, &off))
+        return 0;
+    if (!tested)
+        selftest_locked();
+    return ops.expand_bpp >> bypp & 1;
+}
+
+int accel_expand(int x, int y, int w, int h, const u8 *rows, int pitch, u32 fg, u32 bg, int clear)
+{
+    const int bypp = (screen.bpp + 7) / 8, bytes = (w + 7) >> 3;
+    DWORD off;
+    if (!screen_off(x, y, &off) || !fits(off, (DWORD)screen.pitch, w * bypp, h) || bytes * h > ACCEL_ROWS_BYTES)
+        return 0;
+    lock();
+    const int ok = accel_on && scratch && ops.expand_bpp >> bypp & 1;
+    if (ok) {
+        sync_locked();                  /* the last text's bits have been read */
+        u8 *to = acc.vram + acc.vram_size;
+        for (int r = 0; r < h; r++, to += bytes, rows += pitch) {
+            void *a, *b;
+            unsigned c;
+            /* what is written past the row's end is the next one's */
+            __asm__ volatile("rep movsl" : "=&D"(a), "=&S"(b), "=&c"(c) : "0"(to), "1"(rows), "2"((unsigned)(bytes + 3) >> 2) : "memory");
+        }
+        ops.expand(off, (DWORD)screen.pitch, bypp, w, h, acc.vram_size, fg, bg, clear);
+        pending = 1;
+    }
+    unlock();
+    return ok;
 }
