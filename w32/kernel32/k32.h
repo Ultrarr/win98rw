@@ -299,6 +299,7 @@ LOCALCALL int kio_pathop(LPCSTR name, u32 op, u32 *ecx, u32 *edx, u32 *edi, u32 
 #define KFS_DOS 0x100               /* the kernel: a DOS device, ask DOS */
 LOCALCALL int xb_put_name(const char *s, u32 at);     /* file.c: a name for DOS into the transfer buffer */
 LOCALCALL void dos_to_ft(u16 date, u16 time, LPFILETIME ft);      /* time.c: 0 for no date */
+void file_times(u32 wdt, u32 cdt, u32 cms, u32 adate, LPFILETIME made, LPFILETIME used, LPFILETIME written);
 
 /* threads (thread.c): one kernel thread each (vendor API 310h-316h) */
 /* threads grow on demand (dyntab.h) up to MAX_THREADS: the slot is in the

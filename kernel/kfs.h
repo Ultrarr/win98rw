@@ -382,6 +382,7 @@ int kfs_node_available(void);                /* before creating a new file */
 void *kfs_fsd_node(u32 vi, const struct dpos *p, const struct dirent *e);   /* with a reference */
 int kfs_fsd_open_at(u32 vi, const struct dpos *p);
 void kfs_fsd_put(void *n);
+void kfs_fsd_used(void *n);         /* a program closes it (node_used) */
 /* an open of what is at p (node_open): 0 and the node. A program's is counted;
  * who: ifs.h */
 int kfs_fsd_open(u32 vi, const struct dpos *p, const struct dirent *e, u32 mode, u32 action, u8 attr, int who,
@@ -395,8 +396,8 @@ int kfs_fsd_range(void *n, u32 file, u32 who, u32 pos, u32 len, int write);     
 int kfs_fsd_read(void *n, u32 pos, void *buf, u32 len, u32 *done);
 int kfs_fsd_write(void *n, u32 pos, const void *buf, u32 len, u32 *done);
 int kfs_fsd_trunc(void *n, u32 size);
-void kfs_fsd_info(void *n, u32 *size, u8 *attr, u32 *datetime);  /* datetime: date << 16 | time */
-int kfs_fsd_set_time(void *n, u32 datetime);
+void kfs_fsd_info(void *n, struct dirent *e);    /* the size, times and attributes as they are now */
+int kfs_fsd_set_time(void *n, u32 which, u32 datetime, u32 ms);  /* node_set_time */
 void kfs_fsd_set_attr(u32 vi, const struct dpos *p, u8 attr);
 int kfs_fsd_commit(void *n);
 int kfs_fsd_flush(u32 vi);

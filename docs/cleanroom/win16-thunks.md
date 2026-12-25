@@ -284,9 +284,9 @@ Where win98rw answers otherwise (26 lines):
   the real drive.
 - 71A2h-71A5h and 71ABh, which are not documented: AX=7100h.
 
-Limits: 71A6h gives the last write time for all three times (KERNEL32's
-`GetFileTime`); on drives of file system drivers only files that can be
-written to get new times.
+71A6h gives the three times of [`GetFileTime`](../testing/win32.md#the-times-of-a-file).
+Limit: on drives of file system drivers only files that can be written to
+get new times.
 
 ## 5. WinDirect on this
 

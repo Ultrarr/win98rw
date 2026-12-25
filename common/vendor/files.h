@@ -14,6 +14,10 @@
 #define W98RW_INFO_CD                  0x100    /* EDX, beside the open mode: a CD-ROM drive's */
 #define W98RW_INFO_FSD                 0x200    /* or a file that a VxD file system driver reads */
 #define W98RW_FS_SET_TIME              0x427
+/* EDX of W98RW_FS_SET_TIME: which time, numbered as AL of INT 21h AH=57h */
+#define FT_WRITTEN 1
+#define FT_USED    5                    /* only the date counts */
+#define FT_MADE    7
 #define W98RW_FS_PATH                  0x428
 #define W98RW_FS_RENAME                0x429
 #define W98RW_FS_FIND_FIRST            0x42A

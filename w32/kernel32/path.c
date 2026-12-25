@@ -758,27 +758,12 @@ static void find_dta(void)
     }
 }
 
-static void ft_add(FILETIME *ft, u32 units)
-{
-    u32 lo = ft->dwLowDateTime + units;
-    ft->dwHighDateTime += lo < units;
-    ft->dwLowDateTime = lo;
-}
-
 static void kfind_to_find(const struct kfind *k, LPWIN32_FIND_DATAA fd)
 {
     memset(fd, 0, sizeof *fd);
     fd->dwFileAttributes = k->fattr ? k->fattr : FILE_ATTRIBUTE_NORMAL;
     fd->nFileSizeLow = k->size;
-    dos_to_ft((u16)(k->datetime >> 16), (u16)k->datetime, &fd->ftLastWriteTime);
-    dos_to_ft((u16)(k->cdatetime >> 16), (u16)k->cdatetime, &fd->ftCreationTime);
-    if (k->cms < 200 && (fd->ftCreationTime.dwLowDateTime || fd->ftCreationTime.dwHighDateTime))
-        ft_add(&fd->ftCreationTime, k->cms * 100000u);
-    dos_to_ft((u16)k->adate, 0, &fd->ftLastAccessTime);
-    if (!fd->ftCreationTime.dwLowDateTime && !fd->ftCreationTime.dwHighDateTime)
-        fd->ftCreationTime = fd->ftLastWriteTime;
-    if (!fd->ftLastAccessTime.dwLowDateTime && !fd->ftLastAccessTime.dwHighDateTime)
-        fd->ftLastAccessTime = fd->ftLastWriteTime;
+    file_times(k->datetime, k->cdatetime, k->cms, k->adate, &fd->ftCreationTime, &fd->ftLastAccessTime, &fd->ftLastWriteTime);
     u32 i = 0, e = 8;
     while (e > 0 && k->name[e - 1] == ' ')
         e--;

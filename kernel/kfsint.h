@@ -5,6 +5,7 @@
 #include "kernel.h"
 #include "kfs.h"
 #include "bootinfo.h"
+#include "../common/vendor/files.h"
 
 #define LIN(seg, off) (((u32)(u16)(seg) << 4) + (u16)(off))
 static inline uptr V(u32 a) { LAUNDER(a); return a; }   /* V86 memory of the running VM */
@@ -14,7 +15,7 @@ static inline uptr V(u32 a) { LAUNDER(a); return a; }   /* V86 memory of the run
 #define MAX_NODES 128
 #define NODE_RUNS 6                 /* runs of consecutive clusters a node remembers */
 #define F_DIRTY 1                   /* the directory entry must be written */
-#define F_STAMP 2                   /* date and time set by the program */
+#define F_TOUCH 2                   /* written to: the write time is set when the entry is written */
 #define F_SWAP 4                    /* the swap file (swap.c): open for good, no hindrance to a volume lock */
 #define F_IMAGE 8                   /* a program's image is paged from it (fmap.c): not written while it is */
 #define F_MAPPED 16                 /* pages come from it (fmap.c): a change is told */
@@ -23,7 +24,10 @@ static inline uptr V(u32 a) { LAUNDER(a); return a; }   /* V86 memory of the run
 struct fnode {
     u8 used, vol, attr, flags;
     u16 refs;
-    u16 date, time;
+    u16 date, time;                 /* last written */
+    u16 cdate, ctime, adate;        /* created, last used */
+    u8 cms;                         /* 10 ms units on top of ctime */
+    u8 keep_used;                   /* a program set adate: a write leaves it */
     struct dpos pos;
     /* its opens by DOS and Win32 programs: with read and with write access,
      * and those that keep others from reading and from writing it */
@@ -67,6 +71,8 @@ void share_count(struct fnode *f, u32 mode, int by);
 int share_clash(u32 a, u32 b);              /* opens with the modes a and b do not go together */
 int node_hold(struct fnode *f);
 int node_sync(struct fnode *f);
+int node_set_time(struct fnode *f, u32 which, u32 datetime, u32 ms);
+void node_used(struct fnode *f);
 void node_put(struct fnode *f);
 u32 sync_all(void);
 u32 flush_all(void);
@@ -99,16 +105,20 @@ void op_space(struct vol *v, u32 *spc, u32 *total, u32 *freec);
  * (stamp: a program set them), or with the time of the writing */
 static inline void node_dirty(struct fnode *f, int stamp)
 {
-    f->flags = (u8)((f->flags & ~F_STAMP) | F_DIRTY | (stamp ? F_STAMP : 0));
+    f->flags = (u8)((f->flags & ~F_TOUCH) | F_DIRTY | (stamp ? 0 : F_TOUCH));
     nodes_dirty = 1;
 }
 
-/* the entry e of the open file f as it is now, its size and time */
+/* the entry e of the open file f as it is now, its size and times */
 static inline void node_entry(const struct fnode *f, struct dirent *e)
 {
     e->size = f->size;
     e->date = f->date;
     e->time = f->time;
+    e->cdate = f->cdate;
+    e->ctime = f->ctime;
+    e->ctime_ms = f->cms;
+    e->adate = f->adate;
 }
 
 /* after a program wrote n bytes: once as much waits to be written as may

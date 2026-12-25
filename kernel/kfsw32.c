@@ -25,7 +25,8 @@
  *        -> ECX the new position
  *  426h  EBX handle, ESI -> struct kinfo; EDX = the open mode, bit 8 set on
  *        a CD-ROM drive
- *  427h  EBX handle, ECX date << 16 | time: the time stamp
+ *  427h  EBX handle, ECX date << 16 | time, EDX which time (FT_WRITTEN,
+ *        FT_USED, FT_MADE), ESI its 10 ms units (FT_MADE)
  *  428h  ESI path, EBX 0 attributes (-> ECX, EDX size, EDI date << 16 |
  *        time), 1 set attributes ECX, 2 delete, 3 make directory,
  *        4 remove directory, 5 is it a directory, 6 ECX bytes (at most
@@ -58,8 +59,9 @@
 #define MAX_KH 256
 #define VOL_FLAGS 0x4006u           /* 42Eh: case kept, Unicode names, long names */
 #define VOL_NAMES (260u << 16 | 255)
-static struct kh { u8 used, mode; u16 node; u32 pos; u16 gen; } kh[MAX_KH];   /* used: references; gen: of this open */
-struct kinfo { u32 attr, size, datetime, drive, serial, index; };
+static struct kh { u8 used, mode; u16 node; u32 pos; u16 gen; u8 keep_used; } kh[MAX_KH];   /* used: references; gen: of this open;
+                                     * keep_used: the last use was set through it, its close leaves that */
+struct kinfo { u32 attr, size, datetime, drive, serial, index, cdatetime, adate, cms; };
 struct kfind {
     u32 magic, drive, dir, idx;
     u8 pat[11], attr;
@@ -71,6 +73,11 @@ struct kfind {
     u16 mask[256];                  /* KERNEL32's: the last part of a path with wildcards, else "" */
 };
 #define KFIND_MAGIC 0x444E4946
+
+static int set_time_ok(const struct regs *r)
+{
+    return (r->edx == FT_WRITTEN || r->edx == FT_USED || r->edx == FT_MADE) && r->esi < 200;
+}
 
 /* does an entry match the first n characters of mask, by its 8.3 name or
  * its long one? */
@@ -241,6 +248,8 @@ static void kh_gone(struct kh *h)
 {
     range_drop(&nodes[h->node].ranges, (u32)(h - kh) + 1, RANGE_ALL);
     share_count(&nodes[h->node], h->mode, -1);
+    if (!h->keep_used)
+        node_used(&nodes[h->node]);
     node_put(&nodes[h->node]);
 }
 
@@ -277,7 +286,7 @@ static void ifs_kfind(struct kfind *kf, const struct ifs_found *f)
     kf->size = f->size;
     kf->datetime = f->datetime;
     kf->cdatetime = f->cdatetime;
-    kf->cms = 0;
+    kf->cms = (u8)f->cms;
     kf->adate = f->adate;
     memcpy(kf->name, f->name83, 11);
     memcpy(kf->lname, f->lname, sizeof kf->lname);
@@ -405,10 +414,13 @@ static int ifs_vendor(struct regs *r, u32 base)
         ki->drive = st.drive;
         ki->serial = st.serial;
         ki->index = st.index;
+        ki->cdatetime = st.cdatetime;
+        ki->adate = st.adate;
+        ki->cms = st.cms;
         r->edx = (st.mode & 0xFF) | (ios_drive_cd(st.drive) ? W98RW_INFO_CD : ifs_foreign(h) ? W98RW_INFO_FSD : 0);
         break;
     }
-    case W98RW_FS_SET_TIME: k = ifs_set_time(h, r->ecx); break;
+    case W98RW_FS_SET_TIME: k = set_time_ok(r) ? ifs_set_time(h, r->edx, r->ecx, r->esi) : 1; break;
     case W98RW_FS_PATH:
         if (r->ebx <= 1 && path_device(a)) {
             k = KFS_DOS;
@@ -693,6 +705,7 @@ void kfs_vendor_call(struct regs *r)
         kh[i].node = (u16)(f - nodes);
         kh[i].pos = 0;
         kh[i].gen++;
+        kh[i].keep_used = 0;
         r->ebx = i + 1;
         r->ecx = taken;
         break;
@@ -791,18 +804,17 @@ void kfs_vendor_call(struct regs *r)
         ki->drive = vols[f->vol].drive;
         ki->serial = vols[f->vol].serial;
         ki->index = f->pos.sec << 4 | f->pos.off / 32;
+        ki->cdatetime = (u32)f->cdate << 16 | f->ctime;
+        ki->adate = f->adate;
+        ki->cms = f->cms;
         r->edx = h->mode;
         break;
     }
-    case W98RW_FS_SET_TIME: {
-        struct fnode *f = &nodes[h->node];
-        if ((k = node_hold(f)) != 0)
-            break;
-        f->date = (u16)(r->ecx >> 16);
-        f->time = (u16)r->ecx;
-        node_dirty(f, 1);
+    case W98RW_FS_SET_TIME:
+        k = !set_time_ok(r) ? 1 : !(h->mode & 3) ? E_ACC : node_set_time(&nodes[h->node], r->edx, r->ecx, r->esi);
+        if (!k && r->edx == FT_USED)
+            h->keep_used = 1;
         break;
-    }
     case W98RW_FS_PATH: {
         if ((k = vendor_path(base + r->esi, a, sizeof a)) != 0)
             break;

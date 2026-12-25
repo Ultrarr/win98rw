@@ -2,8 +2,8 @@
 # FAT12, FAT16 and FAT32 on a second disk: names, aliases, time stamps, a
 # full root directory and a full disk from DOS and Win32 (tests/fatdos.asm,
 # tests/fatw32.c, tests/fatvol.c), a second boot, and fsck.fat after each. The
-# second boot also compares share modes, attributes, views, find patterns and
-# locked ranges there with Windows 98 SE (tools/apiprobe).
+# second boot also compares share modes, attributes, views, find patterns,
+# file times and locked ranges there with Windows 98 SE (tools/apiprobe).
 #
 #   scripts/fatvol.sh LOGDIR [CPU] [RAM] [CASE...]
 #
@@ -48,7 +48,7 @@ run_case() {
     for mode in write read; do
         tests=('FATDOS /T' 'W32RUN FATW32 /T' 'FATDOS /T R' 'FATDOS /T F' 'W32RUN FATVOL /T D: W')
         [[ $mode == write ]] || tests=('FATDOS /T R' 'W32RUN FATW32 /T R' 'W32RUN FATVOL /T D: R'
-            'W32RUN APIPROBE /T /C /D:D /G:share /G:attr /G:view /G:locks /G:masks /G:files')
+            'W32RUN APIPROBE /T /C /D:D /G:share /G:attr /G:view /G:locks /G:masks /G:times /G:files')
         case_autoexec "${tests[@]}"
         log=$logs/fatvol-${cpu%%,*}-$fat-$driver-$mode.log rc=0 ok=1
         boot 150 "$cpu" "$ram" "$log" -drive "$snap,file=$c,index=0" -drive "$ide,file=$d,index=1" || rc=$?
