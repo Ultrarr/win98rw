@@ -2748,6 +2748,30 @@ how a physical chip handles VGA overflow bits or other resolutions.
 Keep the stock emulator results separate. No guest driver changes or
 extra mode switches are part of win98rw.
 
+### Second desktop on Rage Pro AGP
+
+The same wait stops BASE on AGP (P3B-F, `1002:4742`, 640×480×8, 86Box
+285ef18e, 25 December 2026). The driver enters it while it is enabled,
+before the program's DirectDraw call gets an answer, so the log ends
+near the program's `DirectDrawCreate`.
+
+| Run | win98rw | Windows 98 SE |
+| --- | --- | --- |
+| NLPROBE several times under one desktop | three complete reports | two complete reports |
+| NLPROBE, desktop ends, text mode, desktop starts again | hangs | hangs (Restart in MS-DOS mode, then `exit`) |
+| The same with CRTC 12h copied to CRTC_V_TOTAL_DISP on the Rage Pro | passes, also DISPCHK `/D /8` | passes |
+
+In both hangs the processor is in the same loop of ATI2DRAE.DRV. The
+driver took 479 as the last visible line from CRTC_V_TOTAL_DISP and waits
+for line 481, while the text mode's lines end at 448. The PCI card hangs
+the same way between two NLPROBE runs on win98rw.
+
+A BIOS mode set to VBE mode 100h (640×400) and back to mode 3 between the
+two runs also lets the second one finish on win98rw, on AGP and PCI,
+because it leaves a smaller last line in the register. Saving the card's
+state with VBE function 4F04h before the first run and restoring it after
+does not help. As on PCI, nothing of this is built into win98rw.
+
 ## Handoff to the implementer
 
 1. Keep the [generic Win16 return checks](win16-thunks.md#76-generic-thunk-return-values)
