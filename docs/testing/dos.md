@@ -82,6 +82,32 @@ had ended, as nobody had acknowledged it on the card. That is still so
 with clients of different sizes. [DOSRUN.md](../DOSRUN.md#a-program-started-by-a-dpmi-client)
 says how the host does it and why the last two rows differ.
 
+## Descriptors a program can have
+
+`build/LDTPROB.COM` and `build/LDTPROBW.EXE` (`tests/ldtprob.asm`, `make
+images`) are a DOS and a Win16 program that take LDT descriptors (INT 31h
+AX=0000h) until the host refuses, read through the last one, free them all
+and look for the longest run one call gives. They print in hexadecimal on
+port E9h, the DOS one on the screen too.
+
+On QEMU 8.2 (2026-12-25, Pentium MMX, 64 MiB):
+
+| | SE | win98rw before | win98rw now |
+|---|---|---|---|
+| LDT limit at the start, DOS window | 0FFFh | 1FFFh | 0FFFh |
+| LDT limit at the start, desktop | 2FFFh | 1FFFh | 0FFFh |
+| the limit with all descriptors taken, and after they are freed | FFFFh | 1FFFh | FFFFh |
+| descriptors one at a time, DOS program | 8170 | 1018 | 8186 |
+| the same, Win16 program | 6884 | 1008 | 8176 |
+| the longest run, DOS and Win16 program | 8161, 6883 | 1003, 993 | 8171, 8161 |
+| AX when refused | 0 | 8011h | 8011h (DPMI 1.0) |
+| threads of one Win32 program at once | 960 | 996 | 996 |
+
+The DOS figures of win98rw are from a program in VM 1 before the desktop;
+SE's from a DOS window. SE's desktop uses more descriptors itself.
+KERNEL32's table of 1024 threads is what ends the last row here.
+`DPMITEST` checks 6000 descriptors at once in VM 1 and in a DOS window.
+
 ## DOS games from the desktop
 
 A DOS program that needs DPMI (DOS/4GW and the like) started from the

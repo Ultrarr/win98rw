@@ -173,7 +173,7 @@ static void mem_release(struct surface *s)
     else if (s->in_vram && s->vram_off && s->gen == mode_gen)
         vram_free(s->vram_off);         /* (after a mode change the heap is new) */
     if (s->sysmem) {
-        if (s->desc.lPitch * (LONG)s->desc.dwHeight >= 65536)
+        if (s->sysmem_pages)
             VirtualFree(s->sysmem, 0, MEM_RELEASE);
         else
             HeapFree(GetProcessHeap(), 0, s->sysmem);
@@ -184,6 +184,19 @@ static void mem_release(struct surface *s)
     s->bits = NULL;
     s->gbl.fpVidMem = 0;
     own_pitch(s);
+}
+
+/* The surface's pixels are in the program's memory from now on. */
+static void client_bits(struct surface *s, void *bits)
+{
+    if (!s->client_mem)
+        mem_release(s);
+    s->client_mem = 1;
+    s->bits = bits;
+    s->gbl.fpVidMem = (FLATPTR)s->bits;
+    s->desc.lpSurface = bits;
+    s->copy_mask = 0;
+    TOUCH(s);
 }
 
 /* The bytes stay as they were: Windows 98 SE neither clears a new
@@ -244,12 +257,12 @@ static HRESULT mem_place(struct surface *s, int vram, int want_vram)
         DWORD off = 0;
         if (placed == DD_OK)
             off = (DWORD)s->gbl.fpVidMem - (DWORD)disp.fb;
-        else if (placed == S_FALSE) {
+        else if (placed == S_FALSE && !dxt_kind(&s->desc.ddpfPixelFormat)) {
             DWORD rows = s->desc.dwHeight;
-            if ((alpha || (s->desc.ddpfPixelFormat.dwFlags & DDPF_FOURCC)) &&
-                ((caps & DDSCAPS_OFFSCREENPLAIN) || !(caps & KINDS))) {
-                /* CanCreateSurface accepted the format but the runtime
-                 * allocates the rows. The alignment can change with the mode.
+            if (!(caps & KINDS) ? native_active() : (alpha || (s->desc.ddpfPixelFormat.dwFlags & DDPF_FOURCC)) &&
+                                                    (caps & DDSCAPS_OFFSCREENPLAIN)) {
+                /* CanCreateSurface accepted the format, or there is no kind,
+                 * but the runtime allocates the rows. The alignment can change with the mode.
                  * Planar YUV takes whole rows for its chroma planes too. */
                 DWORD align = dd_gbl.vmiData.dwOffscreenAlign;
                 DWORD row = row_bytes(s->desc.dwWidth, &s->desc.ddpfPixelFormat);
@@ -279,11 +292,24 @@ static HRESULT mem_place(struct surface *s, int vram, int want_vram)
     }
     if (!s->bits) {
         /* Windows 98 rounds plain, depth and texture rows to eight bytes,
-         * including surfaces that did not fit in video memory. */
-        if ((caps & (DDSCAPS_OFFSCREENPLAIN | DDSCAPS_ZBUFFER | DDSCAPS_TEXTURE)) || !(caps & KINDS))
+         * including surfaces that did not fit in video memory. One without
+         * a kind asked for in system memory has rows of whole DWORDs. */
+        if ((caps & (DDSCAPS_OFFSCREENPLAIN | DDSCAPS_ZBUFFER | DDSCAPS_TEXTURE)) ||
+            !(caps & (KINDS | DDSCAPS_SYSTEMMEMORY)))
             s->gbl.lPitch = s->desc.lPitch = (s->desc.lPitch + 7) & ~7;
         DWORD size = (DWORD)s->desc.lPitch * s->desc.dwHeight;
-        s->sysmem = size >= 65536 ? VirtualAlloc(NULL, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE)
+        if (s->desc.ddpfPixelFormat.dwFlags & DDPF_FOURCC) {
+            /* tex_fourcc passed it. A DXTn level has a size, not a pitch. */
+            int kind = dxt_kind(&s->desc.ddpfPixelFormat);
+            s->fourcc_tex = kind ? kind : FOURCC_YUV;
+            if (kind) {
+                size = dxt_bytes(kind, s->desc.dwWidth, s->desc.dwHeight);
+                s->gbl.lPitch = s->desc.lPitch = (LONG)size;
+                s->desc.dwFlags = (s->desc.dwFlags & ~DDSD_PITCH) | DDSD_LINEARSIZE;
+            }
+        }
+        s->sysmem_pages = size >= 65536;
+        s->sysmem = s->sysmem_pages ? VirtualAlloc(NULL, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE)
                                   : HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size ? size : 4);
         if (!s->sysmem)
             return DDERR_OUTOFMEMORY;
@@ -354,7 +380,7 @@ static void surf_link(struct surface *s)
  * Keep the public description complete in either case. */
 static void set_format_flag(struct surface *s)
 {
-    if (memcmp(&s->desc.ddpfPixelFormat, &dd_gbl.vmiData.ddpfDisplay, sizeof(DDPIXELFORMAT)))
+    if (s->format_named || memcmp(&s->desc.ddpfPixelFormat, &dd_gbl.vmiData.ddpfDisplay, sizeof(DDPIXELFORMAT)))
         s->lcl.dwFlags |= DDRAWISURF_HASPIXELFORMAT;
     else
         s->lcl.dwFlags &= ~DDRAWISURF_HASPIXELFORMAT;
@@ -392,10 +418,21 @@ int screen_format(const DDPIXELFORMAT *f)
  * listing it). native_place reads its answer. */
 static int driver_fourcc(DWORD caps)
 {
-    if (!native_overlays() || (caps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_ZBUFFER | DDSCAPS_MIPMAP)))
+    if (!native_overlays() || (caps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_ZBUFFER)))
         return 0;
     /* the software renderer has no FourCC textures */
     return !(caps & DDSCAPS_TEXTURE) || (!soft_hal() && (ddrv->caps.ddsCaps.dwCaps & DDSCAPS_TEXTURE));
+}
+
+/* The FourCC textures that Windows 98 SE keeps in system memory with any
+ * driver, or with none. It does not ask the driver about them when the
+ * request names system memory, and falls back to them when it names no
+ * memory and the driver refuses. */
+static int tex_fourcc(const DDPIXELFORMAT *f, DWORD caps)
+{
+    return f->dwFlags == DDPF_FOURCC && (dxt_kind(f) || yuv_bits(f) == 16) &&
+           (caps & DDSCAPS_TEXTURE) && !(caps & (DDSCAPS_VIDEOMEMORY | DDSCAPS_ZBUFFER | DDSCAPS_OVERLAY)) &&
+           dd_creation != DDCREATE_HARDWAREONLY;
 }
 
 /* Why a surface could not be made. When the request names no memory
@@ -468,6 +505,67 @@ static void attach(struct surface *to, struct surface *s, int expl)
         to->att[to->natt++] = s;
         att_sync(to);
     }
+}
+
+/* The surfaces that one CreateSurface made together, root first: a
+ * flipping chain or a mipmap chain. */
+static int parts_of(struct surface *root, struct surface **part)
+{
+    int n = 0;
+    struct surface *s = root;
+    if (root->chain) {
+        do {
+            part[n++] = s;
+            s = s->chain;
+        } while (s != root && n <= MAX_BACK);
+        return n;
+    }
+    while (s && n <= MAX_BACK) {
+        struct surface *next = NULL;
+        part[n++] = s;
+        for (int i = 0; i < s->natt; i++)
+            if (!s->att_explicit[i] && s->att[i]->root == root)
+                next = s->att[i];
+        s = next;
+    }
+    return n;
+}
+
+/* A plain flipping chain or a mipmap chain on a display driver. Windows
+ * 98 SE has it in video memory as a whole, also when the program names no
+ * location, or in system memory (must: or not at all). */
+static HRESULT place_list(struct surface *root, int must)
+{
+    struct surface *part[MAX_BACK + 1];
+    int n = parts_of(root, part);
+    HRESULT hr = native_list(root, part, n);
+    for (int i = 0; i < n && SUCCEEDED(hr); i++) {
+        struct surface *s = part[i];
+        if (hr == DD_OK) {
+            s->native_mem = 1;
+            s->desc.lPitch = s->gbl.lPitch;
+            bind_video(s, (DWORD)s->gbl.fpVidMem - (DWORD)disp.fb);
+            s->gen = mode_gen;
+            continue;
+        }
+        hr = mem_place(s, 1, 0);
+        if (SUCCEEDED(hr))
+            hr = S_FALSE;
+    }
+    if (FAILED(hr)) {
+        for (int i = 0; i < n; i++)
+            mem_release(part[i]);
+        for (int i = 0; i < n && !must; i++)
+            if (FAILED(hr = mem_place(part[i], 0, 0)))
+                break;
+        if (FAILED(hr))
+            return hr;
+    }
+    for (int i = 0; i < n; i++) {
+        part[i]->lost = 0;
+        caps_mem(part[i]);
+    }
+    return DD_OK;
 }
 
 static void surf_destroy(struct surface *s);
@@ -637,8 +735,22 @@ static HRESULT kind_allowed(const DDSURFACEDESC2 *d)
     DWORD caps = d->ddsCaps.dwCaps;
     if ((caps & DDSCAPS_TEXTURE) && (caps & DDSCAPS_OFFSCREENPLAIN))
         return DDERR_INVALIDCAPS;
+    if ((caps & DDSCAPS_MIPMAP) && !(caps & DDSCAPS_TEXTURE))
+        return DDERR_INVALIDCAPS;
+    if ((caps & DDSCAPS_TEXTURE) &&
+        ((caps & (DDSCAPS_OVERLAY | DDSCAPS_WRITEONLY)) ||
+         ((caps & (DDSCAPS_COMPLEX | DDSCAPS_MIPMAP | DDSCAPS_FLIP)) == DDSCAPS_COMPLEX &&
+          !(d->ddsCaps.dwCaps2 & DDSCAPS2_CUBEMAP))))
+        return DDERR_INVALIDCAPS;
+    if ((caps & DDSCAPS_TEXTURE) && (caps & DDSCAPS_ZBUFFER) && (d->dwFlags & DDSD_PIXELFORMAT) &&
+        !(d->ddpfPixelFormat.dwFlags & DDPF_ZBUFFER))
+        return DDERR_INVALIDPARAMS;
     if ((caps & DDSCAPS_MIPMAP) && (d->dwFlags & DDSD_WIDTH) && (d->dwFlags & DDSD_HEIGHT) &&
         ((d->dwWidth & (d->dwWidth - 1)) || (d->dwHeight & (d->dwHeight - 1))))
+        return DDERR_INVALIDPARAMS;
+    /* the top level of a DXTn texture has whole blocks */
+    if ((caps & DDSCAPS_TEXTURE) && (d->dwFlags & DDSD_PIXELFORMAT) && dxt_kind(&d->ddpfPixelFormat) &&
+        ((d->dwFlags & DDSD_WIDTH ? d->dwWidth & 3 : 0) || (d->dwFlags & DDSD_HEIGHT ? d->dwHeight & 3 : 0)))
         return DDERR_INVALIDPARAMS;
     return DD_OK;
 }
@@ -712,10 +824,11 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
      * and RGB with DDPF_ALPHAPIXELS are pixel formats of other surfaces. */
     if ((caps & DDSCAPS_ALPHA) || (d.dwFlags & DDSD_ALPHABITDEPTH))
         return DDERR_INVALIDPARAMS;
-    if ((caps & DDSCAPS_TEXTURE) && (caps & DDSCAPS_SYSTEMMEMORY) && dd_creation == DDCREATE_HARDWAREONLY)
-        return DDERR_NOTEXTUREHW;
     if (!(caps & DDSCAPS_PRIMARYSURFACE)) {
         HRESULT hr = kind_allowed(&d);
+        if (SUCCEEDED(hr) && (caps & DDSCAPS_TEXTURE) && (caps & DDSCAPS_SYSTEMMEMORY) &&
+            dd_creation == DDCREATE_HARDWAREONLY)
+            hr = DDERR_NOTEXTUREHW;
         if (SUCCEEDED(hr))
             hr = driver_takes(caps, (d.dwFlags & DDSD_WIDTH) ? d.dwWidth : 0);
         if (FAILED(hr))
@@ -733,10 +846,14 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
     if (caps & DDSCAPS_BACKBUFFER)
         return DDERR_INVALIDCAPS;          /* made only with a flipping chain */
 
+    /* IDirectDraw7: the surface's pixels in the program's memory */
+    int own_memory = ver == 7 && (d.dwFlags & DDSD_LPSURFACE) && (caps & DDSCAPS_SYSTEMMEMORY) &&
+                     !(caps & (DDSCAPS_COMPLEX | DDSCAPS_PRIMARYSURFACE));
+
     DDPIXELFORMAT pf;
     DWORD w, h;
     int primary = (caps & DDSCAPS_PRIMARYSURFACE) != 0;
-    int prefer_depth = 0;
+    int prefer_depth = 0, video_only = 0, own_fourcc = 0;
     if (primary) {
         if (d.dwFlags & (DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT))
             return DDERR_INVALIDPARAMS;
@@ -763,17 +880,35 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
             }
             if (native_overlays() && (caps & DDSCAPS_OVERLAY) && (caps & DDSCAPS_SYSTEMMEMORY))
                 return DDERR_NOOVERLAYHW;
-            if (!format_ok(&pf, caps))
+            own_fourcc = tex_fourcc(&pf, caps);
+            if (!format_ok(&pf, caps) && !own_fourcc)
                 return DDERR_INVALIDPIXELFORMAT;
-            if ((pf.dwFlags & DDPF_FOURCC) && (w & 1) && !native_overlays())
+            if (own_fourcc && !dxt_kind(&pf))
+                pf.dwYUVBitCount = yuv_bits(&pf);
+            if ((pf.dwFlags & DDPF_FOURCC) && (w & 1) && !own_fourcc && !native_overlays())
                 return DDERR_INVALIDPARAMS;     /* YUY2 and UYVY pixels go in pairs; a driver decides itself */
-        } else
+        } else {
+            /* the older interfaces want the depth (VMPROBE /C) */
+            if ((caps & DDSCAPS_ZBUFFER) && ver < 4)
+                return DDERR_INVALIDPARAMS;
             dd_fill_format(&pf, disp.bpp, disp.rmask, disp.gmask, disp.bmask);
+        }
         /* a 3DDEVICE that is nothing else, or no kind: the screen's format only,
-         * but a driver's FourCC without a kind is a plain surface */
+         * but a driver can take others into video memory */
         if (!(caps & (KINDS & ~DDSCAPS_3DDEVICE)) && !screen_format(&pf) &&
-            (!(pf.dwFlags & DDPF_FOURCC) || (caps & DDSCAPS_3DDEVICE)))
-            return DDERR_INVALIDPIXELFORMAT;
+            (!(pf.dwFlags & DDPF_FOURCC) || (caps & DDSCAPS_3DDEVICE))) {
+            if ((pf.dwFlags & DDPF_FOURCC) ? !driver_fourcc(caps) : (caps & DDSCAPS_SYSTEMMEMORY) || !native_active())
+                return DDERR_INVALIDPIXELFORMAT;
+            video_only = 1;
+        }
+        if (own_memory) {
+            int kind = own_fourcc ? dxt_kind(&pf) : 0;
+            if (own_fourcc && !kind)
+                return DDERR_UNSUPPORTED;
+            if (!d.lpSurface || (kind ? !(d.dwFlags & DDSD_LINEARSIZE) || d.dwLinearSize < dxt_bytes(kind, w, h)
+                                      : !(d.dwFlags & DDSD_PITCH) || d.lPitch < (LONG)row_bytes(w, &pf)))
+                return DDERR_INVALIDPARAMS;
+        }
         if (caps & DDSCAPS_OVERLAY) {
             /* the chip shows them from its memory (driver_takes asked for one) */
             if (caps & DDSCAPS_SYSTEMMEMORY)
@@ -786,17 +921,33 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
         }
     }
     int nmip = 1;
+    int early = ver < 7 || dd_creation == DDCREATE_EMULATIONONLY || (native_active() && !native_dx7());
     if ((caps & DDSCAPS_MIPMAP) && (caps & DDSCAPS_COMPLEX) && !primary) {
         if (d.dwFlags & DDSD_MIPMAPCOUNT)
             nmip = (int)d.dwMipMapCount;
         else
-            for (DWORD a = w, b = h; a > 1 || b > 1; a = a > 1 ? a / 2 : 1, b = b > 1 ? b / 2 : 1)
+            /* to 1x1 for IDirectDraw7 on a DirectX 7 driver, else to where
+             * one side is 1 (VMPROBE /L, TEXFMT) */
+            for (DWORD a = w, b = h; early ? a > 1 && b > 1 : a > 1 || b > 1; a = a > 1 ? a / 2 : 1, b = b > 1 ? b / 2 : 1)
                 nmip++;
         if (nmip < 1 || nmip > 16)
             return DDERR_INVALIDPARAMS;
     }
 
     int overlay_chain = nback && (caps & DDSCAPS_OVERLAY) && !primary && native_overlays();
+    /* What goes to a driver's video memory when the program names no
+     * location. Leave managed textures and the software renderer in
+     * system memory. */
+    int hosted = !primary && !(caps & DDSCAPS_SYSTEMMEMORY) && native_active();
+    int prefer_texture = hosted && (caps & (DDSCAPS_TEXTURE | DDSCAPS_ZBUFFER)) == DDSCAPS_TEXTURE &&
+                         !soft_hal() && !(d.ddsCaps.dwCaps2 & DD_MANAGED) &&
+                         (ddrv->caps.ddsCaps.dwCaps & DDSCAPS_TEXTURE) &&
+                         (!(pf.dwFlags & DDPF_FOURCC) || driver_fourcc(caps));
+    /* plain surfaces, 3D targets and those that name no kind */
+    int prefer_plain = hosted && !(caps & KINDS & ~(DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE));
+    /* the driver is asked for all the surfaces at once */
+    int listed = !overlay_chain && (nback || nmip > 1) && location != DDSCAPS_NONLOCALVIDMEM &&
+                 (prefer_plain || (prefer_texture && (location || !native_nonlocal())));
     /* the root */
     struct surface *root = surf_new(dd, ver);
     if (!root)
@@ -809,17 +960,22 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
     sync_keys(root);
     root->desc.ddsCaps = d.ddsCaps;
     root->desc.ddsCaps.dwCaps = caps;
+    root->fourcc_bits = d.ddpfPixelFormat.dwYUVBitCount;
     if (nback) {
         root->desc.ddsCaps.dwCaps |= DDSCAPS_FRONTBUFFER;     /* the front of any flipping chain */
         root->desc.dwFlags |= DDSD_BACKBUFFERCOUNT;
         root->desc.dwBackBufferCount = (DWORD)nback;
         root->lcl.dwBackBufferCount = (DWORD)nback;
     }
-    if (nmip > 1) {
+    if (caps & DDSCAPS_MIPMAP) {
         root->desc.dwFlags |= DDSD_MIPMAPCOUNT;
         root->desc.dwMipMapCount = (DWORD)nmip;
+        root->more.dwMipMapCount = (DWORD)nmip;
     }
+    root->listed = listed;
+    root->format_named = (caps & DDSCAPS_OVERLAY) && (d.dwFlags & DDSD_PIXELFORMAT);
     HRESULT hr;
+    int must = 0, prefer = 0;
     if (primary) {
         root->is_primary = 1;
         root->primary_mem = caps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_VIDEOMEMORY);
@@ -837,33 +993,33 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
         /* YUV overlays: rows on 16 bytes, as the chips' scalers want */
         set_geometry(root, w, h, &pf, (caps & DDSCAPS_OVERLAY) && (pf.dwFlags & DDPF_FOURCC)
                                           ? (LONG)((w * 2 + 15) & ~15u) : 0);
-        /* Leave managed textures and the software renderer in system
-         * memory. A single ordinary texture can use the driver's heap. */
-        int prefer_texture = caps == DDSCAPS_TEXTURE && native_active() && !soft_hal() &&
-                             !(d.ddsCaps.dwCaps2 & DD_MANAGED) &&
-                             (ddrv->caps.ddsCaps.dwCaps & DDSCAPS_TEXTURE);
         int plain_alpha = pf.dwFlags == DDPF_ALPHA && (caps & DDSCAPS_OFFSCREENPLAIN);
-        /* plain surfaces, 3D targets and those that name no kind */
-        int prefer_plain = !(caps & ~(DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE)) && !nback && native_active();
-        int prefer = prefer_texture || prefer_depth || prefer_plain;
+        prefer = prefer_texture || prefer_depth || prefer_plain;
         int hw_only = dd_creation == DDCREATE_HARDWAREONLY;
-        int hardware = plain_alpha || (hw_only && (prefer || (caps & DDSCAPS_OFFSCREENPLAIN) || !(caps & KINDS))) ||
-                       ((pf.dwFlags & DDPF_FOURCC) && native_overlays());
-        if (overlay_chain)
+        int hardware = plain_alpha || video_only ||
+                       (hw_only && (prefer || (caps & DDSCAPS_OFFSCREENPLAIN) || !(caps & KINDS))) ||
+                       ((pf.dwFlags & DDPF_FOURCC) && !own_fourcc && native_overlays());
+        must = hardware || (caps & DDSCAPS_VIDEOMEMORY);
+        if (overlay_chain || listed)
             hr = DD_OK;                 /* build the whole list first */
         else if (hardware && (caps & DDSCAPS_SYSTEMMEMORY))
             hr = plain_alpha ? DDERR_INVALIDPIXELFORMAT : DDERR_OUTOFVIDEOMEMORY;
         else
-            hr = mem_place(root, hardware || (caps & DDSCAPS_VIDEOMEMORY), prefer);
+            hr = mem_place(root, must, prefer);
     }
     if (FAILED(hr)) {
         HeapFree(GetProcessHeap(), 0, root);
         return refusal(hr, d.ddsCaps.dwCaps, &pf);
     }
-    if (!overlay_chain)
+    if (own_memory) {
+        client_bits(root, d.lpSurface);
+        if (!root->fourcc_tex)
+            root->gbl.lPitch = root->desc.lPitch = d.lPitch;
+    }
+    if (!overlay_chain && !listed)
         caps_mem(root);
     /* Default placement may have fallen back to system memory. */
-    DWORD mem = overlay_chain ? caps : root->lcl.ddsCaps.dwCaps;
+    DWORD mem = overlay_chain || listed ? caps | DDSCAPS_VIDEOMEMORY : root->lcl.ddsCaps.dwCaps;
     if (!accepts_keys(mem, &d, BLT_KEYS))
         hr = DDERR_NOCOLORKEYHW;
     else if (d.dwFlags & OVERLAY_KEYS)
@@ -896,7 +1052,7 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
         b->gen = mode_gen;
         prev->chain = b;
         prev = b;
-        if (!primary && !overlay_chain) {
+        if (!primary && !overlay_chain && !listed) {
             hr = mem_place(b, (caps & DDSCAPS_VIDEOMEMORY) != 0, 0);
             if (FAILED(hr)) {
                 surf_destroy(root);
@@ -929,14 +1085,22 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
         m->desc.ddsCaps.dwCaps2 |= DDSCAPS2_MIPMAPSUBLEVEL;
         m->desc.dwFlags |= DDSD_MIPMAPCOUNT;
         m->desc.dwMipMapCount = (DWORD)(nmip - i);
+        m->more.dwMipMapCount = (DWORD)(nmip - i);
+        m->fourcc_bits = root->fourcc_bits;
         set_geometry(m, mw ? mw : 1, mh ? mh : 1, &pf, 0);
-        hr = mem_place(m, (caps & DDSCAPS_VIDEOMEMORY) != 0, 0);
+        prev = m;
+        if (listed)
+            continue;
+        hr = mem_place(m, (caps & DDSCAPS_VIDEOMEMORY) != 0, prefer && !root->sysmem);
         if (FAILED(hr)) {
             surf_destroy(root);
             return hr;
         }
         caps_mem(m);
-        prev = m;
+    }
+    if (listed && FAILED(hr = place_list(root, must))) {
+        surf_destroy(root);
+        return refusal(hr, d.ddsCaps.dwCaps, &pf);
     }
 
     LPDDRAWI_DDRAWSURFACE_LCL list[1] = { &root->lcl };
@@ -952,6 +1116,7 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
 
 static void dc_release(struct surface *s);
 static void priv_drop(struct privdata *p);
+static ULONG release_any(struct surface *s, LONG *ref);
 
 static struct surface *gamma_owner;
 static DDGAMMARAMP desktop_ramp;
@@ -981,8 +1146,9 @@ static void surf_free_parts(struct surface *s)
     for (int i = 0; i < s->natt; i++)
         if (s->att_explicit[i]) {
             struct surface *a = s->att[i];
+            LONG *ref = &a->ref[s->att_explicit[i] - 1];
             s->att_explicit[i] = 0;
-            IDirectDrawSurface7_Release(&a->i7);
+            release_any(a, ref);
         }
     s->natt = 0;
     att_sync(s);
@@ -1124,6 +1290,13 @@ static int rect_ok(const RECT *r, struct surface *s)
            r->right <= (LONG)s->desc.dwWidth && r->bottom <= (LONG)s->desc.dwHeight;
 }
 
+static void public_desc(const struct surface *s, int slot, void *desc)
+{
+    desc_put(slot_desc2(slot), desc, &s->desc);
+    if (s->fourcc_tex)              /* the format's place is common to both descriptors */
+        ((DDSURFACEDESC *)desc)->ddpfPixelFormat.dwYUVBitCount = s->fourcc_bits;
+}
+
 /* Fill the caller's descriptor directly. Win98 SE never reports
  * DDSD_LPSURFACE: GetSurfaceDesc gives lpSurface NULL and Lock gives the
  * address without the flag, for primary, system memory and caller's
@@ -1132,7 +1305,7 @@ static int rect_ok(const RECT *r, struct surface *s)
 static void describe(const struct surface *s, int slot, void *desc, const DDHAL_LOCKDATA *lock)
 {
     DDSURFACEDESC *out = desc;          /* the fields up to the caps are common to both */
-    desc_put(slot_desc2(slot), desc, &s->desc);
+    public_desc(s, slot, desc);
     out->dwFlags &= ~DDSD_LPSURFACE;
     out->lpSurface = lock ? lock->lpSurfData : NULL;
 }
@@ -1148,7 +1321,7 @@ static HRESULT WINAPI s_Lock(void *This, RECT *rect, void *desc, DWORD flags, HA
         return DDERR_INVALIDPARAMS;
     if (s->locked || s->dc)
         return DDERR_SURFACEBUSY;
-    if (s->desc.ddpfPixelFormat.dwRGBBitCount < 8 && rect && rect->left)
+    if (s->desc.ddpfPixelFormat.dwRGBBitCount < 8 && !is_dxt(s) && rect && rect->left)
         return DDERR_INVALIDPARAMS;
     DDHAL_LOCKDATA l = { &dd_gbl, &s->lcl, rect != NULL, { 0, 0, 0, 0 }, NULL, DD_OK, NULL, flags };
     if (rect)
@@ -1290,9 +1463,9 @@ static HRESULT WINAPI s_GetDC(void *This, HDC *out)
         return DDERR_SURFACELOST;
     if (s->locked)
         return DDERR_SURFACEBUSY;
-    if (s->desc.ddpfPixelFormat.dwFlags == DDPF_ALPHA)
+    if (s->desc.ddpfPixelFormat.dwFlags == DDPF_ALPHA || (s->desc.ddpfPixelFormat.dwFlags & DDPF_FOURCC))
         return DDERR_INVALIDPIXELFORMAT;
-    if (s->desc.ddpfPixelFormat.dwFlags & (DDPF_ZBUFFER | DDPF_FOURCC))
+    if (s->desc.ddpfPixelFormat.dwFlags & DDPF_ZBUFFER)
         return DDERR_CANTCREATEDC;
     struct surface_dib bi;
     describe_dib(s, &bi);
@@ -1495,7 +1668,7 @@ static HRESULT WINAPI s_Blt(void *This, RECT *drect, void *src_iface, RECT *srec
                ((flags & DDBLT_ROP) && (fx->dwROP == BLACKNESS || fx->dwROP == WHITENESS));
     if (!fill && !s)
         return DDERR_INVALIDPARAMS;
-    if (d->desc.ddpfPixelFormat.dwRGBBitCount < 8) {
+    if (d->desc.ddpfPixelFormat.dwRGBBitCount < 8 && !is_dxt(d)) {
         if (!d->in_vram || d->desc.ddpfPixelFormat.dwFlags != DDPF_ALPHA)
             return DDERR_UNSUPPORTED;
         /* SE returns this error for a packed alpha copy and leaves the
@@ -1529,8 +1702,9 @@ static HRESULT WINAPI s_Blt(void *This, RECT *drect, void *src_iface, RECT *srec
         TOUCH(d);
         return DD_OK;
     }
-    if (!fill && !same_format(&d->desc.ddpfPixelFormat, &s->desc.ddpfPixelFormat))
-        return DDERR_UNSUPPORTED;      /* the HEL does not convert formats */
+    /* the HEL converts only from and to DXTn */
+    if (!fill && !same_format(&d->desc.ddpfPixelFormat, &s->desc.ddpfPixelFormat) && !dxt_converts(d, s))
+        return DDERR_UNSUPPORTED;
     if (!d->clip) {
         if (!rect_ok(&dr, d))
             return DDERR_INVALIDRECT;
@@ -1583,7 +1757,8 @@ static HRESULT WINAPI s_BltFast(void *This, DWORD x, DWORD y, void *src_iface, R
         return DDERR_SURFACELOST;
     if (d->locked || d->dc || s->locked || s->dc)
         return DDERR_SURFACEBUSY;
-    if (!same_format(&d->desc.ddpfPixelFormat, &s->desc.ddpfPixelFormat) || d->desc.ddpfPixelFormat.dwRGBBitCount < 8)
+    if (!dxt_converts(d, s) &&
+        (!same_format(&d->desc.ddpfPixelFormat, &s->desc.ddpfPixelFormat) || d->desc.ddpfPixelFormat.dwRGBBitCount < 8))
         return DDERR_UNSUPPORTED;
     RECT sr = srect ? *srect : whole(s);
     if (!rect_ok(&sr, s))
@@ -1634,7 +1809,7 @@ static HRESULT WINAPI s_BltBatch(void *This, DDBLTBATCH *b, DWORD n, DWORD flags
 static void swap_mem(struct surface *a, struct surface *b)
 {
 #define SW(f) do { __typeof__(a->f) t = a->f; a->f = b->f; b->f = t; } while (0)
-    SW(bits); SW(sysmem); SW(in_vram); SW(vram_off);
+    SW(bits); SW(sysmem); SW(sysmem_pages); SW(in_vram); SW(vram_off);
     SW(desc.lPitch); SW(gbl.lPitch); SW(own_pitch);
     if (a->native_mem && b->native_mem) {
         /* The local driver data belongs to the surface. The global
@@ -1832,7 +2007,7 @@ static HRESULT WINAPI s_GetAttachedSurface(void *This, void *caps, void **out)
 HRESULT surf_enum_call(struct surface *s, int slot, void *cb, void *ctx)
 {
     DDSURFACEDESC2 d;                   /* room for either descriptor */
-    desc_put(slot_desc2(slot), &d, &s->desc);
+    public_desc(s, slot, &d);
     return ((LPDDENUMSURFACESCALLBACK7)cb)(surf_give(s, slot), &d, ctx);
 }
 
@@ -1851,7 +2026,8 @@ static HRESULT WINAPI s_EnumAttachedSurfaces(void *This, void *ctx, void *cb)
 static HRESULT WINAPI s_AddAttachedSurface(void *This, void *other)
 {
     S_METHOD();
-    struct surface *a = surf_from(other, NULL);
+    int which = 0;
+    struct surface *a = surf_from(other, &which);
     if (!a || a == s)
         return DDERR_INVALIDPARAMS;
     ALIVE(s);
@@ -1862,8 +2038,8 @@ static HRESULT WINAPI s_AddAttachedSurface(void *This, void *other)
         return DDERR_CANNOTATTACHSURFACE;
     if (s->natt >= 8)
         return DDERR_CANNOTATTACHSURFACE;
-    IDirectDrawSurface7_AddRef(&a->i7);
-    attach(s, a, 1);
+    a->ref[which]++;                    /* on the interface that was passed (VMPROBE /L) */
+    attach(s, a, 1 + which);
     return DD_OK;
 }
 
@@ -1882,6 +2058,7 @@ static HRESULT WINAPI s_DeleteAttachedSurface(void *This, DWORD flags, void *oth
             continue;
         }
         struct surface *x = s->att[i];
+        LONG *ref = &x->ref[s->att_explicit[i] - 1];
         for (int j = i; j + 1 < s->natt; j++) {
             s->att[j] = s->att[j + 1];
             s->att_explicit[j] = s->att_explicit[j + 1];
@@ -1890,7 +2067,7 @@ static HRESULT WINAPI s_DeleteAttachedSurface(void *This, DWORD flags, void *oth
         att_sync(s);
         i--;
         found = 1;
-        IDirectDrawSurface7_Release(&x->i7);
+        release_any(x, ref);
         if (a)
             break;
     }
@@ -1926,6 +2103,8 @@ static HRESULT WINAPI s_GetPixelFormat(void *This, DDPIXELFORMAT *pf)
     if (!pf)
         return DDERR_INVALIDPARAMS;
     *pf = s->desc.ddpfPixelFormat;
+    if (s->fourcc_tex)
+        pf->dwYUVBitCount = s->fourcc_bits;
     return DD_OK;
 }
 
@@ -1944,6 +2123,14 @@ static HRESULT WINAPI s_SetSurfaceDesc(void *This, void *desc, DWORD flags)
         return DDERR_INVALIDPARAMS;
     if (s->is_primary || s->in_vram || s->root || s->natt || s->locked || s->dc)
         return DDERR_INVALIDSURFACETYPE;
+    if (s->fourcc_tex) {
+        /* only other memory of the same layout */
+        if ((d.dwFlags & ~(DDSD_LPSURFACE | DDSD_PIXELFORMAT)) ||
+            ((d.dwFlags & DDSD_PIXELFORMAT) && !same_format(&d.ddpfPixelFormat, &s->desc.ddpfPixelFormat)))
+            return DDERR_INVALIDPARAMS;
+        client_bits(s, d.lpSurface);
+        return DD_OK;
+    }
     DWORD w = (d.dwFlags & DDSD_WIDTH) ? d.dwWidth : s->desc.dwWidth;
     DWORD h = (d.dwFlags & DDSD_HEIGHT) ? d.dwHeight : s->desc.dwHeight;
     DDPIXELFORMAT pf = (d.dwFlags & DDSD_PIXELFORMAT) ? d.ddpfPixelFormat : s->desc.ddpfPixelFormat;
@@ -1952,15 +2139,8 @@ static HRESULT WINAPI s_SetSurfaceDesc(void *This, void *desc, DWORD flags)
     LONG row = (LONG)w * pf_bytes(&pf), pitch = (d.dwFlags & DDSD_PITCH) ? d.lPitch : (row + 3) & ~3;
     if (pitch < row || (pitch & 3))
         return DDERR_INVALIDPARAMS;
-    if (!s->client_mem)
-        mem_release(s);
-    s->client_mem = 1;
     set_geometry(s, w, h, &pf, pitch);
-    s->bits = d.lpSurface;
-    s->gbl.fpVidMem = (FLATPTR)s->bits;
-    s->desc.lpSurface = d.lpSurface;
-    s->copy_mask = 0;
-    TOUCH(s);
+    client_bits(s, d.lpSurface);
     return DD_OK;
 }
 
@@ -2037,7 +2217,9 @@ static HRESULT WINAPI s_SetPalette(void *This, IDirectDrawPalette *pi)
         return DDERR_INVALIDPARAMS;
     if (surf_is_lost(s))
         return DDERR_SURFACELOST;
-    if (s->desc.ddpfPixelFormat.dwRGBBitCount > 8)
+    if (!p && !s->pal)
+        return DDERR_NOPALETTEATTACHED;
+    if (s->desc.ddpfPixelFormat.dwRGBBitCount > 8 || (s->desc.ddpfPixelFormat.dwFlags & DDPF_FOURCC))
         return DDERR_INVALIDPIXELFORMAT;
     TRACE("surface %p SetPalette %p (was %p)\n", s, p, s->pal);
     if (p)
@@ -2162,6 +2344,18 @@ static HRESULT WINAPI s_Restore(void *This)
     }
     if (r->chain && (r->desc.ddsCaps.dwCaps & DDSCAPS_OVERLAY) && native_overlays())
         return place_native_chain(r);
+    if (r->listed && r->in_vram) {
+        struct surface *part[MAX_BACK + 1];
+        int n = parts_of(r, part);
+        for (int i = n - 1; i >= 0; i--) {
+            mem_release(part[i]);
+            set_format_flag(part[i]);
+        }
+        HRESULT hr = place_list(r, (r->desc.ddpfPixelFormat.dwFlags & DDPF_FOURCC) != 0);
+        for (int i = 0; i < n && FAILED(hr); i++)
+            part[i]->in_vram = part[i]->lost = 1;
+        return FAILED(hr) ? DDERR_OUTOFMEMORY : DD_OK;
+    }
     for (struct surface *c = r->dd->surfaces; c; c = c->next) {
         if (c != r && c->root != r)
             continue;
@@ -2461,14 +2655,28 @@ void gamma_resume(struct ddraw *dd)
 
 /* Entering exclusive mode and Alt+Tab away from it lose the primary and
  * every surface in video memory, also when the display mode stays (SE,
- * SCRPROBE and LOSTPROBE). Offscreen ones keep their memory until Restore
- * or Release. */
+ * SCRPROBE and LOSTPROBE). The memory is free from then on (VMPROBE /L):
+ * bits only says where the picture was. */
+static void lose(struct surface *s)
+{
+    BYTE *bits = s->bits;
+    if (!s->in_vram || s->lost)
+        return;
+    mem_release(s);
+    s->bits = bits;
+    s->gbl.fpVidMem = (FLATPTR)bits;
+    s->in_vram = s->lost = 1;
+}
+
 void surf_lose_vram(struct ddraw *dd)
 {
     for (struct surface *s = dd->surfaces; s; s = s->next) {
         if (!chain_root(s)->is_primary) {
-            if (s->in_vram)
-                s->lost = 1;
+            if (!s->root) {             /* the levels before the root that holds their memory */
+                struct surface *part[MAX_BACK + 1];
+                for (int i = parts_of(s, part) - 1; i >= 0; i--)
+                    lose(part[i]);
+            }
             continue;
         }
         /* Give GDI its page first. */

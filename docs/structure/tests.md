@@ -83,6 +83,7 @@
 | Test | Source | What it checks |
 |---|---|---|
 | `NESTPROB` | `tests/nestprob.asm` | which interrupts and exceptions an outer DPMI client gets while a nested one runs, [compared with Windows 98 SE](../testing/dos.md#a-dpmi-program-started-by-another) |
+| `LDTPROB` | `tests/ldtprob.asm` | how many LDT descriptors a DOS (`LDTPROB.COM`) and a Win16 program (`LDTPROBW.EXE`) can have, [compared with Windows 98 SE](../testing/dos.md#descriptors-a-program-can-have) |
 | `CDSWAP`, `CDSWAPD.COM` | `tools/cdswap/` | what Win32 and DOS programs see when the CD-ROM drive's disc is changed, taken out or has audio tracks, [compared with Windows 98 SE](../cleanroom/isofs.md#disc-change-and-audio-disc-comparison-g05) |
 | `CDPAGE` | `tools/cdpage/`, `scripts/cdpage.sh` | a program of 8 MiB started from a CD: time and memory, its disc taken out or changed, an unreadable sector, a file mapping, [compared with Windows 98 SE](../testing/win32.md#programs-on-a-cd) |
 | `EXITPROB` | `tools/exitprobe/exitprobe.c` (`make test-exit`) | a program with windows that exits, faults or runs out of stack ends alone, and its window procedures hear nothing of it, [compared with Windows 98 SE](../testing/win32.md#the-end-of-a-program) |
@@ -99,6 +100,7 @@
 | `ROTPRB /T /C` | `tools/rotprb/rotprb.c` | compares text at an angle, its metrics, background, lines and alignment with the [reference cases](../cleanroom/rotated-text.md) |
 | `APIPROBE /G:locks` | [locks.c](../../tools/apiprobe/locks.c), [apiprobd.c](../../tools/apiprobe/apiprobd.c) | [Locked byte ranges](../testing/win32.md#locked-byte-ranges) across Win32 and DOS, file views, duplicate handles and child processes |
 | `APIPROBE /G:masks` | [masks.c](../../tools/apiprobe/masks.c) | [Masks of file searches](../cleanroom/lfn.md#wildcards) |
+| `APIPROBE /G:mfpen` | [mfpen.c](../../tools/apiprobe/mfpen.c) | [Pens and the miter limit in metafiles](../cleanroom/pens.md#pens-and-the-miter-limit-in-metafiles): records written, played, refused, and the corners drawn |
 | `APIPROBE /G:times` | [times.c](../../tools/apiprobe/times.c) | [The times of a file](../testing/win32.md#the-times-of-a-file): creation, last use and last write by handle and by name |
 | `APIPROBE /T /C` | `tools/apiprobe/apiprobe.c` (`make test-apis`) | (with `APIPROBD.COM` on the DOS side of SUBST drives) (`user.c`, `events.c` and `classes.c` for USER32) compares what the less common exports of KERNEL32, GDI32 and USER32 answer with [Windows 98 SE](../testing/win32.md#less-common-exports) |
 | `DLLPROB /T` | `tools/dllprobe/dllprobe.c` (`make test-dlls`) | (with `DLLPRBS.EXE`, `DLLPRBA.DLL` and `DLLPRBB.DLL`) compares which file `LoadLibrary`, `GetModuleHandle`, `FreeLibrary` and imports use when several folders have a DLL of one name with [Windows 98 SE](../testing/win32.md#dlls-of-the-same-name) |
@@ -212,4 +214,5 @@ They are outside the main group. Some explicitly check failures in the starting 
 | `cptest` (host), `make check-nls` | `tests/host/cptest.c` | the generated table from UTF-16 to each code page against a search of the code page, every character, best fits included; the table of case and character types |
 | `mpgtest` (host) | `tests/host/mpgtest.c` | MPGFILE's MPEG-1 video and Layer II decoders against FFmpeg's decoding of `tests/video/*.MPG`, `TONE.MP2` (`.REF` files), frames read out of order |
 | `recttest` (host) | `tests/host/recttest.c` | `make check-ddraw`: DirectDraw's rectangular video memory heaps (`w32/ddraw/rectheap.c`): the places of VMPROBE /R's random sequences against checksums from Windows 98 SE, no overlaps, every byte back; with a VMPROBE /R log as argument replays it ([cleanroom/ddhal.md](../cleanroom/ddhal.md#rectangular-heaps)) |
+| `dxttest` (host) | `tests/host/dxttest.c` | `make check-ddraw`: the DXT1 to DXT5 codec (`w32/ddraw/dxt.c`): sizes, decoded blocks against Windows 98 SE, blocks of one colour, transparency, the error on smooth blocks ([directx/ddraw.md](../directx/ddraw.md#fourcc-textures-in-system-memory)) |
 | `chiptest` (host) | `tests/host/chiptest.c` | Cirrus PCI and VLB probes plus the Mach64, C&T, NeoMagic and Radeon chip models: offsets, pitches, directions of overlapping copies, the source key; their hardware cursors' images and registers; their video overlays' registers |

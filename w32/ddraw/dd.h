@@ -11,6 +11,7 @@
 #define DD_H
 #define COBJMACROS
 #include <stddef.h>
+#include "dxt.h"
 #include "../lib/mini.h"
 #include <ddraw.h>
 #include <ddrawi.h>
@@ -255,7 +256,7 @@ struct surface {
     struct surface *chain;          /* the next surface of a flipping chain */
     struct surface *att[8];         /* attached (GetAttachedSurface finds them) */
     int natt;
-    int att_explicit[8];            /* AddAttachedSurface: holds a reference */
+    int att_explicit[8];            /* AddAttachedSurface: 1 + the interface it holds a reference on */
     ATTACHLIST att_node[8];         /* lcl.lpAttachList: att[] as the DDK lists it */
 
     DDSURFACEDESC2 desc;            /* caps, size, pitch, pixel format, keys */
@@ -266,16 +267,22 @@ struct surface {
     DDRAWI_DDRAWSURFACE_MORE more;
     BYTE *bits;                     /* == gbl.fpVidMem */
     void *sysmem;                   /* our allocation */
+    int sysmem_pages;               /* from VirtualAlloc, not from the heap */
     int client_mem;                 /* SetSurfaceDesc gave the memory */
     int in_vram;                    /* in the card's memory (disp.fb + vram_off) */
     int native_mem;                 /* a hosted HAL placed this surface */
     int hal_seen;                   /* the HAL noted it but left the memory to us */
+    int listed;                     /* a root whose whole chain the HAL is asked for at once */
+    struct surface *mem_root;       /* a mipmap level in the memory that the HAL took for its root */
     int nonlocal;                   /* in the AGP heap (agp.c) at bits */
     int hal_flip;                   /* the display HAL switches the primary pages */
     DWORD primary_mem;              /* requested location, before caps_mem reports the actual one */
     int vram_caps;                  /* a video memory texture the software HAL keeps in system memory */
     DWORD vram_off;
     LONG own_pitch;                 /* in a rectangular heap, whose pitch it has: the pitch it asked for; else 0 */
+    int format_named;               /* an overlay whose format the program gave: the driver is told, even if it is the screen's */
+    int fourcc_tex;                 /* a FourCC texture in system memory; a DXTn one has this kind (dxt.h), else FOURCC_YUV */
+    DWORD fourcc_bits;              /* its dwYUVBitCount as the program gave it: reported, never used */
     int is_primary;                 /* the visible page (front of the primary chain) */
     DWORD gen;                      /* mode_gen at creation: lost when it changes */
     int display_bpp;                /* desktop depth at creation, independent of the FourCC */
@@ -334,10 +341,12 @@ extern struct ddraw *all_dd;
  * and DestroySurface. The DirectDraw lock serializes these calls. */
 extern struct surface *native_client;
 HRESULT native_chain(struct surface *root);
+HRESULT native_list(struct surface *root, struct surface **part, int n); /* S_FALSE as for native_place */
 HRESULT native_flip(struct surface *front, struct surface *target, DWORD flags);
 void native_primary(struct surface *s);  /* a driver without heaps learns of the primary */
 void native_vidmem(DWORD caps, DWORD *total, DWORD *freeb); /* adds what the driver manages itself */
 HRESULT native_place(struct surface *s);  /* S_FALSE leaves placement to the runtime */
+int native_dx7(void);                   /* the driver has DirectX 7's callbacks */
 int native_nonlocal(void);              /* a nonlocal heap is in place */
 HRESULT native_place_nonlocal(struct surface *s);
 void native_release_nonlocal(struct surface *s);
@@ -345,6 +354,7 @@ void native_release(struct surface *s);
 void native_forget(struct surface *s);  /* DestroySurface for a surface with hal_seen */
 void native_leave_mode(void);
 int vram_claim(struct surface *owner, struct surface *s, FLATPTR p, DWORD size);
+int vram_holds(struct surface *owner, FLATPTR p, DWORD size);
 void vram_swap_owners(struct surface *a, struct surface *b);
 void vram_discard(struct surface *s);
 
@@ -428,6 +438,10 @@ struct palette *pal_from(IDirectDrawPalette *p);
 void pal_attach(struct palette *p);
 void pal_detach(struct palette *p);
 void pal_to_dac(struct palette *p, const DDGAMMARAMP *ramp);
+
+/* dxtblt.c */
+int dxt_converts(const struct surface *d, const struct surface *s);
+HRESULT dxt_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT *sr, DWORD mirror, struct clip_iter *clips);
 
 /* clipper.c */
 HRESULT clip_create(DWORD flags, IDirectDrawClipper **out, int init);
@@ -570,6 +584,20 @@ static inline int yuv_copyable(const DDPIXELFORMAT *pf)
 {
     return !(pf->dwFlags & DDPF_FOURCC) || yuv_bits(pf) == 16;
 }
+
+/* The kind of a DXTn code (dxt.h), 0 for others. */
+static inline int dxt_kind(const DDPIXELFORMAT *pf)
+{
+    if (!(pf->dwFlags & DDPF_FOURCC) || pf->dwFourCC < MAKEFOURCC('D', 'X', 'T', '1') ||
+        pf->dwFourCC > MAKEFOURCC('D', 'X', 'T', '5') || (pf->dwFourCC & 0xFFFFFF) != (MAKEFOURCC('D', 'X', 'T', 0)))
+        return 0;
+    return (int)(pf->dwFourCC >> 24) - '0';
+}
+#define FOURCC_YUV 16
+
+/* A system memory texture of 4x4 blocks: its lPitch is the size of the
+ * whole level (dwLinearSize). */
+static inline int is_dxt(const struct surface *s) { return s->fourcc_tex && s->fourcc_tex != FOURCC_YUV; }
 
 /* One lock over DirectDraw (main.c), as in Windows: every method of every
  * interface holds it, so that threads of a program can share objects;

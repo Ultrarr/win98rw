@@ -571,6 +571,19 @@ static HRESULT draw_tlv(struct device *d, D3DPRIMITIVETYPE pt, DWORD nv, const W
     }
 }
 
+/* Is there a FourCC texture on a stage in use? The software device lists
+ * no such format. Windows 98 SE takes it in SetTexture and in the draw
+ * call, draws nothing and fails in EndScene. */
+int pipe_texture_unreadable(struct device *d)
+{
+    for (int s = 0; s < STAGES && d->tss[s][D3DTSS_COLOROP] != D3DTOP_DISABLE; s++) {
+        LPDDRAWI_DDRAWSURFACE_LCL l = !d->tex[s] ? NULL : d->ver == 7 ? dd_lcl(d->tex[s]) : tex_lcl_of(d->tex[s]);
+        if (l && (l->lpGbl->ddpfSurface.dwFlags & DDPF_FOURCC))
+            return 1;
+    }
+    return 0;
+}
+
 int targets_lost(struct device *d) { return dd_lost(d->rt) || (d->zb && dd_lost(d->zb)); }
 
 HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *s, DWORD nv,
@@ -582,6 +595,10 @@ HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *s, D
         return DDERR_INVALIDPARAMS;
     if (targets_lost(d))
         return DDERR_SURFACELOST;
+    if (pipe_texture_unreadable(d)) {
+        d->scene_failed = 1;
+        return D3D_OK;
+    }
     before_draw(d);
     d->stats.dwVerticesProcessed += nv;
     if ((s->fvf & D3DFVF_POSITION_MASK) == D3DFVF_XYZRHW) {

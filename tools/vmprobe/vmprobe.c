@@ -20,6 +20,14 @@
  * change with Restore. A write into a neighbour changes it. At 640x480x8,
  * with /D at 16 bpp.
  *
+ * /L makes and releases surfaces of every kind (plain, texture, mipmaps,
+ * depth buffer, chain, overlay) in random order and logs their places and
+ * the free bytes, then releases late: lost surfaces while a new mode's
+ * surfaces are there, a chain by its back buffer, surfaces that are
+ * flipped, drawn on or still held when DirectDraw goes, with /K also
+ * locked ones and ones with a DC. /Ln takes
+ * other random sequences. 640x480x8, or 16 with /D.
+ *
  * /C asks CreateSurface for many kinds of surface, each with several
  * locations, formats, widths and heights, through IDirectDraw2 and
  * IDirectDraw7, and logs the result, the caps, the pitch and whether
@@ -35,10 +43,12 @@
 #include "../../tests/lib/probe.h"
 
 static const GUID iid_dd2 = { 0xB3A6F3E0, 0x2B43, 0x11CF, { 0xA2, 0xDE, 0x00, 0xAA, 0x00, 0xB9, 0x33, 0x56 } };
+static const GUID iid_dd4 = { 0x9C59509A, 0x39BD, 0x11D1, { 0x8C, 0x4A, 0x00, 0xC0, 0x4F, 0xD9, 0x30, 0xC5 } };
 static const GUID iid_dd7 = { 0x15E65EC0, 0x3B9C, 0x11D2, { 0xB9, 0x2F, 0x00, 0x60, 0x97, 0x97, 0xEA, 0x5B } };
 static HWND win;
 static char line[320];
 static IDirectDraw2 *dd;
+static IDirectDraw7 *dd7;
 static BYTE *base;                      /* the primary's first byte */
 
 static DWORD vfree(DWORD *total)
@@ -695,6 +705,380 @@ static void neighbours(DWORD bpp)
     counts("neighbours released");
 }
 
+/* ------------------------------------------- every kind, late releases, /L */
+
+static struct { const char *name; DWORD caps; int backs; } made_of[] = {
+    { "plain", VID, 0 },
+    { "texture", DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM, 0 },
+    { "mipmaps", DDSCAPS_TEXTURE | DDSCAPS_MIPMAP | DDSCAPS_COMPLEX | DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM, 0 },
+    { "depth", DDSCAPS_ZBUFFER | DDSCAPS_VIDEOMEMORY, 0 },
+    { "target", VID | DDSCAPS_3DDEVICE, 0 },
+    { "chain", VID | DDSCAPS_FLIP | DDSCAPS_COMPLEX, 1 },
+    { "triple", VID | DDSCAPS_FLIP | DDSCAPS_COMPLEX, 2 },
+    { "overlay", DDSCAPS_OVERLAY | DDSCAPS_VIDEOMEMORY, 0 },
+    { "any", DDSCAPS_OFFSCREENPLAIN, 0 },
+    { "bare", DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM, 0 },
+};
+enum { PLAIN, TEXTURE, MIPMAPS, DEPTH, TARGET, CHAIN, TRIPLE, OVERLAY, ANY, BARE };
+
+static void outline(void)
+{
+    nout += (DWORD)wsprintfA(out + nout, ", free %lu\r\n", vfree(NULL));
+    if (nout > sizeof out - 4096)
+        flush_out();
+}
+
+static IDirectDrawSurface *kmake(int id, int k, DWORD w, DWORD h)
+{
+    DDSURFACEDESC d = { 0 };
+    d.dwSize = sizeof d;
+    d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
+    d.ddsCaps.dwCaps = made_of[k].caps;
+    if (k == TEXTURE || k == MIPMAPS) {         /* powers of two */
+        DWORD a = 8, b = 8;
+        while (a < w && a < 256)
+            a *= 2;
+        while (b < h && b < 256)
+            b *= 2;
+        w = a;
+        h = b;
+    }
+    d.dwWidth = w;
+    d.dwHeight = h;
+    if (made_of[k].backs) {
+        d.dwFlags |= DDSD_BACKBUFFERCOUNT;
+        d.dwBackBufferCount = (DWORD)made_of[k].backs;
+    }
+    if (k == DEPTH) {
+        d.dwFlags |= DDSD_ZBUFFERBITDEPTH;
+        d.dwZBufferBitDepth = 16;
+    }
+    if (k == OVERLAY) {
+        d.dwFlags |= DDSD_PIXELFORMAT;
+        d.ddpfPixelFormat = (DDPIXELFORMAT){ 32, DDPF_FOURCC, MAKEFOURCC('Y', 'U', 'Y', '2'), { 0 }, { 0 }, { 0 }, { 0 }, { 0 } };
+    }
+    IDirectDrawSurface *s = NULL;
+    HRESULT hr = IDirectDraw2_CreateSurface(dd, &d, &s, NULL);
+    nout += (DWORD)wsprintfA(out + nout, "c %d %s %lux%lu", id, made_of[k].name, w, h);
+    if (hr) {
+        nout += (DWORD)wsprintfA(out + nout, " %08lx", hr);
+        s = NULL;
+    } else {
+        char at[48];
+        where(s, at);
+        nout += (DWORD)wsprintfA(out + nout, " %s", at);
+        if (k == MIPMAPS || made_of[k].backs) {
+            DDSCAPS want = { k == MIPMAPS ? DDSCAPS_MIPMAP : DDSCAPS_FLIP };
+            IDirectDrawSurface *l = s, *n;
+            IDirectDrawSurface_AddRef(l);
+            while (!IDirectDrawSurface_GetAttachedSurface(l, &want, &n)) {
+                IDirectDrawSurface_Release(l);
+                l = n;
+                if (n == s)
+                    break;
+                where(n, at);
+                nout += (DWORD)wsprintfA(out + nout, " | %s", at);
+            }
+            IDirectDrawSurface_Release(l);
+        }
+    }
+    outline();
+    return s;
+}
+
+static void kdrop(const char *what, int id, IDirectDrawSurface **s)
+{
+    if (!*s)
+        return;
+    ULONG n = IDirectDrawSurface_Release(*s);
+    *s = NULL;
+    nout += (DWORD)wsprintfA(out + nout, "r %s %d: %lu left", what, id, n);
+    outline();
+}
+
+static void said(const char *what, HRESULT hr)
+{
+    nout += (DWORD)wsprintfA(out + nout, "%s: %08lx", what, hr);
+    outline();
+}
+
+static IDirectDrawSurface *back_of(IDirectDrawSurface *s)
+{
+    DDSCAPS c = { DDSCAPS_BACKBUFFER };
+    IDirectDrawSurface *b = NULL;
+    if (IDirectDrawSurface_GetAttachedSurface(s, &c, &b)) {
+        c.dwCaps = DDSCAPS_FLIP;
+        IDirectDrawSurface_GetAttachedSurface(s, &c, &b);
+    }
+    return b;
+}
+
+static void random_kinds(DWORD start, int steps, int first, int last, DWORD wmax, DWORD hmax, DWORD keep)
+{
+    nout += (DWORD)wsprintfA(out + nout, "== random %lu, kinds %d to %d, up to %lux%lu", start, first, last, wmax, hmax);
+    outline();
+    seed = start;
+    for (int k = 0; k < steps; k++) {
+        int i = (int)rnd(keep);
+        if (slot[i])
+            kdrop("slot", i, &slot[i]);
+        else {
+            int kind = first + (int)rnd((DWORD)(last - first + 1));
+            DWORD w = 8 + rnd(wmax), h = 1 + rnd(hmax);
+            slot[i] = kmake(i, kind, w, h);
+        }
+    }
+    for (DWORD i = 0; i < keep; i++)
+        if (slot[i]) {
+            IDirectDrawSurface_Release(slot[i]);
+            slot[i] = NULL;
+        }
+    said("all released", 0);
+}
+
+/* held: also surfaces that are locked or have a DC */
+static void late(DWORD bpp, int held)
+{
+    DDBLTFX fx = { 0 };
+    fx.dwSize = sizeof fx;
+    fx.dwFillColor = 0x5A5A;
+    IDirectDrawSurface *p = prim(), *a[16] = { 0 };
+    /* surfaces of the old mode released among the new mode's */
+    said("== lost surfaces released in another mode", 0);
+    for (int i = 0; i < 8; i++)
+        a[i] = kmake(i, i % 2 ? CHAIN : PLAIN, 100 + (DWORD)i * 9, 40);
+    mode(800, 600, bpp);
+    said("mode", 0);
+    for (int i = 8; i < 13; i++)
+        a[i] = kmake(i, PLAIN, 90, 50);
+    for (int i = 0; i < 4; i++)
+        kdrop("lost", i, &a[i]);
+    a[0] = kmake(0, PLAIN, 90, 20);
+    kdrop("new", 9, &a[9]);
+    kdrop("lost", 4, &a[4]);
+    a[1] = kmake(1, PLAIN, 60, 50);
+    /* and in their own mode, some restored */
+    mode(640, 480, bpp);
+    said("mode", 0);
+    kdrop("lost", 5, &a[5]);
+    said("restore 6", a[6] ? IDirectDrawSurface_Restore(a[6]) : 1);
+    said("restore 7", a[7] ? IDirectDrawSurface_Restore(a[7]) : 1);
+    kdrop("restored", 6, &a[6]);
+    for (int i = 0; i < 16; i++)
+        kdrop("rest", i, &a[i]);
+    /* restore in another order, with one more in between */
+    said("== restore in another order", 0);
+    for (int i = 0; i < 6; i++)
+        a[i] = kmake(i, PLAIN, 100, 20 + (DWORD)i * 7);
+    mode(800, 600, bpp);
+    mode(640, 480, bpp);
+    a[6] = kmake(6, PLAIN, 100, 35);
+    for (int i = 5; i >= 0; i--) {
+        char at[48] = "-";
+        HRESULT hr = IDirectDrawSurface_Restore(a[i]);
+        if (!hr)
+            where(a[i], at);
+        nout += (DWORD)wsprintfA(out + nout, "restore %d %s", i, at);
+        said("", hr);
+    }
+    for (int i = 0; i < 7; i++)
+        kdrop("again", i, &a[i]);
+    if (p)
+        IDirectDrawSurface_Release(p);
+    p = prim();
+    said("primary again", 0);
+    /* a chain whose back buffer is still held: on SE it goes with the
+     * front, its interface is not touched again */
+    said("== back buffer held", 0);
+    a[0] = kmake(0, CHAIN, 120, 60);
+    if (a[0]) {
+        back_of(a[0]);
+        kdrop("front", 0, &a[0]);
+        a[2] = kmake(2, PLAIN, 120, 60);
+        kdrop("plain", 2, &a[2]);
+    }
+    /* flipped pages change places before the release */
+    said("== flipped", 0);
+    a[0] = kmake(0, CHAIN, 120, 60);
+    a[1] = kmake(1, PLAIN, 50, 9);
+    if (a[0]) {
+        said("flip", IDirectDrawSurface_Flip(a[0], NULL, DDFLIP_WAIT));
+        kdrop("front", 0, &a[0]);
+        a[2] = kmake(2, PLAIN, 120, 60);
+    }
+    kdrop("plain", 1, &a[1]);
+    kdrop("plain", 2, &a[2]);
+    /* busy in some way */
+    said("== busy", 0);
+    a[0] = kmake(0, PLAIN, 600, 300);
+    a[1] = kmake(1, PLAIN, 600, 300);
+    if (a[0] && a[1]) {
+        for (int i = 0; i < 6; i++)
+            IDirectDrawSurface_Blt(a[i & 1], NULL, NULL, NULL, DDBLT_COLORFILL | DDBLT_ASYNC, &fx);
+        said("copy", IDirectDrawSurface_Blt(a[0], NULL, a[1], NULL, DDBLT_WAIT, NULL));
+        kdrop("drawn on", 1, &a[1]);
+        kdrop("drawn on", 0, &a[0]);
+    }
+    a[0] = held ? kmake(0, PLAIN, 100, 50) : NULL;
+    if (a[0]) {
+        DDSURFACEDESC d = { 0 };
+        d.dwSize = sizeof d;
+        said("lock", IDirectDrawSurface_Lock(a[0], NULL, &d, DDLOCK_WAIT, NULL));
+        kdrop("locked", 0, &a[0]);
+    }
+    a[0] = held ? kmake(0, PLAIN, 100, 50) : NULL;
+    if (a[0]) {
+        HDC dc;
+        said("GetDC", IDirectDrawSurface_GetDC(a[0], &dc));
+        kdrop("with a DC", 0, &a[0]);
+    }
+    a[0] = kmake(0, PLAIN, 100, 50);
+    if (a[0]) {
+        IDirectDrawSurface2 *s2 = NULL;
+        static const GUID iid_s2 = { 0x57805885, 0x6eec, 0x11cf, { 0x94, 0x41, 0xa8, 0x23, 0x03, 0xc1, 0x0e, 0x27 } };
+        said("second interface", IDirectDrawSurface_QueryInterface(a[0], &iid_s2, (void **)&s2));
+        kdrop("first", 0, &a[0]);
+        a[0] = (IDirectDrawSurface *)s2;
+        kdrop("second", 0, &a[0]);
+    }
+    /* attached by hand */
+    a[0] = kmake(0, TARGET, 200, 100);
+    a[1] = kmake(1, DEPTH, 200, 100);
+    if (a[0] && a[1]) {
+        said("attach", IDirectDrawSurface_AddAttachedSurface(a[0], a[1]));
+        kdrop("depth", 1, &a[1]);
+        kdrop("target", 0, &a[0]);
+    }
+    kdrop("depth", 1, &a[1]);
+    kdrop("target", 0, &a[0]);
+    /* the primary's chain */
+    if (p)
+        IDirectDrawSurface_Release(p);
+    for (DWORD n = 1; n < 3; n++) {
+        DDSURFACEDESC d = { 0 };
+        d.dwSize = sizeof d;
+        d.dwFlags = DDSD_CAPS | DDSD_BACKBUFFERCOUNT;
+        d.dwBackBufferCount = n;
+        d.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP | DDSCAPS_COMPLEX | DDSCAPS_VIDEOMEMORY;
+        p = NULL;
+        said("== primary chain", IDirectDraw2_CreateSurface(dd, &d, &p, NULL));
+        if (!p)
+            continue;
+        a[0] = kmake(0, PLAIN, 77, 33);
+        said("flip", IDirectDrawSurface_Flip(p, NULL, DDFLIP_WAIT));
+        a[1] = back_of(p);
+        char at[48] = "-";
+        if (a[1])
+            where(a[1], at);
+        said(at, 0);
+        kdrop("primary", 0, &p);
+        a[2] = kmake(2, PLAIN, 77, 33);
+        a[1] = NULL;                    /* gone with the front, as above */
+        kdrop("plain", 0, &a[0]);
+        kdrop("plain", 2, &a[2]);
+    }
+    /* no location given, and how many levels a chain has */
+    said("== no location", 0);
+    static const DWORD sides[][2] = { { 64, 64 }, { 64, 16 }, { 16, 64 }, { 256, 8 }, { 8, 1 }, { 32, 4 } };
+    for (int k = PLAIN; k <= OVERLAY; k++) {
+        made_of[k].caps &= ~(DWORD)(DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM);
+        a[0] = kmake(0, k, 100, 50);
+        kdrop("any", 0, &a[0]);
+        made_of[k].caps |= DDSCAPS_VIDEOMEMORY;
+    }
+    for (int i = 0; dd7 && i < 6; i++) {
+        DDSURFACEDESC2 d = { 0 };
+        d.dwSize = sizeof d;
+        d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
+        d.ddsCaps.dwCaps = made_of[MIPMAPS].caps;
+        d.dwWidth = sides[i][0];
+        d.dwHeight = sides[i][1];
+        static const char *const by[] = { "7", "old", "4" };
+        for (int v = 0; v < 3; v++) {
+            IDirectDrawSurface7 *m = NULL;
+            IDirectDraw4 *dd4 = NULL;
+            d.dwSize = v == 1 ? sizeof(DDSURFACEDESC) : sizeof d;
+            if (v == 2 && IDirectDraw2_QueryInterface(dd, &iid_dd4, (void **)&dd4))
+                break;
+            HRESULT hr = v == 1 ? IDirectDraw2_CreateSurface(dd, (DDSURFACEDESC *)&d, (IDirectDrawSurface **)&m, NULL) :
+                         v == 2 ? IDirectDraw4_CreateSurface(dd4, &d, (IDirectDrawSurface4 **)&m, NULL)
+                                : IDirectDraw7_CreateSurface(dd7, &d, &m, NULL);
+            DDSURFACEDESC2 g = { 0 };
+            g.dwSize = d.dwSize;
+            if (m)
+                IDirectDrawSurface7_GetSurfaceDesc(m, &g);
+            nout += (DWORD)wsprintfA(out + nout, "levels %lux%lu %s: flags %lx, %lu", d.dwWidth, d.dwHeight,
+                                     by[v], g.dwFlags & DDSD_MIPMAPCOUNT, g.dwMipMapCount);
+            said("", hr);
+            if (m)
+                IDirectDrawSurface7_Release(m);
+            if (dd4)
+                IDirectDraw4_Release(dd4);
+        }
+    }
+    /* what is left of a hole that is a little too large */
+    said("== leftovers", 0);
+    for (int left = 4; left <= 24; left += 4) {
+        a[0] = kmake(0, BARE, 256, 1);
+        a[1] = kmake(1, BARE, 256, 1);
+        kdrop("bare", 0, &a[0]);
+        a[0] = kmake(left, BARE, 256 - (DWORD)left, 1);
+        a[2] = kmake(2, BARE, 4, 1);
+        kdrop("bare", 0, &a[0]);
+        kdrop("bare", 2, &a[2]);
+        kdrop("bare", 1, &a[1]);
+    }
+    /* exclusive mode begins again in the desktop's mode with surfaces there */
+    said("== exclusive again", 0);
+    a[0] = kmake(0, PLAIN, 100, 50);
+    a[1] = kmake(1, CHAIN, 100, 50);
+    IDirectDraw2_RestoreDisplayMode(dd);
+    said("normal", IDirectDraw2_SetCooperativeLevel(dd, win, DDSCL_NORMAL));
+    if (a[0])
+        said("lost", IDirectDrawSurface_IsLost(a[0]));
+    said("exclusive", IDirectDraw2_SetCooperativeLevel(dd, win, DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN));
+    if (a[0])
+        said("lost", IDirectDrawSurface_IsLost(a[0]));
+    a[2] = kmake(2, PLAIN, 100, 50);
+    if (a[0])
+        said("restore 0", IDirectDrawSurface_Restore(a[0]));
+    kdrop("lost", 1, &a[1]);
+    kdrop("restored", 0, &a[0]);
+    kdrop("new", 2, &a[2]);
+    mode(640, 480, bpp);
+    /* released after the screen went back, and after another DirectDraw object began */
+    said("== normal mode", 0);
+    a[0] = kmake(0, PLAIN, 100, 50);
+    a[1] = kmake(1, PLAIN, 100, 50);
+    a[2] = kmake(2, PLAIN, 100, 50);
+    IDirectDraw2_RestoreDisplayMode(dd);
+    pump();
+    said("restored", 0);
+    kdrop("late", 0, &a[0]);
+    IDirectDraw2_SetCooperativeLevel(dd, win, DDSCL_NORMAL);
+    said("normal", 0);
+    kdrop("late", 1, &a[1]);
+    a[3] = kmake(3, PLAIN, 100, 50);
+    if (dd7)
+        IDirectDraw7_Release(dd7);
+    dd7 = NULL;
+    IDirectDraw *d1;
+    IDirectDraw2 *old = dd;
+    if (!DirectDrawCreate(NULL, &d1, NULL)) {
+        IDirectDraw_QueryInterface(d1, &iid_dd2, (void **)&dd);
+        IDirectDraw_Release(d1);
+        IDirectDraw2_SetCooperativeLevel(dd, win, DDSCL_NORMAL);
+        said("second object", 0);
+        a[4] = kmake(4, PLAIN, 100, 50);
+        nout += (DWORD)wsprintfA(out + nout, "first object: %lu left", IDirectDraw2_Release(old));
+        outline();
+        a[5] = kmake(5, PLAIN, 100, 50);
+        kdrop("of the second", 4, &a[4]);
+        kdrop("of the second", 5, &a[5]);
+    }
+    flush_out();
+}
+
 /* ------------------------------------------- what CreateSurface takes, /C */
 
 struct kind {
@@ -742,8 +1126,6 @@ static const struct {
     { "z16", { 32, DDPF_ZBUFFER, 0, { 16 }, { 0 }, { 0xFFFF }, { 0 }, { 0 } } },
     { "z32", { 32, DDPF_ZBUFFER, 0, { 32 }, { 0 }, { 0xFFFFFFFF }, { 0 }, { 0 } } },
 };
-
-static IDirectDraw7 *dd7;
 
 /* One request; keeps the surface when keep is given. */
 static void ask(int ver, const struct kind *k, const struct kind *m, int f, DWORD w, DWORD h, IDirectDrawSurface **keep)
@@ -842,6 +1224,17 @@ static void requests(DWORD bpp)
     counts("requests released");
 }
 
+/* the number after /c in the command line, 0: none */
+static DWORD number(const char *cmd, char c)
+{
+    DWORD n = 0;
+    while (*cmd && !(*cmd == '/' && (cmd[1] | 32) == c))
+        cmd++;
+    for (cmd += *cmd ? 2 : 0; *cmd >= '0' && *cmd <= '9'; cmd++)
+        n = n * 10 + (DWORD)(*cmd - '0');
+    return n;
+}
+
 void __stdcall start(void)
 {
     const char *cmd = GetCommandLineA();
@@ -879,13 +1272,7 @@ void __stdcall start(void)
             Sleep(3000);
             pump();
         }
-        DWORD run = 0;
-        const char *c = cmd;
-        while (*c && !(*c == '/' && (c[1] | 32) == 'r'))
-            c++;
-        for (c += *c ? 2 : 0; *c >= '0' && *c <= '9'; c++)
-            run = run * 10 + (DWORD)(*c - '0');
-        rects(run);
+        rects(number(cmd, 'r'));
         IDirectDraw2_Release(dd);
         note("VMPROBE: done");
         ExitProcess(0);
@@ -893,11 +1280,25 @@ void __stdcall start(void)
     HRESULT hr = IDirectDraw2_SetCooperativeLevel(dd, win, DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN);
     wsprintfA(line, "VMPROBE: exclusive %08lx", hr);
     note(line);
-    if (has(cmd, 'n') || has(cmd, 'c')) {
+    if (has(cmd, 'n') || has(cmd, 'c') || has(cmd, 'l')) {
         DWORD bpp = has(cmd, 'd') ? 16 : 8;
         mode(640, 480, bpp);
         if (has(cmd, 'n'))
             neighbours(bpp);
+        else if (has(cmd, 'l')) {
+            DWORD run = 10 * number(cmd, 'l');
+            IDirectDrawSurface *p = prim();
+            random_kinds(run + 1, 300, PLAIN, PLAIN, 300, 200, 40);
+            random_kinds(run + 2, 500, PLAIN, OVERLAY, 200, 120, 60);
+            random_kinds(run + 3, 500, PLAIN, ANY, 300, 250, 60);
+            random_kinds(run + 4, 400, PLAIN, PLAIN, 90, 60, 300);
+            if (p)
+                IDirectDrawSurface_Release(p);
+            IDirectDraw2_QueryInterface(dd, &iid_dd7, (void **)&dd7);
+            late(bpp, has(cmd, 'k'));
+            if (dd7)
+                IDirectDraw7_Release(dd7);
+        }
         else if (!IDirectDraw2_QueryInterface(dd, &iid_dd7, (void **)&dd7)) {
             requests(bpp);
             IDirectDraw7_Release(dd7);

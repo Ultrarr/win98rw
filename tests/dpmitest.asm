@@ -20,6 +20,7 @@
 
         cpu     386
         bits    16
+N_DESCS equ     6000
         org     100h
 
 start:
@@ -518,6 +519,47 @@ pm32:
         lar     eax, ebx
         jz      .f24
 
+        xor     ax, ax                  ; 30: more descriptors than the LDT
+        mov     cx, 8192                ; begins with, but no more than fit
+        int     31h
+        jnc     .f30
+        mov     dword [ldt_turns], 2    ; twice: freed ones are free again
+.ldt:   xor     ax, ax
+        mov     cx, N_DESCS
+        int     31h
+        jc      .f30
+        movzx   ebx, ax
+        push    ebx
+        lea     ebx, [ebx + (N_DESCS - 1) * 8]  ; the last one: our data
+        push    ebx
+        mov     ebx, ds
+        mov     ax, 0006h
+        int     31h
+        pop     ebx
+        mov     ax, 0007h
+        int     31h
+        mov     ax, 0008h
+        xor     ecx, ecx
+        mov     edx, 0FFFFh
+        int     31h
+        push    es
+        mov     es, bx
+        mov     eax, [es:ldt_turns]
+        pop     es
+        cmp     eax, [ldt_turns]
+        pop     ebx
+        jne     .f30
+        mov     ecx, N_DESCS
+.ldtfr: mov     ax, 0001h
+        int     31h
+        jc      .f30
+        add     ebx, 8
+        loop    .ldtfr
+        dec     dword [ldt_turns]
+        jnz     .ldt
+        mov     esi, msg_ldt
+        call    print32
+
         call    clear_rmcs              ; 25: 0301h copies CX words of the
         mov     ax, [rmseg]             ; stack for the real-mode procedure
         mov     [rm_cs], ax
@@ -1010,6 +1052,9 @@ pm32:
 .f26:   mov     al, 26
         mov     esi, msg_f26
         jmp     fail32
+.f30:   mov     al, 30
+        mov     esi, msg_f30
+        jmp     fail32
 .f29:   mov     al, 29
         mov     esi, msg_f29
         jmp     fail32
@@ -1374,6 +1419,9 @@ msg_f26    db 'FAIL 26: debug watchpoints (0B00h-0B03h)', 13, 10, 0
 msg_title  db 'DPMITEST: INT 2Fh AX=168Eh sets the title its window reads', 13, 10, 0
 msg_f27    db 'FAIL 27: INT 2Fh AX=1681h/1682h/168Eh in a DOS VM', 13, 10, 0
 msg_ret    db 'DPMITEST: a VxD hears when an interrupt of 0300h returns', 13, 10, 0
+msg_ldt    db 'DPMITEST: thousands of LDT descriptors', 13, 10, 0
+msg_f30    db 'FAIL 30: 6000 LDT descriptors at once (0000h)', 13, 10, 0
+ldt_turns  dd 0
 msg_f29    db 'FAIL 29: Call_When_VM_Returns for an interrupt of 0300h', 13, 10, 0
 title27    db 'DPMITEST title', 0
 title27_len equ $ - title27

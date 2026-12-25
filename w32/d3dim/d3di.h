@@ -343,6 +343,7 @@ struct device {
     LPDDRAWI_DDRAWSURFACE_LCL rt, zb;
     IUnknown *zbuf;                     /* its attached z-buffer (no reference) */
     int in_scene;
+    int scene_failed;                   /* a primitive wanted a texture the software device cannot read */
     struct device *next;                /* of all devices */
 
     /* state as the program set it */
@@ -449,6 +450,7 @@ int pipe_tl_reserve(struct device *d, DWORD n);
 void dev_set_lightstate(struct device *d, DWORD s, DWORD v);
 D3DMATRIX *dev_matrix(struct device *d, DWORD h);
 int targets_lost(struct device *d);
+int pipe_texture_unreadable(struct device *d);
 int vsrc_from_fvf(struct vsrc *s, DWORD fvf, const void *v, DWORD stride);
 int vsrc_from_strided(struct vsrc *s, DWORD fvf, const D3DDRAWPRIMITIVESTRIDEDDATA *sd);
 DWORD fvf_size(DWORD fvf);

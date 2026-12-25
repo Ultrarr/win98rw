@@ -190,8 +190,9 @@ registry, one program stopping the others. Done (#69–#74):
 
 Left:
 
-- [ ] The LDT stays at 1024 selectors per DPMI host (one per thread's
-  TEB; nested DOS clients share them)
+- [x] The LDT stayed at 1024 selectors per DPMI host (one per thread's
+  TEB; nested DOS clients share them). Done ([#801](https://github.com/Ultrarr/win98rw/pull/801)): it starts with 512 and
+  [grows to all 8192](DOSRUN.md#dpmi-in-dos-windows) a selector can name, [as on SE](testing/dos.md#descriptors-a-program-can-have).
 - [x] Internal reads, module loads and writes stalled the desktop. Done ([#667](https://github.com/Ultrarr/win98rw/pull/667)):
   [INI files, pictures, icons, sounds, COM servers and the FAT](BENCH.md#reads-and-writes-inside-the-system)
   now pause others for 1 to 22 ms instead of 31 to 90, SE 7 to 77. Module loads (1 to 3 ms) and an
@@ -215,9 +216,6 @@ Left:
 
 ## Known problems
 
-- [File locks](plan/win32.md#other-gaps) are incomplete on other file
-  system drivers. On IOS FAT drives, a locked range can prevent the
-  entire mapping from opening.
 - [System Shock 2](GAMES.md#other-startup-failures) installs and its panel
   exits, but its SafeDisc 1 loader faults at 0042424Ch reading the
   interrupt table. SE rejects the same disc image (B12).

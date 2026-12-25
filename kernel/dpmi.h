@@ -8,7 +8,8 @@
 #define DPMI_H
 #include "kernel.h"
 
-#define LDT_ENTRIES 1024
+#define LDT_MAX 8192u               /* all a selector can name */
+#define LDT_SPECIFIC 16             /* the first ones are kept for INT 31h AX=000Dh */
 #define HOST_STUB_LIN 0x003FF000u   /* one ring-3 page of host stubs */
 #define STUB_RETF 0x400             /* RETF used by save/restore state */
 #define STUB_RAW 0x500              /* raw switch protected -> real mode */
@@ -122,8 +123,12 @@ struct dpmi_client {
 struct dpmi_xl { u8 op, stub, fcb; u32 total, done, chunk; };
 struct dpmi_outer;                  /* hosts.inc: a client that waits while one it started runs */
 struct dpmi_host {
-    u64 ldt[LDT_ENTRIES];           /* first: aligned */
-    u8 ldt_used[LDT_ENTRIES];
+    /* Its LDT: descriptors in kernel address space of their own, who has
+     * each (kernel heap), how many there are now (ldt.inc: whole pages, up
+     * to LDT_MAX). From the LDT_SPECIFICth on, none is free below ldt_low. */
+    u64 *ldt;
+    u8 *ldt_used;
+    u32 ldt_n, ldt_low;
     /* debug watchpoints (INT 31h AX=0B00h-0B03h): linear address, DR7's
      * R/W and LEN bits, in use, triggered (bits 0-3) */
     u32 wp_addr[4];
@@ -291,6 +296,7 @@ int reflect_int(struct regs *r, u8 vec, done_fn done);  /* INT vec in real mode,
 void pm_pop_iret(struct regs *r, int hw);
 void client_terminate(struct regs *r, u8 code);
 void ct_reset(void);
+void ldt_load(void);                    /* the running host's LDT into the CPU */
 void host_tabs_free(struct dpmi_host *h);
 int host_tabs_dup(struct dpmi_host *h);
 

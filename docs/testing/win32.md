@@ -285,7 +285,8 @@ What SE does, beyond the documentation:
   opened (`ERROR_BAD_NETPATH`), nor waited for. The calls that take a
   pipe's handle check it and fail.
 - **Miter limit.** A limit below 1 is refused and the old one is not told.
-  A corner over the limit is cut square to its middle line.
+  A corner over the limit is cut square to its middle line. Group `mfpen`
+  compares the limit and pens [in metafiles](../cleanroom/pens.md#pens-and-the-miter-limit-in-metafiles).
 - **Colour spaces.** The default one names SE's sRGB profile by its full
   path. Without a colour module `SetICMMode(ICM_ON)` fails with error
   2300. A colour space that is selected cannot be deleted.

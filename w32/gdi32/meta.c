@@ -289,6 +289,7 @@ static const struct { u16 emf, wmf; u8 n, colors; } ops[] = {
     [MFO_STROKEANDFILLPATH] = { 63, 0, 0, 0 },
     [MFO_STROKEPATH] = { 64, 0, 0, 0 },
     [MFO_REALIZEPALETTE] = { 52, 0x0035, 0, 0 },
+    [MFO_SETMITERLIMIT] = { 58, 0, 1, 0 },      /* the bits of a FLOAT */
 };
 
 void mf_op(struct dc *d, int op, int a0, int a1, int a2, int a3, int a4, int a5, int a6, int a7)
@@ -1990,7 +1991,14 @@ static void transform(struct emfstate *s, const double *a, const double *b)
     s->dx = a[4] * b[0] + a[5] * b[2] + b[4]; s->dy = a[4] * b[1] + a[5] * b[3] + b[5];
 }
 
-static void emf_play_rec(struct emfplay *e, const u8 *r, u32 size)
+/* the width of a pen of the metafile: never 0 unless it was */
+static int pen_len(struct emfplay *e, int w)
+{
+    return w ? imax(1, tlen(e, w, 0)) : 0;
+}
+
+/* FALSE: the record is refused, with an error */
+static BOOL emf_play_rec(struct emfplay *e, const u8 *r, u32 size)
 {
     HDC dc = e->dc;
     u32 type = rd32(r);
@@ -2120,18 +2128,34 @@ static void emf_play_rec(struct emfplay *e, const u8 *r, u32 size)
         break;
     }
     case 38: {                                  /* CREATEPEN */
-        int w = I(2) ? tlen(e, I(2), 0) : 0;
-        if (I(2) && !w)
-            w = 1;
-        emf_set(e, U(0), CreatePen(I(1), w, U(4)));
+        HPEN pen = CreatePen(I(1), pen_len(e, I(2)), U(4));
+        struct gobj *g = obj_get(pen, O_PEN);
+        if (g)
+            g->u.pen.wy = pen_len(e, I(3));     /* a geometric pen's, for GetObject */
+        emf_set(e, U(0), pen);
         break;
     }
     case 95: {                                  /* EXTCREATEPEN: elp after offsets */
         if (size < 8 + 20 + 20)
             break;
         const u8 *elp = p + 20;
-        int w = rs32(elp + 4) ? tlen(e, rs32(elp + 4), 0) : 0;
-        emf_set(e, U(0), CreatePen((int)(rd32(elp) & PS_STYLE_MASK), w, rd32(elp + 12)));
+        u32 style = rd32(elp);
+        if ((style & PS_STYLE_MASK) >= PS_USERSTYLE)
+            style &= ~PS_STYLE_MASK;            /* ExtCreatePen has none of these: a solid line */
+        LOGBRUSH lb = { BS_SOLID, rd32(elp + 12), 0 };
+        emf_set(e, U(0), ExtCreatePen(style, (DWORD)pen_len(e, rs32(elp + 4)), &lb, 0, NULL));
+        break;
+    }
+    case 58: {                                  /* SETMITERLIMIT: a FLOAT */
+        if (size < 12)
+            break;
+        float limit;
+        memcpy(&limit, p, 4);
+        SetMiterLimit(dc, limit, NULL);
+        if (!(limit >= 1)) {
+            SetLastError(ERROR_INVALID_PARAMETER);
+            return FALSE;
+        }
         break;
     }
     case 39: {
@@ -2293,10 +2317,11 @@ static void emf_play_rec(struct emfplay *e, const u8 *r, u32 size)
             emf_text(e, r, size, p + 32 + i * 40, type == 97);
         break;
     }
-    default: break;             /* header, EOF, SETBRUSHORGEX (the target's own), SETMITERLIMIT, GDICOMMENT */
+    default: break;             /* header, EOF, SETBRUSHORGEX (the target's own), GDICOMMENT */
     }
 #undef U
 #undef I
+    return TRUE;
 }
 
 static struct emfplay *player_of(HANDLETABLE *ht)
@@ -2314,8 +2339,7 @@ EXPORT BOOL WINAPI PlayEnhMetaFileRecord(HDC dc, LPHANDLETABLE ht, const ENHMETA
         return FALSE;
     (void)dc;
     (void)nh;
-    emf_play_rec(e, (const u8 *)r, r->nSize);
-    return TRUE;
+    return emf_play_rec(e, (const u8 *)r, r->nSize);
 }
 
 /* the metafile's device units per mm, from its header */
@@ -2383,6 +2407,9 @@ EXPORT BOOL WINAPI EnumEnhMetaFile(HDC dc, HENHMETAFILE h, ENHMFENUMPROC proc, L
     SetTextAlign(dc, TA_LEFT | TA_TOP);
     SetPolyFillMode(dc, ALTERNATE);
     SetArcDirection(dc, AD_COUNTERCLOCKWISE);
+    FLOAT limit;
+    if (GetMiterLimit(dc, &limit) && limit != 10)
+        SetMiterLimit(dc, 10, NULL);
     BOOL ok = TRUE;
     for (u32 at = 0; at + 8 <= m->len;) {
         u32 size = rd32(b + at + 4);
@@ -2406,15 +2433,18 @@ EXPORT BOOL WINAPI EnumEnhMetaFile(HDC dc, HENHMETAFILE h, ENHMFENUMPROC proc, L
     return ok;
 }
 
+/* a refused record does not end the picture, but PlayEnhMetaFile tells */
 static int CALLBACK play_emf_rec(HDC dc, HANDLETABLE *ht, const ENHMETARECORD *r, int n, LPARAM lp)
 {
-    (void)lp;
-    return PlayEnhMetaFileRecord(dc, ht, r, (UINT)n);
+    if (!PlayEnhMetaFileRecord(dc, ht, r, (UINT)n))
+        *(BOOL *)lp = FALSE;
+    return TRUE;
 }
 
 EXPORT BOOL WINAPI PlayEnhMetaFile(HDC dc, HENHMETAFILE h, const RECT *rect)
 {
-    return EnumEnhMetaFile(dc, h, play_emf_rec, NULL, rect);
+    BOOL ok = TRUE;
+    return EnumEnhMetaFile(dc, h, play_emf_rec, &ok, rect) && ok;
 }
 
 /* ------------------------------------------------- converting formats */

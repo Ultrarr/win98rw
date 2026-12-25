@@ -426,9 +426,7 @@ topmost; win98rw keeps its rectangle and drops the topmost style. SE
 sends the game's window `WM_ACTIVATEAPP FALSE` twice on Alt+Tab away,
 win98rw once. The first Alt+Tab after the return does nothing on SE and
 leaves here; a window of a process that ends gets one from win98rw and
-none on SE. After Alt+Tab away in the desktop's own mode the lost
-surfaces keep their video memory until `Restore` or `Release` here; SE
-frees it at once. When another program's window comes to the front by
+none on SE. When another program's window comes to the front by
 itself, SE goes on holding Alt+Tab and Ctrl+Esc; win98rw lets them go,
 also when the process that held them ends. Alt+Esc does nothing here and
 goes to the next window on SE. The taskbar's differences are in
@@ -491,8 +489,17 @@ targets in system memory by name, as our renderer reads what it drew.
 
 ### What no driver changes
 
-Refused with any driver and in any location, before the width: `TEXTURE` with `OFFSCREENPLAIN`
-(`DDERR_INVALIDCAPS`) and `MIPMAP` with a side that is not a power of two (`DDERR_INVALIDPARAMS`).
+Refused with any driver and in any location, before the width:
+
+- `DDERR_INVALIDCAPS`: `TEXTURE` with `OFFSCREENPLAIN`, `OVERLAY` or `WRITEONLY`; `MIPMAP` without
+  `TEXTURE`; `TEXTURE` with `COMPLEX` alone (no `MIPMAP`, `FLIP` or cube map).
+- `DDERR_INVALIDPARAMS`: `MIPMAP` with a side that is not a power of two; `TEXTURE` with `ZBUFFER` in a
+  format that is not a depth format; a DXTn texture whose sides are not multiples of 4.
+
+A mip chain without `DDSD_MIPMAPCOUNT` stops at the first level that has a side of 1: 32×16 gives 5 levels,
+64×1 only one. It goes down to 1×1 only when `IDirectDraw7` makes it on a driver with DirectX 7's callbacks
+(`CreateSurfaceEx` in `GUID_Miscellaneous2Callbacks`: BASE has it, ATIR3 does not, `VMPROBE /L`). The built-in
+drivers go down to 1×1 for `IDirectDraw7` too. `MIPMAP` always comes back with `DDSD_MIPMAPCOUNT`, 1 for a single level.
 
 ### Kinds and formats
 
@@ -502,10 +509,45 @@ Also from `VMPROBE /C` on the S3 and the GD5429 ([results](../testing/s3.md#kind
   `bIsDifferentPixelFormat`. S3MM.DRV refuses, CIRRUSMM.DRV has no such function, and both
   give `DDERR_INVALIDPIXELFORMAT`. Without a location the surface goes to system memory. Textures and depth
   buffers have their own checks.
-- `3DDEVICE` alone and a request without a kind take only the screen's format, in system memory too.
+- `3DDEVICE` alone and a request without a kind take only the screen's format, in system memory too. The ATI
+  drivers accept others in video memory.
 - Plain surfaces, `3DDEVICE` ones and those without a kind try video memory first when no location is
   given. The caps of a surface without a kind stay without one.
 - An overlay without `DDCAPS_OVERLAY` in the driver's caps is `DDERR_NOOVERLAYHW` in any location, after the width.
+
+### FourCC textures in system memory
+
+Windows 98 SE makes textures of YUY2, UYVY and DXT1 to DXT5 in system memory with any driver and with
+none ([measurements](../cleanroom/ati-base.md#fourcc-textures-in-system-memory)). `tex_fourcc` in
+`surface.c` decides, `dxt.c` is the codec, `dxtblt.c` the copies.
+
+- The format must have `DDPF_FOURCC` alone. Without a location the driver is asked first and system memory
+  follows its refusal. Other kinds of surface in system memory are `DDERR_INVALIDPIXELFORMAT`, a
+  hardware-only object gives `DDERR_NOTEXTUREHW`.
+- YUY2 and UYVY take any size and have a pitch rounded up to 8 bytes. DXTn has no pitch: `GetSurfaceDesc`
+  and `Lock` give `DDSD_LINEARSIZE` with 8 bytes (DXT1) or 16 bytes per 4×4 block. Mipmaps below the top
+  level round up to whole blocks. `dwYUVBitCount` is reported as the program gave it.
+- `IDirectDraw7::CreateSurface` takes the program's own memory (`DDSD_LPSURFACE`) for system memory
+  surfaces: with `DDSD_LINEARSIZE` for DXTn, `DDSD_PITCH` for RGB, `DDERR_UNSUPPORTED` for YUY2 and UYVY.
+  `SetSurfaceDesc` replaces the memory of all of them, but not their layout.
+- `Blt` and `BltFast` convert between DXTn and RGB of 16, 24 and 32 bits in both directions, from
+  palettized 8 bits, and among the DXTn formats, with any rectangles, stretching and mirroring. A copy of
+  whole blocks between equal formats moves the bytes. DXT2 and DXT4 hold premultiplied colours: they convert
+  only to each other, to DXT1 and to RGB without alpha. IDirect3DDevice7::Load uses the same conversions.
+- YUY2 and UYVY copy only to their own format and only as a whole within system memory.
+- Colour keys on DXTn, fills and `BLACKNESS` are `DDERR_UNSUPPORTED`, `GetDC` is `DDERR_INVALIDPIXELFORMAT`.
+- The [software Direct3D devices](d3d.md) do not draw with these textures, as on SE.
+
+Different from Windows 98 SE on purpose:
+
+- SE decodes the alpha steps of DXT4 and DXT5 in the reverse order, and gives DXT2 to DXT5 blocks with
+  `color_0 <= color_1` three colours and a transparent one. Ours follows the DirectX SDK, as the files and the hardware do.
+- `Lock` with a rectangle on a DXTn surface gives the address of the rectangle's first block. SE's address
+  is the top row times the size of the whole surface, usually outside it.
+- The compressor is our own, so its blocks differ from SE's. `dxttest` limits its error.
+- `Blt` between DXTn and RGB also accepts a clip list of several rectangles and `DDBLTFX_NOTEARING`, which SE
+  refuses with `DDERR_UNSUPPORTED`. An unattached palette on an 8-bit source is `DDERR_NOPALETTEATTACHED`; SE crashes.
+- After a creation with the program's memory SE reports a linear size of -1; ours reports the size.
 
 ## Video memory heap
 
@@ -515,9 +557,13 @@ CIRRUSMM in QEMU (`-vga cirrus`, 4 MiB, 640×480×8 exclusive mode):
 - Blocks are the surface's rows (pitch × height) rounded to 4 bytes and
   start on 4 bytes: 33×7 costs 252 bytes and a 1×1 surface goes right
   after it. Release gives every byte back and joins neighbours.
-- Placement is best fit: the smallest free block that holds the request,
-  the lowest address among equals. A 64×32 request goes into a 64×64
-  hole rather than a larger joined block at a lower address.
+- Placement is best fit: the smallest free block that holds the request.
+  A 64×32 request goes into a 64×64 hole rather than a larger joined
+  block at a lower address. Among equals the block that has been free the
+  longest wins. What is left of a cut block, and a block joined with a
+  free neighbour, count as free from that moment.
+- A block that would leave less than 16 bytes is given whole: 244 bytes
+  in a hole of 256 take all 256, 240 bytes leave 16.
 - Video memory fills to the last block (922 surfaces of 64×64 on SE).
   Then explicit video requests give `DDERR_OUTOFVIDEOMEMORY` and requests
   without a location go to system memory. Two holes that are not
@@ -574,6 +620,32 @@ SE (BASE: SVB `DDCAPS_BLT` only, VSB and SSB none). win98rw used to
 report the HEL's caps for all three. Copies in every direction between
 system, local and nonlocal memory read back correctly on both systems,
 because the runtime emulates what the driver does not list.
+
+### Chains, mipmaps, lost surfaces and late releases
+
+`VMPROBE /L` (and `/L /D` for 16 bpp) makes and releases every kind of surface in
+random order, then releases surfaces late: lost ones in their own mode and in another,
+after a flip, while locked, through a second interface, with a depth buffer attached,
+after exclusive mode and after the DirectDraw object. Its 3,870 lines
+(address, pitch and free bytes after each step) are the same on SE and win98rw with
+BASE and with ATIR3 on Rage Pro PCI (86Box) and with CIRRUSMM (QEMU). SE's rules:
+
+- An offscreen flipping chain or a mipmap chain is one `CreateSurface` with the whole
+  list for the driver ([what the ATI drivers take](../cleanroom/ati-base.md#driver-placement-of-offscreen-surfaces)).
+  If the driver declines, DirectDraw places each surface.
+- Without a location chains, mipmaps, 3D targets and textures of any kind go to a driver's
+  video memory if the whole chain fits, else to system memory. Managed textures and
+  those of the software Direct3D HAL stay in system memory.
+- A surface without a kind reaches the driver without `OFFSCREENPLAIN`. If DirectDraw
+  places it, the pitch is a multiple of the driver's `dwOffscreenAlign`.
+- The video memory of a lost surface is free at once: when an object enters exclusive mode
+  and on Alt+Tab away, also when the display mode stays. Returning to the desktop's own mode
+  loses nothing.
+- `AddAttachedSurface` holds a reference on the interface it was given.
+- A `ZBUFFER` request without a depth is `DDERR_INVALIDPARAMS` from `IDirectDraw` and `IDirectDraw2`.
+
+`VMPROBE /C` differs only in YUY2 requests with a wrong bit count, whose short pitches are
+[not copied](../cleanroom/ati-base.md#fourcc-codes-that-the-driver-does-not-list). The nonlocal heap's choice among equal blocks was not compared.
 
 ## Blitters
 
@@ -1001,8 +1073,8 @@ and `SetOverlayPosition` calls.
   Without a location a format the driver refuses is `DDERR_NOOVERLAYHW`,
   and a plain FourCC surface `DDERR_INVALIDPIXELFORMAT`; a hardware-only
   object gets the driver's error.
-- FourCC textures in system memory (YUY2, UYVY, DXT1 to DXT5 on Windows
-  98 SE) are refused with `DDERR_INVALIDPIXELFORMAT`.
+- [FourCC textures](#fourcc-textures-in-system-memory) in system memory
+  need no driver.
 - On the hosted path the destination must lie on the screen: `UpdateOverlay`
   gives `DDERR_INVALIDRECT`, `SetOverlayPosition` `DDERR_INVALIDPOSITION`.
 - `UpdateOverlay` shows over the visible primary only
@@ -1064,7 +1136,8 @@ blitters and once with `W98RW_DDCPU=pentium`): interfaces and reference
 counts, cooperative levels, mode list, modes 640x480x8/16, 320x200x8 and
 a 32 bpp mode, Lock/Unlock, colour fills, copies, overlapping copies,
 missing and cleared colour keys, ranges and overrides, keyed sprites
-of widths 1 to 37 at 8/16/32 bpp, stretching (including 2x widths
+of widths 1 to 37 at 8/16/32 bpp,
+[FourCC textures](#fourcc-textures-in-system-memory), stretching (including 2x widths
 1 to 19), mirroring,
 clipping with 70 rectangles, GetDC, windowed indexed and padded RGB565
 copies, palette stamps and DAC readback after a mode switch, flip

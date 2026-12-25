@@ -148,6 +148,33 @@ static void t_vram_heap(IDirectDraw *dd)
     CHECK(heap_free(dd) == free0 - 36 * 7, "33x7 costs %u", (unsigned)(free0 - heap_free(dd)));
     IDirectDrawSurface_Release(a);
 
+    /* of two holes of one size the one that has been free longer, not the
+     * lower one; a hole larger by less than 16 bytes goes as a whole */
+    IDirectDrawSurface *row[5];
+    BYTE *place[5];
+    LONG pitch;
+    for (int i = 0; i < 5; i++) {
+        row[i] = mk_surface(dd, 256, 1, 8, DDSCAPS_VIDEOMEMORY);
+        place[i] = lock(row[i], &pitch);
+        unlock(row[i]);
+    }
+    IDirectDrawSurface_Release(row[3]);
+    IDirectDrawSurface_Release(row[1]);
+    DWORD before = heap_free(dd);
+    row[3] = mk_surface(dd, 248, 1, 8, DDSCAPS_VIDEOMEMORY);
+    BYTE *q = lock(row[3], &pitch);
+    unlock(row[3]);
+    CHECK(q == place[3] && heap_free(dd) == before - 256, "the older hole, whole: at %d, %u bytes",
+          (int)(q - place[0]), (unsigned)(before - heap_free(dd)));
+    row[1] = mk_surface(dd, 240, 1, 8, DDSCAPS_VIDEOMEMORY);
+    q = lock(row[1], &pitch);
+    unlock(row[1]);
+    CHECK(q == place[1] && heap_free(dd) == before - 256 - 240, "the other hole, cut: at %d, %u bytes",
+          (int)(q - place[0]), (unsigned)(before - heap_free(dd)));
+    for (int i = 0; i < 5; i++)
+        IDirectDrawSurface_Release(row[i]);
+    CHECK(heap_free(dd) == free0, "rows released: %u of %u", (unsigned)heap_free(dd), (unsigned)free0);
+
     IDirectDrawSurface *v = mk_surface(dd, 64, 64, 8, DDSCAPS_VIDEOMEMORY);
     HR(IDirectDraw_SetDisplayMode(dd, 800, 600, 8), DD_OK);
     HR(IDirectDrawSurface_IsLost(v), DDERR_SURFACELOST);

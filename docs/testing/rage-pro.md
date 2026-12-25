@@ -268,6 +268,18 @@ DPMI. With the #341 kernel the same executable faulted on the first
 read at C01A16A4h + F0h and the client exited with code 255. With
 the read-only view it exited with code zero. The two systems may
 have different LDT addresses and sizes.
+
+Since #801 the test then takes 3000 more descriptors, so that the LDT
+grows, reads the last one through the address it got before and calls VDD
+83h again: the same address, a limit that covers it. On cloud 86Box
+(2026-12-25, 56A5, Rage Pro PCI, BASE installed by DRVINST, 640x480x8) it
+passes, and fails with the kernel before #801, which has no 3000
+descriptors. This part has not been run on Windows 98 SE.
+
+On the same machine 700 waiting threads held the LDT past its first page
+while `ATI2DRAE.DRV` drew: `DISPCHK /I` and `HALTEST` passed at 8 and
+16 bpp, `HALTEST /M` from 8 to 16 bpp and back. With the kernel before #801 `HALTEST` failed there (check
+46, bitmaps not moved to video memory): the selectors were used up.
 This test requires a mini-VDD that implements this registration
 query. Use W16TEST /D separately to check DirectDraw.
 

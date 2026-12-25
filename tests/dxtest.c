@@ -121,6 +121,7 @@ static void fill(IDirectDrawSurface *s, RECT *r, DWORD c)
 }
 
 /* Both programs use the same surface helpers and check counter. */
+#include "dxtest/fourcc.inc"
 #include "dxtest/objects.inc"
 #include "dxtest/blits.inc"
 #include "dxtest/clip.inc"
@@ -532,6 +533,7 @@ void __stdcall start(void)
     d.dwWidth = 100;
     HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDPARAMS);
     t_system_pitch(dd);
+    t_fourcc_textures(dd, 0);
     t_blits8(dd, DDSCAPS_SYSTEMMEMORY);
     t_blits8(dd, DDSCAPS_VIDEOMEMORY);
     if (on_w98rw) {

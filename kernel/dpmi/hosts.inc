@@ -23,9 +23,8 @@ static void host_map(struct dpmi_host *t)
         return;
     mm_swap_pdes(DOSHOST ? H->pdes : sys_pdes, t == &host0 ? sys_pdes : t->pdes,
                  AS_PDE_FIRST, AS_PDE_N);
-    gdt_set(SEL_LDT >> 3, seg_desc((u32)t->ldt, sizeof t->ldt - 1, 0x82, 0));
-    __asm__ volatile("lldt %w0" :: "r"(SEL_LDT));
     H = t;
+    ldt_load();
     wp_load();
 }
 
@@ -33,8 +32,9 @@ static void host_map(struct dpmi_host *t)
 static int host_reset(struct dpmi_host *h)
 {
     memset(h, 0, sizeof *h);
-    if (!GROW(h->as_tab, h->as_cap, 1, MAX_AS) || !GROW(h->cts, h->ct_cap, 1, MAX_CT)) {
+    if (!GROW(h->as_tab, h->as_cap, 1, MAX_AS) || !GROW(h->cts, h->ct_cap, 1, MAX_CT) || !ldt_new(h, 1)) {
         heap_free(h->as_tab);
+        heap_free(h->cts);
         return 0;
     }
     h->as_tab[0].used = 1;
@@ -59,16 +59,17 @@ void host_tabs_free(struct dpmi_host *h)
     h->as_tab = NULL;
     h->cts = NULL;
     h->blocks_cap = h->as_cap = h->ct_cap = 0;
+    ldt_drop(h);
 }
 
 /* h's tables become copies of their own (dosrun: the desktop's are kept
- * apart while a DOS program has the machine); 0 and nothing changed if
- * there is no memory */
+ * apart while a DOS program has the machine); 0 if there is no memory:
+ * the caller sets h back to what it was */
 int host_tabs_dup(struct dpmi_host *h)
 {
     u32 nb = h->blocks_cap * sizeof *h->blocks, na = h->as_cap * sizeof *h->as_tab, nc = h->ct_cap * sizeof *h->cts;
     void *b = nb ? heap_alloc(nb, 0) : NULL, *a = heap_alloc(na, 0), *c = heap_alloc(nc, 0);
-    if ((nb && !b) || !a || !c) {
+    if ((nb && !b) || !a || !c || !ldt_dup(h)) {
         heap_free(b);
         heap_free(a);
         heap_free(c);
@@ -185,11 +186,12 @@ static void client_pop(void)
     H->mouse_cb = o->mouse_cb;
     H->mouse_sel = o->mouse_sel;
     H->mouse_off = o->mouse_off;
-    for (u32 i = 0; i < LDT_ENTRIES; i++)
+    for (u32 i = 0; i < H->ldt_n; i++)
         if (H->ldt_used[i] == own) {
             H->ldt_used[i] = 0;
             H->ldt[i] = 0;
         }
+    H->ldt_low = LDT_SPECIFIC;
     memcpy(H->rmvec_orig, o->rmvec_orig, sizeof H->rmvec_orig);
     memcpy(H->rmvec_saved, o->rmvec_saved, sizeof H->rmvec_saved);
     for (u32 i = 0; i < 4; i++)
@@ -266,8 +268,6 @@ static void host_end(void)
     if (!h->outer)
         sndarb_exit(h->vm, 0);      /* its program had the sound card: no more */
     host_tabs_free(h);
-    if (h->ldt_shared)
-        mm_kernel_range((u32)h->ldt, sizeof h->ldt);
     frame_free_contig(V2P(h), host_pages());
     for (u32 i = 0; i < MAX_VMS; i++)
         if (vms[i].dh)
