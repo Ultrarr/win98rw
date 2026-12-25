@@ -152,6 +152,74 @@ FORWARD(DirectDrawEnumerateW, (LPDDENUMCALLBACKW cb, void *ctx), (LPDDENUMCALLBA
 FORWARD(DirectDrawEnumerateExA, (LPDDENUMCALLBACKEXA cb, void *ctx, DWORD f_), (LPDDENUMCALLBACKEXA, void *, DWORD), (cb, ctx, f_))
 FORWARD(DirectDrawEnumerateExW, (LPDDENUMCALLBACKEXW cb, void *ctx, DWORD f_), (LPDDENUMCALLBACKEXW, void *, DWORD), (cb, ctx, f_))
 
+/* What the system's own DLLs import from DDRAW.DLL: DSOUND.DLL the VidMem
+ * functions, Direct3D and DDRAWEX.DLL the rest. Windows may give them the
+ * stand-in, and without these names the game does not start. They go on with
+ * the caller's arguments untouched, as nothing here needs to know them; a DLL
+ * that imports one belongs to a DDRAW.DLL that has it. */
+static __attribute__((used)) void *pass_on(const char *fn) { return REAL(fn); }
+#define PASS(name)                                                           \
+    static __attribute__((used)) void *real_##name;                          \
+    EXPORT __attribute__((naked)) void name(void)                            \
+    {                                                                        \
+        __asm__("movl _real_" #name ", %eax\n\t"                             \
+                "testl %eax, %eax\n\t"                                       \
+                "jnz 1f\n\t"                                                 \
+                "pushl %ecx\n\t"                                             \
+                "pushl %edx\n\t"                                             \
+                "pushl $2f\n\t"                                              \
+                "call _pass_on\n\t"                                          \
+                "addl $4, %esp\n\t"                                          \
+                "popl %edx\n\t"                                              \
+                "popl %ecx\n\t"                                              \
+                "movl %eax, _real_" #name "\n"                               \
+                "1:\tjmp *%eax\n"                                            \
+                "2:\t.asciz \"" #name "\"");                                 \
+    }
+PASS(DSoundHelp)
+PASS(VidMemInit)
+PASS(VidMemFini)
+PASS(VidMemAlloc)
+PASS(VidMemFree)
+PASS(VidMemAmountFree)
+PASS(VidMemLargestFree)
+PASS(HeapVidMemAllocAligned)
+PASS(DDHAL32_VidMemAlloc)
+PASS(DDHAL32_VidMemFree)
+PASS(DDInternalLock)
+PASS(DDInternalUnlock)
+PASS(InternalLock)
+PASS(InternalUnlock)
+PASS(D3DParseUnknownCommand)
+PASS(GetAliasedVidMem)
+PASS(AcquireDDThreadLock)
+PASS(ReleaseDDThreadLock)
+PASS(DDGetAttachedSurfaceLcl)
+PASS(GetDDSurfaceLocal)
+PASS(GetNextMipMap)
+PASS(GetSurfaceFromDC)
+PASS(GetOLEThunkData)
+PASS(LateAllocateSurfaceMem)
+PASS(RegisterSpecialCase)
+PASS(DdEntry1)
+PASS(DdEntry2)
+PASS(DdEntry3)
+PASS(DdEntry4)
+PASS(DdEntry5)
+PASS(DdEntry6)
+PASS(DdEntry7)
+PASS(DdEntry8)
+PASS(DdEntry9)
+PASS(DdEntry10)
+PASS(DdEntry11)
+PASS(DdEntry12)
+PASS(DdEntry13)
+PASS(DdEntry16)
+PASS(DdEntry17)
+PASS(DdEntry18)
+PASS(DdEntry19)
+PASS(DdEntry20)
+
 EXPORT HRESULT WINAPI DllGetClassObject(REFCLSID c, REFIID r, void **out) { return dxlog_class_object("DDRAW", c, r, out); }
 EXPORT HRESULT WINAPI DllCanUnloadNow(void) { return S_FALSE; }
 
