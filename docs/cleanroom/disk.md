@@ -187,12 +187,13 @@ its channel stays with the BIOS.
     that could not be reported in the interrupt. Once the available
     runs are complete, the drives get FLUSH CACHE. A USB disk gets
     [its own command](../USB.md#mass-storage) once it is not written
-    to any more. With a USB disk
-    or a polled channel the timer starts writes for up to 64 sectors
-    or 2 ms per tick. The same limits apply if the sorted list could
-    not be allocated. One disk request may itself take longer.
+    to any more. With a USB disk, a disk of IOS's
+    or a polled channel the timer writes a run of up to 32 sectors, about 20 ms on USB 1.1,
+    and then leaves the programs as much time as that took (our choice,
+    `bc_drain_tick`). It writes nothing while a program has the same done
+    in parts (section 10). One disk request may itself take longer.
   - when a program asks (commit, INT 21h AH=0Dh, FlushFileBuffers;
-    section 10 says how the last one waits);
+    section 10 says how they wait);
   - as a program writes, once half of the cache and all the memory it
     may borrow (below) wait to be written (our choice: the writer then
     writes about as much as it wrote);
@@ -210,15 +211,16 @@ its channel stays with the BIOS.
 - A sector can be held (`bc_hold`): it stays in the cache until it is
   let go. Unlike a reference it does not send a direct write through the
   cache, since only directory sectors are held.
-- Closing a written file does not write it out, as in Windows 98.
+- Closing a written file does not write it out, as in Windows 98, unless
+  its disk is removable: then the last close does.
 - **Borrowed memory.** Windows 98's cache takes the memory that is free,
   so a file of 5 MB is in it when `WriteFile` returns and gets to the disk
   later. Our cache stays small, but borrows free memory for changes
   (our design):
   - up to a quarter of the machine's memory and 8 MiB, while an eighth
     of the memory, at least 2 MiB, stays free: about 5 MB on 20 MiB.
-    Where that leaves less than 256 KiB, a big write of a Win32 thread may
-    still have 256 KiB, as long as 256 KiB stay free, if another thread is
+    Where that leaves less than 256 KiB, a big write of a Win32 thread or a DOS program may
+    still have 256 KiB, as long as 256 KiB stay free, if another thread or VM is
     computing: then the write-back works in the background while that one
     runs. Alone, a write past the cache is quicker, since nothing is copied
     twice (8 MiB, 5 MB on the emulated 20CT: 1.5 s against 1.8). With not even
@@ -526,7 +528,7 @@ the collision when its installer removed a file before copying a new one.
 | 42Ah | find first: ESI path with wildcards, ECX attributes, EDI -> a search record the caller keeps |
 | 42Bh | find next: EDI the search record. The record holds the long name in the OEM code page; a flag says that a character of it has no place there, and KERNEL32 then reads the name from the directory |
 | 42Ch | EBX drive: EBX sectors per cluster, ECX bytes per sector, EDX free clusters, ESI clusters |
-| 42Dh | EBX handle or 0. KFS writes all disks and reports directory, volume information or transfer failures on the handle's disk (all disks for 0). With KIO_MAYWAIT the caller waits outside the kernel (section 10): ECX = 0 at the first call, the kernel keeps its place there. A failed FLUSH CACHE counts as a transfer failure. KERNEL32 propagates the error to FlushFileBuffers. |
+| 42Dh | EBX handle or 0. KFS writes all disks and reports directory, volume information or transfer failures on the handle's disk (all disks for 0). With KIO_MAYWAIT the caller waits outside the kernel (section 10): ECX = 0 at the first call, the kernel keeps its place there. A failed FLUSH CACHE counts as a transfer failure. EDX = 1: a close follows, so only what it would write to a removable disk is written, without an error. KERNEL32 propagates the error to FlushFileBuffers. |
 | 42Eh | EBX drive, ESI -> 11 bytes: the label; ECX serial number, EDX 12, 16 or 32 |
 | 42Fh | EBX handle: one more reference (DuplicateHandle; the position is shared, as with INT 21h AH=45h) |
 | 481h | [locked byte ranges](#locked-byte-ranges): EBX handle, ECX 0 lock or 1 unlock EDI bytes from ESI on, 2 or 3 may EDI bytes be read or written at the handle's position, 4 the process with the address space ESI has closed its last handle to it, 5 that process ended (no handle). Error 21h: locked, or not a range one has |
@@ -590,7 +592,7 @@ changed by the first, from a caller that may be switched out there:
 |---|---|---|
 | A Win32 thread, through KERNEL32, when the API was called from below the shared arena (the program's own code and its per-process DLLs, where the timer may switch threads anyway) | `ReadFile`, `_lread`, `_hread` (423h), `CreateFile` without a new long name and `_lopen` (421h), the same opens and reads in `CopyFileA`, `GetFileAttributes` (428h EBX 0), `FindFirstFile`, `FindNextFile` (42Ah, 42Bh) on the kernel's FAT drives and on CDs (423h through IFSMgr, our ISO 9660 driver) | the thread: another thread runs |
 | A Win32 thread's page fault in the program's own code (same range, interrupts on) | a page of the swap file, a page of a file (SWAP.md) | the thread |
-| A DOS VM in V86 mode | the redirector: open, create, extended open, get attributes, change directory, find first and next, read (INT 2Fh 1105h, 110Fh, 1116h, 1117h, 112Eh, 111Bh, 111Ch, 1108h; also on CDs); MSCDEX absolute reads (1508h) and READ LONG device requests (1510h) | the whole VM: another VM runs |
+| A DOS VM in V86 mode | the redirector: open, create, extended open, get attributes, change directory, find first and next, read (INT 2Fh 1105h, 110Fh, 1116h, 1117h, 112Eh, 111Bh, 111Ch, 1108h; also on CDs); MSCDEX absolute reads (1508h) and READ LONG device requests (1510h). Also commit, write, the last close of a file on a removable disk and the disk reset (1107h, 1109h, 1106h, 1120h; below) | the whole VM: another VM runs |
 
 KERNEL32 asks for it with bit 16 of EAX (KIO_MAYWAIT) on the vendor call;
 calls the system DLLs make for themselves never do, since another thread
@@ -740,13 +742,30 @@ if the thread ends there.
   then writes everything the old way, which tries again at once, and
   returns that result. So the caller gets the error of the last attempt.
 - The FLUSH CACHE a commit waits for goes before the next run.
-- The old way is also taken for a disk that failed within the last second, a USB disk,
-  a volume of IFSMgr's, a disk on a polled channel, and a call from a system DLL or a DOS program.
+- The old way is also taken for a disk that failed within the last second,
+  a disk on a polled channel, a commit of all disks at once (handle 0) and a call from a system DLL.
 - If another thread closes the handle while the caller waits, the commit goes on as
   long as nothing else got the number. If a new file did, it returns error 6. The write-back
   goes on by itself in both cases, so the data gets to the disk.
+- A DOS program's commit (INT 21h AH=68h) waits in the same way, with the number
+  in the VM's structure, since its registers belong to DOS. A disk reset
+  (AH=0Dh) first waits for the round that writes what is changed on all ATA disks. The flush
+  that follows finds little left.
 
-**Writes that need room** (`room_wait`). When half of the cache and the
+**Disks that cannot work in the background** (our choice, `bc_parts_step`, `commit_parts`). A USB disk and a
+disk of IOS's behind IFSMgr keep the kernel until a request is done. A commit on one of them writes in
+parts: 32 sectors, and more until 10 ms are over. Then another thread or VM
+runs, and the call is made again. If no other can run, it goes on with 128 sectors at a time. The number that it
+keeps holds the disk, the lists and the failures at the start, so the end and the errors are as above. The drive's own flush comes last.
+
+- A file of our FAT FSD is written in parts first. Then the FSD gets its commit through IFSMgr and has little left to do.
+  Another file system driver, as Windows 98's own VFAT.VXD, does all of it inside its code, where nobody can be switched.
+- The last close of a written file on a removable disk writes it out. `CloseHandle`, `_lclose` and
+  `CopyFile` from the program's own code have that done in parts before the close (42Dh with EDX = 1), while the handle is
+  open. The close then decides about errors, as ever. The hint page (31Ch) says whether there is any such file, so other closes cost nothing more.
+  A DOS program's close does the same inside the redirector's call.
+
+**Writes that need room** (`room_wait`; from DOS programs too, which keep the rounds in the VM's structure). When half of the cache and the
 memory it may borrow wait to be written, a writer writes about as much as it wrote (section 3). `WriteFile`
 from the program's own code instead waits at the start of the call, before
 anything is changed, until the background write-back has made room and an
