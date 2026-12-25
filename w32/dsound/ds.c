@@ -21,6 +21,17 @@ int snd_load(void)
     HMODULE m = LoadLibraryA("WINMM.DLL");
     if (!m)
         return 0;
+    struct sndshare *(WINAPI *share)(void) = (void *)GetProcAddress(m, "W98RW_SndShare");
+    if (!share)
+        return 0;
+    snd.share = share();
+    card.pid = GetCurrentProcessId();
+    snd.reopen = (void *)GetProcAddress(m, "W98RW_SndReopen");
+    snd.give = (void *)GetProcAddress(m, "W98RW_SndGive");
+    snd.add = (void *)GetProcAddress(m, "W98RW_SndAdd");
+    snd.silence = (void *)GetProcAddress(m, "W98RW_SndSilence");
+    snd.take = (void *)GetProcAddress(m, "W98RW_SndTake");
+    snd.level = (void *)GetProcAddress(m, "W98RW_SndLevel");
     snd.supports = (void *)GetProcAddress(m, "W98RW_SndSupports");
     snd.name = (void *)GetProcAddress(m, "W98RW_SndName");
     snd.close = (void *)GetProcAddress(m, "W98RW_SndClose");
@@ -145,30 +156,21 @@ static void nearest_hw(const WAVEFORMATEX *f, WAVEFORMATEX *o)
 }
 
 /* The card is opened by the first DirectSound object of the process and
- * closed by the last; the others share it (and its format). */
-static HRESULT card_open(const WAVEFORMATEX *want)
-{
-    WAVEFORMATEX f;
-    nearest_hw(want, &f);
-    MMRESULT r = snd.open(&f, NULL);   /* we mix on our own thread (mix_run) */
-    if (r)
-        return r == MMSYSERR_ALLOCATED ? DSERR_ALLOCATED : DSERR_NODRIVER;
-    if (snd.format)
-        snd.format(&f);                 /* the driver's primary may have only some formats */
-    card.pfmt = f;
-    mix_init();
-    mix_run(1);
-    return DS_OK;
-}
-
+ * closed by the last; the others share it (and its format). Another
+ * process may have opened it before: this one's sound is added then. */
 static HRESULT open_card(struct dsdev *d, const WAVEFORMATEX *want)
 {
     if (d->open)
         return DS_OK;
     if (!card.users) {
-        HRESULT r = card_open(want);
+        nearest_hw(want, &card.want);
+        card.wants = 0;
+        MMRESULT r = mix_open(&card.want, 0);
         if (r)
-            return r;
+            return r == MMSYSERR_ALLOCATED ? DSERR_ALLOCATED : DSERR_NODRIVER;
+        if (snd.share->users == 1)
+            card.want = card.pfmt;      /* the driver's primary may have only some formats */
+        mix_run(1);
     }
     card.users++;
     d->open = 1;
@@ -177,6 +179,9 @@ static HRESULT open_card(struct dsdev *d, const WAVEFORMATEX *want)
 
 static void close_card(struct dsdev *d)
 {
+    if (snd.level)
+        snd.level(d, 0, 0);
+    d->slot = NULL;
     if (!d->open)
         return;
     d->open = 0;
@@ -185,26 +190,6 @@ static void close_card(struct dsdev *d)
     mix_run(0);
     snd.close();
     card.ring = NULL;
-}
-
-/* the card in another format (the primary buffer's SetFormat): every
- * object's playing buffers go on from where they are */
-static HRESULT card_reformat(const WAVEFORMATEX *f)
-{
-    mix_run(0);
-    snd.close();
-    card.ring = NULL;
-    HRESULT r = card_open(f);
-    if (r) {                            /* the objects lose the card (DSERR_BUFFERLOST) */
-        for (struct dsdev *x = card.devs; x; x = x->next)
-            x->open = 0;
-        card.users = 0;
-        return r;
-    }
-    for (struct dsdev *x = card.devs; x; x = x->next)
-        for (struct dsbuf *b = x->bufs; b; b = b->next)
-            b->started_at = card.mixed;
-    return DS_OK;
 }
 
 /* ===================================================== sound buffers */
@@ -309,11 +294,20 @@ static HRESULT WINAPI b_getcaps(void *self, LPDSBCAPS c)
     return DS_OK;
 }
 
-/* the card is gone, or the foreground of a program that writes the primary */
+/* the card is gone, or the foreground of a program that writes the primary,
+ * or another program wrote it */
 static int primary_lost(struct dsdev *d)
 {
     mix_update();                       /* looks at the foreground */
-    return !d->open || d->lost;
+    return !d->open || d->lost || (d->primary && d->primary->lost) || !snd.share->open;
+}
+
+/* A sound buffer is lost when a program gets the primary buffer to write,
+ * this one or another, and when such a program comes to the front again */
+static int buf_lost(struct dsbuf *b)
+{
+    mix_update();
+    return !b->dev->open || b->lost;
 }
 
 static HRESULT WINAPI b_getpos(void *self, LPDWORD play, LPDWORD write)
@@ -331,7 +325,8 @@ static HRESULT WINAPI b_getpos(void *self, LPDWORD play, LPDWORD write)
             *write = (d->level == DSSCL_WRITEPRIMARY ? w + card.guard : card.mixed) % card.ring_size;
         return DS_OK;
     }
-    mix_update();
+    if (buf_lost(b))
+        return DSERR_BUFFERLOST;
     if (play)
         *play = buf_play_cursor(b) * b->frame;
     if (write)
@@ -361,7 +356,7 @@ static HRESULT WINAPI b_getformat(void *self, LPWAVEFORMATEX f, DWORD size, LPDW
                        : format_out(&b->fmt, sizeof b->fmt, f, size, written);
     if (card.afmt_n && b->dev->level != DSSCL_WRITEPRIMARY)
         return format_out(&card.afmt.Format, card.afmt_n, f, size, written);
-    return format_out(&card.pfmt, sizeof card.pfmt, f, size, written);
+    return format_out(b->dev->level == DSSCL_WRITEPRIMARY ? &card.pfmt : &card.want, sizeof card.pfmt, f, size, written);
 }
 
 /* a control's value, for a buffer made with it */
@@ -376,9 +371,9 @@ static HRESULT WINAPI b_getformat(void *self, LPWAVEFORMATEX f, DWORD size, LPDW
         *v = (value); \
         return DS_OK; \
     }
-GETCTL(b_getvolume, LONG, DSBCAPS_CTRLVOLUME, b->primary ? card.master : b->vol)
+GETCTL(b_getvolume, LONG, DSBCAPS_CTRLVOLUME, b->primary ? snd.share->volume : b->vol)
 GETCTL(b_getpan, LONG, DSBCAPS_CTRLPAN, b->pan)
-GETCTL(b_getfreq, DWORD, DSBCAPS_CTRLFREQUENCY, b->primary ? card.pfmt.nSamplesPerSec : b->freq)
+GETCTL(b_getfreq, DWORD, DSBCAPS_CTRLFREQUENCY, b->primary ? card.want.nSamplesPerSec : b->freq)
 
 static HRESULT WINAPI b_getstatus(void *self, LPDWORD s)
 {
@@ -389,8 +384,11 @@ static HRESULT WINAPI b_getstatus(void *self, LPDWORD s)
     mix_update();
     *s = 0;
     if (b->primary) {
-        /* playing while the program asked for it or a sound buffer plays */
+        /* playing while a program asked for it (any, it is one buffer for
+         * all of them) or a sound buffer plays */
         int on = b->pplay;
+        for (u32 i = 0; i < snd.share->nobjs && !on; i++)
+            on = snd.share->objs[i].playing != 0;
         for (struct dsbuf *o = b->dev->bufs; o && !on; o = o->next)
             on = !o->primary && o->playing;
         if (on)
@@ -399,8 +397,8 @@ static HRESULT WINAPI b_getstatus(void *self, LPDWORD s)
         *s = DSBSTATUS_PLAYING | (b->looping ? DSBSTATUS_LOOPING : 0);
     if (!b->primary && (b->flags & DSBCAPS_LOCDEFER) && b->acquired)
         *s |= DSBSTATUS_LOCSOFTWARE;    /* where it plays, once it has its resources */
-    if (!b->dev->open || (b->primary && b->dev->lost))
-        *s = b->primary ? DSBSTATUS_BUFFERLOST : *s | DSBSTATUS_BUFFERLOST;
+    if (!b->dev->open || b->lost || (b->primary && b->dev->lost))
+        *s = b->primary || b->lost ? DSBSTATUS_BUFFERLOST : *s | DSBSTATUS_BUFFERLOST;
     return DS_OK;
 }
 
@@ -464,6 +462,10 @@ static HRESULT WINAPI b_lock(void *self, DWORD off, DWORD n, LPVOID *p1, LPDWORD
             return DSERR_BUFFERLOST;
         mem = card.ring;
         size = card.ring_size;
+    } else if (buf_lost(b)) {
+        *p1 = NULL;
+        *n1 = 0;
+        return DSERR_BUFFERLOST;
     } else {
         mem = b->data->mem;
         size = b->data->size;
@@ -497,12 +499,12 @@ static HRESULT WINAPI b_lock(void *self, DWORD off, DWORD n, LPVOID *p1, LPDWORD
     return DS_OK;
 }
 
-/* every sound buffer of the process stops: the program writes the ring */
-static void stop_all(void)
+/* Play and Stop of a primary buffer, for the other processes too */
+void primary_plays(struct dsbuf *b, int on)
 {
-    for (struct dsdev *x = card.devs; x; x = x->next)
-        for (struct dsbuf *b = x->bufs; b; b = b->next)
-            b->playing = b->ending = 0;
+    b->pplay = (u8)on;
+    if (b->dev->slot)
+        b->dev->slot->playing = (DWORD)on;
 }
 
 static HRESULT WINAPI b_play(void *self, DWORD r1, DWORD prio, DWORD flags)
@@ -515,15 +517,17 @@ static HRESULT WINAPI b_play(void *self, DWORD r1, DWORD prio, DWORD flags)
     if (b->primary) {
         if (!(flags & DSBPLAY_LOOPING))
             return DSERR_INVALIDPARAM;
-        b->pplay = 1;
-        snd.pause(FALSE);
+        primary_plays(b, 1);
+        if (d->level == DSSCL_WRITEPRIMARY)
+            snd.pause(FALSE);
         return DS_OK;
     }
     if (!d->level)
         return DSERR_PRIOLEVELNEEDED;
+    if (buf_lost(b))
+        return DSERR_BUFFERLOST;
     if (d->level == DSSCL_WRITEPRIMARY)
         return DSERR_INVALIDCALL;
-    mix_update();
     b->looping = (flags & DSBPLAY_LOOPING) != 0;
     if (!b->playing || b->ending) {
         if (b->ending)
@@ -552,7 +556,8 @@ static HRESULT WINAPI b_setpos(void *self, DWORD pos)
         return DSERR_INVALIDCALL;
     if (pos >= b->data->size)
         return DSERR_INVALIDPARAM;
-    mix_update();
+    if (buf_lost(b))
+        return DSERR_BUFFERLOST;
     b->pos = pos / b->frame;
     b->frac = 0;
     b->ending = 0;
@@ -590,12 +595,31 @@ static HRESULT WINAPI b_setformat(void *self, LPCWAVEFORMATEX f)
         card.afmt_n = 0;
     else
         card.afmt_n = fmt_keep(&card.afmt, f);
-    if (!memcmp(&n, &card.pfmt, sizeof n))
+    card.want = n;
+    card.wants = 1;
+    mix_update();                       /* the program in front leads */
+    if (snd.share->leader != card.pid || !snd.share->open || !memcmp(&n, &card.pfmt, sizeof n))
+        return DS_OK;                   /* the card gets it when this program is in front */
+    if (snd.share->foreign && d->level != DSSCL_WRITEPRIMARY)
         return DS_OK;
-    e = card_reformat(&n);
+    MMRESULT r = mix_open(&n, 1);
+    if (r == MMSYSERR_ALLOCATED)        /* soon: the driver is another process's */
+        return DS_OK;
+    if (r) {                            /* the objects lose the card (DSERR_BUFFERLOST) */
+        for (struct dsdev *x = card.devs; x; x = x->next)
+            x->open = 0;
+        card.users = 0;
+        mix_run(0);
+        snd.close();
+        card.ring = NULL;
+        return r == MMSYSERR_ALLOCATED ? DSERR_ALLOCATED : DSERR_NODRIVER;
+    }
+    card.want = card.pfmt;
+    if (d->level == DSSCL_WRITEPRIMARY && !d->lost)
+        snd.share->foreign = 1;         /* the program goes on writing the ring */
     if (plain && memcmp(&n, &card.pfmt, sizeof n))
         card.afmt_n = 0;                /* the card stayed in a format of its own */
-    return e;
+    return DS_OK;
 }
 
 static HRESULT WINAPI b_setvolume(void *self, LONG v)
@@ -606,7 +630,7 @@ static HRESULT WINAPI b_setvolume(void *self, LONG v)
     if (v > DSBVOLUME_MAX || v < DSBVOLUME_MIN)
         return DSERR_INVALIDPARAM;
     if (b->primary)
-        card.master = v;
+        snd.share->volume = v;          /* one volume for all, as the sound card's mixer has */
     else
         b->vol = v;
     return DS_OK;
@@ -643,12 +667,15 @@ static HRESULT WINAPI b_stop(void *self)
     LOCKED;
     struct dsbuf *b = BUF(self);
     if (b->primary) {
-        b->pplay = 0;
-        if (b->dev->level == DSSCL_WRITEPRIMARY && b->dev->open)
+        if (primary_lost(b->dev))
+            return DSERR_BUFFERLOST;
+        primary_plays(b, 0);
+        if (b->dev->level == DSSCL_WRITEPRIMARY)
             snd.pause(TRUE);
         return DS_OK;
     }
-    mix_update();
+    if (buf_lost(b))
+        return DSERR_BUFFERLOST;
     if (b->playing) {
         u32 p = buf_play_cursor(b);
         b->pos = b->ending ? 0 : p;
@@ -672,18 +699,37 @@ static HRESULT WINAPI b_unlock(void *self, LPVOID p1, DWORD n1, LPVOID p2, DWORD
     }
     return (p1 && !lock_take(b, p1)) || (p2 && !lock_take(b, p2)) ? DSERR_INVALIDPARAM : DS_OK;
 }
-/* a primary lost with the foreground comes back only with it */
+/* The program writes the ring from now on. What was mixed ahead goes, or it
+ * would be heard once every round until the program has written over it. */
+static void ring_program(void)
+{
+    snd.share->foreign = 1;
+    snd.take();
+    snd.share->foreign = 1;
+}
+
+/* a primary lost with the foreground comes back only with it, a sound
+ * buffer when no program that writes the primary is in front */
 static HRESULT WINAPI b_restore(void *self)
 {
     LOCKED;
     struct dsbuf *b = BUF(self);
     struct dsdev *d = b->dev;
-    if (!b->primary || !d->lost)
+    if (!b->primary) {
+        if (buf_lost(b) && (!d->open || ring_writer()))
+            return DSERR_BUFFERLOST;
+        b->lost = 0;
         return DS_OK;
+    }
+    if (b->lost && !ring_writer())
+        b->lost = 0;
+    if (!d->lost)
+        return b->lost ? DSERR_BUFFERLOST : DS_OK;
     if (!focus_has(d))
         return DSERR_BUFFERLOST;
     d->lost = 0;
-    stop_all();                         /* the program writes the ring again */
+    ring_program();
+    mix_update();
     return DS_OK;
 }
 static HRESULT WINAPI b_setfx(void *self, DWORD n, LPDSEFFECTDESC d, LPDWORD r)
@@ -1082,6 +1128,7 @@ static struct dsbuf *new_buf(struct dsdev *d, DWORD flags)
     b->p3d.dwOutsideConeAngle = DS3D_DEFAULTCONEANGLE;
     b->p3d.vConeOrientation.z = 1;
     b->p3d.dwMode = DS3DMODE_NORMAL;
+    b->lost = !(flags & DSBCAPS_PRIMARYBUFFER) && ring_writer();
     b->next = d->bufs;
     d->bufs = b;
     return b;
@@ -1249,20 +1296,22 @@ static HRESULT WINAPI d_setcoop(void *self, HWND h, DWORD level)
     /* the window's thread counts from now on, also when the window goes */
     DWORD was = d->tid;
     d->tid = window_thread(h);
-    if (level == DSSCL_WRITEPRIMARY && !focus_has(d)) {
+    int writes = level == DSSCL_WRITEPRIMARY && d->level != DSSCL_WRITEPRIMARY;
+    if (writes && !focus_has(d)) {
         d->tid = was;
         return DSERR_OTHERAPPHASPRIO;
     }
-    if (level == DSSCL_WRITEPRIMARY && d->level != DSSCL_WRITEPRIMARY) {
-        mix_update();
-        stop_all();
-    } else if (level != DSSCL_WRITEPRIMARY && d->level == DSSCL_WRITEPRIMARY) {
-        if (d->lost)
-            d->lost = 0;                /* the mixer has the ring already */
-        else
-            mix_resume(d);
-    }
+    mix_update();
+    if (level != DSSCL_WRITEPRIMARY)
+        d->lost = 0;
     d->level = level;
+    d->slot = snd.level(d, d->tid, level);
+    if (writes) {
+        ring_program();
+        if (d->primary)
+            d->primary->lost = 0;
+    }
+    mix_update();                       /* the sound buffers are lost, or the mixer has the ring again */
     return DS_OK;
 }
 

@@ -38,9 +38,42 @@ device; they share one card (one `struct dscard` per process): the first
 object to need it opens WINMM's card, the others join, the last one to
 close it closes it. The mixer mixes the buffers of every object into the
 one ring. `SetFormat` on any primary buffer reopens the card at that
-format for all objects; `DSSCL_WRITEPRIMARY` on one stops the buffers of
-all. Another process still gets `DSERR_ALLOCATED` while the card is
-taken, as with a Windows 98 driver that is not shared.
+format for all objects; while the window of one at `DSSCL_WRITEPRIMARY`
+is in front, the buffers of all are lost.
+
+### Several programs
+
+As on [Windows 98 SE](../testing/sound.md#two-programs-with-directsound-against-windows-98-se),
+any number of programs (up to 32) may have DirectSound open and all are
+heard. `waveOutOpen` gives `MMSYSERR_ALLOCATED` as long as one of them
+has a DirectSound object, and `DirectSoundCreate` gives `DSERR_ALLOCATED`
+while a wave device is open.
+
+WINMM opens the card once for all of them. What they know of each other
+is `struct sndshare` (`w32/lib/sndshare.h`) in WINMM's shared memory: the
+processes, the ring's state and a table of the DirectSound objects that
+have a level, with the thread of their window. Each program's DSOUND
+mixes its own buffers on its own thread:
+
+- One program writes into the ring directly, as before.
+- With two or more, each hands its mixed blocks to `W98RW_SndAdd`, which
+  adds them (clipped) to what another one wrote at the same place and
+  copies the rest. A program with nothing to be heard writes nothing.
+  WINMM's functions are not interrupted, so each addition is one step.
+- The sticky buffers of every program look at the whole table: they are
+  silent while the window in front belongs to any DirectSound object with
+  a level.
+
+The card has the primary format of the program that was in front last
+(`leader`). `SetFormat` in another one returns `DS_OK`, its `GetFormat`
+gives that format, and the card changes to it when the program comes to
+the front (`mix_sync`). The other programs go on in the new ring from
+where they are and resample to its rate. A WDM driver's handles and a
+VxD's ring belong to the process that opened the card, so that process
+closes it first (`W98RW_SndGive`, within 10 ms) and the new leader opens
+it. If the owner ends, a program that is left goes on with the card.
+
+The primary buffer's volume and play status are one for all programs.
 
 ## The mixer
 
@@ -121,16 +154,24 @@ is `DSERR_INVALIDPARAM`, and a secondary buffer does not play before the
 first `SetCooperativeLevel` (`DSERR_PRIOLEVELNEEDED`).
 
 A program at `DSSCL_WRITEPRIMARY` loses the primary buffer with the
-foreground: the mixer silences the ring, `GetStatus` gives
+foreground: the mixers have the ring again, `GetStatus` gives
 `DSBSTATUS_BUFFERLOST`, and `Lock`, `Play`, `GetCurrentPosition` and
 `Restore` give `DSERR_BUFFERLOST`. Once its window is back in front,
 `Restore` and `Play` start it again. Asking for that level without the
 foreground is `DSERR_OTHERAPPHASPRIO`.
 
-Two differences are left. Another process cannot open DirectSound while
-one has the card, so a sticky buffer is never silenced by another
-process. Secondary buffers stop when their object goes to
-`DSSCL_WRITEPRIMARY`, but are not marked lost as on Windows 98 SE.
+While such a program is in front, nothing is mixed. The sound buffers of
+every program, its own too, and the primary buffers of the other objects
+are lost: the status is `DSBSTATUS_BUFFERLOST`, and `Lock`, `Play`,
+`Stop`, `GetCurrentPosition` and `SetCurrentPosition` give
+`DSERR_BUFFERLOST`. They keep their position and data. `Restore` works as
+soon as no such program is in front. When it comes to the front again,
+they are lost again, also before it has restored its own primary.
+
+Two differences from SE are left. The primary's `GetStatus` says playing
+while a sound buffer plays, where SE says so only after `Play` on a
+primary buffer. The default primary format is 22050 Hz, 16-bit stereo,
+SE's is 8-bit.
 
 ### Locks and reference counts
 
@@ -378,6 +419,10 @@ all nine, their parameter interfaces, refusals, a tone through them).
 Check 99 moves the foreground to a window of another thread and looks into
 the card's ring for buffers of each focus kind, and check 100 does so for
 [deferred 3D settings](#deferred-3d-settings-and-focus).
+Check 101 starts DSTEST a second time (`/C`): its sound must be in the
+ring, its window in front silences a sticky buffer, its
+`DSSCL_WRITEPRIMARY` takes the buffers away, and after it is terminated
+they play again ([several programs](#several-programs)).
 Check 98 suspends the main thread from a 5 ms timer callback and calls
 `GetCurrentPosition` there while the main thread keeps calling WINMM
 ([the mixer's thread](#the-mixers-thread)).

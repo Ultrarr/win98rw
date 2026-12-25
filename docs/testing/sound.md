@@ -764,7 +764,7 @@ With `/F` and `/G` the buffers are heard in the same steps:
 | that window minimized, another of its thread | heard | heard | heard |
 | a window of another thread of the program | silent | heard | heard |
 | another process | silent | heard | heard |
-| another process with DirectSound at a level (SE only) | silent | heard | silent |
+| another process with DirectSound at a level | silent | heard | silent |
 | the window that a second object of the program named | silent | heard | silent |
 | any, with the desktop as the window | silent | heard | heard |
 
@@ -773,6 +773,58 @@ the notifications come. SE needs up to about 0.4 s to follow a switch,
 win98rw follows with the mixer's lead. The primary at
 `DSSCL_WRITEPRIMARY` is lost with the foreground on both and needs
 `Restore` and `Play` afterwards.
+
+### Two programs with DirectSound against Windows 98 SE
+
+F08, 25 December 2026, the same machines as above. `DSPROBE /T` runs
+DirectSound in two processes, A and C, each with a default and a
+`GLOBALFOCUS` buffer of its own tones; `/S` runs DirectSound next to
+`waveOut`. The sticky buffers are from `/F`, where C opens DirectSound
+too. Both systems give the same return values and buffer states in every
+step, and the same tones are heard:
+
+| In front | A default | A global | A sticky | C default | C global |
+|---|---|---|---|---|---|
+| A | heard | heard | heard | silent | heard |
+| C | silent | heard | silent | heard | heard |
+| C at `DSSCL_WRITEPRIMARY` | lost | lost | | lost | lost |
+
+| Step | Windows 98 SE and win98rw |
+|---|---|
+| `DirectSoundCreate` in C while A plays | `DS_OK`, both are heard |
+| `SetFormat` in the background | `DS_OK`; the card changes when the program comes to the front |
+| primary `GetFormat` | each program's own format |
+| primary `SetVolume` | one volume for both |
+| `DSSCL_EXCLUSIVE` | the same as `DSSCL_PRIORITY` |
+| C leaves the front at `DSSCL_WRITEPRIMARY` | its primary is lost; A's buffers play after `Restore` and `Play` |
+| C comes back, before its own `Restore` | A's buffers are lost again |
+| one of them releases its object or ends | the other plays on |
+| `waveOutOpen` while any program has a DirectSound object, also a stopped one | `MMSYSERR_ALLOCATED`; 0 after the release |
+| `DirectSoundCreate` while any program has a wave device open | `DSERR_ALLOCATED` |
+
+What differs: the primary's status and its default format
+([dsound.md](../directx/dsound.md#deferred-3d-settings-and-focus)), the
+`GetCaps` flags (SE 4Fh, win98rw F1Fh) and the primary volume at the
+start, which SE reads from the card's mixer (-600) and win98rw starts at 0.
+
+`/T` gave the same on win98rw with AC'97, AC'97 through
+`AC97WDM.SYS`, `W16SND.DRV` by wave headers (log only, it has no sound)
+and SE's `SB16SND.DRV` with the primary of `SB16.VXD`. With the last,
+also DSTEST `/H` passes. `AC97WDM.SYS` plays 48000 Hz only, so there is
+no change of format there.
+
+The cost on the 486 profile (`-icount shift=5`, 22050 Hz 16-bit stereo,
+Sound Blaster 16), as the share of the CPU a busy loop loses:
+
+| | Before | Now |
+|---|---|---|
+| one program, no buffer playing | 11.0 % | 11.3 % |
+| one program, 4 buffers | 13.9 % | 14.0 % |
+| the same, and a second program without a playing buffer | | 15.1 % |
+| the same, and a second program with 4 buffers | | 22.7 % |
+
+`DSOUND.DLL` takes 2.7 KB more in a process and `WINMM.DLL` 3.5 KB more
+once.
 
 ### Three more cards against Windows 98 SE
 

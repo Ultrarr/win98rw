@@ -1,7 +1,7 @@
 /* Our DSOUND.DLL: DirectSound 1 to 8 with the software mixer (the HEL),
  * on the card WINMM opens for us (W98RW_Snd* in w32/winmm/sndapi.c).
- * A private DLL (each process has its own copy and state); one process
- * at a time has the card.
+ * A private DLL (each process has its own copy and state); what the
+ * processes share is WINMM's (struct sndshare).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #ifndef DS_H
 #define DS_H
@@ -16,6 +16,7 @@
 #define WAVE_FORMAT_EXTENSIBLE 0xFFFE
 #endif
 #include "../lib/com.h"
+#include "../lib/sndshare.h"
 
 #define DS_MAXLOCK 32
 
@@ -71,6 +72,7 @@ struct dsbuf {
     u32 frame, frames;                  /* bytes per frame, frames in the buffer */
     DWORD flags;
     u8 primary, playing, looping, ending;
+    u8 lost;                            /* a program has written the primary buffer since (until Restore) */
     u8 isfloat;                         /* 32-bit float samples */
     u8 lk_lost;                         /* more locks than kept */
     u32 nlk, lk_off[DS_MAXLOCK], lk_n[DS_MAXLOCK];     /* locked pieces (ds.c lock_*) */
@@ -102,6 +104,7 @@ struct dsdev {
     DWORD level, speaker;               /* level: 0 until SetCooperativeLevel */
     DWORD tid;                          /* the thread of its window: heard while that has the foreground */
     u8 lost;                            /* DSSCL_WRITEPRIMARY: the primary went with the foreground (until Restore) */
+    struct sndobj *slot;                /* what the other processes see of it, or NULL */
     struct dsdev *next;                 /* card.devs */
     struct dsbuf *bufs, *primary;
     DS3DLISTENER lis, dlis;             /* as p3d and d3d of a buffer */
@@ -111,21 +114,24 @@ struct dsdev {
 /* The card and the mixer, one per process: every DirectSound object of
  * the process plays through it (each one's buffers are mixed together),
  * as several DirectSound objects on one device share its primary buffer
- * on Windows. */
+ * on Windows. With other processes it shares snd.share. */
 struct dscard {
     struct dsdev *devs;                 /* the DirectSound objects, inited ones first opened */
     u32 users;                          /* objects that hold the card */
     WAVEFORMATEX pfmt;                  /* the card's format */
+    WAVEFORMATEX want;                  /* this process's, which the card gets when it leads (mix_sync) */
+    u8 wants;                           /* the program set it */
+    u8 held;                            /* a program had the ring at the last look */
+    DWORD pid;                          /* ours */
+    u32 epoch;                          /* the opening of the card that ring and mixed belong to */
     DSWAVEFMTX afmt;                    /* the format the program set on the primary buffer (afmt_n bytes) */
     u32 afmt_n;
     u32 hw_frame;
-    LONG master;                        /* primary buffer volume */
     /* the mixer */
     u8 *ring;
     DWORD ring_size, guard;
     u32 mixed;                          /* ring bytes mixed since the open */
     u32 lead;                           /* bytes to stay ahead of the card */
-    u32 silenced;                       /* the ring is mixed data or silence up to here */
     u8 nearest;                         /* 486: no interpolation */
 };
 
@@ -160,10 +166,13 @@ HRESULT cap_new(REFIID iid, void **out);
 HRESULT cap_new8(REFIID iid, void **out);
 HRESULT duplex_new(REFIID iid, void **out);
 
+/* ds.c, for the mixer */
+void primary_plays(struct dsbuf *b, int on);
+
 /* mix.c */
-void mix_init(void);
 void mix_run(int on);
-void mix_resume(struct dsdev *d);       /* the mixer has the ring again after a DSSCL_WRITEPRIMARY */
+int mix_open(const WAVEFORMATEX *f, int again);  /* the card, or again in another format; MMSYSERR_* */
+const struct sndobj *ring_writer(void); /* a program that writes the primary buffer is in front */
 int focus_has(const struct dsdev *d);   /* the foreground window is of the thread of d's window */
 DWORD window_thread(HWND h);            /* 0: none */
 void mix_update(void);                  /* mix up to the lead now (all objects' buffers) */
@@ -178,7 +187,14 @@ struct sndapi {
     BOOL (WINAPI *supports)(const WAVEFORMATEX *f);
     LPCSTR (WINAPI *name)(void);
     MMRESULT (WINAPI *open)(const WAVEFORMATEX *f, void (WINAPI *pump)(void));
+    MMRESULT (WINAPI *reopen)(const WAVEFORMATEX *f);
     VOID (WINAPI *close)(void);
+    VOID (WINAPI *give)(void);          /* a bound driver to the process that waits for it */
+    VOID (WINAPI *add)(DWORD epoch, DWORD at, const BYTE *src, DWORD n);
+    VOID (WINAPI *silence)(void);
+    VOID (WINAPI *take)(void);          /* the ring back from a program that wrote it */
+    struct sndobj *(WINAPI *level)(const void *obj, DWORD tid, DWORD level);
+    struct sndshare *share;             /* set as soon as open is */
     DWORD (WINAPI *played)(void);       /* where the mixer may write from */
     DWORD (WINAPI *heard)(void);        /* what the hardware played; played without one */
     LPBYTE (WINAPI *ring)(LPDWORD size, LPDWORD guard);

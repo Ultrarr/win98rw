@@ -464,7 +464,8 @@ int card_open(const struct pcm *f, int directsound)
 {
     if (!card_probe())
         return MMSYSERR_NODRIVER;
-    if (playing.open || (rec.open && !card.drv->duplex))
+    /* DirectSound keeps the card also between two of its rings */
+    if (playing.open || (share.users && !directsound) || (rec.open && !card.drv->duplex))
         return MMSYSERR_ALLOCATED;
     if (!card_supports(f))
         return WAVERR_BADFORMAT;
@@ -644,7 +645,7 @@ int rec_claim(void)
         return MMSYSERR_NODRIVER;
     if (rec.open)
         return MMSYSERR_ALLOCATED;
-    if (playing.open && !card.drv->duplex)
+    if ((playing.open || share.users) && !card.drv->duplex)
         return MMSYSERR_ALLOCATED;
     if (!card_ring_ready() || (!rec.ring && !stream_ring(&rec, REC_RING, 0)))
         return MMSYSERR_NOMEM;

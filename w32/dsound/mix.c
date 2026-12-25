@@ -109,38 +109,54 @@ static void silence(u32 off, u32 n)
 /* ms of the card's sound in bytes, whole frames */
 static u32 ms_bytes(u32 ms) { return card.pfmt.nAvgBytesPerSec * ms / 1000 / card.hw_frame * card.hw_frame; }
 
-void mix_init(void)
+/* the first ring byte the mixer may write now, on a whole frame */
+static u32 first_free(void) { return (snd.played() + card.guard + card.hw_frame - 1) / card.hw_frame * card.hw_frame; }
+
+/* the ring as it was opened last, by this process or another: the buffers
+ * that play go on from where they are */
+static void attach(void)
 {
-    mix_setup();
+    card.epoch = snd.share->epoch;
+    snd.format(&card.pfmt);
     card.ring = snd.ring(&card.ring_size, &card.guard);
     card.hw_frame = card.pfmt.nBlockAlign;
-    u32 p = snd.played() + card.guard;
-    card.mixed = (p + card.hw_frame - 1) / card.hw_frame * card.hw_frame;
+    card.mixed = first_free();
     card.lead = ms_bytes(LEAD_MS);
     if (card.lead > card.ring_size / 2)  /* a VxD can give us a smaller ring */
         card.lead = card.ring_size / 2;
+    for (struct dsdev *d = card.devs; d; d = d->next)
+        for (struct dsbuf *b = d->bufs; b; b = b->next) {
+            b->started_at = card.mixed;
+            b->start_pos = b->pos;
+            b->end_at = card.mixed;     /* one that has ended: its last piece went with the old ring */
+        }
+}
+
+int mix_open(const WAVEFORMATEX *f, int again)
+{
+    mix_setup();
     card.nearest = nearest;
-    int locked = snd.lock && snd.lock(0, card.ring_size);
-    silence(0, card.ring_size);
-    if (locked)
-        snd.unlock();
-    card.silenced = p - card.guard + card.ring_size;
+    MMRESULT r = again ? snd.reopen(f) : snd.open(f, NULL);     /* we mix on our own thread (mix_run) */
+    if (snd.share->open && (!r || card.epoch != snd.share->epoch))
+        attach();                       /* also after a format that failed: it has the old one again */
+    return (int)r;
 }
 
 /* Silence after what was mixed, up to the guard behind the card's
  * position: when the mixer runs late (the program or the system held
  * it up), the card plays this and not the sound of one ring ago. Only
- * what the card freed since the last call is written. */
+ * what the card freed since the last call is written. With other
+ * processes WINMM does it (snd.silence). */
 static void silence_ahead(u32 p)
 {
     u32 r = card.ring_size, lim = p + r - card.guard;
-    u32 from = (int)(card.mixed - card.silenced) > 0 ? card.mixed : card.silenced;
+    u32 from = (int)(card.mixed - snd.share->silenced) > 0 ? card.mixed : snd.share->silenced;
     if ((int)(lim - from) <= 0)
         return;
     if (lim - from > r)
         from = lim - r;
     silence(from, lim - from);
-    card.silenced = lim;
+    snd.share->silenced = lim;
 }
 
 static u32 step_of(const struct dsbuf *b)
@@ -221,15 +237,25 @@ static u32 frames_left(const struct dsbuf *b, u32 n)
     return k < n ? (u32)k : n;
 }
 
-static void put(s32 *acc, u32 n)
+/* n frames of the sum to the ring. shared: another process plays too, and
+ * WINMM adds them to its sound; heard: there is something in them */
+static void put(s32 *acc, u32 n, int shared, int heard)
 {
-    s32 g = db_gain(card.master);
+    s32 g = db_gain(snd.share->volume);
+    u32 r = card.ring_size, o = card.mixed % r, f = card.hw_frame, at = card.mixed;
+    card.mixed += n * f;
+    if (shared && !heard)
+        return;                         /* there is silence, or the others' sound */
     if (g != 32768)
         for (u32 i = 0; i < 2 * n; i++)
             acc[i] = (s32)((s64)acc[i] * g >> 15);
-    u32 r = card.ring_size, o = card.mixed % r, f = card.hw_frame;
-    card.mixed += n * f;
     int bits = card.pfmt.wBitsPerSample, ch = card.pfmt.nChannels;
+    if (shared) {
+        u8 out[BLOCK * 4];
+        putk(acc, out, n, bits, ch);
+        snd.add(card.epoch, at, out, n * f);
+        return;
+    }
     while (n) {                         /* up to the end of the ring, then from its start */
         u32 k = (r - o) / f;
         if (k > n)
@@ -239,6 +265,7 @@ static void put(s32 *acc, u32 n)
         n -= k;
         o = (o + k * f) % r;
     }
+    snd.share->written = card.mixed;
 }
 
 static void check_notify(struct dsbuf *b, u32 now)
@@ -333,58 +360,118 @@ static DWORD focus_thread(void) { return get_desktop ? thread_of(get_foreground(
 
 int focus_has(const struct dsdev *d) { return d->tid && d->tid == focus_thread(); }
 
+/* the DirectSound object, of any process, with a level and a window of
+ * thread fg; writes: one that writes the primary buffer */
+static const struct sndobj *object_of(DWORD fg, int writes)
+{
+    const struct sndshare *s = snd.share;
+    for (u32 i = 0; fg && i < s->nobjs; i++)
+        if (s->objs[i].tid == fg && s->objs[i].pid && (!writes || s->objs[i].level == DSSCL_WRITEPRIMARY))
+            return &s->objs[i];
+    return NULL;
+}
+
+const struct sndobj *ring_writer(void) { return object_of(focus_thread(), 1); }
+
 /* a buffer that is heard now, fg being the foreground window's thread. A
  * sticky one goes silent when that window is another DirectSound object's. */
 static int audible(const struct dsbuf *b, DWORD fg)
 {
     if ((b->flags & DSBCAPS_GLOBALFOCUS) || (fg && b->dev->tid == fg))
         return 1;
-    if (!(b->flags & DSBCAPS_STICKYFOCUS))
+    return (b->flags & DSBCAPS_STICKYFOCUS) && !object_of(fg, 0);
+}
+
+/* Several processes have the one card. It has the primary format of the
+ * one that was in front last, the leader; when another opened it anew,
+ * this one goes on in the new ring. 0: it is not open now */
+static int mix_sync(DWORD fg)
+{
+    struct sndshare *s = snd.share;
+    if (s->leader != card.pid) {
+        int front = !s->leader;
+        for (struct dsdev *d = card.devs; d && !front; d = d->next)
+            front = d->open && d->tid && d->tid == fg;
+        if (front) {
+            s->leader = card.pid;
+            if (s->wants != card.pid)
+                s->wants = 0;
+        }
+    }
+    if (s->wants && s->wants != card.pid) {
+        snd.give();
+        if (!s->open)
+            return 0;                   /* that process opens it */
+    }
+    if (s->leader == card.pid && card.wants && !s->foreign && s->open && memcmp(&card.want, &card.pfmt, sizeof card.want)) {
+        /* a driver's primary may have only some formats: asked once */
+        if (card.epoch == s->epoch && mix_open(&card.want, 1) != MMSYSERR_ALLOCATED)
+            card.want = card.pfmt;
+    }
+    if (!s->open && mix_open(&card.want, 0))
         return 0;
-    for (struct dsdev *d = card.devs; d && fg; d = d->next)
-        if (d->tid == fg)
-            return 0;
+    if (card.epoch != s->epoch)
+        attach();
     return 1;
 }
 
-/* The mixer has the ring again after a program wrote it: it goes on behind
- * the guard, and the program's own data after it goes. */
-void mix_resume(struct dsdev *d)
+/* A program writes the ring itself: nothing is mixed, and every sound
+ * buffer and every other object's primary buffer is lost until its
+ * Restore. */
+static void ring_held(void)
 {
-    d->lost = 0;
-    if (!d->open)
-        return;
-    card.mixed = snd.played() + card.guard;
-    card.mixed = (card.mixed + card.hw_frame - 1) / card.hw_frame * card.hw_frame;
-    card.silenced = card.mixed;
+    card.held = 1;
+    for (struct dsdev *d = card.devs; d; d = d->next)
+        for (struct dsbuf *b = d->bufs; b; b = b->next) {
+            if (b->lost || (b->primary && d->level == DSSCL_WRITEPRIMARY))
+                continue;
+            b->lost = 1;
+            if (b->primary) {
+                primary_plays(b, 0);
+                continue;
+            }
+            b->pos = buf_play_cursor(b);
+            b->frac = 0;
+            b->playing = b->ending = 0;
+        }
+    if (!snd.share->foreign)            /* it has not restored its primary yet */
+        snd.silence();
 }
 
-/* An object of the process writes the ring itself. It loses the primary
- * buffer with the foreground, and the mixer gets the ring. */
-static int card_writeprimary(DWORD fg)
+/* The objects of this process that write the ring lose the primary buffer
+ * with the foreground. */
+static void primary_focus(DWORD fg)
 {
     for (struct dsdev *d = card.devs; d; d = d->next) {
-        if (!d->open || d->level != DSSCL_WRITEPRIMARY || d->lost)
+        if (!d->open || d->level != DSSCL_WRITEPRIMARY || d->lost || (fg && d->tid == fg))
             continue;
-        if (fg && d->tid == fg)
-            return 1;
-        mix_resume(d);
         d->lost = 1;
         if (d->primary)
-            d->primary->pplay = 0;
-        snd.pause(FALSE);
+            primary_plays(d->primary, 0);
     }
-    return 0;
 }
 
 void mix_update(void)
 {
-    if (!card.users || !card.ring)
+    if (!card.users)
         return;
     DWORD fg = focus_thread();
-    if (card_writeprimary(fg))
+    if (!mix_sync(fg))
         return;
-    u32 p = snd.played(), heard = snd.heard();
+    primary_focus(fg);
+    u32 p = snd.played();
+    if (object_of(fg, 1)) {
+        ring_held();
+        return;
+    }
+    if (snd.share->foreign)
+        snd.take();
+    if (card.held) {                    /* the mixer has the ring again */
+        card.held = 0;
+        card.mixed = first_free();
+    }
+    u32 heard = snd.heard();
+    int shared = snd.share->users > 1;
     /* buffers that the hardware played out */
     EACH_BUF(b) {
         if (b->playing && b->ending && (int)(heard - b->end_at) >= 0) {
@@ -409,24 +496,29 @@ void mix_update(void)
     u32 target = p + card.guard + card.lead;
     /* all that is written below: the mixed part and the silence after it */
     u32 room = p + card.ring_size - card.guard - card.mixed;
-    int locked = snd.lock && (int)room > 0 && snd.lock(card.mixed % card.ring_size, room);
+    int locked = !shared && snd.lock && (int)room > 0 && snd.lock(card.mixed % card.ring_size, room);
     s32 acc[2 * BLOCK];
     while ((int)(target - card.mixed) >= (int)card.hw_frame) {
         u32 n = (target - card.mixed) / card.hw_frame;
         if (n > BLOCK)
             n = BLOCK;
         memset(acc, 0, n * 8);
+        int any = 0;
         EACH_BUF(b)
             if (b->playing && !b->ending && !b->primary) {
-                int heard = audible(b, fg);
-                if (heard || b->nfx)    /* effects run on, as the sound does */
-                    mix_one(b, acc, n, card.mixed, heard);
+                int on = audible(b, fg);
+                any |= on;
+                if (on || b->nfx)       /* effects run on, as the sound does */
+                    mix_one(b, acc, n, card.mixed, on);
                 else
                     skip(b, n, card.mixed + frames_left(b, n) * card.hw_frame);
             }
-        put(acc, n);
+        put(acc, n, shared, any);
     }
-    silence_ahead(p);
+    if (shared)
+        snd.silence();
+    else
+        silence_ahead(p);
     if (locked)
         snd.unlock();
     EACH_BUF(b)

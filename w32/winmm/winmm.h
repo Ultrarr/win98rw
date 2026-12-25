@@ -68,6 +68,7 @@ extern struct stream playing, rec;
 struct drv {
     const char *id;                     /* for W98RW_SOUND=: sb, wss, ac97, spk */
     u8 records, duplex;                 /* it records; also while it plays */
+    u8 bound;                           /* it plays with handles of the process that opened the card (playing.owner) */
     int (*probe)(void);                 /* finds the chip, fills card; 1 if found */
     int (*supports)(const struct pcm *f, int in);
     int (*start)(struct stream *s);     /* format s->hw, from the ring's start; MMSYSERR_* */
@@ -88,7 +89,8 @@ struct drv {
 };
 extern const struct drv sb_drv, wss_drv, ac97_drv, spk_drv;
 extern struct drv drv16_drv;            /* drv16.c: a native 16-bit Windows 98 driver */
-extern DWORD ext_pid;                   /* sndapi.c: DirectSound mixes into the ring for this process, or 0 */
+#include "../lib/sndshare.h"
+extern struct sndshare share;           /* sndapi.c: the processes with DirectSound open; .open: they have the ring */
 extern u8 *drv16_primary;               /* VxD's ring while DirectSound owns it */
 int drv16_open_primary(const struct pcm *f);
 int drv16_lock_primary(u32 off, u32 nb);

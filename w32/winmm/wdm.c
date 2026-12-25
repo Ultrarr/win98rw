@@ -877,6 +877,6 @@ void wdm_midi_send(const u8 *b, u32 n)
 }
 
 struct drv wdm_drv = {
-    .id = "wdm", .duplex = 1, .probe = wdm_probe, .supports = wdm_supports, .start = wdm_start, .stop = wdm_stop,
+    .id = "wdm", .duplex = 1, .bound = 1, .probe = wdm_probe, .supports = wdm_supports, .start = wdm_start, .stop = wdm_stop,
     .pos = wdm_pos, .pause = wdm_pause, .mixer = wdm_mixer, .ahead = wdm_ahead,
 };
