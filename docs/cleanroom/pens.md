@@ -36,7 +36,8 @@ device width is its logical width through the x scale of the mapping
 (the absolute value); width 0 and every cosmetic pen are one pixel. A
 width that scales to less than one pixel is one pixel. Under
 `MM_ANISOTROPIC` with x scaled by 2 a `CreatePen` width 1 is 2 pixels
-and width 3 is 6; the y scale plays no part.
+and width 3 is 6; the y scale plays no part, except for
+[a wide line in a path](paths.md#curves-and-wide-pens).
 
 ## Lines one pixel wide
 
@@ -313,6 +314,10 @@ Measured with `APIPROBE /G:mfpen`. An enhanced metafile:
   with the width in both fields: their caps and joins are lost, and the corners
   come out round on both systems. `GetObject` of the played pen gives both fields. The
   limit therefore only shows with a pen the program selects itself while it plays, or with the next kind.
+- **A picture stretched one way.** Played into a rectangle of other proportions, a wide line in a
+  path is wider along the axis that is stretched more
+  ([rules](paths.md#curves-and-wide-pens)); outside a path the
+  horizontal scale counts for both.
 - **`EXTCREATEPEN` records**, which Windows NT writes. SE makes a one-pixel pen of every one,
   and takes the brush from one field too early: the colour from the brush's style
   (black for a solid one), and no pen at all for a width of 1. This is a
@@ -354,11 +359,6 @@ above):
   side of the line is half a pixel off in some directions
   ([paths.md](paths.md#limits)).
 
-- Wide pens where the two axes have different scales, in `MM_ANISOTROPIC` or in a
-  metafile played into a rectangle of other proportions: SE's pen is scaled
-  along each axis (width 6 at 2:1 is 12 pixels across and 6 high),
-  ours has the horizontal scale both ways.
-
 Of the random figures of SE, with pens of 1 to 40 pixels, the same picture in win98rw:
 
 | Figures | Different before | Now |
@@ -375,3 +375,4 @@ Of the random figures of SE, with pens of 1 to 40 pixels, the same picture in wi
 | `PS_INSIDEFRAME` ellipses | 359 of 576 | 329 (744 pixels, the defect above) |
 | `PS_INSIDEFRAME` arcs | 105 of 150 | 22 (the defect above) |
 | `StrokePath`, wide | 248 of 700 | 89 (2064 pixels) |
+| `StrokePath`, round pens of 1 to 6 pixels with two scales | 1853 of 2400 | 3 (99 pixels) |

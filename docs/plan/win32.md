@@ -757,10 +757,9 @@ does for pictures. Not started:
 - [ ] Colour matching itself (ICM can be turned on nowhere)
 - [x] Done (#803): the [miter limit in metafiles](../cleanroom/pens.md#pens-and-the-miter-limit-in-metafiles):
   recorded, played and refused as on SE
-- [ ] Wide pens in a mapping mode whose two axes have different scales, and in
-  a metafile played into a rectangle of other proportions: on SE the line is
-  wider along the axis with the larger scale, here the horizontal scale counts for both
-  ([measured](../cleanroom/pens.md#limits))
+- [x] Done (#805): wide pens in paths where the two axes have different scales, in a
+  mapping mode and in a metafile played into a rectangle of other proportions: the line is
+  [wider along the axis with the larger scale](../cleanroom/paths.md#curves-and-wide-pens), as on SE
 - [x] Done (#641): the exports of Windows 98's USER32 that no program
   had asked for, as SE answers them: 140 that only fail (most of them
   wide-character calls), WinEvents (`SetWinEventHook`), `DrawCaption` and

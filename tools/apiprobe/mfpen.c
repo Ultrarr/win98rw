@@ -366,6 +366,8 @@ static void pens(void)
         play(name, "twice", m, SIDE * 2, SIDE * 2);
         play(name, "wider", m, SIDE * 2, SIDE);
         play(name, "higher", m, SIDE, SIDE * 2);
+        play(name, "8:5 by 4:5", m, SIDE * 8 / 5, SIDE * 4 / 5);
+        play(name, "6:5 by 9:5", m, SIDE * 6 / 5, SIDE * 9 / 5);
         DeleteEnhMetaFile(m);
 
         dc = record();
