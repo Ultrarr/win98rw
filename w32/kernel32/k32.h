@@ -430,6 +430,10 @@ int k32_have_vendor(void);
 extern const volatile u32 *k32_removable;
 LOCALCALL void close_ahead(HANDLE h, u32 wait);
 #define CLOSE_AHEAD(h, wait) (*k32_removable && (wait) ? close_ahead(h, wait) : (void)0)
+/* ... and after it, or after another change, what the kernel has begun to
+ * write of that */
+LOCALCALL void flush_behind(u32 wait);
+#define FLUSH_BEHIND(wait) (*k32_removable && (wait) ? flush_behind(wait) : (void)0)
 extern const volatile u32 *k32_lent;        /* bit 0: the kernel's disk cache has borrowed memory */
 #define LENT_SHORT 2u                       /* bit 1: its swap file is needed soon, and not made, or has to grow */
 /* Before a call commits size bytes: the disk cache gives back what it

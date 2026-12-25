@@ -275,8 +275,15 @@ static void s_version(struct sregs *f)
     f->ecx = 0;
     f->eflags &= ~EFL_CF;
 }
-static void s_cur_vm(struct sregs *f) { f->ebx = handle(vm_cur); }
-static void s_test_cur(struct sregs *f) { SETF(f, EFL_ZF, f->ebx == handle(vm_cur)); }
+/* the VM that VxD code runs for: a file system driver's call that goes on
+ * after a wait may do so while another VM is the running one (fsdcall.c) */
+static struct vm *for_vm(void)
+{
+    struct vm *v = fsd_vm();
+    return v ? v : vm_cur;
+}
+static void s_cur_vm(struct sregs *f) { f->ebx = handle(for_vm()); }
+static void s_test_cur(struct sregs *f) { SETF(f, EFL_ZF, f->ebx == handle(for_vm())); }
 static void s_sys_vm(struct sregs *f) { f->ebx = handle(&vms[0]); }
 static void s_test_sys(struct sregs *f) { SETF(f, EFL_ZF, f->ebx == handle(&vms[0])); }
 static void s_validate(struct sregs *f) { SETF(f, EFL_CF, !vm_of(f->ebx)); }
@@ -2391,10 +2398,11 @@ void vmm_wait_irq(void)
 static u32 c_block_on_id(u32 id, u32 flags)
 {
     (void)id; (void)flags;
-    vmm_wait_irq();
+    if (!fsd_wait())
+        vmm_wait_irq();
     return 0;
 }
-static u32 c_signal_id(u32 id) { (void)id; return 0; }
+static u32 c_signal_id(u32 id) { (void)id; fsd_happened(); return 0; }
 
 /* ------------------------------------------ where VxDs are in memory */
 
@@ -2725,7 +2733,8 @@ static void s_wait_sem(struct sregs *f)
         u32 start = vtd_ms();
         vm_tick_waits();
         while (s->tokens <= 0) {
-            __asm__ volatile("sti\n hlt\n cli" ::: "memory");
+            if (!fsd_wait())
+                __asm__ volatile("sti\n hlt\n cli" ::: "memory");
             vmmev_run_blocked();    /* what would signal it may be an event */
             if (vtd_ms() - start > SEM_DEADLOCK_MS)
                 sem_deadlock(f, "nothing signalled it");
@@ -2740,17 +2749,20 @@ static void s_wait_sem(struct sregs *f)
 static void s_signal_sem(struct sregs *f)
 {
     struct sem *s = sem_of(f->eax);
-    if (s)
+    if (s) {
         s->tokens++;
-    else
+        fsd_happened();
+    } else
         kprintf("vmm: Signal_Semaphore: bad handle %p\n", f->eax);
 }
 
 void vmm_signal_semaphore(u32 h)
 {
     struct sem *s = sem_of(h);
-    if (s)
+    if (s) {
         s->tokens++;
+        fsd_happened();
+    }
 }
 
 /* Get/Set_Time_Slice_Granularity: EAX = ms */
@@ -2766,10 +2778,10 @@ struct vm *vmm_thread_vm(u32 h)
     return NULL;
 }
 
-static void s_cur_thread(struct sregs *f) { f->edi = (u32)thcbs[vm_cur->id - 1]; }
+static void s_cur_thread(struct sregs *f) { f->edi = (u32)thcbs[for_vm()->id - 1]; }
 static void s_sys_thread(struct sregs *f) { f->edi = (u32)thcbs[0]; }
 static void s_test_sys_thread(struct sregs *f) { SETF(f, EFL_ZF, f->edi == (u32)thcbs[0]); }
-static void s_test_cur_thread(struct sregs *f) { SETF(f, EFL_ZF, f->edi == (u32)thcbs[vm_cur->id - 1]); }
+static void s_test_cur_thread(struct sregs *f) { SETF(f, EFL_ZF, f->edi == (u32)thcbs[for_vm()->id - 1]); }
 struct vm *vmm_vm_of_thread(u32 thread)
 {
     struct vm *v = vmm_thread_vm(thread);

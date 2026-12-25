@@ -547,6 +547,12 @@ int dpmi_io_block(struct regs *r, u32 gen, u32 rewind, u32 eax)
     return 1;
 }
 
+u32 dpmi_ct_cur(u32 *prio)
+{
+    *prio = H->cts[H->ct_cur].prio;
+    return H->ct_cur;
+}
+
 /* kio.c, at the drive's interrupt: a thread whose wait for the disk
  * ended, of the running one's priority or higher, gets the CPU now, if
  * the running thread may be preempted here (as on the timer). 1 it has it,

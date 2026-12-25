@@ -24,6 +24,7 @@
 #include "vmmint.h"
 #include "kfs.h"
 #include "ios.h"
+#include "ifs.h"
 
 /* x86: the DDK's packed structures are reached through plain pointers */
 #pragma GCC diagnostic ignored "-Waddress-of-packed-member"
@@ -391,6 +392,7 @@ static void __attribute__((used)) ios_iop_done(struct iop *iop)
     if (ios_log)
         kprintf("ios: IOR %p done, status %x (callback %p, handle %p, flags %x)\n", r, r->status, r->callback, r->req_req_handle, r->flags);
     vrp_media(r, (struct dcb *)iop->physical_dcb);
+    fsd_happened();
     if (r->flags & IORF_SYNC_COMMAND)
         r->flags |= IORF_SYNC_CMD_DONE;
     else if (r->callback)
@@ -433,7 +435,8 @@ static void sync_wait(struct ior *r)
     if (!(r->flags & IORF_SYNC_CMD_DONE))
         vm_tick_waits();
     while (!(r->flags & IORF_SYNC_CMD_DONE)) {
-        __asm__ volatile("sti\n hlt\n cli" ::: "memory");
+        if (!fsd_wait())
+            __asm__ volatile("sti\n hlt\n cli" ::: "memory");
         ios_poll();
         thawed();                   /* also when a driver's timer waits here */
         vmmev_run_blocked();
@@ -526,6 +529,8 @@ static void send_command(struct ior *r, u32 bdd)
     iop->original_dcb = (u32)dcb;
     iop->timer = iop->timer_orig = IOP_TIMEOUT;
     own_callback(iop);
+    if (fsd_may_park())
+        ifs_forget_wakes();
     r->flags &= ~IORF_SYNC_CMD_DONE;
     r->status = IORS_SUCCESS;
     if (ios_log)
@@ -728,9 +733,18 @@ static int usb_right(const struct ior *r)
 
 static u32 kport_entry;             /* kport as the layers above call it (vmm_centry) */
 
-/* The calldown routine at the bottom of the kernel's disks' DCBs: the
- * request runs to its end here, through the block cache. */
-static void kport(struct iop *iop)
+/* the first sector of a request, on the disk */
+static u64 iop_lba(const struct iop *iop, const struct dcb_common *od)
+{
+    const struct ior *r = &iop->ior;
+    u64 lba = r->start_addr[0] | (u64)r->start_addr[1] << 32;
+    if ((r->flags & IORF_LOGICAL_START_SECTOR) && !(r->flags & IORF_PARTITION_BIAS_ADDED) && od)
+        lba += od->partition_start;
+    return lba;
+}
+
+/* A request to its end, through the block cache */
+static void carry_out(struct iop *iop)
 {
     struct ior *r = &iop->ior;
     struct dcb *pd = (struct dcb *)iop->physical_dcb;
@@ -747,11 +761,9 @@ static void kport(struct iop *iop)
         return;
     }
     u32 dev = pd->port_specific, usb = (u32)usb_unit(pd);
-    u64 lba = r->start_addr[0] | (u64)r->start_addr[1] << 32;
-    if ((r->flags & IORF_LOGICAL_START_SECTOR) && !(r->flags & IORF_PARTITION_BIAS_ADDED) && od) {
-        lba += od->partition_start;
+    u64 lba = iop_lba(iop, od);
+    if (od && (r->flags & IORF_LOGICAL_START_SECTOR))
         r->flags |= IORF_PARTITION_BIAS_ADDED;
-    }
     r->status = IORS_SUCCESS;
     switch (r->func) {
     case IOR_READ: case IOR_WRITE: case IOR_VERIFY: case IOR_WRITEV: {
@@ -772,6 +784,13 @@ static void kport(struct iop *iop)
         void *buf;
         pieces_of(&p, r, 512);
         for (u32 n; next_piece(&p, &n, &buf); lba += n) {
+            if (usb && fsd_crowded()) {
+                fsd_park(FSD_TURN, 0);
+                if (!usb_right(r)) {    /* another disk may be in since then */
+                    r->status = IORS_WRONG_MEDIA;
+                    break;
+                }
+            }
             /* inside the cache (the kernel's FAT driver of a volume
              * IOS serves, fatfsd.c, writing or filling its sectors): the
              * disk itself, the cache cannot be entered twice and holds
@@ -819,6 +838,114 @@ static void kport(struct iop *iop)
         r->status = IORS_INVALID_COMMAND;
     }
     complete(iop);
+}
+
+/* A file system driver's call that may be parked (fsdcall.c) sent a request
+ * to a disk of the kernel's: what of it an IDE disk can do in the
+ * background is waited for here, the others running. Then carry_out finds
+ * the sectors in the cache or in a slot of kio.c, or the cache with room. */
+#define WAITS_READ 6                /* our choice: as KIO_TRIES */
+#define WAITS_ROOM 32               /* our choice: as ROOM_TRIES (kfsw32.c) */
+static void iop_waits(struct iop *iop)
+{
+    struct ior *r = &iop->ior;
+    struct dcb *pd = (struct dcb *)iop->physical_dcb;
+    if (!is_dcb((u32)pd) || pd->port_specific >= ata_count || bc_busy())
+        return;
+    u32 dev = pd->port_specific, gen;
+    if (r->func == IOR_READ) {
+        u64 at = iop_lba(iop, is_dcb(iop->original_dcb) ? (struct dcb_common *)iop->original_dcb : NULL);
+        if (at + r->xfer_count > disk_sectors(dev))
+            return;
+        for (u32 t = 0; t < WAITS_READ; t++) {
+            struct pieces p;
+            void *buf;
+            u32 lba = (u32)at;
+            pieces_of(&p, r, 512);
+            gen = kio_gen;
+            kio_probe_begin();
+            for (u32 n; next_piece(&p, &n, &buf) && !bc_read(dev, lba, n, buf); lba += n)
+                ;
+            if (!kio_fetch())
+                return;
+            if (!kio_fetched(gen))
+                fsd_park(FSD_DISK, gen);
+        }
+    } else if (r->func == IOR_WRITE || r->func == IOR_WRITEV) {
+        u32 need = r->xfer_count + 8;
+        for (u32 t = 0; t < WAITS_ROOM && bc_over(need) && bc_dirty_count() && !bc_past(r->xfer_count); t++) {
+            gen = kio_gen;
+            if (!bc_pump() || ata_idle())
+                return;
+            fsd_park(FSD_DISK, gen);
+        }
+    } else if (r->func == IOR_FLUSH_DRIVE || r->func == IOR_FLUSH_DRIVE_AND_DISCARD) {
+        u32 state = bc_commit_begin(dev);
+        while (state && (gen = kio_gen, bc_commit_step(&state)) == BC_WAIT)
+            fsd_park(FSD_DISK, gen);
+    }
+}
+
+/* Requests such calls sent, the oldest first: they are carried out where
+ * the driver waits for one (fsd_wait) and at the end of its call, and the
+ * others run in between. They are linked through IOP_reserved[1], as the
+ * held ones. */
+static struct iop *later;
+
+static int later_for(u32 pd)
+{
+    struct iop *i = later;
+    while (i && i->physical_dcb != pd)
+        i = (struct iop *)i->res[1];
+    return i != NULL;
+}
+
+int ios_has_later(void) { return later != NULL; }
+
+int ios_later(void)
+{
+    struct iop *iop = later;
+    if (!iop)
+        return 0;
+    later = (struct iop *)iop->res[1];
+    iop->res[1] = 0;
+    if (fsd_may_park())
+        iop_waits(iop);
+    carry_out(iop);
+    if (fsd_may_park())
+        fsd_park(FSD_TURN, 0);
+    return 1;
+}
+
+/* The calldown routine at the bottom of the kernel's disks' DCBs. What an
+ * event sends while such a call goes on waits with that call's, and what
+ * it writes to a USB disk at any time (VFAT writes behind), unless the
+ * event waits for it on the spot. */
+static void kport(struct iop *iop)
+{
+    struct dcb *pd = (struct dcb *)iop->physical_dcb;
+    if (fsd_may_park() || (!(iop->ior.flags & IORF_SYNC_COMMAND) && !kio_off() &&
+                           (fsd_busy() || (is_dcb((u32)pd) && usb_unit(pd))))) {
+        struct iop **p = &later;
+        while (*p)
+            p = (struct iop **)&(*p)->res[1];
+        iop->res[1] = 0;
+        *p = iop;
+        return;
+    }
+    while (later_for((u32)pd))      /* a disk's requests keep their order */
+        ios_later();
+    carry_out(iop);
+}
+
+/* the kernel's IDE disk behind a volume, or -1 */
+int ios_vrp_ata(const struct vrp *v)
+{
+    struct dcb *d = v ? dcb_named(v->device_handle) : NULL, *pd = d && is_dcb((u32)d) ? phys_dcb(d) : NULL;
+    struct cd_entry *e = pd ? (struct cd_entry *)pd->c.ptr_cd : NULL;
+    while (e && e->io_address != kport_entry)
+        e = (struct cd_entry *)e->next;
+    return e && pd->port_specific < ata_count ? (int)pd->port_specific : -1;
 }
 
 /* A new DCB of one of the kernel's own drives, with kport at its bottom:
@@ -2054,6 +2181,7 @@ void ios_poll(void)
     if (in_poll)
         return;
     in_poll = 1;
+    vxd_events++;
     u32 now = vtd_ms();
     timeouts(now);
     /* the drivers' periodic events (DRP_FC_HALF_SEC ... DRP_FC_4_SECS) */
@@ -2078,6 +2206,7 @@ void ios_poll(void)
                 }
         }
     }
+    vxd_events--;
     in_poll = 0;
     thawed();
 }

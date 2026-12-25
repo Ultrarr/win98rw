@@ -26,6 +26,7 @@ static struct ev {
 static u32 seq;
 static u32 nev;                     /* slots in use: the timer tick looks at none when 0 */
 static int running;
+u32 vxd_events;
 static int waiting;                 /* one waits for its time: */
 static u32 first_due;               /* the earliest, or one cancelled since */
 
@@ -120,7 +121,9 @@ static void run(int async)
                            vmm_client(v ? v : vm_cur) };
         if (is_to(c.kind))
             r.ecx = now - c.due;    /* how late */
+        vxd_events++;
         vmm_call(c.proc, &r);
+        vxd_events--;
     }
     vtd_arm();
 }

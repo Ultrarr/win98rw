@@ -306,8 +306,8 @@ are the history of these fixes. Not in the ordinary build, with the reason:
   on USB disks and through IFSMgr, in the background for a DOS program's commit or disk reset. `CloseHandle` and `CopyFile`, which write a
   removable disk out, and the lazy write-back of such disks go in parts too.
 - **What still flushes in one piece**, with the reason. This is the remainder of H02b:
-  - A volume of another file system driver, such as Windows 98's VFAT.VXD. It writes inside its own ring-0 code, where the kernel
-    cannot switch. That needs [independent VxD stacks](vxd.md#blocking-vxd-calls) (G10).
+  - A volume of another file system driver, such as Windows 98's VFAT.VXD: Done ([#812](https://github.com/Ultrarr/win98rw/pull/812)). Its calls have
+    [a stack of their own](../cleanroom/ifsmgr.md#11-a-drivers-calls-on-a-stack-of-their-own) (G10). Only calls that read a directory still hold the others, up to 25 ms.
   - A disk on a polled channel: no interrupt tells when it is done.
   - A flush or close that a system DLL makes for itself, and a flush of all disks at once. Others must not see the DLL's state half changed. The
     copies of SHFileOperation are such calls. The second comes at a shutdown and when DOS locks a volume.

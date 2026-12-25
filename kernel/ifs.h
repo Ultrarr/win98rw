@@ -15,8 +15,43 @@
 void ifs_services(void);            /* IFSMgr's service table (vmm_init) */
 void ifs_boot(void);                /* after the static VxDs' init: mount the volumes */
 void ifs_timer(void);               /* scheduled FSD events, removable media */
+/* fsdcall.c: reads, writes and commits of other people's file system
+ * drivers on a stack of their own */
+enum { FSD_READ, FSD_WRITE, FSD_COMMIT, FSD_FLUSH, FSD_REST };    /* _REST: requests nobody waits for */
+enum { FSD_TURN, FSD_WAIT, FSD_DISK };
+struct regs;
+int fsd_call(struct regs *r, u32 op, u32 h, u32 pos, void *buf, u32 n, u32 *got, int *k, int *ran);
+int fsd_has(u32 op, u32 h);         /* the caller made this call before and has not taken its result */
+int fsd_gate(struct regs *r);       /* a call may be made now; 1: r is someone else */
+extern u8 fsd_used;                 /* else the calls here have nothing to do */
+void fsd_flush_begin(int win32);    /* around a call that may change a removable disk */
+int fsd_flushed(struct regs *r, int *k);
+int fsd_flush_end(struct regs *r, const struct regs *in, int k);
+int fsd_flush_soon(u32 d);          /* drive d's volume is flushed while others run; 0: not so */
+int fsd_unflushed(void);
+void ifs_vol_flush(u32 d);
+void fsd_settle(void);              /* the parked call to its end */
+int fsd_parked(void);
+int fsd_busy(void);                 /* a call runs or is parked */
+int fsd_may_park(void);             /* we are in such a call, where it may wait */
+int fsd_wait(void);                 /* from a place where a driver waits: 0, the CPU may rest */
+int fsd_crowded(void);
+void fsd_park(u32 why, u32 gen);
+void fsd_happened(void);            /* what a driver may wait for */
+struct vm *fsd_vm(void);            /* the VM a parked call that goes on is for; NULL: the running one */
+void fsd_thread_gone(u32 ct);
+void fsd_client_gone(u32 id);
+void fsd_timer(void);
+int ifs_driver(u32 h);              /* h is a file of such a driver */
+u32 ifs_opened(u32 h);              /* which open file h is, 0: none */
+int ifs_ata(u32 h);                 /* the kernel's IDE disk that h's file is on, or -1 */
+int ifs_close_writes(u32 h);        /* closing h writes to a removable disk */
+void ifs_forget_wakes(void);        /* a request begins that IFSMgr_Block will wait for */
+int ifs_unwritten(void);            /* some file is such, or a call is parked: sched_hint.removable is set */
+void removable_hint(void);          /* kfs.c: and cleared when nothing is */
 void vcache_services(void);
 void vcdfsd_services(void);          /* VCDFSD, the static half of CDFS.VXD (vcdfsd.c) */
+int fatfsd_is(const void *vf);      /* a volume's functions are that driver's */
 void fatfsd_init(void);              /* the kernel's FAT driver for volumes through IOS (fatfsd.c) */
 struct vrp;
 void isofs_init(void);               /* the kernel's ISO 9660 FSD (isofs.c) */

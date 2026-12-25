@@ -804,9 +804,17 @@ void kio_forget(u32 dev, u64 lba, u32 n);   /* written: a slot's copy is old */
 void kio_drop_all(void);
 void kio_timer(void);
 void kio_ended(int read, int result, u32 began);   /* ata.c: a background request ended (began: vtd_ms) */
+int kio_off(void);                          /* W98RW_DISKWAIT=OFF */
+int kio_fetch(void);                        /* after a probe: what is missing comes in the background (1), kio_gen changes then */
+int kio_fetched(u32 gen);                   /* it is there, perhaps after a moment's wait */
+int kio_wait(struct regs *r, u32 gen, u32 why);     /* fsdcall.c: KIO_AGAIN or KIO_SWITCHED */
+int kio_give(struct regs *r, u32 gen);      /* others run until kio_gen changes: 1, 0 if nobody can */
+void kio_wake(void);                        /* it changes */
+struct regs *client_disarm(struct regs *r);         /* cpu.c: what a kernel fault goes back to: none, or r again */
 int kio_turn(struct regs *r);                      /* kfsw32.c: the others run between two parts of a long write */
 int kio_wait_write(struct regs *r, int spin);      /* kfsw32.c: a commit waits for the write-back's request */
 int kio_holds_writes(void);                 /* ata.c: hold the write-back's next run */
+u32 dpmi_ct_cur(u32 *prio);                 /* the running thread's number and priority */
 int dpmi_io_block(struct regs *r, u32 gen, u32 rewind, u32 eax);   /* another thread runs */
 int vm_io_block(struct regs *r, u32 gen, u32 rewind, u32 eax, int threads);  /* another VM runs */
 int dpmi_peer_computes(void);               /* kfs.c: another thread would go on computing */

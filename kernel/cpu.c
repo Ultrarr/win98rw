@@ -160,6 +160,15 @@ void wake_input_waiters(void)
  * goes on. */
 static struct jbuf client_jb;
 static struct regs *client_armed;
+
+/* Another kernel stack is about to run (fsdcall.c): a fault there does not
+ * end the client's call. What was armed, to be given back. */
+struct regs *client_disarm(struct regs *r)
+{
+    struct regs *was = client_armed;
+    client_armed = r;
+    return was;
+}
 static u32 client_cr2, client_err, client_keip;
 extern char _kernel_end[], vxdcall_text[], vxdcall_end[], iosent_text[], iosent_end[];
 

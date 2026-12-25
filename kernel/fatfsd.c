@@ -789,6 +789,8 @@ static const struct volfunc volfuncs = {
       (u32)v_findopen, (u32)fsd_nofunc },
 };
 
+int fatfsd_is(const void *vf) { return vf == &volfuncs; }
+
 /* -------------------------------------------------------------- mounting */
 
 

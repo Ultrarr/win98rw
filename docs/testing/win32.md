@@ -1570,11 +1570,25 @@ on or ends the caller during a flush (`during=1` says that it got to run). The s
 the machine without a shutdown, runs `fsck.fat` and lets a second boot read all files (`VERIFY=0` leaves that out).
 Require `FLUSHGAP verify done` and no `FAIL`. `B=` picks the build, `EXE=` the probe for an older one and `RAM=` the MiB.
 Compare the sums of write and flush in pairs of runs.
-`DISK=usb` writes to a USB disk of the kernel's, `usbfsd` to a removable one through IFSMgr and `fsd` to an IDE disk through IFSMgr. There
+`DISK=usb` writes to a USB disk of the kernel's, `usbfsd` to a removable one through IFSMgr and `fsd` to an IDE disk through IFSMgr. With
+`VFAT=path/of/VFAT.VXD` Windows 98's driver has the disk of the last two, and `IOSUBSYS="files"` loads disk drivers ([results](../BENCH.md#a-driver-that-waits-vfatvxd)). There
 `1m-close` and `1m-copy` time a close and `CopyFile`, which write a removable disk out. `ARGS=dos` runs [FLUSHDOS.COM](../../tools/diskbg/flushdos.asm)
 in a DOS window: commits of 256 KiB and of 512 bytes, then 1 MiB and a disk reset. `ARGS=small VERIFY=0` only writes one file of 32 KiB and
 flushes it, 100 times alone and 100 times next to the peer, and prints the median, the 90th percentile and the longest flush. The probe also runs on
 Windows 98 from the StartUp group, its lines go to port E9h. [Results](../BENCH.md#h02b-flush-in-the-background).
+
+### Callers that wait for a file system driver
+
+`make CPU=486 B=build images build/FSDWAIT.EXE`, then `PROBE=FSDWAIT DISK=usbfsd VFAT=path/of/VFAT.VXD scripts/flushgap.sh`, about a minute, and the same with
+`DISK=fsd`. [FSDWAIT](../../tools/diskbg/fsdwait.c) prints
+
+- `turns`: in which order six threads end their flushes. Threads 5 (highest) and 3 (above normal) come before the others, except those that had begun.
+- `crowd`: 24 threads that write and flush, and the free memory before, during and after.
+- `meanwhile`: 12 small files made, listed, read and deleted while a thread writes and flushes, with the peer's longest gap.
+- `threads`, `programs`, `windows`: threads, programs and DOS windows ended in the middle of a flush. `left` counts files that stayed open.
+
+Require `FSDWAIT done`, no `FAIL` and no `fsck.fat` line. `ARGS=restart` restarts the machine while three threads flush, and the disk must be clean.
+The probe also runs on Windows 98 SE from the StartUp group.
 
 ### Writing files
 

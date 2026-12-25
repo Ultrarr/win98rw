@@ -424,7 +424,9 @@ static int redirector(struct regs *r)
     }
     if (on == DOS_DRIVE)
         return 0;
-    int fsd = on == FSD_DRIVE;
+    int fsd = on == FSD_DRIVE, own = fsd && h && !ifs_driver(h);
+    if (fsd && (own || !h || (fn != 0x06 && fn != 0x07 && fn != 0x08 && fn != 0x09)) && fsd_gate(r))
+        return 1;
     u32 dta = LIN(peek16(V(s + SDA_DTA + 2)), peek16(V(s + SDA_DTA)));
     if (!fsd && !probed(r, fn, full, f, dta))
         return 1;
@@ -512,6 +514,11 @@ static int redirector(struct regs *r)
         int dev = n == 1 && file ? close_writes(file) : -1;
         if (dev >= 0 && commit_parts(r, &vm_cur->commit, (u32)dev, 0, &k))
             return 1;
+        if (fsd && !own && n == 1 && (fsd_has(FSD_COMMIT, h) || ifs_close_writes(h))) {
+            u32 got;
+            if (fsd_call(r, FSD_COMMIT, h, 0, NULL, 0, &got, &k, NULL))
+                return 1;
+        }
         k = 0;                      /* the close tries again */
         if (n)
             poke16(V(esdi), --n);
@@ -551,7 +558,10 @@ static int redirector(struct regs *r)
         struct fnode *file = fsd ? ifs_node(h) : f;
         u32 *keep = &vm_cur->commit;
         if (!file) {
-            k = ifs_commit(h);
+            if (own)
+                k = ifs_commit(h);
+            else if (driver_commit(r, h, keep, &k))
+                return 1;
             break;
         }
         u32 dev = vols[file->vol].dev;
@@ -565,7 +575,10 @@ static int redirector(struct regs *r)
     }
     case 0x08: case 0x09: {         /* read, write CX bytes at the DTA */
         u32 pos = peek32(V(esdi + 0x15)), n = r->ecx & 0xFFFF, done = 0, size = 0;
-        if (fn == 0x08) {
+        if (fsd && !own && !(fn == 0x08 && vvga_planar((uptr)dta, n))) {
+            if (fsd_call(r, fn == 0x08 ? FSD_READ : FSD_WRITE, h, pos, (void *)V(dta), n, &done, &k, NULL))
+                return 1;
+        } else if (fn == 0x08) {
             if (fsd)
                 KIO_GATE(r, ifs_probe_rw(h, pos, n), return 1);
             if (fsd || (k = range_no(f, esdi, range_dos(), pos, n, 0)) == 0)
@@ -661,8 +674,17 @@ static int redirector(struct regs *r)
 static int int2f(struct regs *r)
 {
     u8 ah = (u8)(r->eax >> 8);
-    if (ah == 0x11 && boot.sda_seg)
-        return redirector(r);
+    if (ah == 0x11 && boot.sda_seg) {
+        int k;
+        if (!fsd_used)
+            return redirector(r);
+        if (fsd_flushed(r, &k))
+            return k;
+        struct regs in = *r;
+        fsd_flush_begin(0);
+        k = redirector(r);
+        return fsd_flush_end(r, &in, k);
+    }
     if (ah != 0x15 || !(r->eflags & EFL_VM))
         return 0;
     int m = mscdex(r);
