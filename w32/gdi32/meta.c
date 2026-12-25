@@ -1997,6 +1997,17 @@ static int pen_len(struct emfplay *e, int w)
     return w ? imax(1, tlen(e, w, 0)) : 0;
 }
 
+/* a new pen for the metafile's pen w wide: a path's is as wide and as high as the picture is scaled */
+static HPEN pen_scaled(struct emfplay *e, HPEN pen, int w)
+{
+    struct gobj *g = obj_get(pen, O_PEN);
+    if (g && w > 0 && w < 0x100000) {
+        g->u.pen.fx = imax(1, tlen(e, 16 * w, 0));
+        g->u.pen.fy = imax(1, tlen(e, 16 * w, 1));
+    }
+    return pen;
+}
+
 /* FALSE: the record is refused, with an error */
 static BOOL emf_play_rec(struct emfplay *e, const u8 *r, u32 size)
 {
@@ -2128,7 +2139,7 @@ static BOOL emf_play_rec(struct emfplay *e, const u8 *r, u32 size)
         break;
     }
     case 38: {                                  /* CREATEPEN */
-        HPEN pen = CreatePen(I(1), pen_len(e, I(2)), U(4));
+        HPEN pen = pen_scaled(e, CreatePen(I(1), pen_len(e, I(2)), U(4)), I(2));
         struct gobj *g = obj_get(pen, O_PEN);
         if (g)
             g->u.pen.wy = pen_len(e, I(3));     /* a geometric pen's, for GetObject */
@@ -2143,7 +2154,7 @@ static BOOL emf_play_rec(struct emfplay *e, const u8 *r, u32 size)
         if ((style & PS_STYLE_MASK) >= PS_USERSTYLE)
             style &= ~PS_STYLE_MASK;            /* ExtCreatePen has none of these: a solid line */
         LOGBRUSH lb = { BS_SOLID, rd32(elp + 12), 0 };
-        emf_set(e, U(0), ExtCreatePen(style, (DWORD)pen_len(e, rs32(elp + 4)), &lb, 0, NULL));
+        emf_set(e, U(0), pen_scaled(e, ExtCreatePen(style, (DWORD)pen_len(e, rs32(elp + 4)), &lb, 0, NULL), rs32(elp + 4)));
         break;
     }
     case 58: {                                  /* SETMITERLIMIT: a FLOAT */

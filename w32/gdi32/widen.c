@@ -10,14 +10,19 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"
 
-#define NIB_MAX 32
+#define STEPS_MAX 31        /* points between the axes: halved up to 5 times, pens to 750 pixels */
+#define NIB_MAX (4 * STEPS_MAX + 4)
 
 /* The round nib, from its top counterclockwise as seen on the screen: the
  * vertices the pen's sides run through (whole half pixels), and the points
  * drawn between two of them, which lie a little closer to the centre. The
  * outermost points to the left and right are drawn twice. */
 struct nib {
-    int w, n, round;                        /* round: cap and join both use the nib */
+    int rx, ry;                             /* half its width and height, in 1/16 pixel */
+    int w, n, round;                        /* w: up to 6 for the small round nibs, else 0; round: cap and join both use the nib */
+    int thin;                               /* less than a pixel one way: four points */
+    int steps;
+    double t[STEPS_MAX];                    /* where a quarter has points, from the top to the side */
     int cap, join;
     double blunt;                           /* 1 + the cosine of the sharpest corner that gets a point */
     struct { int x, y, ix, iy, sx, sy, twice; } p[NIB_MAX];
@@ -38,26 +43,36 @@ static const u8 small_nib[6][4][2] = {
 static int down(double v) { int i = (int)v; return i - (v < i); }
 static int near_(double v) { return down(v + 0.5); }
 
+/* A quarter of the nib's outline is a Bezier curve whose control points lie
+ * a little nearer than for the best circle, on whole 1/16 pixels too */
+static int control(int r) { return (int)(0.547 * r) + 1; }
+
 /* How far from the nib's middle its outline is drawn at t, in 1/16 pixel,
- * along one axis: a quarter circle as a Bezier curve whose control points
- * lie a little nearer than for the best circle, on whole 1/16 pixels too.
- * back: a value half way goes out (across, in the quarters drawn towards
- * the top and the bottom) */
-static int inner(int w, double t, int back)
+ * along one axis; r: half the nib there. back: a value half way goes out
+ * (across, in the quarters drawn towards the top and the bottom) */
+static int inner(int r, double t, int back)
 {
     double u = 1 - t;
-    int r = 8 * w, k = (int)(0.547 * r) + 1;
-    return down((3 * u * t * t + t * t * t) * r + 3 * u * u * t * k - (back ? 0.49 : 0.51));
+    return down((3 * u * t * t + t * t * t) * r + 3 * u * u * t * control(r) - (back ? 0.49 : 0.51));
 }
 
-/* where the larger nibs have points between the axes; how many */
-static int nib_steps(int w, double *t)
+/* how much the quarter bends at t, along the axis it leaves at t = 0 */
+static double bend(int r, double t)
 {
-    static const u8 eighths[4][7] = { { 4 }, { 2, 4, 6 }, { 1, 2, 4, 6, 7 }, { 1, 2, 3, 4, 5, 6, 7 } };
-    int k = w < 12 ? 0 : w < 48 ? 1 : w < 59 ? 2 : 3, n = 2 * k + 1;
-    for (int i = 0; i < n; i++)
-        t[i] = eighths[k][i] / 8.0;
-    return n;
+    double v = (1 - t) * (r - 2 * control(r)) + t * (control(r) - r);
+    return v < 0 ? -v : v;
+}
+
+/* The points of a quarter between the axes: like every curve in a path it is halved
+ * until neither end of a part bends by more than 2/3 of a pixel. */
+static void nib_steps(struct nib *b, double from, double to, int depth)
+{
+    double l = (to - from) * (to - from), m = (from + to) / 2, most = 32.0 / 3 / l;
+    if (depth >= 5 || (bend(b->rx, from) <= most && bend(b->rx, to) <= most && bend(b->ry, 1 - from) <= most && bend(b->ry, 1 - to) <= most))
+        return;
+    nib_steps(b, from, m, depth + 1);
+    b->t[b->steps++] = m;
+    nib_steps(b, m, to, depth + 1);
 }
 
 static void nib_put(struct nib *b, int x, int y, int ix, int iy, int twice)
@@ -94,22 +109,29 @@ static void nib_small(struct nib *b)
     }
 }
 
+static int halves(double v) { return 8 * down(v / 8 + 0.5); }      /* to whole half pixels */
+
 static void nib_large(struct nib *b)
 {
-    double t[7];
-    int r = 8 * b->w, n = nib_steps(b->w, t);
+    const int hx = halves(b->rx), hy = halves(b->ry);
+    b->steps = 0;
+    if (!b->thin)
+        nib_steps(b, 0, 1, 0);
     for (int side = 0; side < 4; side++) {
         int left = side < 2, top = side == 0 || side == 3, back = side & 1;
         if (back)
-            nib_put(b, left ? -r : r, 0, left ? 1 - r : r - 1, left, 1);
+            nib_put(b, left ? -hx : hx, 0, left ? 1 - b->rx : b->rx - 1, left, 1);
         else
-            nib_put(b, 0, top ? -r : r, 0, top ? -r : r - 1, 0);
-        for (int i = 0; i < n; i++) {
-            double tx = back ? 1 - t[i] : t[i];
-            int ix = inner(b->w, tx, back), iy = inner(b->w, 1 - tx, 0);
-            int x = inner(b->w, tx, 0) + 1, y = iy + 1;     /* the vertex itself; drawn cut off to 1/16 pixel */
-            int hx = 8 * down(x / 8.0 + 0.5), hy = 8 * down(y / 8.0 + 0.5);
-            nib_put(b, left ? -hx : hx, top ? -hy : hy, left ? -ix : ix, !top ? iy : left ? -iy : -iy - 1, 0);
+            nib_put(b, 0, top ? -hy : hy, 0, top ? -b->ry : b->ry - 1, 0);
+        b->p[b->n - 1].sx = !back ? 0 : left ? -b->rx : b->rx;
+        b->p[b->n - 1].sy = back ? 0 : top ? -b->ry : b->ry;
+        for (int i = 0; i < b->steps; i++) {
+            /* the third and the first quarter from the side back to the top or bottom */
+            double tx = back ? b->t[b->steps - 1 - i] : b->t[i];
+            int ix = inner(b->rx, tx, back), iy = inner(b->ry, 1 - tx, 0);
+            int x = inner(b->rx, tx, 0) + 1, y = iy + 1;    /* the vertex itself; drawn cut off to 1/16 pixel */
+            int vx = halves(x), vy = halves(y);
+            nib_put(b, left ? -vx : vx, top ? -vy : vy, left ? -ix : ix, !top ? iy : left ? -iy : -iy - 1, 0);
             b->p[b->n - 1].sx = left ? -x : x;
             b->p[b->n - 1].sy = top ? -y : y;
         }
@@ -118,7 +140,6 @@ static void nib_large(struct nib *b)
 
 static double cross_(POINT a, POINT b) { return (double)a.x * b.y - (double)a.y * b.x; }
 static POINT pt_neg(POINT a) { a.x = -a.x; a.y = -a.y; return a; }
-static double length(POINT d) { return sq_root((double)d.x * d.x + (double)d.y * d.y); }
 
 /* the vertex farthest to the side of direction d; of two, the one farther
  * along (for a line upwards or straight to the left: farther back) */
@@ -153,28 +174,26 @@ static int nib_side(struct nib *b, POINT d)
  * direction goes from the one to the other, each counting with its length. */
 static POINT nib_normal(const struct nib *b, POINT d)
 {
-    double q[12][2], nx = iabs(d.y), ny = iabs(d.x), x = 0, y = 0;
+    double q[STEPS_MAX + 5][2], nx = iabs(d.y), ny = iabs(d.x), x = 0, y = 0;
     int n = 1;                              /* a quarter from top to right, one more point at either end */
     if (b->w == 2) {
         q[n][0] = 1;
         q[n++][1] = 2;
         q[n][0] = 2;
         q[n++][1] = 0;
-    } else if (b->w <= 6) {
+    } else if (b->w) {
         for (int i = 0; i < 4 && small_nib[b->w - 1][i][1]; i++) {
             q[n][0] = small_nib[b->w - 1][i][0];
             q[n++][1] = small_nib[b->w - 1][i][1];
         }
     } else {
-        double t[7];
-        int m = nib_steps(b->w, t);
         q[n][0] = 0;
-        q[n++][1] = b->w;
-        for (int i = 0; i < m; i++) {
-            q[n][0] = (inner(b->w, t[i], 0) + 1) / 8.0;
-            q[n++][1] = (inner(b->w, 1 - t[i], 0) + 1) / 8.0;
+        q[n++][1] = b->ry / 8.0;
+        for (int i = 0; i < b->steps; i++) {
+            q[n][0] = (inner(b->rx, b->t[i], 0) + 1) / 8.0;
+            q[n++][1] = (inner(b->ry, 1 - b->t[i], 0) + 1) / 8.0;
         }
-        q[n][0] = b->w;
+        q[n][0] = b->rx / 8.0;
         q[n++][1] = 0;
     }
     int top = q[1][0] == 0 ? 2 : 1, right = q[n - 1][1] == 0 ? n - 2 : n - 1;
@@ -264,7 +283,7 @@ static void put_cap(struct outline *o, struct nib *b, POINT c, POINT d, int star
     if (!start)
         v = pt_neg(v);
     if (b->cap == PS_ENDCAP_SQUARE) {
-        double l = length(d) / (start ? -8 : 8) / b->w;
+        double x = (double)d.x / b->rx, y = (double)d.y / b->ry, l = sq_root(x * x + y * y) * (start ? -1 : 1);
         e.x = d.x / l < 0 ? -near_(-d.x / l) : near_(d.x / l);
         e.y = d.y / l < 0 ? -near_(-d.y / l) : near_(d.y / l);
     }
@@ -284,6 +303,13 @@ static void put_cap(struct outline *o, struct nib *b, POINT c, POINT d, int star
         put_between(o, b, c, v, pt_neg(v), 1);
     }
     put(o, c, e.x - v.x, e.y - v.y);
+}
+
+/* of the corner between directions d1 and d2, as it is where the nib is round */
+static double cosine_of(const struct nib *b, POINT d1, POINT d2)
+{
+    double x1 = (double)d1.x / b->rx, y1 = (double)d1.y / b->ry, x2 = (double)d2.x / b->rx, y2 = (double)d2.y / b->ry;
+    return (x1 * x2 + y1 * y2) / sq_root((x1 * x1 + y1 * y1) * (x2 * x2 + y2 * y2));
 }
 
 /* The corner at c between directions d1 and d2, on one side: back 0 the
@@ -316,7 +342,7 @@ static void put_join(struct outline *o, struct nib *b, POINT c, POINT d1, POINT 
     } else if (b->join == PS_JOIN_MITER && turn != 0) {
         /* where the two outer sides meet, as far away as the
          * miter limit lets it be (10: at a cosine of -0.98) */
-        double cosine = ((double)d1.x * d2.x + (double)d1.y * d2.y) / (length(d1) * length(d2));
+        double cosine = cosine_of(b, d1, d2);
         if (1 + cosine >= b->blunt) {
             POINT a = back ? d2 : d1, z = back ? d1 : d2;
             double k = ((double)(v.x - u.x) * z.y - (double)(v.y - u.y) * z.x) / cross_(a, z);
@@ -341,12 +367,13 @@ static POINT towards(const POINT *p, int i, int n)
     return d;
 }
 
-/* The figure p (n points; they are changed) as a pen w pixels wide covers
- * it, added to g. ext: the pen's cap and join; miter:
+/* The figure p (n points; they are changed) as a pen w wide and h high, in
+ * 1/16 of a pixel, covers it, added to g. ext: the pen's cap and join; miter:
  * the DC's miter limit. The others may run between the corners (t, or NULL).
  * 0: out of memory, or the DC is gone */
-int widen_figure(struct gpath *g, POINT *p, int n, int closed, int w, DWORD ext, FLOAT miter, struct turns *t)
+int widen_figure(struct gpath *g, POINT *p, int n, int closed, int w, int h, DWORD ext, FLOAT miter, struct turns *t)
 {
+    const int rx = (w + 1) / 2, ry = (h + 1) / 2;
     struct nib b;
     struct outline o = { g, 1, 1 };
     int m = 0;
@@ -356,14 +383,18 @@ int widen_figure(struct gpath *g, POINT *p, int n, int closed, int w, DWORD ext,
     if (closed && m > 1 && p[m - 1].x == p[0].x && p[m - 1].y == p[0].y)
         m--;
     memset(&b, 0, sizeof b);
-    b.w = w;
+    b.thin = rx < 8 || ry < 8;
+    b.rx = imax(rx, 8);
+    b.ry = imax(ry, 8);
+    b.w = w == h && rx < 52 ? imax(1, (rx + 4) / 8) : 0;
     b.cap = (int)(ext & PS_ENDCAP_MASK);
     b.join = (int)(ext & PS_JOIN_MASK);
     b.blunt = 2 / ((double)miter * miter);
     b.round = b.cap == PS_ENDCAP_ROUND && b.join == PS_JOIN_ROUND;
-    if (w <= 6)
+    if (b.w) {
+        b.rx = b.ry = 8 * b.w;
         nib_small(&b);
-    else
+    } else
         nib_large(&b);
     if (m < 2) {                            /* a dot: only a round cap shows it */
         POINT right = { 1, 0 };

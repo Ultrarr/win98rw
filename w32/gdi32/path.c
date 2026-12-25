@@ -505,9 +505,22 @@ static int flatten(struct dc *d)
     return 1;
 }
 
-/* what a pen w pixels wide covers; close: every figure is closed */
-static struct gpath *widened(const struct gpath *g, int w, DWORD ext, FLOAT miter, int close, struct turns *t)
+/* w/16 units with the scale v / e, in whole 1/16 of a pixel */
+static int pen_size(long long w, int v, int e)
 {
+    long long n = w * iabs(v), k = iabs(e);
+    n = (2 * n + k) / (2 * k);
+    return n > 0x200000 ? 0x200000 : (int)n;
+}
+
+/* What the DC's pen covers, wider where the mapping's scale is larger;
+ * close: every figure is closed */
+static struct gpath *widened(const struct gpath *g, struct dc *d, const struct pen *pen, int close, struct turns *t)
+{
+    const int w = pen_size(pen->fx ? pen->fx : 16LL * pen->width, d->vex, d->wex);
+    const int h = pen_size(pen->fy ? pen->fy : 16LL * pen->width, d->vey, d->wey);
+    const DWORD ext = pen->ext;                     /* the pen may go in between */
+    const FLOAT miter = d->miter;
     struct gpath *out = gpath_new();
     POINT *p = mem_alloc_raw((unsigned)(g->n + 1) * sizeof *p);
     int ok = out && p;
@@ -515,7 +528,7 @@ static struct gpath *widened(const struct gpath *g, int w, DWORD ext, FLOAT mite
         memcpy(p, g->p, (unsigned)g->n * sizeof *p);
     for (int i = 0, end; ok && i < g->n; i = end) {
         end = figure_end(g, i);
-        ok = widen_figure(out, p + i, end - i, close || (g->t[end - 1] & PT_CLOSEFIGURE), w, ext, miter, t);
+        ok = widen_figure(out, p + i, end - i, close || (g->t[end - 1] & PT_CLOSEFIGURE), w, h, ext, miter, t);
     }
     mem_free(p);
     if (ok)
@@ -540,7 +553,7 @@ static void stroke(struct turns *t, const struct gpath *g, int close)
     INT *c;
     if (w > 1) {
         /* all as one area, whatever the DC's fill mode */
-        struct gpath *wide = widened(g, w, pen->ext, d->miter, close, t);
+        struct gpath *wide = widened(g, d, pen, close, t);
         POINT *p = wide ? polygons(wide, 8, ox, oy, &c, &k) : NULL;
         struct stroke s;
         if (p && k && stroke_begin(t->d, &s)) {
@@ -618,7 +631,7 @@ static BOOL widen_path(struct dc *d)
         return TRUE;
     if (!pen || !pen->width)
         return FALSE;
-    struct gpath *w = flatten(d) ? widened(d->path, pen_width(d, pen), pen->ext, d->miter, 0, NULL) : NULL;
+    struct gpath *w = flatten(d) ? widened(d->path, d, pen, 0, NULL) : NULL;
     if (!w)
         return FALSE;
     gpath_free(d->path);
