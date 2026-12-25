@@ -70,13 +70,39 @@ shows `SNDTEST: MIDI stream and MCI sequencer played`. Through MCI
 `waveaudio` (PCM .WAV files): 0.4 s and 0.2 s of a 1400 Hz tone, and
 `SNDTEST: MCI wave audio played`. As on Windows 98 SE, opening an empty
 .MID file gives `MCIERR_OUT_OF_MEMORY`, an empty .WAV file and a file of
-either kind that cannot be read `MCIERR_INVALID_FILE`. SE also refuses a
-.MID file whose last track is cut short, which plays here as far as it
-goes. AVI files play through the `avivideo`
+either kind that cannot be read `MCIERR_INVALID_FILE`. A
+[damaged .MID file](#damaged-midi-files) is refused as on SE. AVI files play through the `avivideo`
 driver (see [Video](graphics.md#video)). CD audio through MCI (`cdaudio`) is checked
 by CDW32 on the system images' CD (see the IFS run): QEMU's drive has one
 data track and no audio, so the checks are the table of contents, the
 time formats and a silent play that ends after its length.
+
+### Damaged MIDI files
+
+What the sequencer opens was compared with Windows 98 SE on a set of
+damaged files (SNDTEST 101 keeps four of them). `open` fails with
+`MCIERR_INVALID_FILE` (296) unless:
+
+- the header chunk holds at least 6 bytes and is followed at once by as
+  many `MTrk` chunks as it promises. With fewer promised, only those are
+  read; what follows the last one does not matter;
+- every track lies whole in the file and has an End of Track within its
+  length. What follows that event in the chunk is ignored;
+- the events are whole: a data byte needs a running status (which
+  lives on after a meta or system exclusive event), a system message
+  other than an exclusive one is not allowed (F1h and F8h were tried), a
+  tempo has 3 bytes;
+- the division is a number of ticks, or 24, 25, 29 or 30 SMPTE frames.
+  SE opens a file with 0 ticks and then crashes the program with a
+  division by zero, so it is refused here.
+
+A song ends with its last event before the End of Track: silence written
+after it is neither counted nor played. The song pointer (sixteenths) is
+rounded down. `status` gives the header's number of tracks, 0 as the
+current one, and names the division (`PPQN`, `SMPTE 25 Frame`).
+
+Left: the SMPTE time formats, `set tempo`, `status` of the offset and the
+port, and the product name differ from SE.
 
 CDAPROBE (`build/CDAPROBE.EXE`, `make images`) checks what MCI `cdaudio`
 sends to a drive with audio tracks: "play from 3 to 4" and "from 3 to

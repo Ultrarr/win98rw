@@ -2,8 +2,9 @@
  *
  * Our item ID lists hold one SHITEMID with a path (shell32.c); the empty
  * list is the desktop. Its children are My Computer (MYCOMP_ITEM) and what
- * the Desktop directory holds, as whole paths; My Computer's are the
- * drives ("C:\"). Any other folder is a file system directory whose
+ * the Desktop directory holds, as whole paths; My Computer's are Control
+ * Panel (CPANEL_ITEM), whose own are CONTROL.EXE's pages, and the drives
+ * ("C:\"). Any other folder is a file system directory whose
  * children are its entries, each a relative list holding just the entry's
  * name; ILCombine joins them back into a path. What folder
  * browsers and installers ask for is here: enumerate (folders, files,
@@ -29,7 +30,7 @@ OLE(IID_IEnumIDList, 0x000214f2);
 struct folder {
     IShellFolder i;
     LONG refs;
-    char path[MAX_PATH];        /* "" the desktop, MYCOMP_ITEM My Computer */
+    char path[MAX_PATH];        /* "" the desktop, MYCOMP_ITEM My Computer, CPANEL_ITEM Control Panel */
 };
 
 struct idenum {
@@ -38,7 +39,8 @@ struct idenum {
     char path[MAX_PATH];
     DWORD flags;
     HANDLE find;                /* file system: the search; INVALID before the first */
-    int drive, done;            /* My Computer: the next drive letter */
+    int drive, done;            /* My Computer: the next drive letter; Control Panel: the next page */
+    int cpanel;                 /* My Computer: Control Panel comes next */
     int desktop;                /* path is the Desktop directory: 1 before My Computer, 2 after */
 };
 
@@ -118,13 +120,25 @@ static int e_one(struct idenum *e, char *name)
             return 1;
         }
     }
+    if (e->cpanel) {
+        e->cpanel = 0;
+        if (e->flags & SHCONTF_FOLDERS) {
+            strncpy_(name, CPANEL_ITEM, MAX_PATH);
+            return 1;
+        }
+    }
+    if (cpanel_item(e->path) == 0) {
+        e->done = e->drive >= CPANEL_PAGES || !(e->flags & SHCONTF_NONFOLDERS);
+        if (e->done)
+            return 0;
+        strncpy_(name, cpanel_page[e->drive++], MAX_PATH);
+        return 1;
+    }
     if (!e->path[0]) {
         DWORD m = e->desktop ? 0 : GetLogicalDrives();
         while (e->drive < 26) {
             int d = e->drive++;
-            if (m >> d & 1) {
-                if (!(e->flags & SHCONTF_FOLDERS))
-                    continue;
+            if (m >> d & 1) {           /* whatever the flags, as on Windows 98 */
                 name[0] = (char)('A' + d);
                 name[1] = ':';
                 name[2] = '\\';
@@ -203,6 +217,7 @@ static HRESULT STDMETHODCALLTYPE e_reset(IEnumIDList *t)
     e->done = 0;
     if (e->desktop)
         e->desktop = 1;
+    e->cpanel = !e->desktop && !e->path[0];
     return S_OK;
 }
 
@@ -257,6 +272,18 @@ static HRESULT STDMETHODCALLTYPE f_parse(IShellFolder *t, HWND h, LPBC bc, LPOLE
             *attr &= SFGAO_FOLDER | SFGAO_HASSUBFOLDER | SFGAO_FILESYSANCESTOR;
         return *out ? S_OK : E_OUTOFMEMORY;
     }
+    const char *in = a;         /* the name as My Computer reads it */
+    unsigned ml = sizeof MYCOMP_ITEM - 1;
+    if (!strncmp_i(a, MYCOMP_ITEM, ml) && a[ml] == '\\')
+        in = a + ml + 1;
+    if (!stricmp_(in, CPANEL_ITEM) && (in != a || !strcmp_(F(t)->path, MYCOMP_ITEM))) {
+        *out = in != a ? pidl_of_cpanel() : pidl_of_path(CPANEL_ITEM);
+        if (attr)
+            *attr &= CPANEL_ATTRS;
+        return *out ? S_OK : E_OUTOFMEMORY;
+    }
+    if (a[0] == ':')
+        return E_INVALIDARG;
     if ((a[0] && a[1] == ':') || (a[0] == '\\' && a[1] == '\\') || !base_of(F(t))[0])
         strncpy_(p, a, sizeof p);
     else {
@@ -296,6 +323,7 @@ static HRESULT STDMETHODCALLTYPE f_enum(IShellFolder *t, HWND h, DWORD flags, LP
     else
         strncpy_(e->path, base_of(F(t)), sizeof e->path);
     e->flags = flags;
+    e->cpanel = !e->desktop && !e->path[0];
     e->find = INVALID_HANDLE_VALUE;
     *out = &e->i;
     return S_OK;
@@ -309,7 +337,10 @@ static HRESULT STDMETHODCALLTYPE f_bind(IShellFolder *t, LPCITEMIDLIST l, LPBC b
     *out = NULL;
     if (is_mycomp(F(t), l))
         return folder_new(MYCOMP_ITEM, r, out);
-    if (!rel_path(F(t), l, p) || !is_dir(p))
+    rel_path(F(t), l, p);
+    if (cpanel_item(p) == 0)
+        return folder_new(CPANEL_ITEM, r, out);
+    if (!is_dir(p))
         return E_INVALIDARG;
     return folder_new(p, r, out);
 }
@@ -320,7 +351,7 @@ static HRESULT STDMETHODCALLTYPE f_bindstorage(IShellFolder *t, LPCITEMIDLIST l,
     return E_NOTIMPL;
 }
 
-/* by name, folders first; HRESULT code: <0, 0, >0 */
+/* by name, folders first, Control Panel after the drives; HRESULT code: <0, 0, >0 */
 static HRESULT STDMETHODCALLTYPE f_compare(IShellFolder *t, LPARAM lp, LPCITEMIDLIST a, LPCITEMIDLIST b)
 {
     char pa[MAX_PATH], pb[MAX_PATH];
@@ -328,7 +359,10 @@ static HRESULT STDMETHODCALLTYPE f_compare(IShellFolder *t, LPARAM lp, LPCITEMID
         return E_INVALIDARG;
     int c, da = !pa[0] || path_is_drive(pa) || is_dir(pa),    /* a drive also without a disk */
         db = !pb[0] || path_is_drive(pb) || is_dir(pb);
-    if (da != db)
+    int ca = cpanel_item(pa), cb = cpanel_item(pb);
+    if (ca >= 0 || cb >= 0)
+        c = ca < 0 ? -1 : cb < 0 || ca > cb ? 1 : ca < cb ? -1 : 0;
+    else if (da != db)
         c = da ? -1 : 1;
     else {
         c = stricmp_(pa, pb);
@@ -354,6 +388,8 @@ static HRESULT STDMETHODCALLTYPE f_attrs(IShellFolder *t, UINT n, LPCITEMIDLIST 
         int file = rel_path(F(t), l[i], p);
         if (file && path_is_drive(p))
             g = drive_attrs(p);
+        else if (file && cpanel_item(p) >= 0)
+            g = cpanel_item(p) ? APPLET_ATTRS : CPANEL_ATTRS;
         else if (file) {
             DWORD fa = GetFileAttributesA(p);
             if (fa != INVALID_FILE_ATTRIBUTES) {
@@ -399,6 +435,8 @@ static HRESULT STDMETHODCALLTYPE f_name(IShellFolder *t, LPCITEMIDLIST l, DWORD 
             SHGetPathFromIDListA(l, p);
         else
             strncpy_(p, "Desktop", sizeof p);
+    } else if (cpanel_item(p) >= 0) {           /* the name, whatever the flags */
+        cpanel_name(cpanel_item(p), p, sizeof p);
     } else if (!(flags & SHGDN_FORPARSING) && path_is_drive(p)) {
         drive_name(p, p, sizeof p);
     } else if (!(flags & SHGDN_FORPARSING) || (flags & SHGDN_INFOLDER)) {
