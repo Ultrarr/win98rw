@@ -507,7 +507,7 @@ HRESULT native_place(struct surface *s)
         return S_FALSE;
     if (checked) {
         if (FAILED(check))
-            return check == DDERR_UNSUPPORTED && !alpha && type != DDSCAPS_TEXTURE ? declined : check;
+            return check == DDERR_UNSUPPORTED && !alpha && !yuv && type != DDSCAPS_TEXTURE ? declined : check;
     } else if (alpha) {
         /* For alpha-only formats NOTHANDLED offers no hardware path.
          * A successful check may still leave allocation to DirectDraw. */
@@ -542,20 +542,25 @@ HRESULT native_place(struct surface *s)
         native_release(s);
     } else {
         vram_discard(s);
-        /* At 8 bpp a driver may accept YUV of a known layout but leave a
-         * plain surface to DirectDraw. An overlay still needs a driver
+        /* A driver may accept YUV of a known layout but leave a plain
+         * surface to DirectDraw (ATIR3: packed at 8 bpp, and YV12, of which
+         * it only sets the pitch). An overlay still needs a driver
          * buffer. Never replace a short or otherwise invalid allocation. */
         if (yuv && yuv_bits(pf) && type == DDSCAPS_OFFSCREENPLAIN && checked && check == DD_OK &&
-            r == DDHAL_DRIVER_NOTHANDLED && !s->gbl.fpVidMem)
+            SUCCEEDED(made) && !s->gbl.fpVidMem &&
+            (r == DDHAL_DRIVER_NOTHANDLED || (s->gbl.lPitch > 0 && (DWORD)s->gbl.lPitch >= row_bytes(s->desc.dwWidth, pf))))
             hr = S_FALSE;
-        if (r == DDHAL_DRIVER_HANDLED && FAILED(made) && made != DDERR_UNSUPPORTED)
+        /* E_NOTIMPL is the same number: BASE's answer to VBID that is not
+         * 8 bits, which Windows 98 SE hands to the program. */
+        if (r == DDHAL_DRIVER_HANDLED && FAILED(made) && (made != DDERR_UNSUPPORTED || yuv))
             hr = made;
     }
     DWORD note = s->gbl.dwReserved1, lnote = s->lcl.dwReserved1;
     s->gbl = old_gbl;
     s->lcl = old_lcl;
     s->more = old_more;
-    if (r == DDHAL_DRIVER_NOTHANDLED && SUCCEEDED(made) && hr == S_FALSE && (note || lnote)) {
+    int told = r == DDHAL_DRIVER_NOTHANDLED ? note || lnote : yuv;
+    if (told && SUCCEEDED(made) && hr == S_FALSE) {
         s->gbl.dwReserved1 = note;
         s->lcl.dwReserved1 = lnote;
         s->hal_seen = 1;
