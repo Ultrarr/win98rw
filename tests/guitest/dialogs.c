@@ -1091,6 +1091,56 @@ static void groups(void)
     }
 }
 
+/* Which window gets a key when the focus moved, or its window went, between
+ * the press and the reading; and what GetKeyState says of the keys then. */
+static void key(int vk, int up) { keybd_event((BYTE)vk, 0, up ? KEYEVENTF_KEYUP : 0, 0); }
+static void read_keys(HWND a, HWND b)
+{
+    MSG m;
+    for (int idle = 0; idle < 2; idle++, Sleep(20))
+        for (; PeekMessageA(&m, NULL, 0, 0, PM_REMOVE); idle = 0) {
+            if (m.message >= WM_KEYFIRST && m.message <= WM_KEYLAST) {
+                char t[40];
+                wsprintfA(t, "%s%X:%s", m.message == WM_KEYUP ? "-" : m.message == WM_KEYDOWN ? "+" : "?", m.wParam,
+                          m.hwnd == a ? "a" : m.hwnd == b ? "b" : m.hwnd == owner ? "owner" : m.hwnd ? "other" : "0");
+                put(t);
+            }
+            DispatchMessageA(&m);
+        }
+    num("ctrl", (GetKeyState(VK_CONTROL) & 0x80) != 0);
+}
+static HWND edit_in(HWND d, int y)
+{
+    return CreateWindowExA(0, "EDIT", "", WS_CHILD | WS_VISIBLE, 0, y, 80, 20, d, NULL, GetModuleHandleA(NULL), NULL);
+}
+static void keys_ahead(void)
+{
+    SetForegroundWindow(owner);
+    HWND a = edit_in(owner, 0), b = edit_in(owner, 30);
+    pump();
+    SetFocus(a);
+    key('X', 0), key('X', 1);
+    SetFocus(b);
+    key('Y', 0), key('Y', 1);
+    read_keys(a, b);
+    is(296, "keys before and after the focus moves", "+58:b -58:b +59:b -59:b ctrl=0");
+    SetFocus(a);
+    key(VK_CONTROL, 0);
+    read_keys(a, b);
+    key(VK_CONTROL, 1);
+    SetFocus(b);
+    DestroyWindow(a);
+    read_keys(NULL, b);
+    is(296, "Ctrl let go, then the window destroyed", "+11:a ctrl=1 -11:b ctrl=0");
+    key(VK_CONTROL, 0);
+    read_keys(NULL, b);
+    key(VK_CONTROL, 1);
+    DestroyWindow(b);
+    read_keys(NULL, NULL);
+    is(296, "the window with the focus destroyed", "+11:b ctrl=1 -11:owner ctrl=0");
+    SetFocus(owner);
+}
+
 void test_dialogs(void)
 {
     WNDCLASSA c = { 0 };
@@ -1147,6 +1197,7 @@ void test_dialogs(void)
               "focus=none wp=B o-.active d+.active | own=0 vis=0 focus=B d-.active d.destroy d.ncdestroy | "
               "result=C quit=6 own=0 vis=1 focus=none");
     defaults();
+    keys_ahead();
     tabs();
     groups();
     DestroyWindow(owner);
