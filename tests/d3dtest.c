@@ -763,6 +763,39 @@ static IDirectDrawSurface7 *mk_mip3(IDirectDraw7 *dd, DWORD caps, DWORD caps2, W
     return mt;
 }
 
+/* The software device lists no FourCC texture. Windows 98 SE takes one in
+ * SetTexture and in the draw call, draws nothing and fails in EndScene. */
+static void t_fourcc_texture(IDirectDraw7 *dd, IDirect3DDevice7 *dev, IDirectDrawSurface7 *rt)
+{
+    DDSURFACEDESC2 d;
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
+    d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+    d.dwWidth = d.dwHeight = 8;
+    d.ddsCaps.dwCaps = DDSCAPS_TEXTURE | DDSCAPS_SYSTEMMEMORY;
+    d.ddpfPixelFormat.dwSize = sizeof d.ddpfPixelFormat;
+    d.ddpfPixelFormat.dwFlags = DDPF_FOURCC;
+    d.ddpfPixelFormat.dwFourCC = MAKEFOURCC('D', 'X', 'T', '1');
+    IDirectDrawSurface7 *t = NULL;
+    HR(IDirectDraw7_CreateSurface(dd, &d, &t, NULL), DD_OK);
+    static const struct tl v[3] = {
+        { 0, 0, 0.5f, 1, 0xFFFFFFFF, 0, 0, 0 }, { 40, 0, 0.5f, 1, 0xFFFFFFFF, 0, 1, 0 }, { 0, 40, 0.5f, 1, 0xFFFFFFFF, 0, 0, 1 } };
+    DWORD passes = 0;
+    clear(dev, 0xFF0000FF);
+    HR(IDirect3DDevice7_BeginScene(dev), D3D_OK);
+    HR(IDirect3DDevice7_SetTexture(dev, 0, t), D3D_OK);
+    HR(IDirect3DDevice7_ValidateDevice(dev, &passes), DDERR_INVALIDPARAMS);
+    draw(dev, D3DPT_TRIANGLELIST, v, 3);
+    HR(IDirect3DDevice7_EndScene(dev), D3DERR_SCENE_END_FAILED);
+    PIX(rt, 8, 8, 0x0000FF, 8);
+    HR(IDirect3DDevice7_SetTexture(dev, 0, NULL), D3D_OK);
+    HR(IDirect3DDevice7_BeginScene(dev), D3D_OK);
+    draw(dev, D3DPT_TRIANGLELIST, v, 3);
+    HR(IDirect3DDevice7_EndScene(dev), D3D_OK);
+    PIX(rt, 8, 8, 0xFFFFFF, 8);
+    IDirectDrawSurface7_Release(t);
+}
+
 static void t_dx7_more(void)
 {
     IDirectDraw7 *dd = NULL;
@@ -788,6 +821,7 @@ static void t_dx7_more(void)
               have_mip, have_w, have_stencil, stencil24_seen);
     else
         note("caps: mip %d, W buffer %d, stencil %d, 24+8 %d", have_mip, have_w, have_stencil, stencil24_seen);
+    t_fourcc_texture(dd, dev, rt);
     HR(IDirect3DDevice7_BeginScene(dev), D3D_OK);
     rs(dev, D3DRENDERSTATE_CULLMODE, D3DCULL_NONE);
     struct tl v[6];

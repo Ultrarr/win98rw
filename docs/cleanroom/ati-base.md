@@ -1387,11 +1387,10 @@ chains. The differences left:
 - YUY2 and UYVY with a dwYUVBitCount other than 16: SE's plain surfaces
   can have pitch 64 for 64 pixels; win98rw keeps 128 (see
   [packed YUV](#packed-yuv-overlays)).
-- FourCC textures in system memory. SE makes them for YUY2, UYVY and
-  DXT1 to DXT5; win98rw refuses them with DDERR_INVALIDPIXELFORMAT.
-  Textures in video memory go to BASE on both systems, which makes VBID,
+- Textures in video memory go to BASE on both systems, which makes VBID,
   YUY2 and UYVY. At 8 bpp BASE gives YUY2 and UYVY half the bytes that a
-  row needs, and win98rw refuses such a buffer.
+  row needs, and win98rw refuses such a buffer. Those in system memory
+  have [their own rules](#fourcc-textures-in-system-memory).
 
 The inbox ATIR3 lists VBID and accepts all its codes in CanCreateSurface.
 For a plain VBID that is not 8 bits CreateSurface leaves the memory to
@@ -1403,6 +1402,46 @@ video memory crashes ATIR3D32.DLL on both systems.
 
 HALTEST checks the rule with the test HAL, which takes VBID with 8 bits
 only and refuses ZZZZ, neither of them listed.
+
+#### FourCC textures in system memory
+
+Same machine and driver, 640×480×8, normal, hardware-only and
+emulation-only objects. Create textures of YUY2, UYVY, DXT1 to DXT5 and
+RGB565 with 21 sizes, 18 caps combinations, other flags and bit counts in
+the format and memory of the program. Read GetSurfaceDesc, Lock and
+the mip levels. Then copy each format to each of these and to 1555,
+4444, 888, x888, 8888 and 8-bit with Blt and BltFast.
+
+Seen on Windows 98 SE:
+
+- All seven are made in system memory on normal and emulation-only
+  objects. DXTn needs sides that are multiples of 4 (80070057h
+  otherwise). Another flag beside DDPF_FOURCC gives
+  DDERR_INVALIDPIXELFORMAT. A request without a location goes to
+  the driver first: BASE makes YUY2 and UYVY itself and refuses DXTn.
+- YUY2 and UYVY: flags 100Fh, pitch width × 2 rounded up to 8. DXTn:
+  flags 81007h, no pitch, the linear size in blocks of 8 or 16 bytes.
+- Blt from DXTn: 5- and 6-bit values are widened by repeating their high
+  bits, c2 = (2a + b + 1) / 3, the middle of three colours (a + b) / 2,
+  and results are cut down to the target's bits. The unused byte of
+  x888 receives the alpha. A pixel of an enlarged copy is i × sn / dn, of
+  a reduced one (2i + 1) × sn / (2dn). The colours of DXT2 and DXT4 are
+  limited to the alpha.
+- Refusals of a DXTn Blt: a colour key 80004001h, DDBLTFX_ARITHSTRETCHY
+  88760136h, DDBLTFX_NOTEARING 80004001h, SRCAND 88760118h, a clip list
+  with two pieces 80004001h.
+- Fills 80004001h, GetDC 88760091h, SetPalette(NULL) without a palette
+  8876023Ch for any format.
+- Direct3D 7, RGB and MMX devices: EnumTextureFormats does not list them.
+  SetTexture and DrawPrimitive return DD_OK, ValidateDevice 80070057h,
+  nothing is drawn and EndScene returns 887602FBh.
+
+win98rw gives the same creation results, descriptors, errors and pixels
+of the DXT1 to DXT3 copies to RGB. The [differences kept on
+purpose](../directx/ddraw.md#fourcc-textures-in-system-memory) are the
+order of the DXT4 and DXT5 alpha steps, our own compressor and the
+address of a locked rectangle. DXTEST and HALTEST check the rules,
+D3DTEST the refused scene, `make check-ddraw` the codec.
 
 #### Overlay colour keys
 

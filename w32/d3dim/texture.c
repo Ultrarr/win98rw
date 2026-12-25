@@ -228,9 +228,16 @@ static HRESULT WINAPI t_Load(void *This, void *src_iface)
         IDirectDrawSurface7_GetSurfaceDesc(d1, &a);
         IDirectDrawSurface7_GetSurfaceDesc(s1, &b);
         if (a.dwWidth != b.dwWidth || a.dwHeight != b.dwHeight ||
-            a.ddpfPixelFormat.dwRGBBitCount != b.ddpfPixelFormat.dwRGBBitCount) {
+            (a.ddpfPixelFormat.dwRGBBitCount != b.ddpfPixelFormat.dwRGBBitCount &&
+             !((a.ddpfPixelFormat.dwFlags | b.ddpfPixelFormat.dwFlags) & DDPF_FOURCC))) {
             hr = DDERR_INVALIDPARAMS;
             break;
+        }
+        if ((a.ddpfPixelFormat.dwFlags | b.ddpfPixelFormat.dwFlags) & DDPF_FOURCC) {
+            /* DirectDraw knows the layouts and converts DXTn */
+            if (FAILED(hr = IDirectDrawSurface7_Blt(d1, NULL, s1, NULL, DDBLT_WAIT, NULL)) || !mips_down(&d1, &s1))
+                break;
+            continue;
         }
         DDSURFACEDESC2 la, lb;
         la.dwSize = lb.dwSize = sizeof la;

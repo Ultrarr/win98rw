@@ -491,8 +491,15 @@ targets in system memory by name, as our renderer reads what it drew.
 
 ### What no driver changes
 
-Refused with any driver and in any location, before the width: `TEXTURE` with `OFFSCREENPLAIN`
-(`DDERR_INVALIDCAPS`) and `MIPMAP` with a side that is not a power of two (`DDERR_INVALIDPARAMS`).
+Refused with any driver and in any location, before the width:
+
+- `DDERR_INVALIDCAPS`: `TEXTURE` with `OFFSCREENPLAIN`, `OVERLAY` or `WRITEONLY`; `MIPMAP` without
+  `TEXTURE`; `TEXTURE` with `COMPLEX` alone (no `MIPMAP`, `FLIP` or cube map).
+- `DDERR_INVALIDPARAMS`: `MIPMAP` with a side that is not a power of two; `TEXTURE` with `ZBUFFER` in a
+  format that is not a depth format; a DXTn texture whose sides are not multiples of 4.
+
+A mip chain without `DDSD_MIPMAPCOUNT` goes down to 1×1. On an emulation-only object it stops at the first
+level that has a side of 1: 32×16 gives 5 levels instead of 6, 64×1 only one.
 
 ### Kinds and formats
 
@@ -506,6 +513,40 @@ Also from `VMPROBE /C` on the S3 and the GD5429 ([results](../testing/s3.md#kind
 - Plain surfaces, `3DDEVICE` ones and those without a kind try video memory first when no location is
   given. The caps of a surface without a kind stay without one.
 - An overlay without `DDCAPS_OVERLAY` in the driver's caps is `DDERR_NOOVERLAYHW` in any location, after the width.
+
+### FourCC textures in system memory
+
+Windows 98 SE makes textures of YUY2, UYVY and DXT1 to DXT5 in system memory with any driver and with
+none ([measurements](../cleanroom/ati-base.md#fourcc-textures-in-system-memory)). `tex_fourcc` in
+`surface.c` decides, `dxt.c` is the codec, `dxtblt.c` the copies.
+
+- The format must have `DDPF_FOURCC` alone. Without a location the driver is asked first and system memory
+  follows its refusal. Other kinds of surface in system memory are `DDERR_INVALIDPIXELFORMAT`, a
+  hardware-only object gives `DDERR_NOTEXTUREHW`.
+- YUY2 and UYVY take any size and have a pitch rounded up to 8 bytes. DXTn has no pitch: `GetSurfaceDesc`
+  and `Lock` give `DDSD_LINEARSIZE` with 8 bytes (DXT1) or 16 bytes per 4×4 block. Mipmaps below the top
+  level round up to whole blocks. `dwYUVBitCount` is reported as the program gave it.
+- `IDirectDraw7::CreateSurface` takes the program's own memory (`DDSD_LPSURFACE`) for system memory
+  surfaces: with `DDSD_LINEARSIZE` for DXTn, `DDSD_PITCH` for RGB, `DDERR_UNSUPPORTED` for YUY2 and UYVY.
+  `SetSurfaceDesc` replaces the memory of all of them, but not their layout.
+- `Blt` and `BltFast` convert between DXTn and RGB of 16, 24 and 32 bits in both directions, from
+  palettized 8 bits, and among the DXTn formats, with any rectangles, stretching and mirroring. A copy of
+  whole blocks between equal formats moves the bytes. DXT2 and DXT4 hold premultiplied colours: they convert
+  only to each other, to DXT1 and to RGB without alpha. IDirect3DDevice7::Load uses the same conversions.
+- YUY2 and UYVY copy only to their own format and only as a whole within system memory.
+- Colour keys on DXTn, fills and `BLACKNESS` are `DDERR_UNSUPPORTED`, `GetDC` is `DDERR_INVALIDPIXELFORMAT`.
+- The [software Direct3D devices](d3d.md) do not draw with these textures, as on SE.
+
+Different from Windows 98 SE on purpose:
+
+- SE decodes the alpha steps of DXT4 and DXT5 in the reverse order, and gives DXT2 to DXT5 blocks with
+  `color_0 <= color_1` three colours and a transparent one. Ours follows the DirectX SDK, as the files and the hardware do.
+- `Lock` with a rectangle on a DXTn surface gives the address of the rectangle's first block. SE's address
+  is the top row times the size of the whole surface, usually outside it.
+- The compressor is our own, so its blocks differ from SE's. `dxttest` limits its error.
+- `Blt` between DXTn and RGB also accepts a clip list of several rectangles and `DDBLTFX_NOTEARING`, which SE
+  refuses with `DDERR_UNSUPPORTED`. An unattached palette on an 8-bit source is `DDERR_NOPALETTEATTACHED`; SE crashes.
+- After a creation with the program's memory SE reports a linear size of -1; ours reports the size.
 
 ## Video memory heap
 
@@ -1001,8 +1042,8 @@ and `SetOverlayPosition` calls.
   Without a location a format the driver refuses is `DDERR_NOOVERLAYHW`,
   and a plain FourCC surface `DDERR_INVALIDPIXELFORMAT`; a hardware-only
   object gets the driver's error.
-- FourCC textures in system memory (YUY2, UYVY, DXT1 to DXT5 on Windows
-  98 SE) are refused with `DDERR_INVALIDPIXELFORMAT`.
+- [FourCC textures](#fourcc-textures-in-system-memory) in system memory
+  need no driver.
 - On the hosted path the destination must lie on the screen: `UpdateOverlay`
   gives `DDERR_INVALIDRECT`, `SetOverlayPosition` `DDERR_INVALIDPOSITION`.
 - `UpdateOverlay` shows over the visible primary only
@@ -1064,7 +1105,8 @@ blitters and once with `W98RW_DDCPU=pentium`): interfaces and reference
 counts, cooperative levels, mode list, modes 640x480x8/16, 320x200x8 and
 a 32 bpp mode, Lock/Unlock, colour fills, copies, overlapping copies,
 missing and cleared colour keys, ranges and overrides, keyed sprites
-of widths 1 to 37 at 8/16/32 bpp, stretching (including 2x widths
+of widths 1 to 37 at 8/16/32 bpp,
+[FourCC textures](#fourcc-textures-in-system-memory), stretching (including 2x widths
 1 to 19), mirroring,
 clipping with 70 rectangles, GetDC, windowed indexed and padded RGB565
 copies, palette stamps and DAC readback after a mode switch, flip
