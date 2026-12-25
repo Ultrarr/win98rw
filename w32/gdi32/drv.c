@@ -903,7 +903,7 @@ int drv_reenable(int bpp)
 int drv_reenable_mode(int w, int h, int bpp, int resume)
 {
     u16 a[4] = { FAR16(pdev), FAR16(driver_info) };
-    drv_dev_reset();
+    drv_dev_mode();
     disp_reg_mode(1);
     int set = fn_reenable && (u16)call16(fn_reenable, a, 4, NULL);
     disp_reg_mode(0);
@@ -1272,8 +1272,15 @@ int drv_escape(int code, int n, const void *in, int no, void *out)
     if (code == 3075 /* DCICOMMAND: DirectDraw */)
         drv_dev_ddraw();
     memset(buf, 0, 2 * ESC_MAX);
-    if (in && n)
-        memcpy(buf, in, (u32)n);
+    /* Control takes no count, and SE lets it read on in the caller's
+     * memory: Rendition's VeriteGL passes 4 for a number with a program's
+     * name behind it. 1 KiB more, as far as it can be read. */
+    if (in) {
+        int all = imin(n + 1024, ESC_MAX);
+        while (all > n && IsBadReadPtr(in, (UINT)all))
+            all = imax(n, (int)(((u32)in + (u32)all - 1) & ~0xFFFu) - (int)(u32)in);
+        memcpy(buf, in, (u32)all);
+    }
     if (out && no)
         memcpy(buf + ESC_MAX, out, (u32)no);
     u32 pi = in ? buf16 : 0, po = out ? buf16 + ESC_MAX : 0;

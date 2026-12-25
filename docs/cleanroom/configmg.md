@@ -508,6 +508,8 @@ to the VxD its driver key names:
    may name several VxDs, separated by commas or blanks (Creative's
    SBPCI128 has two). All are loaded in that order and each gets
    `PNP_NEW_DEVNODE`; `CONFIG_START` goes to the one that registered.
+   `DevLoader` may also be a file with no `Driver` beside it (`vsgl.vxd` of the
+   PowerVR PCX2): that VxD is loaded and gets `DLVXD_LOAD_DEVLOADER`, as it is its own loader.
    `*CONFIGMG` is CONFIGMG itself: the VxDs are then in `DeviceDriver`,
    and there need not be any (Aureal's Vortex).
 3. `CONFIG_FILTER` to the driver that registered (`Register_Device_Driver`)

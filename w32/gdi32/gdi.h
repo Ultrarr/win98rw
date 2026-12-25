@@ -158,6 +158,7 @@ static inline void drv_weigh(struct surf *s, int gain, int covered)
 void drv_dev_forget(struct surf *s);
 void drv_dev_reset(void);         /* none there any more; while the card still has our mode */
 void drv_dev_ddraw(void);         /* this process uses DirectDraw, whose memory it is now */
+void drv_dev_mode(void);          /* the driver is about to set a mode */
 struct face;
 /* our own drivers for the chips' 2D accelerators (accel.c; DX-5) */
 extern int accel_on;

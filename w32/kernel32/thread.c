@@ -95,7 +95,7 @@ struct thread *thread_new(struct proc *p)
     t->alive_ms = k32_ms();         /* not "not responding" before it could look */
     t->teb.seh = (void *)-1;
     t->teb.self = &t->teb;
-    t->teb.tls_array = t->tls;
+    t->teb.tls_array = t->teb.tls;
     t->teb.peb = zero_peb;
     t->teb.thread = t;
     t->teb.tid = t->tid;
@@ -106,7 +106,8 @@ struct thread *thread_new(struct proc *p)
     return t;
 }
 
-_Static_assert(__builtin_offsetof(struct teb, thread) == TEB_THREAD &&
+_Static_assert(__builtin_offsetof(struct teb, tls) == TEB_TLS &&
+               __builtin_offsetof(struct teb, thread) == TEB_THREAD &&
                __builtin_offsetof(struct teb, flat_esp) == W98RW_TEB_FLAT_ESP &&
                __builtin_offsetof(struct teb, tid) == W98RW_TEB_TID, "TEB layout");
 
@@ -744,15 +745,43 @@ EXPORT DWORD WINAPI TlsAlloc(void)
             p->tls_used[i] = 1;
             for (u32 k = 0; k < threads_top; k++)
                 if (threads[k].state != T_FREE && threads[k].proc == p)
-                    threads[k].tls[i] = NULL;
+                    threads[k].teb.tls[i] = NULL;
             return i;
         }
     return fail_all(ERROR_NO_MORE_ITEMS);       /* TLS_OUT_OF_INDEXES */
 }
 
-EXPORT BOOL WINAPI TlsFree(DWORD i) { if (i >= TLS_SLOTS) return FALSE; cur->tls_used[i] = 0; return TRUE; }
-EXPORT LPVOID WINAPI TlsGetValue(DWORD i) { SETERR(0); return i < TLS_SLOTS ? k32_self()->tls[i] : NULL; }
-EXPORT BOOL WINAPI TlsSetValue(DWORD i, LPVOID v) { if (i >= TLS_SLOTS) return FALSE; k32_self()->tls[i] = v; return TRUE; }
+static BOOL tls_slot(DWORD i)
+{
+    if (i < TLS_SLOTS)
+        return TRUE;
+    SETERR(ERROR_INVALID_PARAMETER);
+    return FALSE;
+}
+
+EXPORT BOOL WINAPI TlsFree(DWORD i)
+{
+    if (!tls_slot(i))
+        return FALSE;
+    cur->tls_used[i] = 0;
+    return TRUE;
+}
+
+EXPORT LPVOID WINAPI TlsGetValue(DWORD i)
+{
+    if (!tls_slot(i))
+        return NULL;
+    SETERR(0);
+    return k32_self()->teb.tls[i];
+}
+
+EXPORT BOOL WINAPI TlsSetValue(DWORD i, LPVOID v)
+{
+    if (!tls_slot(i))
+        return FALSE;
+    k32_self()->teb.tls[i] = v;
+    return TRUE;
+}
 
 /* ------------------------------------------------- interlocked calls */
 

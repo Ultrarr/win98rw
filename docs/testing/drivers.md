@@ -212,8 +212,7 @@ Windows 98 SE on the same machine: DISPCHK and `HALTEST /T` pass on the
 Voodoo 3. `HALTEST /M` on the Banshee gives the same surfaces, addresses
 within the card and capabilities.
 
-The cards were not tried in hardware, and Glide and Direct3D were not
-used.
+The cards were not tried in hardware. Glide runs [as on SE](#the-3d-boards-own-apis); Direct3D was not used.
 
 ### Matrox, Rendition, Rage 128 and others
 
@@ -247,7 +246,7 @@ Windows 98 SE with the same drivers ran on the Millennium, Rage 128, both Verite
 
 3dfx Voodoo and Voodoo 2 (`[GFX]_3dfx_voodoo_1_(pyrogx_patched)`, `_2_`) and PowerVR PCX2
 (`[GFX]_powervr_pcx1_pcx2`) are 3D boards next to a display card (GD5446). Their INFs install, the PCX's `VSGL.VXD` starts, DISPCHK
-passes and the desktop stays as it was. DirectDraw offers no second device, and Glide, SGL and 3D were not used.
+passes and the desktop stays as it was. DirectDraw offers no second device. [Their own APIs](#the-3d-boards-own-apis) draw as on SE.
 
 DirectDraw's free memory on the Millennium (8 MiB) is SE's since #682, as it uses [both heaps](../cleanroom/ddhal.md#several-heaps) of the
 driver: 8,081,408 bytes at 640×480×8 (3,887,104 before) and 7,774,208 at 16 bits, with the same free bytes after filling them.
@@ -282,6 +281,59 @@ The others have none that it could use.
 W16HIGH.DRV and W16TEST check these without the cards: 5:6:5 by the masks, a surface higher than the mode, the pointer off, INT 31h from 16-bit code,
 VTDAPI, and the thunks' connection. W16RECT.DRV (HALTEST) has bitmaps with a pitch of their own and takes a pattern brush where the last one was
 for the same, and DPMITEST's check 29 waits with TESTVXD.VXD for a simulated interrupt; all three fail without #784. Lab scripts, probes and the SE disks' recipe: win98helpers, `templates/cloud86box/packgfx`.
+
+#### Every mode
+
+On 25 December 2026 (#796) MODEPROBE set every mode that a driver offers, through GDI32 and through DirectDraw, on both
+systems: Rage 128, V2200, V1000, TGUI9440, Voodoo 3 and Banshee. The lists are the same, with the pitch, the masks and the
+flags of each mode. The numbers are modes of GDI32 and of DirectDraw:
+
+| Card | GDI32 | DirectDraw |
+|---|---|---|
+| Rage 128 | 40 | 54 |
+| V2200 | 15 | 30 |
+| V1000 | 13 | 43, among them 512×192 and 1024×384 |
+| TGUI9440, 1 MiB | 9 | 15 |
+| Voodoo 3 | 43 | 65 |
+| Banshee | 57 | 70 |
+
+HALTEST and DISPCHK pass in other modes up to 1600×1200 and at 24 and 32 bits on these, the MediaGX and VBEMP. Only
+the MediaGX at 1280×1024×8 stops HALTEST (check 14), which has too little video memory left there.
+
+Several programs one after the other crashed on two cards. Both were ours:
+
+- **Rage 128**: `ATI2DRAA.DRV` writes to its HAL's DLL on each mode change until its
+  [`DestroyDriver`](../cleanroom/ddhal.md#4-ddhalinfo) runs. GDI32 called that too late, after the DLL had gone.
+- **V2200**: `V2000.DRV` works through `CSVERITE.DLL`, whose shared data was lost when the last program with a window ended.
+  The DLL [stays now](../cleanroom/win16-thunks.md#65-16---32-sl01), and a call after its end gives the thunk's error value.
+
+HALTEST `/2`, W16TEST (49) and W32TEST (134) check these without the cards.
+
+#### The 3D boards' own APIs
+
+Small programs drew three scenes through each API and took screenshots, on win98rw and on SE with the pack's libraries:
+
+| API | Boards | Result |
+|---|---|---|
+| Glide 2 and 3 | Voodoo, Voodoo 2, Banshee, Voodoo 3 | the frame buffer has the same bytes |
+| SGL | PowerVR PCX2 next to a GD5446 with SE's `CIRRUSMM.DRV` | the same picture |
+| VeriteGL | V1000 | the same picture |
+| RRedline | V1000, V2200 | the same picture: fills and page flips |
+
+The pictures differ only in the 58 or 230 pixels of the mouse pointer, which stood at the same place. RRedline takes the program's triangles but shows none on
+either system; it has no public headers, so our arguments may be wrong. Glide for DOS programs
+(`GLIDE2X.OVL`) was not tried. On the VBE desktop, without the Cirrus driver, SGL draws into system memory and nothing is seen.
+
+What they needed:
+
+- Glide: [thread local storage in the TIB](../cleanroom/3dfx.md#8-glide).
+- SGL: a device whose [loader is its own VxD](../cleanroom/configmg.md#7-nodes-at-work),
+  [`_GetFreePageCount`](../cleanroom/vxd-services.md#page-service-reference) with the lockable pages, a flipping chain in video
+  memory from a driver that [leaves the pitch 0](../cleanroom/ddhal.md#several-heaps), and [the window's steps](../directx/ddraw.md#the-window-in-exclusive-mode)
+  of exclusive mode: it draws nothing until its window hears `WM_ACTIVATEAPP`.
+- VeriteGL: `CreateFile` for [a VxD that runs already](../cleanroom/dioc.md#2-names) under another module name,
+  [`OpenFile`'s search](win32.md#where-openfile-looks), and an escape that reads
+  [behind the bytes it was given](../cleanroom/win16-display.md#win16-escape-during-driverinit).
 
 #### Rage 128: bitmaps in video memory
 

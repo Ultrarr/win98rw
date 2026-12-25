@@ -1008,15 +1008,19 @@ EXPORT UINT WINAPI _lwrite(HFILE h, LPCCH buf, UINT n) { return (UINT)_hwrite(h,
 
 EXPORT HFILE WINAPI _lclose(HFILE h) { return CloseHandle((HANDLE)(UINT_PTR)h) ? 0 : HFILE_ERROR; }
 
-EXPORT HFILE WINAPI OpenFile(LPCSTR name, LPOFSTRUCT of, UINT style)
+/* OpenFile looks for a name that does not start with a drive, a
+ * backslash or a dot where SearchPath does, "DIR\FILE" too (SE; in
+ * docs/cleanroom/disk.md). Verite's display driver opens its microcode so. */
+static int of_find(const char *name, char *full)
 {
-    char full[MAX_PATH];
-    if (!of)
-        return HFILE_ERROR;
-    if (style & OF_REOPEN)
-        name = of->szPathName;
-    if (!GetFullPathNameA(name, sizeof full, full, NULL))
-        strcpy_(full, name);
+    if (!*name || *name == '\\' || *name == '/' || *name == '.' || name[1] == ':')
+        return 0;
+    return path_find(name, NULL, full);
+}
+
+/* a call that failed leaves all but nErrCode as it was (SE) */
+static void of_fill(LPOFSTRUCT of, const char *full)
+{
     of->cBytes = sizeof *of;
     of->fFixedDisk = 1;
     of->nErrCode = 0;
@@ -1025,11 +1029,27 @@ EXPORT HFILE WINAPI OpenFile(LPCSTR name, LPOFSTRUCT of, UINT style)
         n = sizeof of->szPathName - 1;
     memcpy(of->szPathName, full, n);
     of->szPathName[n] = 0;
-    if (style & OF_PARSE)
+}
+
+EXPORT HFILE WINAPI OpenFile(LPCSTR name, LPOFSTRUCT of, UINT style)
+{
+    char full[MAX_PATH];
+    if (!of)
+        return HFILE_ERROR;
+    if (style & OF_REOPEN)
+        name = of->szPathName;
+    if ((style & (OF_CREATE | OF_PARSE | OF_REOPEN)) || !of_find(name, full))
+        if (!GetFullPathNameA(name, sizeof full, full, NULL))
+            strcpy_(full, name);
+    if (style & OF_PARSE) {
+        of_fill(of, full);
         return 0;
+    }
     if (style & OF_DELETE) {
-        if (DeleteFileA(full))
+        if (DeleteFileA(full)) {
+            of_fill(of, full);
             return 1;
+        }
         of->nErrCode = (WORD)GetLastError();
         return HFILE_ERROR;
     }
@@ -1045,6 +1065,7 @@ EXPORT HFILE WINAPI OpenFile(LPCSTR name, LPOFSTRUCT of, UINT style)
         of->nErrCode = (WORD)GetLastError();
         return HFILE_ERROR;
     }
+    of_fill(of, full);
     FILETIME ft, lt;
     WORD dd, dt;
     if (GetFileTime(h, NULL, NULL, &ft) && FileTimeToLocalFileTime(&ft, &lt) && FileTimeToDosDateTime(&lt, &dd, &dt)) {

@@ -74,14 +74,14 @@ _w16_call16_asm:
         movl    36(%esp), %ecx          /* 16-bit SS */
         movl    40(%esp), %edx          /* 16-bit SP */
         movl    44(%esp), %ebx          /* registers */
-        pushl   %fs:0x108               /* W98RW_TEB_FLAT_ESP */
+        pushl   %fs:0x1CC               /* W98RW_TEB_FLAT_ESP */
         pushl   _w16_flat_fs            /* and _w16_flat_gs: this thread's TEB comes back */
         movw    %fs, _w16_flat_fs       /* to the calls the 16-bit code makes into us */
         movw    %gs, _w16_flat_gs
         pushl   _w16_saved_esp
         pushl   %ebx
         movl    %esp, _w16_saved_esp
-        movl    %esp, %fs:0x108
+        movl    %esp, %fs:0x1CC
         movw    %ss, _w16_flat_ss
         movw    %cx, %ss
         movzwl  %dx, %esp
@@ -138,7 +138,7 @@ _w16_ret32:
         popl    %ecx
         popl    %gs
         popl    %fs
-        movl    %ecx, %fs:0x108
+        movl    %ecx, %fs:0x1CC
         popl    %edi
         popl    %esi
         popl    %ebx
@@ -161,14 +161,14 @@ _w16_quick_asm:
         movl    40(%esp), %edx
         movl    %eax, _w16_target
         movw    %bx, _w16_target+4
-        pushl   %fs:0x108
+        pushl   %fs:0x1CC
         pushl   _w16_flat_fs            /* and _w16_flat_gs */
         pushl   _w16_saved_esp
         movw    %fs, _w16_flat_fs
         movw    %gs, _w16_flat_gs
         movw    %ss, _w16_flat_ss
         movl    %esp, _w16_saved_esp
-        movl    %esp, %fs:0x108
+        movl    %esp, %fs:0x1CC
         xorl    %eax, %eax
         xorl    %ebx, %ebx
         xorl    %esi, %esi
@@ -199,7 +199,7 @@ _w16_quick_ret:
         popl    %ecx
         popl    %gs
         popl    %fs
-        movl    %ecx, %fs:0x108
+        movl    %ecx, %fs:0x1CC
         popl    %edi
         popl    %esi
         popl    %ebx

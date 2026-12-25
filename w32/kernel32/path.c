@@ -1227,10 +1227,53 @@ static int try_path(const char *dir, const char *file, const char *ext, char *ou
     return GetFullPathNameA(b, MAX_PATH, out, NULL) != 0;
 }
 
+/* the directories of a list with semicolons */
+static int find_in(const char *list, const char *file, const char *ext, char *found)
+{
+    char dir[MAX_PATH];
+    int ok = 0;
+    for (const char *p = list; *p && !ok;) {
+        u32 k = 0;
+        while (p[k] && p[k] != ';')
+            k++;
+        if (k && k < sizeof dir) {
+            memcpy(dir, p, k);
+            dir[k] = 0;
+            ok = try_path(dir, file, ext, found);
+        }
+        p += k + (p[k] == ';');
+    }
+    return ok;
+}
+
 /* the program's directory, the current one, the Windows directories, PATH */
+int path_find(const char *file, const char *ext, char *found)
+{
+    char dir[MAX_PATH], env[1024];
+    DWORD err = GetLastError();         /* a file found on the way leaves it as it was (SE) */
+    if (GetModuleFileNameA(NULL, dir, sizeof dir)) {
+        char *s = dir + strlen(dir);
+        while (s > dir && s[-1] != '\\')
+            s--;
+        *s = 0;
+        if (try_path(dir, file, ext, found))
+            goto ok;
+    }
+    if ((GetCurrentDirectoryA(sizeof dir, dir) && try_path(dir, file, ext, found)) ||
+        (GetSystemDirectoryA(dir, sizeof dir) && try_path(dir, file, ext, found)) ||
+        (GetWindowsDirectoryA(dir, sizeof dir) && try_path(dir, file, ext, found)))
+        goto ok;
+    DWORD n = GetEnvironmentVariableA("PATH", env, sizeof env);
+    if (!n || n >= sizeof env || !find_in(env, file, ext, found))
+        return 0;
+ok:
+    SETERR(err);
+    return 1;
+}
+
 EXPORT DWORD WINAPI SearchPathA(LPCSTR path, LPCSTR file, LPCSTR ext, DWORD n, LPSTR buf, LPSTR *part)
 {
-    char found[MAX_PATH], dir[MAX_PATH];
+    char found[MAX_PATH];
     int ok = 0;
     if (!file || !*file)
         return fail(ERROR_INVALID_PARAMETER);
@@ -1240,37 +1283,8 @@ EXPORT DWORD WINAPI SearchPathA(LPCSTR path, LPCSTR file, LPCSTR ext, DWORD n, L
             qualified = 1;
     if (qualified)
         ok = try_path(NULL, file, ext, found);
-    else if (path) {
-        for (const char *p = path; *p && !ok;) {
-            u32 k = 0;
-            while (p[k] && p[k] != ';')
-                k++;
-            if (k && k < sizeof dir) {
-                memcpy(dir, p, k);
-                dir[k] = 0;
-                ok = try_path(dir, file, ext, found);
-            }
-            p += k + (p[k] == ';');
-        }
-    } else {
-        if (GetModuleFileNameA(NULL, dir, sizeof dir)) {
-            char *s = dir + strlen(dir);
-            while (s > dir && s[-1] != '\\')
-                s--;
-            *s = 0;
-            ok = try_path(dir, file, ext, found);
-        }
-        if (!ok && GetCurrentDirectoryA(sizeof dir, dir))
-            ok = try_path(dir, file, ext, found);
-        if (!ok && GetSystemDirectoryA(dir, sizeof dir))
-            ok = try_path(dir, file, ext, found);
-        if (!ok && GetWindowsDirectoryA(dir, sizeof dir))
-            ok = try_path(dir, file, ext, found);
-        char env[1024];
-        DWORD el = ok ? 0 : GetEnvironmentVariableA("PATH", env, sizeof env);
-        if (el && el < sizeof env)
-            return SearchPathA(env, file, ext, n, buf, part);
-    }
+    else
+        ok = path ? find_in(path, file, ext, found) : path_find(file, ext, found);
     if (!ok) {
         if (!qualified || !no_drive(file))
             SETERR(ERROR_FILE_NOT_FOUND);

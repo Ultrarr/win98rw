@@ -1095,6 +1095,30 @@ static void release_image(struct module *m)
     dpmi_free(m->handle);
 }
 
+/* The image h (shared writable sections) stays when its last process ends,
+ * with its data, for a 16-bit DLL that has loaded it: that one stays too and
+ * counts on what it has set up there. On Windows 98 SE the process that
+ * loaded the display driver never ends. A module of nobody's holds it. */
+EXPORT void WINAPI W98RW_KeepImage(HMODULE h)
+{
+    static struct proc nobody;
+    struct module *mine = NULL;
+    for (struct module *m = images; m; m = m->image_next)
+        if (m->base == (u32)h) {
+            if (m->image_owner == &nobody)
+                return;
+            mine = m;
+        }
+    struct module *k = mine && mine->image_bound ? HeapAlloc(W98RW_SharedHeap(), 0, sizeof *k) : NULL;
+    if (!k)
+        return;
+    *k = *mine;
+    k->ndeps = 0;
+    k->deps = NULL;
+    image_link(k);
+    k->image_owner = &nobody;
+}
+
 /* The full path of an existing file, from DOS (INT 21h/60h) unless it is
  * one already; its long name into lname if DOS has another. */
 static void full_path_of(const char *path, char out[128], char lname[48])

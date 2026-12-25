@@ -426,6 +426,18 @@ void __stdcall start(void)
     if (from_second) {
         int code = second_program(cmd);
         CHECK(code == 0, "the second program ended with code %d", code);
+        /* its HAL DLL is gone: the driver must have heard of that, also when
+         * this program has asked for DirectDraw's data meanwhile */
+        static DWORD info[256];
+        BOOL (WINAPI *disp_info)(void *) = (void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_DispInfo");
+        if (disp_info)
+            disp_info(info);
+        DEVMODEA dm = { 0 };
+        dm.dmSize = sizeof dm;
+        dm.dmFields = DM_BITSPERPEL;
+        dm.dmBitsPerPel = 16;
+        CHECK(ChangeDisplaySettingsA(&dm, 0) == DISP_CHANGE_SUCCESSFUL && ChangeDisplaySettingsA(NULL, 0) == DISP_CHANGE_SUCCESSFUL,
+              "a mode change after the last program with DirectDraw");
         DestroyWindow(win);
         note("from a second program: PASS");
         finish(0);

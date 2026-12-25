@@ -263,11 +263,12 @@ HRESULT native_chain(struct surface *root)
     if (r != DDHAL_DRIVER_HANDLED || FAILED(hr)) {
         vram_discard(root);
         /* Some drivers supply the display pitch and leave every
-         * address to DirectDraw. Do not accept partial placements. */
+         * address to DirectDraw, or leave the pitch too (CIRRUSMM.DRV on
+         * the GD5446). Do not accept partial placements. */
         int pages = primary && r == DDHAL_DRIVER_NOTHANDLED && SUCCEEDED(hr);
         /* A lost chain can be restored again after a failed attempt. */
         do {
-            if (s->gbl.lPitch != disp.pitch || (s->gbl.fpVidMem &&
+            if ((s->gbl.lPitch && s->gbl.lPitch != disp.pitch) || (s->gbl.fpVidMem &&
                 (!s->is_primary || (BYTE *)s->gbl.fpVidMem != disp.fb)))
                 pages = 0;
             clear_placement(s);

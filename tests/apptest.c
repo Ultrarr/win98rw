@@ -108,6 +108,25 @@ static void kernel(void)
     CHECK(5, CopyFileA(tf, cp, FALSE), "CopyFileA", GetLastError());
     CHECK(5, !CopyFileA(tf, cp, TRUE), "CopyFileA refuses to overwrite", 1);
     DeleteFileA(cp);
+    /* a plain name is looked for in the program's folder, the current one,
+     * SYSTEM, WINDOWS and PATH; one that says where it is, is not */
+    char cur[MAX_PATH], full[MAX_PATH];
+    const char *base = strrchr(tf, '\\') + 1;
+    GetCurrentDirectoryA(sizeof cur, cur);
+    SetCurrentDirectoryA(tmpdir);
+    CHECK(5, OpenFile(base, &of, OF_EXIST) != HFILE_ERROR, "OpenFile in the current folder", of.nErrCode);
+    GetWindowsDirectoryA(full, sizeof full);
+    snprintf(full + strlen(full), sizeof full - strlen(full), "\\APTFIND.TMP");
+    SetCurrentDirectoryA("C:\\");
+    CHECK(5, CopyFileA(tf, full, FALSE), "CopyFileA to WINDOWS", GetLastError());
+    CHECK(5, OpenFile("APTFIND.TMP", &of, OF_EXIST) != HFILE_ERROR && !lstrcmpiA(of.szPathName, full),
+          "OpenFile finds a file of WINDOWS", of.nErrCode);
+    CHECK(5, OpenFile(".\\APTFIND.TMP", &of, OF_EXIST) == HFILE_ERROR && of.nErrCode == ERROR_FILE_NOT_FOUND,
+          "OpenFile does not look for .\\NAME", of.nErrCode);
+    CHECK(5, OpenFile("APTFIND.TMP", &of, OF_PARSE) != HFILE_ERROR && lstrcmpiA(of.szPathName, full),
+          "OF_PARSE does not look for the file", of.nErrCode);
+    DeleteFileA(full);
+    SetCurrentDirectoryA(cur);
     DeleteFileA(tf);
     CHECK(5, OpenFile(tf, &of, OF_EXIST) == HFILE_ERROR, "deleted", 1);
 

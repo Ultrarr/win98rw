@@ -1729,6 +1729,7 @@ struct sl_conn {
     u32 base;                   /* where the 32-bit DLL was when they were set */
     u32 users;                  /* processes connected */
     u32 pid;                    /* the last of them */
+    u32 known[4];               /* where the targets have been */
     /* ours */
     u32 api;                    /* 16:16 API database */
     u32 checksum;               /* of the thunk data */
@@ -1763,13 +1764,27 @@ static const u32 *sl_targets(struct sl_conn *c)
     if (!c->dll32[0])
         return c->targets;
     HMODULE m = GetModuleHandleA(c->dll32);
-    if (!m || !c->targets)
+    if (!m || !c->targets) {
         m = LoadLibraryA(c->dll32);     /* its DllMain calls ThunkConnect32 */
+        if (m)
+            CALL("KERNEL32.DLL", void, W98RW_KeepImage, (HMODULE), m);
+    }
     if (c->targets && c->pid == GetCurrentProcessId())
         return c->targets;              /* whatever the name of the module */
     if (!m || !c->targets)
         return 0;
     return (const u32 *)((u32)c->targets + ((u32)m - c->base));
+}
+
+/* The connection whose targets have been at table. A stub that
+ * CSVERITE.DLL has rewritten keeps the address after the DLL is gone. */
+static struct sl_conn *sl_known(u32 table)
+{
+    for (u32 i = 0; i < COUNT(sl_pool); i++)
+        for (u32 k = 0; k < COUNT(sl_pool[i].known); k++)
+            if (table && sl_pool[i].known[k] == table)
+                return &sl_pool[i];
+    return 0;
 }
 
 struct sl_api { u32 argbytes, error; };
@@ -1836,6 +1851,7 @@ static u32 C16ThkSL01(struct w16frame *f)
     const u32 *table = 0;
     if (f->eax == 0xFFFFFFFF) {
         table = (const u32 *)f->edx;
+        c = sl_known(f->edx);
     } else if (f->eax) {
         u8 *td = w16_lin(f->edx), *stub = w16_lin(f->eax);
         segptr to = sl01_entry();

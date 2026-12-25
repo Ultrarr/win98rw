@@ -111,6 +111,8 @@ void drv_dev_forget(struct surf *s)
         drop(&copies[s->dev - 1]);
 }
 
+static void ddraw_look(void);
+
 void drv_dev_ddraw(void)
 {
     DWORD me = GetCurrentProcessId();
@@ -118,19 +120,18 @@ void drv_dev_ddraw(void)
     for (int i = 0; i < dd_n && i < 8; i++)
         if (dd_pid[i] == me)
             return;
+    ddraw_look();                   /* the driver hears of the last one's end before the next begins */
     if (dd_n < 8)
         dd_pid[dd_n] = me;
     dd_n++;                         /* more than 8: for good */
 }
 
-/* whether a program that has used DirectDraw is still there; looked at
- * every two seconds */
-static int ddraw_used(void)
+/* forgets the programs that have ended; after the last one the driver hears
+ * that DirectDraw is over */
+static void ddraw_look(void)
 {
-    static DWORD seen;
-    if (!dd_n || dd_n > 8 || GetTickCount() - seen < 2000)
-        return dd_n;
-    seen = GetTickCount();
+    if (!dd_n || dd_n > 8)
+        return;
     for (int i = 0; i < dd_n; i++) {
         HANDLE p = OpenProcess(SYNCHRONIZE, FALSE, dd_pid[i]);
         if (!p || WaitForSingleObject(p, 0) == WAIT_OBJECT_0)
@@ -142,7 +143,26 @@ static int ddraw_used(void)
         drv_ddraw_ends();
         unfit = 0;                      /* the memory was DirectDraw's */
     }
+}
+
+/* whether a program that has used DirectDraw is still there; looked at
+ * every two seconds */
+static int ddraw_used(void)
+{
+    static DWORD seen;
+    if (dd_n && GetTickCount() - seen >= 2000) {
+        seen = GetTickCount();
+        ddraw_look();
+    }
     return dd_n;
+}
+
+/* Before a mode change: ATI2DRAA.DRV writes to its HAL DLL in ReEnable until
+ * it hears that DirectDraw is over, and the DLL went with the last program. */
+void drv_dev_mode(void)
+{
+    drv_dev_reset();
+    ddraw_look();
 }
 
 static int no_use(void)
