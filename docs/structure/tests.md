@@ -108,6 +108,7 @@
 | `DXTEST` | `tests/dxtest.c`, [`tests/dxtest/`](../../tests/dxtest/) | DirectDraw: interfaces, modes, surfaces, Blt with colour keys, stretching and clipping, GetDC, palettes, [page flips and retries](../directx/ddraw.md#page-flips), lost surfaces, Alt+Tab, Mode X, speed; a second run with `W98RW_DDCPU=pentium` |
 | `W16DLG.DLL` | `tests/w16dlg/` (Open Watcom C, `scripts/ow.sh`) | W16TEST exercises a dialog box, GDI, VER, LZEXPAND, MMSYSTEM timers and OpenDriver on W16MID.DRV |
 | `W16FAIL.DLL` | `tests/w16fail.c` (Open Watcom C) | W16TEST check 115 requires the DLL on disk and two failed loads. The QEMU runners check that both calls reached LibMain. |
+| `LFNPROBE.EXE /C` | `tools/lfnprobe/lfnprobe.c` (Open Watcom C) | a 16-bit Windows program W16TEST starts: the [long file name functions](../cleanroom/win16-thunks.md#41-long-file-names) of INT 21h against what Windows 98 SE answers (`lfnref.h`, made by `mkref.py`) |
 | `W16APP.EXE` | `tests/w16app/` (Open Watcom C) | a 16-bit Windows program W16TEST starts with CreateProcess: a Win16 task with a window and a message loop; SETUPX's device installation; DDE with W16TEST in both directions and, started by `SHELL /T`, a group made through Program Manager's DDE server |
 | `W16MID.DRV` | `tests/w16mid/` (Open Watcom C) | MIDI input, output and mixer for WINMM's native backend, also opened by W16DLG |
 | `W16SND.DRV` | `tests/w16snd.asm` | a hand-made 16-bit wave driver (DriverProc, wodMessage) for WINMM's native backend in CI |

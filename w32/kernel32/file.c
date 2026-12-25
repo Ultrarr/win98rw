@@ -1091,12 +1091,19 @@ EXPORT HANDLE WINAPI CreateFileW(LPCWSTR p, DWORD a, DWORD s, LPSECURITY_ATTRIBU
 EXPORT BOOL WINAPI GetFileInformationByHandle(HANDLE h, LPBY_HANDLE_FILE_INFORMATION i)
 {
     DWORD hi = 0, lo = GetFileSize(h, &hi);
+    u32 kh = kio_of(h);
+    struct kinfo ki = { 0 };
     if (lo == INVALID_FILE_SIZE && GetLastError() != NO_ERROR)
         return FALSE;
     memset(i, 0, sizeof *i);
     i->dwFileAttributes = GetFileType(h) == FILE_TYPE_DISK ? FILE_ATTRIBUTE_ARCHIVE : FILE_ATTRIBUTE_NORMAL;
     GetFileTime(h, &i->ftCreationTime, &i->ftLastAccessTime, &i->ftLastWriteTime);
-    GetVolumeInformationA(NULL, NULL, 0, &i->dwVolumeSerialNumber, NULL, NULL, NULL, 0);
+    if (kh && !kio_info(kh, &ki)) {
+        i->dwFileAttributes = ki.attr ? ki.attr : FILE_ATTRIBUTE_NORMAL;
+        i->dwVolumeSerialNumber = ki.serial;
+        i->nFileIndexLow = ki.index;
+    } else
+        GetVolumeInformationA(NULL, NULL, 0, &i->dwVolumeSerialNumber, NULL, NULL, NULL, 0);
     i->nFileSizeHigh = hi;
     i->nFileSizeLow = lo;
     i->nNumberOfLinks = 1;

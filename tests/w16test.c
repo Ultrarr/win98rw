@@ -1713,6 +1713,16 @@ void __stdcall start(void)
     GetExitCodeProcess(pi.hProcess, &code);
     if (code != 42)
         fail(61, "the 16-bit program's exit code (42, or 10 + the failed check)", code);
+    /* LFNPROBE checks INT 21h AX=71xxh, the long file name functions, of
+     * 16-bit code against what Windows 98 SE answers (tools/lfnprobe) */
+    static char lfncmd[] = "LFNPROBE.EXE /C";
+    code = 0xFFFF;
+    if (!CreateProcessA(NULL, lfncmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+        fail(140, "CreateProcess of LFNPROBE.EXE", GetLastError());
+    WaitForSingleObject(pi.hProcess, 60000);
+    GetExitCodeProcess(pi.hProcess, &code);
+    if (code)
+        fail(141, "long file names of 16-bit code (LFNPROBE's lines above)", code);
     /* two programs with one module name, from two directories, at once and
      * then again: each has its own path and data (InstallShield setups) */
     CreateDirectoryA("W16PAIR", NULL);

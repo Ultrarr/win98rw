@@ -65,10 +65,13 @@ $(eval $(call w16disp,W16CRASH,-DCRASH))
 # GlobalDOSFree do with GlobalDOSAlloc's DOS memory (DOSPROBE, F01: the
 # Yamaha DS-XG driver), what DIBENG's DIB_SetPaletteExt does with a display
 # driver's colours (DIBPROBE) and the VDD's PM API replies to functions 85h,
-# BFh and 8Dh (VDDPROBE, C06d)
+# BFh and 8Dh (VDDPROBE, C06d); LFNPROBE: the long file name functions of
+# INT 21h, which W16TEST runs too
 probe16 = $(call ow,$1.EXE,tools/$2/$2.c,-bt=windows -ml -3 -zW -we,windows,$3)
 $(eval $(call probe16,VDSPROBE,vdsprobe,import K_REGOPENKEY KERNEL.217 import K_REGENUMKEY KERNEL.216 \
 	import K_REGQUERYVALUEEX KERNEL.225 import K_REGCLOSEKEY KERNEL.220))
 $(eval $(call probe16,DOSPROBE,dosprobe))
 $(eval $(call probe16,DIBPROBE,dibprobe))
+$(eval $(call probe16,LFNPROBE,lfnprobe))
+$(B)/LFNPROBE.EXE: tools/lfnprobe/lfnref.h
 $(eval $(call probe16,VDDPROBE,vddprobe))

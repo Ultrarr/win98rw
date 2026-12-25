@@ -784,8 +784,9 @@ does for pictures. Not started:
   [`scripts/fatvol.sh`](../cleanroom/fatfsd.md#fat12-and-fat32)) stops in
   about half of the runs in QEMU; the built-in FSD and FAT12 pass
 - [ ] The Winamp browser window stays empty (it hosts Internet Explorer)
-- [ ] Win16: only what drivers, their installers and thunked DLLs call
-  is built in; a missing entry is a logging stub that returns 0
-  ([cleanroom/win16-thunks.md](../cleanroom/win16-thunks.md) §7). Long
-  file names for 16-bit code's INT 21h; serial ports and printing for
-  16-bit code
+- [x] Done (#790). 16-bit code gets [long file names](../cleanroom/win16-thunks.md#41-long-file-names)
+  from INT 21h AX=71xxh, compared with SE call by call (LFNPROBE). Win16 has
+  only what drivers, their installers and thunked DLLs call; a missing
+  entry is a logging stub that returns 0
+  ([cleanroom/win16-thunks.md](../cleanroom/win16-thunks.md) §7). Serial
+  ports and printing for 16-bit code are not planned
