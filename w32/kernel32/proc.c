@@ -153,6 +153,7 @@ static u32 bios_ticks(void)
 }
 
 static int have_clock = -1;
+#define CLOCK_INVERSE (u32)(((1ull << 51) + 1193181) / 1193182)
 
 /* The same from the PIT, without a call into the kernel: programs ask for
  * the time thousands of times a second. Interrupts are off meanwhile: IRQ 0
@@ -160,12 +161,11 @@ static int have_clock = -1;
  * counter can start over a moment before its IRQ 0 comes: from last on it
  * may then look less far than it did to the call before. Until the kernel
  * knows, the time stands still (told), and never goes back. */
-static int pit_clock(u32 *ms, u64 *counts)
+static inline __attribute__((always_inline)) int pit_clock(u32 *ms, u64 *counts)
 {
     static u32 told;                    /* counts, the low half, as last given to anyone */
     u32 flags, d, t, p, now, lo32;
-    u8 lo, hi;
-    if (!hint || !hint->clock.period)
+    if (!hint)
         return 0;
     __asm__ volatile("pushfl\n\tpopl %0\n\tcli" : "=r"(flags) :: "memory");
     p = hint->clock.period;
@@ -173,14 +173,14 @@ static int pit_clock(u32 *ms, u64 *counts)
         __asm__ volatile("pushl %0\n\tpopfl" :: "r"(flags) : "memory", "cc");
         return 0;
     }
-    __asm__ volatile("outb %b2, $0x43\n\tinb $0x40, %b0\n\tmovb %b0, %b1\n\tinb $0x40, %b0"
-                     : "=a"(hi), "=&q"(lo) : "0"((u8)0));   /* latch channel 0 */
-    d = (u32)hi << 8 | lo;              /* what is left of the period, 0: 65536 */
-    if (!d)
-        d = 65536;
-    if (d > p)
-        d %= p;
-    d = d ? p - d : 0;                  /* how far into it */
+    __asm__ volatile("outb %b0, $0x43\n\tinb $0x40, %b0\n\tmovb %b0, %h0\n\tinb $0x40, %b0\n\txchgb %b0, %h0"
+                     : "=a"(d) : "0"(0));   /* latch channel 0: what is left of the period, 0: 65536 */
+    if (d - 1 < p)
+        d = p - d;                      /* how far into it */
+    else {                              /* 0 or, just after a change, more than the period */
+        d = (d ? d : 65536) % p;
+        d = d ? p - d : 0;
+    }
     t = hint->clock.last;
     d = d < t ? p - t + d : d - t;      /* since then: the counter may have started over once */
     t = hint->clock.frac;
@@ -193,18 +193,14 @@ static int pit_clock(u32 *ms, u64 *counts)
     if (counts)
         *counts = hint->clock.counts + d;
     __asm__ volatile("pushl %0\n\tpopfl" :: "r"(flags) : "memory", "cc");
-    for (t += d * 1000; t >= 1193182 * 8; t -= 1193182 * 8)
-        now += 8;
-    for (; t >= 1193182; t -= 1193182)
-        now++;
-    *ms = now;
+    /* t / 1193182 for t < 2^27, without a division: 2^51 / 1193182 */
+    t += d * 1000;
+    *ms = now + ((u32)((u64)t * CLOCK_INVERSE >> 32) >> 19);
     return 1;
 }
 
-static int kclock(u32 *ms, u64 *counts)
+static __attribute__((noinline)) int vendor_clock(u32 *ms, u64 *counts)
 {
-    if (pit_clock(ms, counts))
-        return 1;
     if (have_clock == 0 || !have_vendor)
         return 0;
     u32 eax = W98RW_CLOCK, b = 0, c = 0, d = 0;
@@ -232,7 +228,7 @@ u32 k32_ms(void)
     u32 ms;
     if (hint && hint->slack <= 2)
         return hint->ms;
-    if (kclock(&ms, NULL))
+    if (pit_clock(&ms, NULL) || vendor_clock(&ms, NULL))
         return ms;
     return (u32)((u64)bios_ticks() * 54925 / 1000);
 }
@@ -241,7 +237,7 @@ u64 k32_counts(void)
 {
     u32 ms;
     u64 c;
-    if (kclock(&ms, &c))
+    if (pit_clock(&ms, &c) || vendor_clock(&ms, &c))
         return c;
     return (u64)bios_ticks() * 65536;
 }

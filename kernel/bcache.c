@@ -723,11 +723,11 @@ static int bc_read_(u32 dev, u32 lba, u32 n, void *dst)
     u8 *d = dst;
     int room = 1;
     while (n) {
-        struct bcb *b = find(dev, lba);
+        struct bcb *b = n > 1 ? look(dev, lba) : find(dev, lba);
         if (b) {
             bc_hits++;
             if (d) {
-                memcpy(d, b->data, 512);
+                copy_sector(d, b->data);
                 d += 512;
             }
             touch(b);
@@ -864,24 +864,49 @@ u32 bc_drop(u32 dev)
 u32 bc_dirty_count(void) { return ndirty; }
 u32 bc_dirty_age(void) { return ndirty ? vtd_ms_seen() - dirty_since : 0; }
 
-/* the dirty entries in disk order (heapsort of their indexes) */
 static int before(u32 a, u32 b)
 {
     return B(a)->dev != B(b)->dev ? B(a)->dev < B(b)->dev : B(a)->lba < B(b)->lba;
 }
 
-static void sift(u32 *x, u32 i, u32 n)
+/* the end of the stretch of x in disk order that begins at i; one that goes
+ * down is turned round first */
+static u32 stretch(u32 *x, u32 i, u32 n)
 {
-    for (;;) {
-        u32 c = 2 * i + 1;
-        if (c >= n)
-            return;
-        if (c + 1 < n && before(x[c], x[c + 1]))
-            c++;
-        if (!before(x[i], x[c]))
-            return;
-        u32 t = x[i]; x[i] = x[c]; x[c] = t;
-        i = c;
+    u32 e = i + 1;
+    if (e < n && before(x[e], x[i])) {
+        while (++e < n && before(x[e], x[e - 1]))
+            ;
+        for (u32 l = i, r = e - 1; l < r; l++, r--) {
+            u32 t = x[l]; x[l] = x[r]; x[r] = t;
+        }
+    }
+    while (e < n && !before(x[e], x[e - 1]))
+        e++;
+    return e;
+}
+
+/* n entries into disk order, with room for as many in tmp. What a program
+ * wrote lies in a few ordered stretches, which are merged two at a time: a
+ * heapsort took 10 ms on a 486 for 256 KB, with the interrupts waiting. */
+static void sort_list(u32 *x, u32 n, u32 *tmp)
+{
+    while (n > 1) {
+        for (u32 i = 0, m, e; i < n; i = e) {
+            m = stretch(x, i, n);
+            if (m == n) {
+                if (!i)
+                    return;
+                break;              /* nothing to merge it with in this round */
+            }
+            e = stretch(x, m, n);
+            memcpy(tmp, x + i, (m - i) * sizeof *x);
+            const u32 *l = tmp, *const le = tmp + (m - i);
+            u32 *to = x + i;
+            while (l < le && m < e)
+                *to++ = before(x[m], *l) ? x[m++] : *l++;
+            memcpy(to, l, (u32)(le - l) * sizeof *x);
+        }
     }
 }
 
@@ -898,7 +923,7 @@ static int grow_list(void)
 {
     if (!cap) {
         busy++;                     /* what is borrowed cannot be written out for it */
-        list = heap_alloc(maxbcb * sizeof *list, 0);
+        list = heap_alloc(2 * maxbcb * sizeof *list, 0);   /* the second half is for sort_list */
         busy--;
         cap = list ? maxbcb : 0;
     }
@@ -917,16 +942,6 @@ static void drop_listed(void)
         scan = nbcb;
 }
 
-static void sort_list(u32 *list, u32 n)
-{
-    for (u32 i = n / 2; i-- > 0;)
-        sift(list, i, n);
-    for (u32 e = n; e > 1; e--) {
-        u32 t = list[0]; list[0] = list[e - 1]; list[e - 1] = t;
-        sift(list, 0, e - 1);
-    }
-}
-
 static void dirty_list(void)
 {
     int whole;
@@ -941,7 +956,7 @@ static void dirty_list(void)
             if (ready(B(++scan)))
                 list[drain_n++] = scan;
     } while (!drain_n && !whole);   /* the rest of a round had nothing: the next one */
-    sort_list(list, drain_n);
+    sort_list(list, drain_n, list + cap);
     if (!drain_n && ndirty)
         dirty_since = vtd_ms();
 }
@@ -1230,7 +1245,7 @@ static int bc_pump_(void)
 #define TAIL 16                     /* pages: one request (RUN) */
 #define TAIL_LOOK 4096              /* entries: what was cleaned meanwhile and nobody came for is passed over */
 #define TAIL_MS 100                 /* our choice: the caller comes back sooner, or is gone */
-static u32 tail[TAIL * 8];
+static u32 tail[TAIL * 8], tail_tmp[TAIL * 8];
 static u32 tail_runs, tail_at;      /* so many runs are wanted, as of tail_at */
 
 static int tail_next(void)
@@ -1244,7 +1259,7 @@ static int tail_next(void)
     tail_runs--;
     if (!n)
         return 0;
-    sort_list(tail, n);
+    sort_list(tail, n, tail_tmp);
     if (!send_run(tail, n))
         return 0;
     if (!ndirty)
@@ -1370,10 +1385,10 @@ static int parts_step(u32 state, u32 max)
 }
 
 /* n dirty entries are written now; the disks (bits) that failed */
-static u32 write_list(u32 *x, u32 n)
+static u32 write_list(u32 *x, u32 n, u32 *tmp)
 {
     u32 failed = 0;
-    sort_list(x, n);
+    sort_list(x, n, tmp);
     for (u32 i = 0, j; i < n; i += j) {
         j = gather(x + i, n - i);
         if (write_run(x + i, j))
@@ -1389,7 +1404,7 @@ static void write_tail(u32 pages)
     for (u32 at = nbcb - pages * 8; at < nbcb;)
         if (B(++at)->dirty)
             tail[n++] = at;
-    defer_writes(write_list(tail, n));
+    defer_writes(write_list(tail, n, tail_tmp));
 }
 
 /* drives 0: without the FLUSH CACHE */
@@ -1413,7 +1428,7 @@ static u32 bc_flush_(int dev, int drives)
             else if (write_one(b))
                 failed |= 1u << b->dev;
         }
-        failed |= write_list(list, n);
+        failed |= write_list(list, n, list + cap);
     }
     if (dev < 0)
         delayed = 0;

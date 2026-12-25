@@ -761,6 +761,8 @@ int fat_dir_next(struct vol *v, u32 dir, u32 *idx, const u8 *pat, u8 attr, struc
     struct bcb *b = NULL;
     u32 lfn = ~0u;
     struct dpos p;
+    const u32 mid = *(const u32 *)(pat + 4);    /* a name without '?' in the middle: this must be there */
+    const int plain = pat[4] != '?' && pat[5] != '?' && pat[6] != '?' && pat[7] != '?';
     for (u32 i = *idx;; i++) {
         if (i == *idx || !(i % 16)) {
             /* a new sector: where it is (the chain is walked once) */
@@ -783,6 +785,17 @@ int fat_dir_next(struct vol *v, u32 dir, u32 *idx, const u8 *pat, u8 attr, struc
             }
         }
         const u8 *d = b->data + p.off;
+        if (plain) {                /* past the other names of this sector */
+            const u8 *const from = d, *const last = b->data + 15 * 32;
+            while (*(const u32 *)(d + 4) != mid && d < last && d[0] && (d[11] & 0x3F) != A_LFN)
+                d += 32;
+            if (d != from) {
+                i += (u32)(d - from) / 32;
+                p.idx = p.lfn = i;
+                p.off += (u32)(d - from);
+                lfn = ~0u;
+            }
+        }
         if (!d[0]) {
             bc_put(b);
             *idx = i;               /* stays at the end */

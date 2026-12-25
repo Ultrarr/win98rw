@@ -390,8 +390,27 @@ The idle row moves by itself: whether the kernel's periodic work falls into the
 probe's 2 s decides it. Two local pairs of the Pentium III build gave 0.30 before and 0.21 %
 now, then no difference, the other way round from the table.
 
-What stays: opening a file and reading 256 KB cost 5 to 8 % more on the 486
-than on 23 December, in small steps of the file calls.
+Opening a file and reading 256 KB still cost 5 to 8 % more on the 486
+than on 23 December. That is won back ([#833](https://github.com/Ultrarr/win98rw/pull/833)), local
+QEMU 8.2, 486 with 20 MB, the three builds from one compiler:
+
+| | 23 December (`035bd68`) | `main` at `1a560ec` | now |
+|---|---:|---:|---:|
+| Open and close a file by name | 327 us | 352 us | 313 us |
+| List a folder of 32 files | 2,829 us | 2,934 us | 2,889 us |
+| Create, write 1 KB, close and delete | 912 us | 925 us | 863 us |
+| Write 256 KB | 11.58 ms | 10.03 ms | 9.72 ms |
+| Read 256 KB | 7.60 ms | 8.19 ms | 7.22 ms |
+
+- **The write-back's sorting** ran inside the reads: a heapsort took about 10 ms
+  for the list of changed sectors, also when it was nearly in order, as after
+  a file written front to back. `sort_list` ([bcache.c](../kernel/bcache.c))
+  merges the stretches that are in order already. Its second list takes about 5 KB.
+- **Handles.** ReadFile and WriteFile look for a file first, and for a console,
+  a pipe or a mailslot only when it is none.
+- **Names.** A directory search passes over other names by comparing four bytes in the middle
+  of them; names in one folder often begin alike.
+- Listing a folder is 2 % behind 23 December.
 
 #### The desktop's code on fewer pages
 
@@ -8443,7 +8462,10 @@ half a minute, the same numbers every time; on SE from StartUp):
 - The pixels are the same: STRINGS ([strings.c](../tests/strings.c)), 600 random
   strings on the screen at 8, 16, 24 bits, with the chip, with the older chips' subset
   and without, and on bitmaps.
-- `GetTickCount` reads the chip; SE has a counter in memory.
+- `GetTickCount` reads the chip; SE has a counter in memory, and it shows:
+  on SE's idle desktop the value goes on in steps of 5 ms, and in steps of 1 ms only after
+  `timeBeginPeriod(1)`. Ours always has steps of 1 ms. This stays: programs
+  time their frames with it. After `timeBeginPeriod(1)` ours comes from memory too.
 
 What was still behind then, the same way:
 
@@ -8466,11 +8488,29 @@ What was still behind then, the same way:
   draws text that lies wholly in one visible rectangle, with no
   extra spacing, alignment or underline. All other text goes the way it went.
   A division for every call to the chip (40 clocks on a 486) is gone.
-  What is left is mostly the chip's registers, two dozen port writes, and
+  What was left was mostly the chip's registers, two dozen port writes, and
   looking up the font and the colours.
 - The pixels are the same: GUITEST 299 compares 500 random copies and pictures with an
   array, STRINGS the text; both also with `W98RW_ACCEL=0` and `compat`, at 16 and
   24 bits and with a display driver.
+
+The rest of it ([#833](https://github.com/Ultrarr/win98rw/pull/833)), the same way:
+
+| | before | now | Windows 98 SE |
+|---|---:|---:|---:|
+| `text-ok`: two characters | 39.5 us | 32.1 us | 32.5 us |
+| a line of 62 characters: fixed, Arial, GUI font | 176, 196, 167 us | 172, 192, 163 us | 184, 213, 184 us |
+| `counter`: QueryPerformanceCounter | 4.4 us | 2.7 us | 5.3 us |
+| `ticks`: GetTickCount | 3.8 us | 2.3 us | 0.3 us |
+
+- Text up to 32 pixels wide (`plain_short`) is put together in rows of the
+  width the chip wants, on a small piece of stack, and copied in one go. The last
+  text and background colour are remembered, and the chip's registers are
+  written two at a time.
+- The clock turns the chip's count into milliseconds with one multiplication
+  instead of loops. Why `GetTickCount` stays behind SE is said above.
+- STRINGS draws 300 more strings of one to six characters for this
+  (50 with `/T`), with the chip, `W98RW_ACCEL=0` and `compat`.
 
 ## The reference image
 

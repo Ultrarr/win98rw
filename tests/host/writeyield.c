@@ -47,6 +47,7 @@ static BOOL fail(DWORD e) { SETERR(e); return FALSE; }
 #define ini_changed() ((void)0)
 #define con_obj(h) (-1)
 #define pipe_is(h) 0
+#define file_obj(h) h_get(h, H_FILE)
 #define con_write_file(...) (abort(), 0)
 #define pipe_write(...) (abort(), 0)
 #define slot_is(h) 0

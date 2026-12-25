@@ -4,7 +4,7 @@
  * strings of all lengths in several fonts, cut by a region, with a rectangle,
  * with and without the background, with the program's own spacing. On the
  * screen a string goes through the chip (w32/gdi32/draw/textrows.inc).
- * STRINGS [/T]: 600 strings, or 100. Not a part of GUITEST, whose DOS window
+ * STRINGS [/T]: 600 strings and 300 of a few characters, or 100 and 50. Not a part of GUITEST, whose DOS window
  * needs the memory that these fonts and bitmaps keep, on the 486 with 20 MB. */
 #include "guitest/alone.h"
 
@@ -47,7 +47,7 @@ static struct text_case {
     COLORREF ink, back;
 } c;
 
-static void make_case(int k)
+static void make_case(int k, int brief)
 {
     c.n = k % 8 ? below(k % 3 ? 30 : 100) : 1;
     for (int i = 0; i < c.n; i++) {
@@ -65,6 +65,13 @@ static void make_case(int k)
     SetRect(&c.r, below(60) - 20, below(20) - 10, 100 + below(SW), 10 + below(SH));
     c.ink = RGB(below(2) * 255, below(2) * 255, below(2) * 255);
     c.back = RGB(below(2) * 255, below(2) * 255, below(2) * 255);
+    if (brief) {                        /* text_plain's short way */
+        c.n = 1 + below(6);
+        c.x = below(60);
+        c.y = below(5);
+        c.own = c.extra = c.cut = 0;
+        c.opt = 0;
+    }
 }
 
 static void draw(HDC dc, HFONT f, HRGN cut, COLORREF ink, COLORREF back, COLORREF under, int opaque)
@@ -108,8 +115,8 @@ static void test_strings(int cases)
     all = surface(dc[0], 32, (void **)&got);
     for (int i = 0; i < FONTS; i++)
         f[i] = CreateFontA(fonts[i].h, fonts[i].w, 0, 0, fonts[i].weight, fonts[i].slant, 0, 0, 0, 0, 0, 0, 0, fonts[i].name);
-    for (int k = 0; k < cases; k++) {
-        make_case(k);
+    for (int k = 0; k < cases * 3 / 2; k++) {
+        make_case(k, k >= cases);
         /* four rectangles, with a gap between them */
         HRGN cut = CreateRectRgn(c.r.left + 11, 3, 200 + c.r.left, 17), more = CreateRectRgn(90, 14, 90 + c.r.right / 2, 40);
         CombineRgn(cut, cut, more, RGN_XOR);

@@ -1,4 +1,4 @@
-# 486.out, phases 1-1: 221 functions
+# 486.out, phases 1-1: 222 functions
 CreateDIBitmap
 CreateFontIndirectA
 CreateSolidBrush
@@ -30,6 +30,7 @@ W98RW_GdiResetDC
 W98RW_GdiScreenDC
 W98RW_GdiScreenSize
 W98RW_GdiSetVis
+W98RW_GdiShare
 W98RW_GdiTextInfo
 W98RW_GdiTrackVis
 W98RW_GdiVisHook
@@ -220,7 +221,7 @@ visible
 vlb_allowed
 vsnprintf_
 win_cell
-# 486.out, phases 2-63: 14 functions
+# 486.out, phases 2-63: 15 functions
 CreateRectRgn
 GetTextMetricsA
 SetBkColor
@@ -228,6 +229,7 @@ SetRectRgn
 W98RW_GdiRgnRects
 W98RW_GdiTextAhead
 W98RW_GdiVisPart
+W98RW_ProcessEnd
 face_metrics
 rc_union
 rgn_new

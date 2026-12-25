@@ -505,16 +505,27 @@ static BOOL at_end(OVERLAPPED *ov, BOOL ok, DWORD count, DWORD *out)
     return ok;
 }
 
+/* the object of a file's handle, NULL for a console's, a pipe's or a
+ * mailslot's, which the calls below look for only then */
+static struct hobj *file_obj(HANDLE h)
+{
+    struct hobj *o = h_at(h);
+    return o && o->type == H_FILE ? o : NULL;
+}
+
 /* The public entry knows whether its caller may be switched out. Keep
  * that decision across wrappers such as _lread and CopyFileA. */
 static BOOL read_file(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, u32 wait, int profile)
 {
-    int c = con_obj(h);
-    if (c >= 0)
-        return con_read_file(c, buf, n, got);
-    if (pipe_is(h))
-        return pipe_read(h, buf, n, got);
-    struct hobj *o = h_get(h, H_FILE);
+    struct hobj *o = file_obj(h);
+    if (!o) {
+        int c = con_obj(h);
+        if (c >= 0)
+            return con_read_file(c, buf, n, got);
+        if (pipe_is(h))
+            return pipe_read(h, buf, n, got);
+        fail(ERROR_INVALID_HANDLE);
+    }
     if (got)
         *got = 0;
     if (!o)
@@ -566,7 +577,7 @@ static BOOL read_file(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, u32 wait, int 
 __attribute__((noinline)) EXPORT BOOL WINAPI ReadFile(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, LPOVERLAPPED ov)
 {
     watch_touch(buf, n);
-    if (slot_is(h))
+    if (!file_obj(h) && slot_is(h))
         return slot_read(h, buf, n, got, ov);
     DWORD c = 0;
     if (!at_offset(h, ov))
@@ -596,12 +607,15 @@ static void write_undo(u32 kh, u32 done, u32 size)
 
 static BOOL write_file(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, int profile, u32 wait)
 {
-    int c = con_obj(h);
-    if (c >= 0)
-        return con_write_file(c, buf, n, put);
-    if (pipe_is(h))
-        return pipe_write(h, buf, n, put);
-    struct hobj *o = h_get(h, H_FILE);
+    struct hobj *o = file_obj(h);
+    if (!o) {
+        int c = con_obj(h);
+        if (c >= 0)
+            return con_write_file(c, buf, n, put);
+        if (pipe_is(h))
+            return pipe_write(h, buf, n, put);
+        fail(ERROR_INVALID_HANDLE);
+    }
     if (put)
         *put = 0;
     if (!o)
@@ -693,7 +707,7 @@ static BOOL write_file(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, int profile,
 
 __attribute__((noinline)) EXPORT BOOL WINAPI WriteFile(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, LPOVERLAPPED ov)
 {
-    if (slot_is(h))
+    if (!file_obj(h) && slot_is(h))
         return slot_write(h, buf, n, put, ov);
     u32 wait = 0;
     DWORD c = 0;
