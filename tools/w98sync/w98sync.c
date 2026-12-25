@@ -15,7 +15,10 @@
  * differs from the list, checks each with CRC (which puts it on the
  * list) and says QUIT; the list is written and DOS goes on to W98RW.
  *
- * Usage: W98SYNC [/P:port] [/B:baud] [/W:ms]   (3F8h, 115200, 1000)
+ * It takes the line speed at which the other computer calls: it listens at
+ * 115200 baud for half of the time and at 57600 for the other half.
+ *
+ * Usage: W98SYNC [/P:port] [/B:baud] [/W:ms]   (3F8h, both speeds, 1000)
  * Polled UART, no interrupts: the protocol is one request, one answer.
  * Built with Open Watcom for DOS (large model).
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -37,6 +40,9 @@ typedef unsigned long u32;
 #define MAXF 800
 #define PART "W98LINK.TMP"          /* the clients' name for a file on its way */
 #define LIST_PATH "C:\\W98SYNC.LST"
+#define HALF_MS 300                 /* a frame's bytes do not come further apart */
+#define HELLO_MS 5000               /* a caller who does not read the list wants no sync */
+#define AWAY_MS 60000UL             /* the link broke: the clients try for less */
 
 enum { T_HELLO = 1, T_READ = 4, T_WRITE = 5, T_DEL = 6, T_MKDIR = 7, T_CRC = 9, T_REPLACE = 10,
        T_QUIT = 0x16, T_ERROR = 0xFF };
@@ -550,20 +556,24 @@ static u32 num(const char *s)
 
 int main(int argc, char **argv)
 {
-    u32 baud = 115200, wait_ms = 1000, t0, idle;
+    u32 baud = 0, wait_ms = 1000, t0, idle, came;
     u16 rx_n = 0, at;
-    int i, session = 0, quit = 0;
+    int i, session = 0, listed = 0, second = 0, quit = 0;
     for (i = 1; i < argc; i++) {
         char *a = argv[i];
         if (a[0] != '/' || !a[1] || a[2] != ':')
             continue;
         switch (a[1] | 0x20) {
         case 'p': base = (u16)strtoul(a + 3, NULL, 16); break;
-        case 'b': baud = num(a + 3); break;
+        case 'b':
+            baud = num(a + 3);
+            if (!baud || baud > 115200)
+                return 0;
+            break;
         case 'w': wait_ms = num(a + 3); break;
         }
     }
-    if (!wait_ms || !baud || baud > 115200 || !present())
+    if (!wait_ms || !present())
         return 0;
     ents = _fmalloc(sizeof(struct ent) * MAXF);
     out = _fmalloc(6 + MAXP + 4);
@@ -575,22 +585,36 @@ int main(int argc, char **argv)
         return 0;
     pay = out + 6;
     crc_init();
-    setup(baud);
+    setup(baud ? baud : 115200);
     printf("W98SYNC: listening on %X for %lu ms\n", base, wait_ms);
-    t0 = idle = ticks();
+    t0 = idle = came = ticks();
     while (!quit) {
         int c = getc_();
         if (c < 0) {
             u32 now = ticks();
             if (!session && now - t0 > ms_ticks(wait_ms))
                 break;              /* nobody called */
-            if (session && now - idle > ms_ticks(30000))
+            if (!session && !baud && !second && now - t0 > ms_ticks(wait_ms / 2)) {
+                second = 1;
+                setup(57600);
+                rx_n = 0;
+            }
+            if (session && now - idle > ms_ticks(listed ? AWAY_MS : HELLO_MS))
                 break;              /* the other computer went away */
-            continue;
+            if (session && kbhit()) {
+                while (kbhit())
+                    getch();
+                break;
+            }
+            if (!rx_n || now - came <= ms_ticks(HALF_MS))
+                continue;
+            at = 1;                 /* a frame's rest was lost: the next may be behind it */
+        } else {
+            if (rx_n < 2 * (6 + MAXP + 4))
+                rx[rx_n++] = (u8)c;
+            came = ticks();
+            at = 0;
         }
-        if (rx_n < 2 * (6 + MAXP + 4))
-            rx[rx_n++] = (u8)c;
-        at = 0;
         while (!quit && rx_n - at >= 6) {
             u16 len;
             if (rx[at] != 0xA5 || rx[at + 1] != 0x5A) {
@@ -609,12 +633,23 @@ int main(int argc, char **argv)
                 continue;
             }
             if (!session) {
+                if (rx[at + 2] != T_HELLO) {
+                    at++;           /* meant for the agent: it repeats that later */
+                    continue;
+                }
+                while (kbhit())
+                    getch();
                 load_list();
-                printf("W98SYNC: the other computer calls; %d files on the list\n", nents);
+                printf("W98SYNC: the other computer calls; %d files on the list\n"
+                       "W98SYNC: a key goes on without it\n", nents);
                 session = 1;
+                idle = ticks();
             }
             quit = handle(rx[at + 2], rx[at + 3], rx + at + 6, len);
-            idle = ticks();
+            if (rx[at + 2] == T_READ)
+                listed = 1;
+            if (out[2] != T_ERROR && rx[at + 2] != T_HELLO)
+                idle = ticks();     /* "hello" again and again does not hold up the start */
             at += 6 + len + 4;
         }
         if (at) {

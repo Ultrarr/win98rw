@@ -89,6 +89,11 @@ class LocalFileTest(unittest.TestCase):
                     self.assertEqual(self.local.read_bytes(), data)
                     self.assertEqual(list(self.dir.iterdir()), [self.local])
 
+    def test_get_damaged_answer(self):
+        with mock.patch.object(Agent, "damage", 1):
+            self.assertEqual(self.get(b"new"), 0, self.out)
+        self.assertEqual(self.local.read_bytes(), b"new")
+
     def test_put(self):
         for data in b"", b"x", os.urandom(5000):
             for files in {}, {REMOTE: OLD}, {REMOTE: OLD, PART: b"cut off"}:

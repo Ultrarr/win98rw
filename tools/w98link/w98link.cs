@@ -56,14 +56,15 @@ abstract class Wire : IDisposable
 class SerialWire : Wire
 {
     SerialPort p;
+    bool flow;
     public SerialWire(string name, int baud, bool flow)
     {
         Baud = baud;
+        this.flow = flow;
         p = new SerialPort(name, baud, Parity.None, 8, StopBits.One);
-        p.Handshake = flow ? Handshake.RequestToSend : Handshake.None;
         p.DtrEnable = true;
-        if (!flow)
-            p.RtsEnable = true;     // our RTS up: the kernel's CTS
+        p.RtsEnable = true;         // our RTS up: the kernel's CTS
+        p.WriteTimeout = 2000;
         p.ReadBufferSize = 65536;
         p.WriteBufferSize = 65536;
         p.Open();
@@ -77,7 +78,19 @@ class SerialWire : Wire
             return 0;
         }
     }
-    public override void Write(byte[] b, int n) { p.Write(b, 0, n); }
+    // RTS/CTS only while the far end holds CTS up: with a cable that has no
+    // such wires, or a machine that is off, a write would wait forever
+    public override void Write(byte[] b, int n)
+    {
+        Handshake h = flow && p.CtsHolding ? Handshake.RequestToSend : Handshake.None;
+        if (p.Handshake != h)
+            p.Handshake = h;
+        try {
+            p.Write(b, 0, n);
+        } catch (TimeoutException) {
+            p.DiscardOutBuffer();   // lost: the request is repeated
+        }
+    }
     public override void Dispose() { p.Close(); }
     public SerialPort Port { get { return p; } }
 }
@@ -208,6 +221,33 @@ static class Lz4
     }
 }
 
+// text between frames to the console, without the bytes of damaged frames:
+// those seldom have 16 printable ones in a row
+class Text
+{
+    StringBuilder run = new StringBuilder();    // printable, too few so far
+    bool on;                                    // in a text
+
+    public void Show(byte[] b)
+    {
+        var o = new StringBuilder();
+        foreach (byte c in b) {
+            if (c != 9 && c != 10 && c != 13 && (c < 32 || c > 126)) {
+                run.Clear();
+                on = false;
+                continue;
+            }
+            run.Append((char)c);
+            if (on || run.Length >= 16) {
+                o.Append(run);
+                run.Clear();
+                on = true;
+            }
+        }
+        Console.Error.Write(o);
+    }
+}
+
 // ------------------------------------------------------------ the agent
 class Agent
 {
@@ -221,8 +261,9 @@ class Agent
     byte seq = (byte)new Random().Next(256);
     List<byte> buf = new List<byte>();
     byte[] rd = new byte[8192];
-    public Action<byte[]> Raw = delegate(byte[] b) { Console.Error.Write(Encoding.GetEncoding(866).GetString(b)); };
+    public Action<byte[]> Raw = new Text().Show;
     public int Retries;
+    public int Tries = 8;
     uint proto;                     // the agent's, 0 before it said HELLO
 
     public Agent(Wire wire) { w = wire; }
@@ -267,7 +308,7 @@ class Agent
         buf.RemoveRange(0, n);
     }
 
-    public byte[] Call(int type, byte[] payload, int timeoutMs = 0, int tries = 8)
+    public byte[] Call(int type, byte[] payload, int timeoutMs = 0, int tries = 0)
     {
         seq++;
         byte[] f = new byte[10 + payload.Length];
@@ -276,9 +317,13 @@ class Agent
         Buffer.BlockCopy(payload, 0, f, 6, payload.Length);
         BitConverter.GetBytes(Crc.Of(f, 2, 4 + payload.Length)).CopyTo(f, 6 + payload.Length);
         int wait = timeoutMs > 0 ? timeoutMs : 1000 + f.Length * 20000 / w.Baud;
+        if (tries == 0)
+            tries = Tries;
         for (int t = 0; t < tries; t++) {
-            if (t > 0)
+            if (t > 0) {
                 Retries++;
+                Flush(buf.Count);   // the start of an answer whose rest was lost, or a false one
+            }
             w.Write(f, f.Length);
             var sw = Stopwatch.StartNew();
             while (sw.ElapsedMilliseconds < wait) {
@@ -326,7 +371,7 @@ class Agent
 
     public string Hello(int timeoutMs = 0)
     {
-        byte[] p = Call(HELLO, new byte[0], timeoutMs, timeoutMs > 0 ? 1 : 8);
+        byte[] p = Call(HELLO, new byte[0], timeoutMs, timeoutMs > 0 ? 1 : 0);
         proto = BitConverter.ToUInt32(p, 0);
         int e = Array.IndexOf(p, (byte)0, 12);
         return Encoding.GetEncoding(1252).GetString(p, 12, (e < 0 ? p.Length : e) - 12);
@@ -412,7 +457,7 @@ class Agent
         try {
             Put(data, part, progress);
             Check(data, remote, part);
-            Call(REPLACE, Cat(Str(part), Str(remote)), 120000);
+            Call(REPLACE, Cat(Str(part), Str(remote)), 0, 120);
         } catch (AgentException) {
             try {                       // if the link is still there
                 Call(DEL, Str(part), 1000, 1);
@@ -434,7 +479,9 @@ class Agent
 
     public void Crc32(string remote, out uint size, out uint crc)
     {
-        byte[] p = Call(CRC, Str(remote), 120000);
+        // a large file takes the other side a while: the request is repeated
+        // every second and carried out once
+        byte[] p = Call(CRC, Str(remote), 0, 120);
         size = BitConverter.ToUInt32(p, 0);
         crc = BitConverter.ToUInt32(p, 4);
     }
@@ -486,7 +533,7 @@ class Agent
         return img.ToArray();
     }
 
-    public void Keys(byte[] codes) { Call(KEYS, codes, 60000); }
+    public void Keys(byte[] codes) { Call(KEYS, codes, 0, 60); }
     public void Mouse(int dx, int dy, int buttons, int wheel)
     {
         Call(MOUSE, Cat(U32((uint)dx), U32((uint)dy), U32((uint)buttons), U32((uint)wheel)));
@@ -499,6 +546,49 @@ class Agent
         byte[] t = new byte[p.Length - 4];
         Buffer.BlockCopy(p, 4, t, 0, t.Length);
         return t;
+    }
+
+    // the kernel log as it grows, through broken links and restarts
+    public void Follow(Action<byte[]> show)
+    {
+        uint pos = 0;
+        byte[] tail = new byte[0];
+        bool lost = false;
+        for (;;) {
+            byte[] t;
+            try {
+                if (lost) {
+                    // the same log goes on only if the text before pos is
+                    // what came last; else the machine has restarted
+                    uint at = pos - (uint)tail.Length;
+                    t = Log(ref at);
+                    bool same = tail.Length > 0 && t.Length >= tail.Length;
+                    for (int i = 0; same && i < tail.Length; i++)
+                        same = t[i] == tail[i];
+                    if (!same) {
+                        pos = 0;
+                        tail = new byte[0];
+                    }
+                    Console.Error.WriteLine("w98link: the agent answers again");
+                    lost = false;
+                }
+                t = Log(ref pos);
+            } catch (AgentException) {
+                if (!lost)
+                    Console.Error.WriteLine("w98link: no answer from the agent, waiting for it");
+                lost = true;
+                continue;
+            }
+            show(t);
+            tail = Cat(tail, t);
+            if (tail.Length > 64) {
+                byte[] last = new byte[64];
+                Buffer.BlockCopy(tail, tail.Length - 64, last, 0, 64);
+                tail = last;
+            }
+            if (t.Length == 0)
+                Thread.Sleep(1000);
+        }
     }
 }
 
@@ -647,7 +737,7 @@ w98link PORT COMMAND [ARGS]       PORT: COM3, COM3:57600, tcp:host:port
   type TEXT                       type on the keyboard (\n: Enter)
   keys HEX...                     scan codes (set 1), e.g. 1C 9C
   mouse DX DY [BUTTONS]           move the mouse (buttons: 1 left, 2 right)
-  log [/follow]                   the kernel log
+  log [/follow]                   the kernel log; /follow goes on through restarts
   reboot [/hard] | quit
   watchdog SECONDS                the kernel restarts the machine when the
                                   agent stops for that long (0: off)
@@ -772,17 +862,14 @@ Options: /noflow (no RTS/CTS).";
                 return 0;
             case "log": {
                 uint pos = 0;
-                bool follow = Has(a, "/follow");
                 var enc = Encoding.GetEncoding(866);
-                for (;;) {
-                    byte[] t = ag.Log(ref pos);
-                    Console.Write(enc.GetString(t));
-                    if (t.Length == 0) {
-                        if (!follow)
-                            return 0;
-                        Thread.Sleep(1000);
-                    }
-                }
+                Action<byte[]> show = delegate(byte[] b) { Console.Write(enc.GetString(b)); };
+                if (Has(a, "/follow"))
+                    ag.Follow(show);
+                byte[] t;
+                while ((t = ag.Log(ref pos)).Length > 0)
+                    show(t);
+                return 0;
             }
             case "reboot":
                 ag.Call(Agent.REBOOT, BitConverter.GetBytes(Has(a, "/hard") ? 1u : 0u));
@@ -797,6 +884,7 @@ Options: /noflow (no RTS/CTS).";
                 var sp = w as SerialWire;
                 if (sp == null)
                     throw new AgentException("reset needs a serial port");
+                Thread.Sleep(300);      // a break counts only after a silence
                 for (int i = 0; i < 3; i++) {
                     sp.Port.BreakState = true;
                     Thread.Sleep(300);
@@ -844,6 +932,7 @@ Options: /noflow (no RTS/CTS).";
                 throw new AgentException("the loader did not call (W98SYNC in FDCONFIG.SYS?)");
         }
         Console.WriteLine(line);
+        ag.Tries = 40;                  // the loader waits a minute for a broken link
         var have = new Dictionary<string, KeyValuePair<long, uint>>(StringComparer.OrdinalIgnoreCase);
         foreach (string ln in Encoding.GetEncoding(1252).GetString(ag.Get("?LIST")).Split('\n')) {
             string[] p = ln.Trim().Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
@@ -925,7 +1014,7 @@ Options: /noflow (no RTS/CTS).";
     static int Shot(Agent ag, string file, int bpp)
     {
         int w, h, bits;
-        byte[] hd = ag.Call(Agent.SHOT, BitConverter.GetBytes((uint)bpp), 30000);
+        byte[] hd = ag.Call(Agent.SHOT, BitConverter.GetBytes((uint)bpp), 0, 120);
         w = (int)BitConverter.ToUInt32(hd, 0);
         h = (int)BitConverter.ToUInt32(hd, 4);
         bits = (int)BitConverter.ToUInt32(hd, 8);
