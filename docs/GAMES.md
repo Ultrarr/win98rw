@@ -340,6 +340,53 @@ What the games needed:
 
 Scripts and the machine: win98helpers `templates/cloud86box/d3dgames`.
 
+### 3DMark on the Rage Pro PCI
+
+25 December 2026, the machine of the section above with 8 MB on the card, BASE,
+one run each. 3DMark2000: 640x480x16, 16-bit depth, triple buffer, "D3D Software
+T&L", without the fill rate, texture, bump and quality tests. 3DMark99 Max: the free
+version, all its tests, 800x600x16.
+
+| 3DMark2000 | Windows 98 SE | win98rw | of SE |
+|---|---|---|---|
+| Score | 674 | 570 | 85% |
+| CPU speed | 32 | 27 | 84% |
+| Game 1, low / medium / high detail, fps | 14.3 / 8.1 / 2.5 | 12.3 / 7.0 / 2.1 | 84 to 86% |
+| Game 2, low / medium / high detail, fps | 19.1 / 8.1 / 4.2 | 15.5 / 7.0 / 3.6 | 81 to 86% |
+| High polygon count, 1 / 4 lights, KTriangles/s | 355 / 218 | 275 / 196 | 77 and 90% |
+
+| 3DMark99 Max | Windows 98 SE | win98rw | of SE |
+|---|---|---|---|
+| Score | 1671 | 1435 | 86% |
+| Synthetic CPU 3D speed | 1785 | 1779 | 100% |
+| Race, fps | 17.1 | 15.4 | 90% |
+| First Person, fps | 16.3 | 13.4 | 82% |
+| 2 MB / 4 MB / 8 MB of textures, fps | 1333 / 763 / 2.4 | 904 / 503 / 2.4 | 68, 66 and 100% |
+
+Before this comparison win98rw had 526 in 3DMark99. In 3DMark2000 it had 422 with
+the batches below already in; without them its games ran at half of SE's rate or less.
+What was slow, all of it in our Direct3D:
+
+- Every draw call went to the driver by itself. It now waits for
+  [the others of the scene](cleanroom/d3dhal.md#batches), as on SE.
+- Transformation and lighting take half the cycles for a vertex, with the
+  same results bit for bit.
+- Each draw call searched a list of all the texture copies, looked at every mipmap
+  level and compared the material. A hash table and
+  [a counter of changes](directx/ddraw.md) do that now.
+
+What is left is our own processor time for a draw call and a vertex: in Game 1 two
+thirds of the time is in `D3DIM.DLL`. The scores count the guest's time; an emulator that
+makes the guest wait for the card gave the same ones.
+
+3DMark99's Result Browser refused its file: a program that starts another one with an
+unquoted path [gets quotes in the child's command line](testing/win32.md) on SE.
+Its window still opens behind 3DMark's. In 3DMark2000's Game 2 both systems
+show magenta patches. The high detail tests need swap space: a disk with 32 MB
+free was too small, 500 MB is enough.
+
+Scripts: win98helpers `templates/cloud86box/d3dmark`.
+
 ### Alt+Tab in games
 
 On 23 and 24 December Alt+Tab away and back, twice in each place, was tried on

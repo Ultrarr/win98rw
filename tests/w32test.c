@@ -1233,6 +1233,17 @@ static void limits_test(void)
         fail(142, "no command line: the child gets its quoted name as one");
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
+    /* the same name as the first words of the command line, without quotes:
+     * the child finds them there (3DMark 99's Result Browser) */
+    char words[48];
+    lstrcpyA(words, "  C:\\W32 SP\\W32TEST.EXE  /Q");
+    if (!CreateProcessA(NULL, words, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+        fail(142, "CreateProcess of an unquoted name with a blank");
+    if (WaitForSingleObject(pi.hProcess, 10000) != WAIT_OBJECT_0 ||
+        !GetExitCodeProcess(pi.hProcess, &code) || code != 0)
+        fail(142, "a name with a blank gets quotes in the command line");
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
     DeleteFileA(spaced);
     RemoveDirectoryA("C:\\W32 SP");
     say("W32TEST: a program name with a blank and no command line\r\n");
@@ -2267,13 +2278,13 @@ void __stdcall start(void)
     testmode = has(cmd, 't');
     int child = 0;
     {
-        /* started by check 142 (limits_test) with no command line */
+        /* started by check 142 (limits_test) with no command line, and with one */
         char m[MAX_PATH], path[MAX_PATH];
         static const char spaced[] = "C:\\W32 SP\\W32TEST.EXE";
         if (GetModuleFileNameA(NULL, m, sizeof m) &&
             (!lstrcmpiA(m, spaced) || (GetLongPathNameA(m, path, sizeof path) && !lstrcmpiA(path, spaced)))) {
             parent_module_test();
-            ExitProcess(lstrcmpA(cmd, "\"C:\\W32 SP\\W32TEST.EXE\"") ? 1 : 0);
+            ExitProcess(lstrcmpA(cmd, "\"C:\\W32 SP\\W32TEST.EXE\"") && lstrcmpA(cmd, "\"C:\\W32 SP\\W32TEST.EXE\"  /Q") ? 1 : 0);
         }
     }
     for (const char *p = cmd; *p; p++)

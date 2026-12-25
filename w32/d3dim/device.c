@@ -22,7 +22,7 @@ const IDirect3DDevice2Vtbl dev2_vt;
 const IDirect3DDevice3Vtbl dev3_vt;
 const IDirect3DDevice7Vtbl dev7_vt;
 
-struct device *dev_from(void *iface)
+static inline __attribute__((always_inline)) struct device *device_of(void *iface)
 {
     if (!iface)
         return NULL;
@@ -33,6 +33,7 @@ struct device *dev_from(void *iface)
     if (vt == &dev1_vt) return CONTAINING_RECORD(iface, struct device, i1);
     return NULL;
 }
+struct device *dev_from(void *iface) { return device_of(iface); }
 #define DEV(i) dev_from(i)
 
 static void *dev_iface(struct device *d)
@@ -650,6 +651,7 @@ void dev_forget_handle(DWORD h)
  * behind. */
 void dev_all_contexts_gone(void)
 {
+    pipe_wait(NULL);
     for (; devices; devices = devices->next)
         if (devices->drv->display)
             context_destroy(devices);
@@ -658,6 +660,8 @@ void dev_all_contexts_gone(void)
 static void dev_destroy(struct device *d)
 {
     TRACE("device %p goes\n", d);
+    if (d->batch_drawn && !targets_lost(d))
+        pipe_flush(d, NULL, 0, 0);
     for (struct device **p = &devices; *p; p = &(*p)->next)
         if (*p == d) {
             *p = d->next;
@@ -830,7 +834,8 @@ static HRESULT WINAPI d_EndScene(void *This)
     if (!d->in_scene)
         return D3DERR_SCENE_NOT_IN_SCENE;
     d->in_scene = 0;
-    HRESULT hr = pipe_flush(d, NULL, 0, 0);
+    /* a DirectX 7 driver gets the end of the scene with the last draws */
+    HRESULT hr = d->drv->native ? D3D_OK : pipe_flush(d, NULL, 0, 0);
     if (d->drv->display) {
         HRESULT end = hal_scene(d, D3DHAL_SCENE_CAPTURE_END);
         return FAILED(hr) ? hr : end;
@@ -1180,9 +1185,12 @@ static HRESULT WINAPI d_GetTextureStageState(void *This, DWORD stage, D3DTEXTURE
 
 static HRESULT WINAPI d_SetTextureStageState(void *This, DWORD stage, D3DTEXTURESTAGESTATETYPE t, DWORD v)
 {
-    struct device *d = DEV(This);
+    struct device *d = device_of(This);
     if (stage >= STAGES || (DWORD)t >= TSS_MAX || !t)
         return DDERR_INVALIDPARAMS;
+    /* games set the whole stage for every draw call: nothing new, for the driver either */
+    if (d->tss[stage][t] == v && d->dtss[stage][t] == v && !d->recording && t != D3DTSS_ADDRESS && t != D3DTSS_TEXTUREMAP)
+        return D3D_OK;
     dev_set_tss(d, stage, t, v);
     return D3D_OK;
 }

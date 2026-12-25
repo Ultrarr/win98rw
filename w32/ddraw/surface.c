@@ -532,6 +532,7 @@ static void att_sync(struct surface *s)
         next = n;
     }
     s->lcl.lpAttachList = next;
+    dd_changes++;
     if (next)
         s->lcl.dwFlags |= DDRAWISURF_ATTACHED;
     else
@@ -1404,6 +1405,7 @@ static HRESULT WINAPI s_Lock(void *This, RECT *rect, void *desc, DWORD flags, HA
         return DDERR_INVALIDPARAMS;
     if (s->locked || s->dc)
         return DDERR_SURFACEBUSY;
+    d3d_sync(s);
     if (s->desc.ddpfPixelFormat.dwRGBBitCount < 8 && !is_dxt(s) && rect && rect->left)
         return DDERR_INVALIDPARAMS;
     DDHAL_LOCKDATA l = { &dd_gbl, &s->lcl, rect != NULL, { 0, 0, 0, 0 }, NULL, DD_OK, NULL, flags };
@@ -1564,6 +1566,7 @@ static HRESULT WINAPI s_GetDC(void *This, HDC *out)
         return DDERR_INVALIDPIXELFORMAT;
     if (s->desc.ddpfPixelFormat.dwFlags & DDPF_ZBUFFER)
         return DDERR_CANTCREATEDC;
+    d3d_sync(s);
     struct surface_dib bi;
     describe_dib(s, &bi);
     struct bsurf px = bits_of(s);
@@ -1777,6 +1780,9 @@ static HRESULT WINAPI s_Blt(void *This, RECT *drect, void *src_iface, RECT *srec
         return DDERR_SURFACELOST;
     if (d->locked || d->dc || (s && (s->locked || s->dc)))
         return DDERR_SURFACEBUSY;
+    d3d_sync(d);
+    if (s)
+        d3d_sync(s);
     int fill = (flags & (DDBLT_COLORFILL | DDBLT_DEPTHFILL)) ||
                ((flags & DDBLT_ROP) && (fx->dwROP == BLACKNESS || fx->dwROP == WHITENESS));
     if (!fill && !s)
@@ -1870,6 +1876,8 @@ static HRESULT WINAPI s_BltFast(void *This, DWORD x, DWORD y, void *src_iface, R
         return DDERR_SURFACELOST;
     if (d->locked || d->dc || s->locked || s->dc)
         return DDERR_SURFACEBUSY;
+    d3d_sync(d);
+    d3d_sync(s);
     if (!dxt_converts(d, s) &&
         (!same_format(&d->desc.ddpfPixelFormat, &s->desc.ddpfPixelFormat) || d->desc.ddpfPixelFormat.dwRGBBitCount < 8))
         return DDERR_UNSUPPORTED;
@@ -2017,6 +2025,7 @@ static HRESULT WINAPI s_Flip(void *This, void *target_iface, DWORD flags)
         if (c->chain == f)
             break;
     }
+    d3d_sync(NULL);
     int waits = (flags & DDFLIP_NOVSYNC) ? 0 : (flags & 0x0F000000) >> 24;
     if (waits < 1 && !(flags & DDFLIP_NOVSYNC))
         waits = 1;
@@ -2248,6 +2257,7 @@ static HRESULT WINAPI s_SetSurfaceDesc(void *This, void *desc, DWORD flags)
         return DDERR_INVALIDPARAMS;
     if (s->is_primary || s->in_vram || s->root || s->natt || s->locked || s->dc)
         return DDERR_INVALIDSURFACETYPE;
+    d3d_sync(s);
     if (s->fourcc_tex) {
         /* only other memory of the same layout */
         if ((d.dwFlags & ~(DDSD_LPSURFACE | DDSD_PIXELFORMAT)) ||
@@ -2353,6 +2363,7 @@ static HRESULT WINAPI s_SetPalette(void *This, IDirectDrawPalette *pi)
         pal_attach(p);
     struct palette *old = s->pal;
     s->pal = p;
+    dd_changes++;
     s->lcl.lpDDPalette = p ? &p->driver : NULL;
     if (old)
         pal_detach(old);
@@ -2704,6 +2715,7 @@ static HRESULT WINAPI s_Set##name(void *This, DWORD v)                          
     if (!(s->desc.ddsCaps.dwCaps2 & DD_MANAGED))                                \
         return DDERR_INVALIDPARAMS;                                             \
     s->field = v;                                                               \
+    dd_changes++;                                                               \
     return DD_OK;                                                               \
 }                                                                               \
 static HRESULT WINAPI s_Get##name(void *This, DWORD *v)                         \
@@ -2797,6 +2809,7 @@ static void lose(struct surface *s)
 
 void surf_lose_vram(struct ddraw *dd)
 {
+    d3d_sync(NULL);
     for (struct surface *s = dd->surfaces; s; s = s->next) {
         if (!chain_root(s)->is_primary) {
             if (!s->root) {             /* the levels before the root that holds their memory */

@@ -16,8 +16,10 @@
  * exactly. Lighting is in camera space.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
+#pragma GCC optimize("O2")      /* the DLL is built for size, but every vertex goes through here */
 #include "d3di.h"
 
+/* the bits in transform_single's order */
 #define C_LEFT 1
 #define C_RIGHT 2
 #define C_TOP 4
@@ -59,11 +61,15 @@ static void mono3(float o[3])
     o[0] = o[1] = o[2] = y;
 }
 
+/* the bits of a float: its sign and its size against another one of the
+ * same sign compare as whole numbers, without the FPU's flags */
+static inline int bits(float f) { return ((union { float f; int i; }){ f }).i; }
+
 /* v scaled to the length len into o (may be v); a zero v leaves o alone */
 static inline void to_length(float o[3], const float v[3], float len)
 {
     float l2 = dot3(v, v);
-    if (l2 > 0) {
+    if (bits(l2) > 0) {
         float k = len / sqrtf_(l2);
         o[0] = v[0] * k; o[1] = v[1] * k; o[2] = v[2] * k;
     }
@@ -106,6 +112,7 @@ static void lights_update(struct device *d)
         light_color(d, a->diffuse, &l->dcvDiffuse);
         light_color(d, a->specular, &l->dcvSpecular);
         light_color(d, a->ambient, &l->dcvAmbient);
+        a->ambient_on = a->ambient[0] != 0 || a->ambient[1] != 0 || a->ambient[2] != 0;
         a->range2 = l->dvRange * l->dvRange;
         a->att0 = l->dvAttenuation0;
         a->att1 = l->dvAttenuation1;
@@ -158,8 +165,31 @@ int geom_guard(const struct device *d, struct rectf *r)
     return d->drv->native && r->left < r->right && r->top < r->bottom;
 }
 
+/* The material of the light state handle, which the program may have
+ * changed. Only the lighting asks for it. */
+static void material_now(struct device *d)
+{
+    if (d->ver >= 7)
+        return;
+    struct material *m = d->lightstate[D3DLIGHTSTATE_MATERIAL] ? mat_by_handle(d->lightstate[D3DLIGHTSTATE_MATERIAL]) : NULL;
+    D3DMATERIAL7 n;
+    memset(&n, 0, sizeof n);
+    if (m) {
+        n.diffuse = m->m.diffuse;
+        n.ambient = m->m.ambient;
+        n.specular = m->m.specular;
+        n.emissive = m->m.emissive;
+        n.power = m->m.power;
+    }
+    if (memcmp(&n, &d->mat, sizeof n)) {
+        d->mat = n;
+        d->dirty |= DIRTY_LIGHTS;
+    }
+}
+
 void geom_update(struct device *d)
 {
+    material_now(d);
     if (d->dirty & (DIRTY_XFORM | DIRTY_VP)) {
         D3DMATRIX f;
         mat_mul(&d->m_wv, &d->world, &d->view);
@@ -234,7 +264,7 @@ void geom_update(struct device *d)
     d->dirty = 0;
 }
 
-static inline DWORD rd32(const BYTE *p) { DWORD v; memcpy(&v, p, 4); return v; }
+static inline DWORD rd32(const BYTE *p) { return *(const DWORD __attribute__((may_alias)) *)p; }
 
 static inline void unpack(DWORD c, float o[4])
 {
@@ -331,34 +361,265 @@ static void texout_vertex(const struct texout *o, const struct vsrc *s, DWORD k,
     }
 }
 
-static DWORD process_single(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *out, WORD *codes, int light)
+/* where a colour of the lighting is read for every vertex: in the vertex's
+ * colours c1 and c2 (used1, used2: they are needed), or the material's */
+static const float *material_source(int src, const struct vsrc *s, const D3DCOLORVALUE *mat, const float *c1,
+                                    const float *c2, int *used1, int *used2)
 {
-    const float (*m)[4] = (const float (*)[4])&d->m_clip;
+    if (src == D3DMCS_COLOR1 && s->diffuse) {
+        *used1 = 1;
+        return c1;
+    }
+    if (src == D3DMCS_COLOR2 && s->specular) {
+        *used2 = 1;
+        return c2;
+    }
+    return &mat->r;
+}
+
+#define SIGN(f, to) ((DWORD)bits(f) >> 31 << (to))
+
+/* 0..1 as 0..255 to the nearest, as rgba_to_d3dcolor: 1.5 * 2^23 moves the
+ * whole number to the low bits of the mantissa */
+static inline DWORD to_255(float f)
+{
+    int i = bits(f);
+    return i <= 0 ? 0 : i >= 0x3F800000 ? 255 : (DWORD)bits(f * 255.0f + 12582912.0f) & 255;
+}
+
+static inline DWORD to_color(float r, float g, float b)
+{
+    return to_255(r) << 16 | to_255(g) << 8 | to_255(b);
+}
+
+/* the position in camera space of a vertex with nb matrices, and the
+ * weight of each */
+static void blend_position(const struct device *d, const struct vsrc *s, const float *p, float pc[3], float bw[4])
+{
+    DWORD posf = s->fvf & D3DFVF_POSITION_MASK;
+    int nb = d->nblend, nw = posf >= D3DFVF_XYZB1 && posf <= D3DFVF_XYZB5 ? (int)((posf - D3DFVF_XYZB1) / 2 + 1) : 0;
+    float rest = 1;
+    for (int b = 0; b < nb - 1; b++) {
+        bw[b] = b < nw ? p[3 + b] : 0;
+        rest -= bw[b];
+    }
+    bw[nb - 1] = rest;
+    pc[0] = pc[1] = pc[2] = 0;
+    for (int b = 0; b < nb; b++) {
+        const float (*w)[4] = (const float (*)[4])&d->m_wvn[b];
+        for (int j = 0; j < 3; j++)
+            pc[j] += bw[b] * ROW(w, p[0], p[1], p[2], j);
+    }
+}
+
+/* A vector times a matrix, in the order of ROW. In assembler because the
+ * Pentium starts an addition or multiplication every cycle but needs three
+ * for the result, and GCC computes one coordinate after the other. */
+#define FPU_CLOBBER "memory", "st", "st(1)", "st(2)", "st(3)", "st(4)", "st(5)", "st(6)", "st(7)"
+#define MUL(v, m) "flds " v "(%0)\n\tfmuls " m "(%1)\n\t"
+
+static inline void mul_row4(const float *p, const float (*m)[4], float *o)
+{
+#define ADD4 "fxch %%st(3)\n\tfaddp %%st, %%st(7)\n\tfaddp %%st, %%st(4)\n\tfaddp %%st, %%st(4)\n\tfaddp %%st, %%st(1)\n\t"
+    __asm__ volatile(MUL("0", "0") MUL("0", "4") MUL("0", "8") MUL("0", "12")
+                     MUL("4", "16") MUL("4", "20") MUL("4", "24") MUL("4", "28") ADD4
+                     MUL("8", "32") MUL("8", "36") MUL("8", "40") MUL("8", "44") ADD4
+                     "fadds 60(%1)\n\tfxch %%st(1)\n\tfadds 56(%1)\n\tfxch %%st(2)\n\t"
+                     "fadds 52(%1)\n\tfxch %%st(3)\n\tfadds 48(%1)\n\tfxch %%st(1)\n\t"
+                     "fstps 12(%2)\n\tfstps (%2)\n\tfstps 8(%2)\n\tfstps 4(%2)"
+                     :: "r"(p), "r"(m), "r"(o) : FPU_CLOBBER);
+#undef ADD4
+}
+
+#define ADD3 "fxch %%st(2)\n\tfaddp %%st, %%st(5)\n\tfaddp %%st, %%st(3)\n\tfaddp %%st, %%st(1)\n\t"
+static inline void mul_row3(const float *p, const float (*m)[4], float *o)
+{
+    __asm__ volatile(MUL("0", "0") MUL("0", "4") MUL("0", "8")
+                     MUL("4", "16") MUL("4", "20") MUL("4", "24") ADD3
+                     MUL("8", "32") MUL("8", "36") MUL("8", "40") ADD3
+                     "fadds 56(%1)\n\tfxch %%st(1)\n\tfadds 52(%1)\n\tfxch %%st(2)\n\tfadds 48(%1)\n\t"
+                     "fxch %%st(1)\n\tfstps 8(%2)\n\tfstps (%2)\n\tfstps 4(%2)"
+                     :: "r"(p), "r"(m), "r"(o) : FPU_CLOBBER);
+}
+
+/* a normal: a matrix of three rows of three */
+static inline void mul_normal(const float *p, const float (*m)[3], float *o)
+{
+    __asm__ volatile(MUL("0", "0") MUL("0", "4") MUL("0", "8")
+                     MUL("4", "12") MUL("4", "16") MUL("4", "20") ADD3
+                     MUL("8", "24") MUL("8", "28") MUL("8", "32") ADD3
+                     "fxch %%st(2)\n\tfstps (%2)\n\tfstps 4(%2)\n\tfstps 8(%2)"
+                     :: "r"(p), "r"(m), "r"(o) : FPU_CLOBBER);
+}
+
+/* From clip space to the screen: k holds the scales of x, y, z and what is
+ * added to them. The caller has begun 1/w (iw), which a Pentium computes
+ * beside whole numbers. */
+static inline void to_viewport(struct tlv *t, float iw, const float k[6])
+{
+    __asm__ volatile("flds (%1)\n\tfadds 12(%1)\n\tflds 4(%1)\n\tfadds 12(%1)\n\tflds 8(%1)\n\t"
+                     "fmul %%st(3), %%st\n\tfxch %%st(1)\n\tfmul %%st(3), %%st\n\tfxch %%st(2)\n\tfmul %%st(3), %%st\n\t"
+                     "fxch %%st(1)\n\tfmuls 8(%2)\n\tfxch %%st(1)\n\tfmuls (%2)\n\tfxch %%st(2)\n\tfmuls 4(%2)\n\t"
+                     "fxch %%st(1)\n\tfadds 20(%2)\n\tfxch %%st(2)\n\tfadds 12(%2)\n\tfxch %%st(1)\n\tfadds 16(%2)\n\t"
+                     "fxch %%st(2)\n\tfstps 8(%1)\n\tfstps (%1)\n\tfstps 4(%1)\n\tfsts 12(%1)"
+                     : "+t"(iw) : "r"(t), "r"(k)
+                     : "memory", "st(1)", "st(2)", "st(3)", "st(4)", "st(5)", "st(6)", "st(7)");
+}
+
+/* Positions and clip codes. A vertex with a code stays in clip space in
+ * x/y/z/rhw: the screen mapping needs w > 0, and comes after the clipping */
+static DWORD transform_single(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *t, WORD *codes)
+{
+    int blend = d->nblend > 1;
+    const float (*m)[4] = (const float (*)[4])(blend ? &d->m_pf : &d->m_clip);
+    float e0 = d->edge[0], e1 = d->edge[1], e2 = d->edge[2], e3 = d->edge[3];
+    /* no side lies inside the viewport: -w <= x, y <= w and 0 <= z <= w is enough */
+    int wide = e0 <= -1 && e1 >= 1 && e2 <= -1 && e3 >= 1 && !d->nuplanes;
+    const float k[6] = { d->vp_scale[0], d->vp_scale[1], d->vp_scale[2], d->vp_low[0], d->vp_low[1], d->vp_off[2] };
+    const BYTE *pos = s->pos + first * s->pos_s;
+    DWORD and_ = 0xFFFF;
+    for (DWORD i = 0; i < n; i++, t++, pos += s->pos_s) {
+        const float *p = (const float *)pos;
+        float pc[3], bw[4], iw;
+        if (blend) {
+            blend_position(d, s, p, pc, bw);
+            p = pc;
+        }
+        mul_row4(p, m, &t->x);
+        __asm__ volatile("fld1\n\tfdivs %1" : "=t"(iw) : "m"(t->rhw));
+        typedef DWORD __attribute__((may_alias)) word;
+        const word *b = (const word *)t;
+        if (wide && (int)b[3] > 0 && (b[0] & 0x7FFFFFFF) <= b[3] && (b[1] & 0x7FFFFFFF) <= b[3] && b[2] <= b[3]) {
+            codes[i] = 0;
+            and_ = 0;
+            to_viewport(t, iw, k);
+            continue;
+        }
+        float cx = t->x, cy = t->y, cz = t->z, cw = t->rhw;
+        /* a side's bit is the sign of the distance; + 0 makes -0 inside */
+        DWORD c = SIGN(cx - e0 * cw, 0) | SIGN(e1 * cw - cx, 1) | SIGN(e3 * cw - cy, 2) | SIGN(cy - e2 * cw, 3) |
+                  SIGN(cz + 0.0f, 4) | SIGN(cw - cz, 5);
+        for (int u = 0; u < d->nuplanes; u++) {
+            const float *pl = d->uplane[u];
+            if (cx * pl[0] + cy * pl[1] + cz * pl[2] + cw * pl[3] < 0)
+                c |= C_USER0 << u;
+        }
+        codes[i] = (WORD)c;
+        and_ &= c;
+        if (!c)
+            to_viewport(t, iw, k);
+    }
+    return n ? and_ : 0;
+}
+
+/* The light that a vertex gets, as sums over the lights: for the ambient,
+ * diffuse and specular colour. Point lights cost two divisions and a root:
+ * a light behind the surface that has no ambient part gives nothing and
+ * is left before them. */
+struct sums { float a[3], d[3], s[3]; };
+
+static void light_vertex(const struct device *d, const float pc[3], const float nn[3], const float view[3], int spec_on,
+                         struct sums *o)
+{
+    o->a[0] = o->a[1] = o->a[2] = o->d[0] = o->d[1] = o->d[2] = o->s[0] = o->s[1] = o->s[2] = 0;
+    for (const struct alight *a = d->alights, *end = a + d->nactive; a < end; a++) {
+        float L[3], att = 1, nl;
+        if (a->type == D3DLIGHT_DIRECTIONAL) {
+            L[0] = a->dir[0]; L[1] = a->dir[1]; L[2] = a->dir[2];
+            nl = dot3(nn, L);
+        } else {
+            L[0] = a->pos[0] - pc[0]; L[1] = a->pos[1] - pc[1]; L[2] = a->pos[2] - pc[2];
+            float d2 = dot3(L, L);
+            if (bits(d2) > bits(a->range2))
+                continue;
+            nl = dot3(nn, L);
+            if (bits(nl) <= 0 && !a->ambient_on)
+                continue;
+            float dist = sqrtf_(d2);
+            if (bits(dist) > 0) {
+                float il = 1.0f / dist;
+                L[0] *= il; L[1] *= il; L[2] *= il;
+                nl = dot3(nn, L);
+            }
+            float den = a->att0 + a->att1 * dist + a->att2 * d2;
+            att = bits(den) > 0 ? 1.0f / den : 1;
+            if (a->type == D3DLIGHT_SPOT) {
+                /* the spot axis points away from the light: a->dir is its negation */
+                float rho = dot3(L, a->dir);
+                if (rho <= a->cos_phi)
+                    continue;
+                if (rho < a->cos_theta) {
+                    float t2 = (rho - a->cos_phi) / (a->cos_theta - a->cos_phi);
+                    att *= a->falloff == 1.0f ? t2 : powf_(t2, a->falloff);
+                }
+            }
+        }
+        if (a->ambient_on) {
+            o->a[0] += a->ambient[0] * att;
+            o->a[1] += a->ambient[1] * att;
+            o->a[2] += a->ambient[2] * att;
+        }
+        if (bits(nl) <= 0)
+            continue;
+        o->d[0] += a->diffuse[0] * nl * att;
+        o->d[1] += a->diffuse[1] * nl * att;
+        o->d[2] += a->diffuse[2] * nl * att;
+        if (spec_on) {
+            float h[3] = { L[0] + view[0], L[1] + view[1], L[2] + view[2] };
+            float hl = dot3(h, h);
+            if (hl > 0) {
+                float nh = dot3(nn, h) / sqrtf_(hl);
+                if (nh > 0) {
+                    float f = powf_(nh, d->mat.power) * att;
+                    for (int j = 0; j < 3; j++)
+                        o->s[j] += a->specular[j] * f;
+                }
+            }
+        }
+    }
+}
+
+/* Colours, fog and texture coordinates */
+static void shade_single(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *t, int light)
+{
     const float (*wv)[4] = (const float (*)[4])&d->m_wv;
     const DWORD *rs = d->rs;
-    const float *e = d->edge;
-    DWORD and_ = 0xFFFF;
     struct texout to[2];
     int tneed = texout_setup(d, s, to);
-    int plain_tex = 1;                  /* stage n takes set n as it is */
+    int sets_as_given = 1;              /* stage n takes set n as it is */
     for (int st = 0; st < 2 && !d->sets_given; st++)
         if (to[st].gen || to[st].m || (d->tss[st][D3DTSS_TEXCOORDINDEX] & 0xFFFF) != (DWORD)st)
-            plain_tex = 0;
+            sets_as_given = 0;
+    /* and both sets are missing or have two numbers */
+    typedef DWORD __attribute__((may_alias)) word;
+    static const DWORD no_uv[2];
+    const BYTE *uv0 = (const BYTE *)no_uv, *uv1 = uv0;
+    DWORD uv0_s = 0, uv1_s = 0;
+    if (s->ntex > 0)
+        uv0 = s->tex[0] + first * (uv0_s = s->tex_s[0]);
+    if (s->ntex > 1)
+        uv1 = s->tex[1] + first * (uv1_s = s->tex_s[1]);
+    int plain_tex = sets_as_given && (s->ntex < 1 || s->tex_dim[0] > 1) && (s->ntex < 2 || s->tex_dim[1] > 1);
     int nb = d->nblend;
-    DWORD posf = s->fvf & D3DFVF_POSITION_MASK;
-    int nw = nb > 1 && posf >= D3DFVF_XYZB1 && posf <= D3DFVF_XYZB5 ? (int)((posf - D3DFVF_XYZB1) / 2 + 1) : 0;
-    const float (*pf)[4] = (const float (*)[4])&d->m_pf;
     int fog = rs[D3DRENDERSTATE_FOGENABLE] && rs[D3DRENDERSTATE_FOGVERTEXMODE] != D3DFOG_NONE &&
               rs[D3DRENDERSTATE_FOGTABLEMODE] == D3DFOG_NONE;
     int range_fog = rs[D3DRENDERSTATE_RANGEFOGENABLE];
     float fog_start = as_float(rs[D3DRENDERSTATE_FOGSTART]), fog_end = as_float(rs[D3DRENDERSTATE_FOGEND]);
     float fog_dens = as_float(rs[D3DRENDERSTATE_FOGDENSITY]);
+    int fog_linear = rs[D3DRENDERSTATE_FOGVERTEXMODE] == D3DFOG_LINEAR && fog_end != fog_start;
+    float fog_range = fog_end - fog_start;
     /* material sources */
     int cv = rs[D3DRENDERSTATE_COLORVERTEX] && d->ver == 7;        /* before DirectX 7 lit vertices take the material only */
     int src_d = cv ? (int)rs[D3DRENDERSTATE_DIFFUSEMATERIALSOURCE] : 0;
     int src_s = cv ? (int)rs[D3DRENDERSTATE_SPECULARMATERIALSOURCE] : 0;
     int src_a = cv ? (int)rs[D3DRENDERSTATE_AMBIENTMATERIALSOURCE] : 0;
     int src_e = cv ? (int)rs[D3DRENDERSTATE_EMISSIVEMATERIALSOURCE] : 0;
+    float cd[4], cs[4];                 /* the vertex's two colours */
+    int from_v1 = 0, from_v2 = 0;
+    const float *md = material_source(src_d, s, &d->mat.diffuse, cd, cs, &from_v1, &from_v2);
+    const float *ms = material_source(src_s, s, &d->mat.specular, cd, cs, &from_v1, &from_v2);
+    const float *ma = material_source(src_a, s, &d->mat.ambient, cd, cs, &from_v1, &from_v2);
+    const float *me = material_source(src_e, s, &d->mat.emissive, cd, cs, &from_v1, &from_v2);
     int spec_on = rs[D3DRENDERSTATE_SPECULARENABLE] && d->mat.power > 0;
     int local = rs[D3DRENDERSTATE_LOCALVIEWER];
     int norm = rs[D3DRENDERSTATE_NORMALIZENORMALS];
@@ -366,178 +627,95 @@ static DWORD process_single(struct device *d, const struct vsrc *s, DWORD first,
     unpack(rs[D3DRENDERSTATE_AMBIENT], amb);
     if (d->drv->color_model == D3DCOLOR_MONO)
         mono3(amb);
-
-    for (DWORD i = 0; i < n; i++) {
-        DWORD k = first + i;
-        const float *p = (const float *)(s->pos + k * s->pos_s);
-        float x = p[0], y = p[1], z = p[2];
-        float cx, cy, cz, cw;
-        float pc[3] = { 0, 0, 0 }, nn[3] = { 0, 0, 0 };
-        int have_pc = 0;
-        float bw[4];
-        if (nb > 1) {
-            /* blended: camera-space position, the weights' sum of each matrix's */
-            float rest = 1;
-            for (int b = 0; b < nb - 1; b++) {
-                bw[b] = b < nw ? p[3 + b] : 0;
-                rest -= bw[b];
-            }
-            bw[nb - 1] = rest;
-            for (int b = 0; b < nb; b++) {
-                const float (*w)[4] = (const float (*)[4])&d->m_wvn[b];
-                for (int j = 0; j < 3; j++)
-                    pc[j] += bw[b] * ROW(w, x, y, z, j);
-            }
-            have_pc = 1;
-            cx = ROW(pf, pc[0], pc[1], pc[2], 0);
-            cy = ROW(pf, pc[0], pc[1], pc[2], 1);
-            cz = ROW(pf, pc[0], pc[1], pc[2], 2);
-            cw = ROW(pf, pc[0], pc[1], pc[2], 3);
-        } else {
-            cx = ROW(m, x, y, z, 0);
-            cy = ROW(m, x, y, z, 1);
-            cz = ROW(m, x, y, z, 2);
-            cw = ROW(m, x, y, z, 3);
-        }
-        struct tlv *t = &out[i];
-        WORD c = 0;
-        for (int u = 0; u < d->nuplanes; u++) {
-            const float *pl = d->uplane[u];
-            if (cx * pl[0] + cy * pl[1] + cz * pl[2] + cw * pl[3] < 0)
-                c |= (WORD)(C_USER0 << u);
-        }
-        if (cx < e[0] * cw) c |= C_LEFT;
-        if (cx > e[1] * cw) c |= C_RIGHT;
-        if (cy > e[3] * cw) c |= C_TOP;
-        if (cy < e[2] * cw) c |= C_BOTTOM;
-        if (cz < 0) c |= C_FRONT;
-        if (cz > cw) c |= C_BACK;
-        codes[i] = c;
-        and_ &= c;
-        /* clip space is kept in x/y/z/rhw until the screen mapping, which
-         * needs w > 0; clipped vertices are mapped after clipping */
-        t->x = cx; t->y = cy; t->z = cz; t->rhw = cw;
-
+    int need_pc = fog || tneed || nb > 1 || (light && local && spec_on);
+    for (int i = 0; light && i < d->nactive; i++)
+        need_pc |= d->alights[i].type != D3DLIGHT_DIRECTIONAL;
+    DWORD alpha = to_255(md[3]) << 24;  /* unless it is the vertex's */
+    int need_n = (light || (tneed & 2)) && s->normal;
+    float pc[3] = { 0, 0, 0 }, nn[3] = { 0, 0, 0 }, bw[4];
+    for (DWORD k = first; k < first + n; k++, t++) {
         DWORD vd = s->diffuse ? rd32(s->diffuse + k * s->diffuse_s) : 0xFFFFFFFF;
         DWORD vs = s->specular ? rd32(s->specular + k * s->specular_s) : 0;
-        if ((light || fog || tneed) && !have_pc) {
-            pc[0] = ROW(wv, x, y, z, 0);
-            pc[1] = ROW(wv, x, y, z, 1);
-            pc[2] = ROW(wv, x, y, z, 2);
+        if (need_pc) {
+            const float *p = (const float *)(s->pos + k * s->pos_s);
+            if (nb > 1)
+                blend_position(d, s, p, pc, bw);
+            else
+                mul_row3(p, wv, pc);
         }
-        if ((light || (tneed & 2)) && s->normal) {
+        if (need_n) {
             const float *q = (const float *)(s->normal + k * s->normal_s);
             if (nb > 1) {
+                nn[0] = nn[1] = nn[2] = 0;
                 for (int b = 0; b < nb; b++)
                     for (int j = 0; j < 3; j++)
                         nn[j] += bw[b] * (q[0] * d->m_nrmn[b][0][j] + q[1] * d->m_nrmn[b][1][j] +
                                           q[2] * d->m_nrmn[b][2][j]);
-            } else {
-                for (int j = 0; j < 3; j++)
-                    nn[j] = q[0] * d->m_nrm[0][j] + q[1] * d->m_nrm[1][j] + q[2] * d->m_nrm[2][j];
-            }
+            } else
+                mul_normal(q, d->m_nrm, nn);
             if (norm || (tneed & 2))
                 to_length(nn, nn, 1);
         }
         if (light) {
-            float cd[4], cs[4], md[4], ms[4], ma[4], me[4];
-            unpack(vd, cd);
-            unpack(vs, cs);
-            const D3DMATERIAL7 *mt = &d->mat;
-            #define MSRC(o, src, mc) do { if ((src) == D3DMCS_COLOR1 && s->diffuse) memcpy(o, cd, 16); \
-                else if ((src) == D3DMCS_COLOR2 && s->specular) memcpy(o, cs, 16); \
-                else { o[0] = mc.r; o[1] = mc.g; o[2] = mc.b; o[3] = mc.a; } } while (0)
-            MSRC(md, src_d, mt->diffuse);
-            MSRC(ms, src_s, mt->specular);
-            MSRC(ma, src_a, mt->ambient);
-            MSRC(me, src_e, mt->emissive);
-            float ad[3] = { 0, 0, 0 }, aa[3] = { 0, 0, 0 }, as[3] = { 0, 0, 0 };
+            if (from_v1)
+                unpack(vd, cd);
+            if (from_v2)
+                unpack(vs, cs);
             float view[3] = { 0, 0, -1 };
             if (local && spec_on)
                 to_length(view, pc, -1);
-            for (int li = 0; li < d->nactive; li++) {
-                const struct alight *a = &d->alights[li];
-                float L[3], att = 1;
-                if (a->type == D3DLIGHT_DIRECTIONAL) {
-                    L[0] = a->dir[0]; L[1] = a->dir[1]; L[2] = a->dir[2];
-                } else {
-                    L[0] = a->pos[0] - pc[0]; L[1] = a->pos[1] - pc[1]; L[2] = a->pos[2] - pc[2];
-                    float d2 = dot3(L, L);
-                    if (d2 > a->range2)
-                        continue;
-                    float dist = sqrtf_(d2);
-                    if (dist > 0) {
-                        float il = 1.0f / dist;
-                        L[0] *= il; L[1] *= il; L[2] *= il;
-                    }
-                    float den = a->att0 + a->att1 * dist + a->att2 * d2;
-                    att = den > 0 ? 1.0f / den : 1;
-                    if (a->type == D3DLIGHT_SPOT) {
-                        /* the spot axis points away from the light: a->dir is its negation */
-                        float rho = dot3(L, a->dir);
-                        if (rho <= a->cos_phi)
-                            continue;
-                        if (rho < a->cos_theta) {
-                            float t2 = (rho - a->cos_phi) / (a->cos_theta - a->cos_phi);
-                            att *= a->falloff == 1.0f ? t2 : powf_(t2, a->falloff);
-                        }
-                    }
-                }
-                for (int j = 0; j < 3; j++)
-                    aa[j] += a->ambient[j] * att;
-                float nl = dot3(nn, L);
-                if (nl <= 0)
-                    continue;
-                for (int j = 0; j < 3; j++)
-                    ad[j] += a->diffuse[j] * nl * att;
-                if (spec_on) {
-                    float h[3] = { L[0] + view[0], L[1] + view[1], L[2] + view[2] };
-                    float hl = dot3(h, h);
-                    if (hl > 0) {
-                        float nh = dot3(nn, h) / sqrtf_(hl);
-                        if (nh > 0) {
-                            float f = powf_(nh, d->mat.power) * att;
-                            for (int j = 0; j < 3; j++)
-                                as[j] += a->specular[j] * f;
-                        }
-                    }
-                }
-            }
-            float r = me[0] + ma[0] * (amb[0] + aa[0]) + md[0] * ad[0];
-            float gg = me[1] + ma[1] * (amb[1] + aa[1]) + md[1] * ad[1];
-            float b = me[2] + ma[2] * (amb[2] + aa[2]) + md[2] * ad[2];
-            vd = rgba_to_d3dcolor(r, gg, b, md[3]);
-            vs = spec_on ? rgba_to_d3dcolor(ms[0] * as[0], ms[1] * as[1], ms[2] * as[2], 1) : 0xFF000000;
+            struct sums l;
+            light_vertex(d, pc, nn, view, spec_on, &l);
+            float r = me[0] + ma[0] * (amb[0] + l.a[0]) + md[0] * l.d[0];
+            float g = me[1] + ma[1] * (amb[1] + l.a[1]) + md[1] * l.d[1];
+            float b = me[2] + ma[2] * (amb[2] + l.a[2]) + md[2] * l.d[2];
+            vd = to_color(r, g, b) | (md == &d->mat.diffuse.r ? alpha : to_255(md[3]) << 24);
+            vs = spec_on ? to_color(ms[0] * l.s[0], ms[1] * l.s[1], ms[2] * l.s[2]) | 0xFF000000 : 0xFF000000;
         } else if (!s->specular)
             vs = 0;                     /* also where the fog is not from here */
         if (fog) {
             float dist = range_fog ? sqrtf_(dot3(pc, pc)) : pc[2];
-            vs = (vs & 0xFFFFFF) | (DWORD)f2i(fog_factor(rs[D3DRENDERSTATE_FOGVERTEXMODE], fog_start, fog_end, fog_dens, dist) * 255.0f) << 24;
+            float f = fog_linear ? (fog_end - dist) / fog_range
+                                 : fog_factor(rs[D3DRENDERSTATE_FOGVERTEXMODE], fog_start, fog_end, fog_dens, dist);
+            vs = (vs & 0xFFFFFF) | to_255(f) << 24;
         }
         t->diffuse = vd;
         t->specular = vs;
-        if (plain_tex)
+        if (plain_tex) {
+            const word *a = (const word *)uv0, *b = (const word *)uv1;
+            word *o = (word *)&t->u0;
+            o[0] = a[0]; o[1] = a[1]; o[2] = b[0]; o[3] = b[1];
+            uv0 += uv0_s;
+            uv1 += uv1_s;
+        } else if (sets_as_given)
             plain_uv(t, s, k);
         else {
             texout_vertex(&to[0], s, k, pc, nn, local, &t->u0, &t->v0);
             texout_vertex(&to[1], s, k, pc, nn, local, &t->u1, &t->v1);
         }
-        if (!c) {
-            float iw = 1.0f / cw;
-            t->x = (cx + cw) * iw * d->vp_scale[0] + d->vp_low[0];
-            t->y = (cy + cw) * iw * d->vp_scale[1] + d->vp_low[1];
-            t->z = cz * iw * d->vp_scale[2] + d->vp_off[2];
-            t->rhw = iw;
-        }
     }
-    return n ? and_ : 0;
+}
+
+/* the clip bits that all the vertices share: with any, nothing is seen */
+DWORD geom_transform(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *out, WORD *codes)
+{
+    WORD cw = fpu_single();
+    DWORD r = transform_single(d, s, first, n, out, codes);
+    fpu_back(cw);
+    return r;
+}
+
+void geom_shade(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *out, int light)
+{
+    WORD cw = fpu_single();
+    shade_single(d, s, first, n, out, light);
+    fpu_back(cw);
 }
 
 DWORD geom_process(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *out, WORD *codes, int light)
 {
-    WORD cw = fpu_single();
-    DWORD r = process_single(d, s, first, n, out, codes, light);
-    fpu_back(cw);
+    DWORD r = geom_transform(d, s, first, n, out, codes);
+    geom_shade(d, s, first, n, out, light);
     return r;
 }
 
@@ -609,9 +787,9 @@ static void from_cv(struct device *d, const struct cv *c, struct tlv *t)
     t->rhw = iw;
     DWORD a = 0, b = 0;
     for (int i = 0; i < 4; i++) {
-        /* cut off, not rounded, as Windows 98 SE does */
-        a |= (DWORD)clampf(c->col[i], 0, 255) << (i * 8);
-        b |= (DWORD)clampf(c->col[4 + i], 0, 255) << (i * 8);
+        /* whole numbers already (to_cv, lerp) */
+        a |= (DWORD)f2i(clampf(c->col[i], 0, 255)) << (i * 8);
+        b |= (DWORD)f2i(clampf(c->col[4 + i], 0, 255)) << (i * 8);
     }
     t->diffuse = a;
     t->specular = b;
@@ -634,6 +812,15 @@ static float plane_dist(const struct device *d, const struct cv *v, int p)
     }
 }
 
+/* (int)f for |f| < 2^23, without two changes of the FPU's rounding mode */
+static inline int cut(float f)
+{
+    DWORD v = ((union { float f; DWORD v; }){ f }).v;
+    int e = 150 - (int)(v >> 23 & 255);
+    int m = e > 31 ? 0 : (int)(((v & 0x7FFFFF) | 0x800000) >> e);
+    return (int)v < 0 ? -m : m;
+}
+
 static void lerp(struct cv *o, const struct cv *a, const struct cv *b, float t)
 {
     const float *pa = (const float *)a, *pb = (const float *)b;
@@ -642,7 +829,7 @@ static void lerp(struct cv *o, const struct cv *a, const struct cv *b, float t)
         po[i] = pa[i] + (pb[i] - pa[i]) * t;
     /* Windows 98 SE cuts the colour to whole steps at every plane */
     for (int i = 0; i < 8; i++)
-        o->col[i] = (float)(int)o->col[i];
+        o->col[i] = (float)cut(o->col[i]);
 }
 
 /* The order of the planes and of the vertices, and the cut colours, are
@@ -673,8 +860,10 @@ static int clip_tri_single(struct device *d, struct tlv *in[3], const WORD codes
         }
         if (!beyond)
             continue;
+        struct cv *a, *b = &src[first];
         for (int i = 0; i < n && m < 19; i++) {
-            struct cv *a = &src[(first + i) % n], *b = &src[(first + i + 1) % n];
+            a = b;
+            b = b == &src[n - 1] ? src : b + 1;
             float da = plane_dist(d, a, p), db = plane_dist(d, b, p);
             if ((da >= 0) != (db >= 0)) {
                 struct cv *c = &dst[m++];
@@ -704,7 +893,7 @@ static int clip_tri_single(struct device *d, struct tlv *in[3], const WORD codes
     if (n > max)
         n = max;
     for (int i = 0; i < n; i++)
-        from_cv(d, &buf[cur][(first + i) % n], &out[i]);
+        from_cv(d, &buf[cur][first + i < n ? first + i : first + i - n], &out[i]);
     return n;
 }
 
