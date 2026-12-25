@@ -946,7 +946,10 @@ driver without a HAL:
 
 The desktop without a card driver (VBE) is not such a device. Windows 98
 has nothing like it, its HEL can put surfaces in video memory and turn
-pages, and most games run on it, so its answers stay as they were. The
+pages, and most games run on it, so its answers stay as they were. Only
+a flip that has to copy (320×200, Mode X, back buffers in system memory)
+goes to the screen at once, as on SE without a HAL: see
+[flips that copy](#flips-that-copy). The
 software renderer that stands in for a 3D chip (`W98RW_D3DHAL=1`) keeps
 its video memory textures too. A driver whose HAL cannot serve one mode
 is asked again after the next change of the desktop.
@@ -1034,6 +1037,35 @@ Before E05 such a chain fell back to system memory. When the driver's
 primary is banked memory behind VFlatD (`BANKEDVRAM` in its PDEVICE),
 the device caps include `DDCAPS_BANKSWITCHED`, as on SE
 ([GD5429 results](../testing/gd5429.md#vflatd-banked-vbe-lost-surfaces-and-the-return-to-8-bpp-e05)).
+
+### Flips that copy
+
+Where the display start cannot be moved (320×200 through mode 13h,
+Mode X) or the back buffer is in system memory, `Flip` copies the back
+buffer to the screen. On Windows 98 SE without a HAL that copy starts at
+once, whatever the flags. win98rw does the same with a driver without a
+HAL and on the VBE desktop. With a driver that has a HAL the copy still
+waits for the retrace, as many times as `DDFLIP_INTERVAL` asks, because
+the driver's own flips on SE do.
+
+X-COM (320×200×8, a chain that copies) on 86Box, 486 DX4 75, GD5429 on
+the local bus, VBE desktop, speaker sound off, 25 December 2026. Frames
+per second, Windows 95 with its own Cirrus Logic driver for comparison:
+
+| Scene | With the wait | At once | Windows 95 |
+|---|---|---|---|
+| Globe, standing | 11.7 | 13.6 | 13.4 |
+| Globe, turning | 13.2 | 14.9 | 14.5 |
+| Battle, standing | 17.6 | 17.8 | 17.2 |
+| Battle, the pointer moving | 16.2 | 17.6 | not measured |
+| Battle, pointer held at the edge, map scrolled to its end | 17.6 | 22.0 | 20.6 |
+
+The price is tearing: in ten seconds of the turning globe 5 of 156
+different pictures showed the old page above the new one, each for one
+refresh. With the wait it was none of 133, on Windows 95 none of 147. No
+torn picture was found while the battle map scrolled. A program that
+used the wait of such a flip as its only clock now runs faster, as it
+does on SE without a HAL.
 
 ## What our choices are
 
