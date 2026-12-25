@@ -124,7 +124,7 @@ int surf_is_lost(struct surface *s)
 {
     if (!s->dd)
         return 1;
-    if (s->lost || ((s->in_vram || s->is_primary) && s->gen != mode_gen))
+    if (s->lost || ((s->in_vram || s->nonlocal || s->is_primary) && s->gen != mode_gen))
         return 1;
     /* a back buffer goes with its primary (SE, FSPROBE: both lost after
      * Alt+Tab and after leaving exclusive mode in another mode) */
@@ -217,6 +217,12 @@ static void bind_video(struct surface *s, DWORD off)
 static HRESULT place_nonlocal(struct surface *s)
 {
     HRESULT hr = native_place_nonlocal(s);
+    if (hr == S_FALSE) {                /* the driver chose local memory */
+        s->desc.ddsCaps.dwCaps &= ~(DWORD)DDSCAPS_NONLOCALVIDMEM;
+        bind_video(s, (DWORD)s->gbl.fpVidMem - (DWORD)disp.fb);
+        s->gen = mode_gen;
+        return DD_OK;
+    }
     if (SUCCEEDED(hr)) {
         memset(s->bits, 0, (DWORD)s->gbl.lPitch * s->desc.dwHeight);
         s->gen = mode_gen;
@@ -224,32 +230,18 @@ static HRESULT place_nonlocal(struct surface *s)
     return hr;
 }
 
-/* video memory if vram (or if want_vram and it fits), else system memory */
-static HRESULT mem_place(struct surface *s, int vram, int want_vram)
+/* A texture that names no memory kind (no LOCALVIDMEM) can go to a
+ * nonlocal heap too. */
+static int may_be_nonlocal(DWORD caps)
+{
+    return (caps & (DDSCAPS_TEXTURE | DDSCAPS_LOCALVIDMEM)) == DDSCAPS_TEXTURE && native_nonlocal();
+}
+
+/* local video memory if vram (or if want_vram and it fits), else system memory */
+static HRESULT place_local(struct surface *s, int vram, int want_vram)
 {
     DWORD caps = s->desc.ddsCaps.dwCaps;
     int alpha = s->desc.ddpfPixelFormat.dwFlags == DDPF_ALPHA;
-    /* The HEL stores alpha-only textures. Plain alpha surfaces require
-     * explicit driver support, including when restoring a lost surface. */
-    if (alpha && !(caps & DDSCAPS_TEXTURE) && (!vram || !native_active()))
-        return DDERR_INVALIDPIXELFORMAT;
-    /* the software HAL draws from system memory: a texture asked for in
-     * video memory lives there (reading the card is slow, and a 4 MB card
-     * holds the frame buffers and little else) and says it is in video
-     * memory, as the program asked */
-    if (caps & DDSCAPS_NONLOCALVIDMEM)
-        return place_nonlocal(s);       /* asked for by name: the AGP heap or nothing */
-    if (vram && (caps & DDSCAPS_TEXTURE) && soft_hal()) {
-        vram = 0;
-        s->vram_caps = 1;
-    }
-    /* With an AGP heap in place, Windows 98 puts a texture that names
-     * no memory kind (no LOCALVIDMEM) in nonlocal memory first, even
-     * while local memory is free, and uses local memory only when the
-     * AGP heap is full. Other surfaces go there only by name. */
-    if ((vram || want_vram) && (caps & DDSCAPS_TEXTURE) && !(caps & DDSCAPS_LOCALVIDMEM) && native_nonlocal() &&
-        SUCCEEDED(place_nonlocal(s)))
-        return DD_OK;
     if (vram || want_vram) {
         HRESULT placed = native_place(s);
         if (FAILED(placed) && vram)
@@ -259,12 +251,13 @@ static HRESULT mem_place(struct surface *s, int vram, int want_vram)
             off = (DWORD)s->gbl.fpVidMem - (DWORD)disp.fb;
         else if (placed == S_FALSE && !dxt_kind(&s->desc.ddpfPixelFormat)) {
             DWORD rows = s->desc.dwHeight;
-            if (!(caps & KINDS) ? native_active() : (alpha || (s->desc.ddpfPixelFormat.dwFlags & DDPF_FOURCC)) &&
+            int bare = !(caps & KINDS & ~(DWORD)DDSCAPS_3DDEVICE);      /* a 3D target or not */
+            if (bare ? native_active() : (alpha || (s->desc.ddpfPixelFormat.dwFlags & DDPF_FOURCC)) &&
                                                     (caps & DDSCAPS_OFFSCREENPLAIN)) {
-                /* CanCreateSurface accepted the format, or there is no kind,
+                /* CanCreateSurface accepted the format, or none is named,
                  * but the runtime allocates the rows. The alignment can change with the mode.
                  * Planar YUV takes whole rows for its chroma planes too. */
-                DWORD align = dd_gbl.vmiData.dwOffscreenAlign;
+                DWORD align = bare && native_rectangular() ? 8 : dd_gbl.vmiData.dwOffscreenAlign;
                 DWORD row = row_bytes(s->desc.dwWidth, &s->desc.ddpfPixelFormat);
                 if (!align || align > 0x7fffffffu - row)
                     return DDERR_OUTOFVIDEOMEMORY;
@@ -318,6 +311,41 @@ static HRESULT mem_place(struct surface *s, int vram, int want_vram)
     s->gbl.fpVidMem = (FLATPTR)s->bits;
     s->gen = mode_gen;
     return DD_OK;
+}
+
+/* video memory if vram (or if want_vram and it fits), else system memory */
+static HRESULT mem_place(struct surface *s, int vram, int want_vram)
+{
+    DWORD caps = s->desc.ddsCaps.dwCaps;
+    /* The HEL stores alpha-only textures. Plain alpha surfaces require
+     * explicit driver support, including when restoring a lost surface. */
+    if (s->desc.ddpfPixelFormat.dwFlags == DDPF_ALPHA && !(caps & DDSCAPS_TEXTURE) && (!vram || !native_active()))
+        return DDERR_INVALIDPIXELFORMAT;
+    if (caps & DDSCAPS_NONLOCALVIDMEM)
+        return place_nonlocal(s);       /* asked for by name: the AGP heap or nothing */
+    /* the software HAL draws from system memory: a texture asked for in
+     * video memory lives there (reading the card is slow, and a 4 MB card
+     * holds the frame buffers and little else) and says it is in video
+     * memory, as the program asked */
+    if (vram && (caps & DDSCAPS_TEXTURE) && soft_hal()) {
+        vram = 0;
+        s->vram_caps = 1;
+    }
+    /* Windows 98 SE tries the AGP heap first with a DirectX 7 driver
+     * (BASE), even while local memory is free, and last with an older one
+     * (ATIR3). Other surfaces go there only by name. */
+    if ((vram || want_vram) && may_be_nonlocal(caps)) {
+        if (native_dx7()) {
+            if (SUCCEEDED(place_nonlocal(s)))
+                return DD_OK;
+        } else {
+            HRESULT hr = place_local(s, 1, 0);
+            if (SUCCEEDED(hr) || SUCCEEDED(place_nonlocal(s)))
+                return DD_OK;
+            return vram ? hr : place_local(s, 0, 0);
+        }
+    }
+    return place_local(s, vram, want_vram);
 }
 
 static void caps_mem(struct surface *s)
@@ -531,36 +559,50 @@ static int parts_of(struct surface *root, struct surface **part)
     return n;
 }
 
+/* All of a list in local or in nonlocal memory: where the driver puts it,
+ * else each surface by the runtime. */
+static HRESULT list_in(struct surface *root, struct surface **part, int n, int nonlocal)
+{
+    HRESULT made = native_list(root, part, n, nonlocal), hr = made;
+    for (int i = 0; i < n && SUCCEEDED(hr); i++) {
+        struct surface *s = part[i];
+        if (made != DD_OK) {
+            hr = nonlocal ? place_nonlocal(s) : place_local(s, 1, 0);
+            continue;
+        }
+        s->native_mem = 1;
+        if (nonlocal) {
+            native_bind_nonlocal(s, 1);
+        } else {
+            s->desc.lPitch = s->gbl.lPitch;
+            bind_video(s, (DWORD)s->gbl.fpVidMem - (DWORD)disp.fb);
+        }
+        s->gen = mode_gen;
+    }
+    for (int i = 0; i < n && FAILED(hr); i++)
+        mem_release(part[i]);
+    return hr;
+}
+
 /* A plain flipping chain or a mipmap chain on a display driver. Windows
  * 98 SE has it in video memory as a whole, also when the program names no
- * location, or in system memory (must: or not at all). */
+ * location, or in system memory (must: or not at all). The order is that
+ * of mem_place. */
 static HRESULT place_list(struct surface *root, int must)
 {
     struct surface *part[MAX_BACK + 1];
     int n = parts_of(root, part);
-    HRESULT hr = native_list(root, part, n);
-    for (int i = 0; i < n && SUCCEEDED(hr); i++) {
-        struct surface *s = part[i];
-        if (hr == DD_OK) {
-            s->native_mem = 1;
-            s->desc.lPitch = s->gbl.lPitch;
-            bind_video(s, (DWORD)s->gbl.fpVidMem - (DWORD)disp.fb);
-            s->gen = mode_gen;
-            continue;
-        }
-        hr = mem_place(s, 1, 0);
-        if (SUCCEEDED(hr))
-            hr = S_FALSE;
-    }
-    if (FAILED(hr)) {
-        for (int i = 0; i < n; i++)
-            mem_release(part[i]);
-        for (int i = 0; i < n && !must; i++)
-            if (FAILED(hr = mem_place(part[i], 0, 0)))
-                break;
-        if (FAILED(hr))
-            return hr;
-    }
+    DWORD caps = root->desc.ddsCaps.dwCaps;
+    int by_name = (caps & DDSCAPS_NONLOCALVIDMEM) != 0, any = !by_name && may_be_nonlocal(caps);
+    int first = by_name || (any && native_dx7());
+    HRESULT hr = list_in(root, part, n, first);
+    if (FAILED(hr) && any && SUCCEEDED(list_in(root, part, n, !first)))
+        hr = DD_OK;
+    for (int i = 0; i < n && FAILED(hr) && !must; i++)
+        if (FAILED(place_local(part[i], 0, 0)))
+            return DDERR_OUTOFMEMORY;
+    if (FAILED(hr) && must)
+        return hr;
     for (int i = 0; i < n; i++) {
         part[i]->lost = 0;
         caps_mem(part[i]);
@@ -946,8 +988,7 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
     /* plain surfaces, 3D targets and those that name no kind */
     int prefer_plain = hosted && !(caps & KINDS & ~(DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE));
     /* the driver is asked for all the surfaces at once */
-    int listed = !overlay_chain && (nback || nmip > 1) && location != DDSCAPS_NONLOCALVIDMEM &&
-                 (prefer_plain || (prefer_texture && (location || !native_nonlocal())));
+    int listed = !overlay_chain && (nback || nmip > 1) && (prefer_plain || prefer_texture);
     /* the root */
     struct surface *root = surf_new(dd, ver);
     if (!root)
@@ -2302,7 +2343,7 @@ static HRESULT WINAPI s_Restore(void *This)
      * it was made in: another size or depth gives DDERR_WRONGMODE,
      * whatever the surface's own format (VMPROBE, Cirrus; packed YUV
      * on the Rage Pro). */
-    if (r->in_vram && (r->display_w != disp.w || r->display_h != disp.h || r->display_bpp != disp.bpp))
+    if ((r->in_vram || r->nonlocal) && (r->display_w != disp.w || r->display_h != disp.h || r->display_bpp != disp.bpp))
         return DDERR_WRONGMODE;
     /* the whole complex surface gets its memory back */
     if (r->is_primary) {
@@ -2344,7 +2385,7 @@ static HRESULT WINAPI s_Restore(void *This)
     }
     if (r->chain && (r->desc.ddsCaps.dwCaps & DDSCAPS_OVERLAY) && native_overlays())
         return place_native_chain(r);
-    if (r->listed && r->in_vram) {
+    if (r->listed && (r->in_vram || r->nonlocal)) {
         struct surface *part[MAX_BACK + 1];
         int n = parts_of(r, part);
         for (int i = n - 1; i >= 0; i--) {
@@ -2359,7 +2400,7 @@ static HRESULT WINAPI s_Restore(void *This)
     for (struct surface *c = r->dd->surfaces; c; c = c->next) {
         if (c != r && c->root != r)
             continue;
-        if (c->in_vram) {
+        if (c->in_vram || c->nonlocal) {
             mem_release(c);         /* without a mode change it still has some */
             set_format_flag(c);
             if (FAILED(mem_place(c, 1, 0)) &&
@@ -2654,13 +2695,13 @@ void gamma_resume(struct ddraw *dd)
 }
 
 /* Entering exclusive mode and Alt+Tab away from it lose the primary and
- * every surface in video memory, also when the display mode stays (SE,
+ * every surface in video memory, nonlocal too, also when the display mode stays (SE,
  * SCRPROBE and LOSTPROBE). The memory is free from then on (VMPROBE /L):
  * bits only says where the picture was. */
 static void lose(struct surface *s)
 {
     BYTE *bits = s->bits;
-    if (!s->in_vram || s->lost)
+    if ((!s->in_vram && !s->nonlocal) || s->lost)
         return;
     mem_release(s);
     s->bits = bits;

@@ -175,26 +175,43 @@ static void t_nonlocal(IDirectDraw *dd)
     HR(IDirectDrawSurface_GetSurfaceDesc(local, &d), DD_OK);
     CHECK((d.ddsCaps.dwCaps & (DDSCAPS_NONLOCALVIDMEM | DDSCAPS_LOCALVIDMEM)) == DDSCAPS_LOCALVIDMEM,
           "local surface caps %x", (unsigned)d.ddsCaps.dwCaps);
-    /* C06c: a texture that names no memory kind goes to the AGP heap
-     * first, as on Windows 98; LOCALVIDMEM keeps it local, and a plain
-     * surface reaches the AGP heap only by name */
+    /* A texture that names no memory kind goes to local memory first
+     * with a driver without the DirectX 7 callbacks, as on Windows 98 SE
+     * (VMPROBE /A, ATIR3), and to the AGP heap when local memory is full.
+     * Plain surfaces reach the AGP heap only by name. */
     DWORD nl_before = nl_free(dd2, NULL);
     IDirectDrawSurface *tex_any = mk_surface(dd, 64, 32, 8, DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY);
     IDirectDrawSurface *tex_local = mk_surface(dd, 64, 32, 8, DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM);
     IDirectDrawSurface *plain_any = mk_surface(dd, 64, 32, 8, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY);
     HR(IDirectDrawSurface_GetSurfaceDesc(tex_any, &d), DD_OK);
-    CHECK((d.ddsCaps.dwCaps & (DDSCAPS_NONLOCALVIDMEM | DDSCAPS_LOCALVIDMEM)) == DDSCAPS_NONLOCALVIDMEM,
-          "video texture caps %x, want nonlocal", (unsigned)d.ddsCaps.dwCaps);
+    CHECK((d.ddsCaps.dwCaps & (DDSCAPS_NONLOCALVIDMEM | DDSCAPS_LOCALVIDMEM)) == DDSCAPS_LOCALVIDMEM,
+          "video texture caps %x, want local", (unsigned)d.ddsCaps.dwCaps);
     HR(IDirectDrawSurface_GetSurfaceDesc(tex_local, &d), DD_OK);
     CHECK((d.ddsCaps.dwCaps & (DDSCAPS_NONLOCALVIDMEM | DDSCAPS_LOCALVIDMEM)) == DDSCAPS_LOCALVIDMEM,
           "local texture caps %x", (unsigned)d.ddsCaps.dwCaps);
     HR(IDirectDrawSurface_GetSurfaceDesc(plain_any, &d), DD_OK);
     CHECK((d.ddsCaps.dwCaps & (DDSCAPS_NONLOCALVIDMEM | DDSCAPS_LOCALVIDMEM)) == DDSCAPS_LOCALVIDMEM,
           "video plain caps %x, want local", (unsigned)d.ddsCaps.dwCaps);
-    DWORD nl_after = nl_free(dd2, NULL);
-    CHECK(nl_after <= nl_before - 64 * 32 && nl_after >= nl_before - 2 * 4096,
-          "nonlocal free %u after the video texture (was %u)", (unsigned)nl_after, (unsigned)nl_before);
+    CHECK(nl_free(dd2, NULL) == nl_before, "nonlocal free %u after local ones (was %u)", (unsigned)nl_free(dd2, NULL),
+          (unsigned)nl_before);
     IDirectDrawSurface_Release(tex_any);
+    static IDirectDrawSurface *most[1500];
+    int n = 0;
+    DDSURFACEDESC fill = { 0 };
+    fill.dwSize = sizeof fill;
+    fill.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
+    fill.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM;
+    fill.dwWidth = 512;
+    for (fill.dwHeight = 256; fill.dwHeight; fill.dwHeight /= 4)
+        while (n < 1500 && IDirectDraw_CreateSurface(dd, &fill, &most[n], NULL) == DD_OK)
+            n++;
+    tex_any = mk_surface(dd, 64, 32, 8, DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY);
+    HR(IDirectDrawSurface_GetSurfaceDesc(tex_any, &d), DD_OK);
+    CHECK((d.ddsCaps.dwCaps & (DDSCAPS_NONLOCALVIDMEM | DDSCAPS_LOCALVIDMEM)) == DDSCAPS_NONLOCALVIDMEM,
+          "video texture caps %x with local memory full, want nonlocal", (unsigned)d.ddsCaps.dwCaps);
+    IDirectDrawSurface_Release(tex_any);
+    while (n)
+        IDirectDrawSurface_Release(most[n - 1]), n--;
     IDirectDrawSurface_Release(tex_local);
     IDirectDrawSurface_Release(plain_any);
     CHECK(nl_free(dd2, NULL) == nl_before, "nonlocal free %u after the video texture went, want %u",
@@ -253,6 +270,38 @@ static void t_nonlocal(IDirectDraw *dd)
     HR(IDirectDraw_CreateSurface(dd, &big, &none, NULL), DD_OK);
     if (none)
         IDirectDrawSurface_Release(none);
+
+    /* of equal holes the one free the longest is taken (VMPROBE /A) */
+    IDirectDrawSurface *row[7];
+    BYTE *at[7];
+    const DWORD nl_plain = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM;
+    for (int i = 0; i < 7; i++) {
+        row[i] = mk_surface(dd, 128, 64, 8, nl_plain);
+        at[i] = lock(row[i], NULL);
+        unlock(row[i]);
+    }
+    static const int gone[] = { 5, 1, 3 };
+    for (int i = 0; i < 3; i++)
+        IDirectDrawSurface_Release(row[gone[i]]);
+    for (int i = 0; i < 3; i++) {
+        row[gone[i]] = mk_surface(dd, 128, 64, 8, nl_plain);
+        BYTE *now = lock(row[gone[i]], NULL);
+        unlock(row[gone[i]]);
+        CHECK(now == at[gone[i]], "hole %d: %x, want %x", i, (unsigned)(DWORD)now, (unsigned)(DWORD)at[gone[i]]);
+    }
+    for (int i = 0; i < 7; i++)
+        IDirectDrawSurface_Release(row[i]);
+
+    /* lost with the other surfaces in video memory, the bytes free */
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN), DD_OK);
+    HR(IDirectDrawSurface_IsLost(local), DDERR_SURFACELOST);
+    HR(IDirectDrawSurface_IsLost(plain), DDERR_SURFACELOST);
+    HR(IDirectDrawSurface_IsLost(tex), DDERR_SURFACELOST);
+    CHECK(nl_free(dd2, NULL) == free0, "nonlocal free %u with lost surfaces, want %u", (unsigned)nl_free(dd2, NULL), (unsigned)free0);
+    HR(IDirectDrawSurface_Restore(plain), DD_OK);
+    HR(IDirectDrawSurface_Restore(tex), DD_OK);
+    CHECK(nl_free(dd2, NULL) == free1, "nonlocal free %u after Restore, want %u", (unsigned)nl_free(dd2, NULL), (unsigned)free1);
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
 
     told(st);
     CHECK(st[1] > 0 && !st[2], "the driver saw %u nonlocal surfaces, %u bad", (unsigned)st[1], (unsigned)st[2]);
