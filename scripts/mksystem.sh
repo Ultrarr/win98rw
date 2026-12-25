@@ -51,7 +51,9 @@ ttf=(LSANS.TTF LSANSB.TTF LSANSI.TTF LSANSBI.TTF LSERIF.TTF LSERIFB.TTF LSERIFI.
 # some games look for GetSystemDirectory()\DDRAW.DLL before they load it
 # (GTA). KERNEL32 finds DLLs there too (after the program's folder and its own).
 # REGSVR32.EXE is there too: installers name it by that path.
-dx=(REGSVR32.EXE DSOUND.DLL DSDMO.DLL DINPUT.DLL DINPUT8.DLL DMUSIC.DLL DMSYNTH.DLL DMIME.DLL DMLOADER.DLL
+# GDI.EXE, USER.EXE and KRNL386.EXE only tell their version
+# (docs/cleanroom/file-versions.md).
+dx=(REGSVR32.EXE GDI.EXE USER.EXE KRNL386.EXE DSOUND.DLL DSDMO.DLL DINPUT.DLL DINPUT8.DLL DMUSIC.DLL DMSYNTH.DLL DMIME.DLL DMLOADER.DLL
     DDRAW.DLL D3DIM.DLL D3D8.DLL D3D9.DLL D3DRM.DLL D3DXOF.DLL DSETUP.DLL DPLAYX.DLL DPLAY.DLL DPNET.DLL
     QUARTZ.DLL AMSTREAM.DLL)
 # C:\TESTS: what checks the hardware of a laptop (docs/TESTING.md); the
@@ -168,9 +170,11 @@ mcopy -i "$c" "${sys[@]/#/$b/}" "$root/apps/fm/FM.INI" "$win/SYSTEM.INI" "$win/W
 [[ -d "$win/SYSTEM" ]] && mcopy -s -i "$c" "$win/SYSTEM" ::/WINDOWS/
 mmd -i "$c" ::/WINDOWS/SYSTEM ::/WINDOWS/FONTS 2>/dev/null || true
 # the shell folders the registry names (base.reg, Explorer\Shell Folders):
-# installers look for the Start menu's Programs folder before they copy
+# installers look for the Start menu's Programs folder before they copy, and
+# ADVPACK.DLL takes ProgramFilesDir from the registry only if the folder exists
 mmd -i "$c" "::/WINDOWS/Desktop" "::/WINDOWS/Start Menu" "::/WINDOWS/Start Menu/Programs" \
-    "::/WINDOWS/Start Menu/Programs/StartUp" "::/My Documents" 2>/dev/null || true
+    "::/WINDOWS/Start Menu/Programs/StartUp" "::/My Documents" \
+    "::/Program Files" "::/Program Files/Common Files" 2>/dev/null || true
 mcopy -o -i "$c" "${ttf[@]/#/$b/ttf/}" ::/WINDOWS/FONTS/
 mcopy -o -i "$c" "${dx[@]/#/$b/}" "${wdm[@]/#/$b/}" ::/WINDOWS/SYSTEM/
 mmd -i "$c" ::/WINDOWS/SYSTEM32 ::/WINDOWS/SYSTEM32/DRIVERS 2>/dev/null || true

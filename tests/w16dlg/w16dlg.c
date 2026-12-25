@@ -190,6 +190,7 @@ int FAR PASCAL __export MiscTest(void)
     char path[128], text[32];
     DWORD hv, n;
     HGLOBAL vb;
+    HINSTANCE sysmod;
     void FAR *vp;
     LPSTR val;
     UINT vl;
@@ -231,6 +232,26 @@ int FAR PASCAL __export MiscTest(void)
         !same(val, "W16DLG"))
         return 9;
     GlobalFree(vb);
+    /* GDI's own file by its bare name: InstallShield 5's SETUP.EXE takes
+     * the language from it. KERNEL is the module of KRNL386.EXE. */
+    n = GetFileVersionInfoSize("GDI.EXE", &hv);
+    if (!n)
+        return 50;
+    vb = GlobalAlloc(GMEM_FIXED, n);
+    vp = GlobalLock(vb);
+    if (!GetFileVersionInfo("GDI.EXE", hv, n, vp) ||
+        !VerQueryValue(vp, "\\VarFileInfo\\Translation", (void FAR * FAR *)&val, &vl) || vl != 4 ||
+        *(DWORD FAR *)val != 0x04E40409L)
+        return 51;
+    GlobalFree(vb);
+    sysmod = LoadLibrary("C:\\GDI.EXE");      /* the file there has no code */
+    if (sysmod < HINSTANCE_ERROR || GetModuleHandle("GDI.EXE") != GetModuleHandle("GDI") ||
+        GetModuleHandle("KRNL386.EXE") != GetModuleHandle("KERNEL"))
+        return 52;
+    FreeLibrary(sysmod);
+    vl = GetModuleFileName(GetModuleHandle("GDI"), path, sizeof path);
+    if (vl < 15 || !same(path + vl - 15, "\\SYSTEM\\GDI.EXE"))
+        return 53;
     /* LZEXPAND: a packed file read back */
     f = _lcreat("W16LZ.TX_", 0);
     _lwrite(f, packed, sizeof packed);

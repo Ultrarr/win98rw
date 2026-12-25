@@ -106,6 +106,17 @@ static struct w16mod *slot(void)
     return 0;
 }
 
+/* the file in SYSTEM of a module that Windows 98 always has loaded, else 0.
+ * Ours holds a version and no code (tools/mksysne.py). */
+static const char *core_file(const char *mod)
+{
+    static const char *const files[][2] = { { "KERNEL", "KRNL386.EXE" }, { "USER", "USER.EXE" }, { "GDI", "GDI.EXE" } };
+    for (u32 i = 0; i < COUNT(files); i++)
+        if (!strcmp_(mod, files[i][0]))
+            return files[i][1];
+    return 0;
+}
+
 /* a loaded module of that name, or one of ours */
 static struct w16mod *builtin_mod(const char *name)
 {
@@ -119,6 +130,12 @@ static struct w16mod *builtin_mod(const char *name)
     strncpy_(m->name, b->name, sizeof m->name);
     m->builtin = 1;
     m->bi = b;
+    strncpy_(m->path, b->name, sizeof m->path);
+    const char *file = core_file(b->name);
+    if (file) {                 /* what GetModuleFileName gives */
+        UINT n = GetSystemDirectoryA(m->path, sizeof m->path - 16);
+        snprintf_(m->path + n, sizeof m->path - n, "%s%s", n && m->path[n - 1] == '\\' ? "" : "\\", file);
+    }
     m->flags = NEF_DLL;
     /* a module handle that is a valid selector: a small data segment */
     void *db = mem_alloc(64);
@@ -590,7 +607,7 @@ static struct w16mod *load(const char *path, int task)
     }
     const u8 *rn = hdr(&tmp, names);
     upname(tmp.name, rn + 1, rn[0], sizeof tmp.name);
-    struct w16mod *m = w16_find(tmp.name);
+    struct w16mod *m = !task && core_file(tmp.name) ? builtin_mod(tmp.name) : w16_find(tmp.name);
     if (m && (!task || (tmp.image[ne + NE_FLAGS + 1] & (NEF_DLL >> 8)))) {
         m->refs++;
         mem_free(img);

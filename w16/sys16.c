@@ -283,8 +283,11 @@ static u32 GetFileVersionInfoSize16(struct w16frame *f)
         *hd = 0;
     u32 n, off, size;
     u8 *b = path ? read_whole(path, &n) : 0;
-    if (!b)
+    if (!b) {
+        if (w16_trace && path)
+            w16_log("GetFileVersionInfoSize(%s): no such file", path);
         return 0;
+    }
     u32 r = 0;
     if (ne_version(b, n, &off, &size))
         r = *(const u16 *)(b + off);

@@ -115,6 +115,17 @@ W\SYSTEM\VIEWERS; 22 = W\SYSTEM\VMM32; 23 = W\SYSTEM\COLOR; 2 = W\TEMP;
 only when the caller sets it. `CtlSetLddPath` sets any id (up to 64,
 our choice).
 
+`ADVPACK.DLL`, which programs bring for their INF files, sets ids of its own
+from the section that `CustomDestination` names, for example
+`49000,49001=ProgramFilesDir,5` with
+`HKLM,"Software\Microsoft\Windows\CurrentVersion","ProgramFilesDir","","%24%\%PROGRAMFILES%"`.
+It takes the registry's value only when that folder exists, else the last
+field. So the system disk has `C:\Program Files\Common Files` from the start.
+Without it DirectX Media, whose `mswmp.inf` does not define `PROGRAMFILES`,
+put Windows Media Player into `C:\%PROGRAMFILES%`. With the folder, the same
+INF (SE's `ADVPACK.DLL` on both systems, on QEMU) gives the paths of Windows
+98 SE.
+
 ## 3. GenInstall
 
 `GenInstall(hinf, section, flags)` carries out the install section's

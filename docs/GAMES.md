@@ -196,6 +196,14 @@ What the game needed:
   [a flipping chain was released](directx/ddraw.md) on its second page. No
   automatic test holds this one, since it shows only on the screen itself.
 
+The disc's own InstallShield 5 setup, `D:\DATA\SETUP.EXE`, stopped with
+"Error 106": it takes the system's language from the version of `GDI.EXE`,
+and there was no such file. The system has
+[16-bit files with versions](cleanroom/file-versions.md) now (#832). Checked on
+QEMU: setup to a folder chosen with "Browse", both shortcuts of the program
+group, also after a restart, the settings window, a film, the menu, Lara's
+home and the exit; no temporary files stay.
+
 In Direct3D mode some of the menu's words have Latin letters among the
 Russian ones. That is in the edition's files: only the 8-bit font was
 redrawn. A `DDRAW.DLL` put next to the game to log its calls made it
@@ -242,7 +250,8 @@ What the game needed:
   change: COMDLG32 ignored [the hook and the template](cleanroom/file-dialogs.md)
   of InstallShield (#722). Checked on QEMU with the setup programs of Dungeon
   Keeper and Carmageddon (InstallShield 3, on Windows 98 SE too), Quake II and
-  X-COM (InstallShield 5); Rock Raiders' own setup was not run again.
+  X-COM (InstallShield 5), and since #832 with Rock Raiders' own setup and
+  Tomb Raider II's.
 
 Setup no longer warns that the swap file needs 100 MB: programs now see
 [the size it may grow to](SWAP.md#what-programs-see), as on Windows 98 SE.
@@ -251,8 +260,37 @@ Setup leaves its temporary files to the `[rename]` section of
 `WININIT.INI`. The restart carries it out since [#677](https://github.com/Ultrarr/win98rw/pull/677)
 ([rules](cleanroom/wininit.md)): run again on b99a042, all nine files were
 gone. It leaves their empty folders to `WINSTART.BAT`, which runs since [#719](https://github.com/Ultrarr/win98rw/pull/719).
-In that run "Browse" in the setup opened a "Save As" box and did not change
-the folder.
+
+The whole setup was run again on 25 December 2026 on QEMU: "Browse" opens a
+folder chooser, the game goes to the chosen folder, DirectX Media installs,
+and after the restart `WININIT.INI` is `WININIT.BAK`, the temporary folder is
+empty and both shortcuts are on the desktop. Films, menu and the first
+training mission ran. The offer of DirectX 6 was declined on both systems.
+Leaving the training mission was not checked in this run. Found:
+
+- `mplayer2.exe` went to a folder named `%PROGRAMFILES%` in the root of the
+  drive. ADVPACK takes the registry's `ProgramFilesDir`
+  [only where that folder exists](cleanroom/setupx.md), and new disks had
+  none. The system has `Program Files` now, and the drive's root (LDID 30) is
+  right in 16-bit INF files.
+  The setup repeated with this change makes no such folder, and
+  `mplayer2.exe` is under `Program Files`.
+- Still different: setup's background window has lighter places where windows
+  or the taskbar were, and the taskbar comes over it with a message.
+
+Loading times on QEMU with the same settings and disc image, each run from a
+cold boot, one system at a time, screenshots every 0.3 s. Median (range), in
+seconds:
+
+| | win98rw | Windows 98 SE |
+|---|---|---|
+| Enter in the device window to the LEGO film | 1.5 (5 runs, all 1.5) | 14.4 (13.5 to 16.5, 5 runs) |
+| Click on the first training mission to its first frame | 3.7 (3.7 to 5.1, 5 runs) | 27.0 (26.2 to 29.4, 3 runs) |
+
+Why SE takes so long there was not looked into. These numbers are for the
+emulator only: in 86Box with the Rage Pro win98rw seemed to load a little
+slower than SE by eye, and that was not measured. One of SE's
+starts ended in a blue screen (0E at 0028:00210216) at the mode change.
 
 ### Direct3D games on the Rage Pro PCI
 

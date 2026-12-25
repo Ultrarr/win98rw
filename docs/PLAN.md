@@ -44,7 +44,7 @@ damage, preserve the [H01 test order](testing/win32.md#wine-sequence-through-d3d
 |---|---|---|
 | 1 | [DOS windows](plan/shell.md#h-desktop-tools) (H39) | Done ([#826](https://github.com/Ultrarr/win98rw/pull/826)). A DOS window [ended from outside](testing/dos.md#a-dos-window-ended-from-outside) takes its DOS machine, memory and open files along. |
 | 2 | [G · storage](plan/vxd.md#g-storage-and-driver-packs) | Done (#824): the [boot with ESDI_506.PDR](BENCH.md#boots-that-stopped-after-the-cd-rom-drive) no longer stops on a loaded host. Done (#828): [VFAT.VXD's directory calls](BENCH.md#directories-and-dos-programs-behind-vfatvxd) and DOS programs that use it stop the others for 5 to 68 ms at most, before for up to 189. |
-| 3 | [B18, B19 · installers](plan/games.md#b-games) | Tomb Raider II's `D:\DATA\SETUP.EXE` stops with "Error 106". Repeat LEGO Rock Raiders' own setup since WININIT.INI is served (#677), and compare its loading time with SE. |
+| 3 | [B18, B19 · installers](plan/games.md#b-games) | Done ([#832](https://github.com/Ultrarr/win98rw/pull/832)). Tomb Raider II's own setup finds [versions of 16-bit files](cleanroom/file-versions.md) and runs to its end, LEGO Rock Raiders' does too, and [the game loads faster than on SE](GAMES.md#lego-rock-raiders) on QEMU. |
 | 4 | [Control Panel](plan/shell.md#h-desktop-tools) (H40) | Done ([#830](https://github.com/Ultrarr/win98rw/pull/830)). Every page [works from the keyboard](testing/shell.md#control-panel-from-the-keyboard) as a property sheet of SE does. |
 | 5 | [I · speed on the 486](plan/hardware.md#i-performance) | Done ([#833](https://github.com/Ultrarr/win98rw/pull/833)). [Very short strings](BENCH.md#text-and-waking-a-thread-on-the-486) take as long as on SE, and [opening and reading files](BENCH.md#saved-reference-of-25-december-2026) less than on 23 December. `GetTickCount` stays slower than SE on purpose: it has steps of 1 ms, SE's of 5. Compare each change with the [I09 reference](BENCH.md#i09-on-the-pinned-qemu). |
 | 6 | [K · hardware 3D](plan/directx.md#k-hardware-3d) | In 86Box: the [differences left](cleanroom/d3dhal.md#what-still-differs) on the Rage Pro, then `DrawPrimitives2` drivers of other cards. |
@@ -248,8 +248,9 @@ Left:
   found by some sound drivers, and a CD image has one data track, so
   games that check their audio tracks or play music from them need
   86Box with a cue sheet or a real drive ([GAMES.md](GAMES.md)).
-- Tomb Raider II's InstallShield setup, `D:\DATA\SETUP.EXE`, stops with
-  "Error 106" in 86Box. The cause is not known.
+- The background window of Rock Raiders' setup is a slightly lighter blue in
+  the places where windows or the taskbar were, and the taskbar comes over it
+  while it shows a message. On Windows 98 SE it does neither.
 - The pages of the Control Panel do not follow Tab and the arrow keys.
 - DOS windows, left as they are for now:
   - planar VGA graphics drawn from protected mode, mode 0Fh and VESA

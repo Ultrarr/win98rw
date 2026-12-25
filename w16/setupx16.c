@@ -287,7 +287,8 @@ static const char *ldd_path(u16 id)
     if (n > 3 && win[n - 1] == '\\')
         win[--n] = 0;
     if (id == 24 || id == 30 || id == 31) {     /* the root of the boot drive */
-        snprintf_(p, sizeof p, "%.2s\\", win);
+        memcpy(p, win, 2);
+        memcpy(p + 2, "\\", 2);
     } else {
         const char *s = ldd_sub(id);
         if (!s)
