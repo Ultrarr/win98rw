@@ -29,9 +29,11 @@ Allocate_V86_Call_Back  equ 0Bh
 Allocate_PM_Call_Back   equ 0Ch
 Hook_Device_Service     equ 90h
 _AllocateThreadDataSlot equ 0FFh
+Simulate_Far_Call       equ 48h
 Simulate_Far_Ret        equ 4Ah
 Begin_Nest_V86_Exec     equ 82h
 Exec_Int                equ 84h
+Resume_Exec             equ 85h
 End_Nest_Exec           equ 86h
 Save_Client_State       equ 8Dh
 Restore_Client_State    equ 8Eh
@@ -160,6 +162,7 @@ Client_ESI      equ 04h
 Client_EBX      equ 10h
 Client_EDX      equ 14h
 Client_ECX      equ 18h
+CB_Client_Pointer equ 8
 Client_EAX      equ 1Ch
 Client_EIP      equ 24h
 Client_EFlags   equ 2Ch
@@ -414,6 +417,28 @@ nested_tests:
         VMMCall Allocate_V86_Call_Back
         jc      .bad
         mov     [callback], eax
+        ; The callback calls this VxD inside the nested execution. After it
+        ; CB_Client_Pointer names the client's registers again (DISKTSD.VXD
+        ; reads it, where any event could have come during an Exec_Int).
+        mov     edi, client_save
+        VMMCall Save_Client_State
+        VMMCall Begin_Nest_V86_Exec
+        movzx   edx, word [callback]
+        movzx   ecx, word [callback + 2]
+        VMMCall Simulate_Far_Call
+        VMMCall Resume_Exec
+        movzx   eax, word [ebp + Client_EAX]
+        VMMCall Get_Cur_VM_Handle
+        cmp     [ebx + CB_Client_Pointer], ebp
+        je      .named
+        xor     eax, eax
+.named: push    eax
+        VMMCall End_Nest_Exec
+        mov     esi, client_save
+        VMMCall Restore_Client_State
+        pop     eax
+        cmp     eax, 1234h              ; what the callback stored
+        jne     .bad
         clc
         ret
 .bad:   stc
