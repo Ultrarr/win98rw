@@ -64,8 +64,8 @@ static int nonlocal_index = -1;
  * heaps"). Without a driver there is one, after the visible page. */
 static struct vheap {
     DWORD start, end;                   /* offsets from disp.fb, modulo 2^32: a heap can lie below the visible page (3dfx) */
-    DWORD pitch, width;                 /* of a rectangular heap (rectheap.c): the display's, and its own; 0 = linear */
-    VIDMEM desc;                        /* its lpHeap points here (VidMemFree) */
+    DWORD pitch, width, rows;           /* of a rectangular heap (rectheap.c): the display's, and its own; 0 = linear */
+    VIDMEM desc;                        /* its lpHeap, in the place of dwHeight, points here (VidMemFree) */
 } vheaps[MAX_HEAPS];
 static int nheaps;
 
@@ -95,13 +95,14 @@ static void set_heaps(const VIDMEM *v, int n)
         h->start = (DWORD)v[i].fpStart - (DWORD)disp.fb;
         if (v[i].dwFlags & VIDMEM_ISRECTANGULAR) {
             h->width = v[i].dwWidth;
+            h->rows = v[i].dwHeight;
             h->pitch = (DWORD)disp.pitch;
-            h->end = h->start + h->pitch * (v[i].dwHeight - 1) + h->width;
+            h->end = h->start + h->pitch * (h->rows - 1) + h->width;
             h->desc.lpHeap = (LPVMEMHEAP)h;
             if (rect_heap(nheaps, v[i].dwWidth, v[i].dwHeight))
                 nheaps++;
         } else {
-            h->pitch = h->width = 0;
+            h->pitch = h->width = h->rows = 0;
             h->end = (DWORD)v[i].fpEnd + 1 - (DWORD)disp.fb;
             h->desc.lpHeap = (LPVMEMHEAP)h;
             blocks[nblocks++] = (struct vblock){ h->start, h->end - h->start, free_seq++, 0, nheaps++, NULL };
@@ -354,7 +355,7 @@ DWORD vram_total(void)
 {
     DWORD n = 0;
     for (int i = 0; i < nheaps; i++)
-        n += vheaps[i].pitch ? vheaps[i].width * vheaps[i].desc.dwHeight : vheaps[i].end - vheaps[i].start;
+        n += vheaps[i].pitch ? vheaps[i].width * vheaps[i].rows : vheaps[i].end - vheaps[i].start;
     return n;
 }
 
