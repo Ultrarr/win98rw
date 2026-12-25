@@ -5408,10 +5408,27 @@ Same machine and probe (`OUT8 DEPTH o`), 24 December 2026, main `7617b46` and th
 - **The rows** each have their own code. It is entered once a row with all that does not change between them worked out before, and ends at the row's last pixel but for a part of a dword; before, the pixels after the last whole period went through a loop of single ones.
 - **Pixels** are main's: 157,500 random calls at 16, 24 and 32 bits (`OUT8 DEPTH r`) and 22,000 others at 8 to 32. GUITEST check 292 now draws
   often enough under each brush to reach the code made for its rows, with pictures from one pixel wide.
-- **Still behind SE:** hatches and patterns of colours take up to 17% longer at 16 and 24 bits. QEMU counts instructions, not the time of memory.
+- **Still behind SE:** hatches and patterns of colours took up to 17% longer at 16 and 24 bits, now up to 5% ([below](#hatches-and-patterns-of-colours-at-16-and-24-bits)). QEMU counts instructions, not the time of memory.
 - **Others wait no longer.** GDIGAP's `fill-dither`, `fill-pattern` and `fillrect-pattern`, which run in one go, take 4 ms (were 10 to 11), `rect-pattern` 10 (16), `path-pattern` 143 (153).
   `region-fill`, hundreds of scraps one row high, takes 91 ms (86). The rest and all other gaps are main's within 3% and a few ms.
 - **Cost.** GDI32.DLL grew by 5 KiB, 4 KiB of it room for the code.
+
+#### Hatches and patterns of colours at 16 and 24 bits
+
+What was left of it ([#829](https://github.com/Ultrarr/win98rw/pull/829)). Same machine and probe, 25 December 2026, main `fe1a257` and the change. Microseconds for one call into a DIB section:
+
+| 16×16 | 16 bits, main | Now | SE | 24 bits, main | Now | SE |
+|---|---:|---:|---:|---:|---:|---:|
+| `PSDPxax`, hatch | 139 | 128 | 130 | 169 | 154 | 162 |
+| `PSDPxax`, pattern of colours | 142 | 132 | 130 | 179 | 166 | 162 |
+| `MERGECOPY`, hatch | 129 | 116 | 114 | 157 | 136 | 137 |
+| `MERGECOPY`, pattern of colours | 130 | 117 | 114 | 160 | 143 | 137 |
+| `PATPAINT`, hatch | 141 | 132 | 130 | 174 | 156 | 162 |
+| `PATPAINT`, pattern of colours | 145 | 135 | 130 | 181 | 170 | 162 |
+
+- **Row ends.** At these depths a row often starts or ends inside a dword, and the pixels there took a slower way. Now each row runs over whole dwords, and the neighbouring
+  pixels it touched are put back (`mix_rows_over` in [mixcode.inc](../w32/gdi32/draw/mixcode.inc)). It does not do so on the screen, where they would flicker, or where a row of the source would be read outside its bitmap.
+- **Pixels** are main's: 40,000 random calls of each of five kinds at 16 and 24 bits, with brushes and operations that stay long enough to reach this code, and 10,000 of each with `OUT8 DEPTH r`.
 
 ### Whole DIBs of 4 and 16 bits
 

@@ -64,13 +64,15 @@ vmm = replace(vmm, anchor, '#include "wait_stack.inc"\n\n' + anchor)
 # RACEVXD parks before the first halt. Test the count again and queue
 # the caller with interrupts off, or a post could fall between the two.
 anchor = """        while (s->tokens <= 0) {
-            __asm__ volatile("sti\\n hlt\\n cli" ::: "memory");"""
+            if (!fsd_wait())
+                __asm__ volatile("sti\\n hlt\\n cli" ::: "memory");"""
 vmm = replace(vmm, anchor, """        extern s32 vq_promised(u32);
         while (s->tokens <= vq_promised(f->eax)) {
             extern int vq_enter(struct sregs *, const volatile s32 *);
             if (vq_enter(f, &s->tokens))
                 continue;
-            __asm__ volatile("sti\\n hlt\\n cli" ::: "memory");""")
+            if (!fsd_wait())
+                __asm__ volatile("sti\\n hlt\\n cli" ::: "memory");""")
 anchor = "            if (vtd_ms() - start > SEM_DEADLOCK_MS)"
 vmm = replace(vmm, anchor, """            extern int vq_wait(struct sregs *, s32);
             /* A selected continuation has a post. Recheck the semaphore
@@ -83,10 +85,11 @@ vmm = replace(vmm, anchor, """    s->tokens--;
     extern void vq_taken(struct sregs *, s32);
     vq_taken(f, s->tokens);
 }""")
-anchor = "    if (s)\n        s->tokens++;\n    else"
+anchor = "    if (s) {\n        s->tokens++;\n        fsd_happened();\n    } else"
 vmm = replace(vmm, anchor, """    if (s) {
         extern void vq_post(struct sregs *, s32);
         s->tokens++;
+        fsd_happened();
         vq_post(f, s->tokens);
     } else""")
 
