@@ -735,7 +735,7 @@ Still different from SE: the exit code is the exception's.
 When a process ends, however it ends, GDI32 deletes every object it made
 and did not delete: DCs first, then pens, brushes, fonts, bitmaps,
 palettes, regions, metafiles and colour spaces (`W98RW_ProcessEnd` in
-`w32/gdi32/obj.c`). Before #PRNO they all stayed until the next start of
+`w32/gdi32/obj.c`). Before #831 they all stayed until the next start of
 the system. What the system keeps for every program belongs to no process
 (`W98RW_GdiShare`): the brushes of the system colours, the fonts of titles,
 menus and dialogs, the DC of a window or class with its own, the picture
