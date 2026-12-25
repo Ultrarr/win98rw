@@ -28,10 +28,11 @@ class Agent(threading.Thread):
     code. As if the disk were full, a file has at most room bytes."""
 
     proto, room, errors = 2, 1 << 30, ()
+    damage = None                       # the answer with this number (from 1) comes damaged
 
     def __init__(self, sock, files, hook):
         super().__init__(daemon=True)
-        self.sock, self.files, self.hook = sock, files, hook
+        self.sock, self.files, self.hook, self.sent = sock, files, hook, 0
 
     def answer(self, typ, p):
         if typ == T["HELLO"]:
@@ -75,7 +76,10 @@ class Agent(threading.Thread):
                     a, typ = (struct.pack("<I", a), 0xFF) if isinstance(a, int) else \
                         (a, 0xFF if typ in self.errors else typ | 0x80)
                     f = struct.pack("<BBH", typ, seq, len(a)) + a
-                    self.sock.sendall(b"\xa5\x5a" + f + struct.pack("<I", zlib.crc32(f)))
+                    f = b"\xa5\x5a" + f + struct.pack("<I", zlib.crc32(f))
+                    self.sent += 1
+                    # another length: the client waits for a rest that never comes
+                    self.sock.sendall(f[:5] + b"\4" + f[6:] if self.sent == self.damage else f)
 
 
 answer = Agent.answer
@@ -144,6 +148,47 @@ class FilesTest(unittest.TestCase):
     def test_get_to_a_device(self):
         self.assertEqual(self.command("get", REMOTE, os.devnull, files={REMOTE: b"new"}), 0)
         self.assertFalse(Path(os.devnull).is_file())
+
+    def test_get_damaged_answer(self):
+        with mock.patch.object(Agent, "damage", 1):
+            self.assertEqual(self.command("get", REMOTE, self.local, files={REMOTE: b"new"}), 0)
+        self.assertEqual(self.local.read_bytes(), b"new")
+
+    def test_text(self):
+        """a panic's text is shown, a damaged frame's bytes are not"""
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            show = w98link.Text()
+            for part in b"\xa5\x5aab\x00c", b"\x80PAN", b"IC: a t", b"est\r\n\xff12\x01":
+                show(part)
+        self.assertEqual(err.getvalue(), "PANIC: a test\r\n")
+
+    def test_follow_restart(self):
+        """log --follow: a broken link goes on where it was, a restarted
+        machine's log is read from its start"""
+        class Stop(Exception):
+            pass
+        ours, theirs = socket.socketpair()
+        self.addCleanup(ours.close)
+        self.addCleanup(theirs.close)
+        link = w98link.Link(None, sock=ours)
+        logs = [b"first boot, " * 9, None, b"first boot, " * 9 + b"more", None, b"second boot"]
+        out = []
+
+        def log(pos=0):
+            if not logs:
+                raise Stop
+            if logs[0] is None:
+                logs.pop(0)
+                raise w98link.AgentError("cut")
+            text = logs[0][pos:]
+            if pos == len(logs[0]):
+                logs.pop(0)
+            return pos + len(text), text
+        with mock.patch.object(link, "log", log), mock.patch("time.sleep"), \
+                contextlib.redirect_stderr(io.StringIO()), self.assertRaises(Stop):
+            link.follow(out.append)
+        self.assertEqual(b"".join(out), b"first boot, " * 9 + b"more" + b"second boot")
 
     def test_get_missing(self):
         self.refused(data=None, message="agent error 2")
