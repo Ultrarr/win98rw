@@ -366,6 +366,7 @@ static void t_emulation(void)
     CHECK(sw.dwZBufferBitDepths == DDBD_16, "emulated depth mask");
     t_depth(b, 0);
     t_alpha_surfaces(b, 0, 1);
+    t_fourcc_textures(b, 1);
     DDSCAPS q = { DDSCAPS_VIDEOMEMORY };
     DWORD total = 12, avail = 34;
     HR(IDirectDraw2_GetAvailableVidMem(dd, &q, &total, &avail), DDERR_NODIRECTDRAWHW);

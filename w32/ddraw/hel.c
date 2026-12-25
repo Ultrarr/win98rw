@@ -795,9 +795,14 @@ static DWORD PASCAL hel_Lock(LPDDHAL_LOCKDATA d)
     hel_flip_wait_page(p);
     if (d->bHasRect) {
         /* in planar YUV the rectangle is in the Y plane */
-        const DDPIXELFORMAT *pf = &of_lcl(d->lpDDSurface)->desc.ddpfPixelFormat;
+        const struct surface *s = of_lcl(d->lpDDSurface);
+        const DDPIXELFORMAT *pf = &s->desc.ddpfPixelFormat;
         int b = yuv_planar_shift(pf) ? 1 : pf_bytes(pf);
-        p += d->rArea.top * g->lPitch + d->rArea.left * b;
+        if (is_dxt(s))              /* the block with its first pixel */
+            p += dxt_bytes(s->fourcc_tex, s->desc.dwWidth, (DWORD)d->rArea.top & ~3u) +
+                 dxt_bytes(s->fourcc_tex, (DWORD)d->rArea.left & ~3u, 4);
+        else
+            p += d->rArea.top * g->lPitch + d->rArea.left * b;
     }
     d->lpSurfData = p;
     d->ddRVal = DD_OK;
@@ -857,6 +862,33 @@ static HRESULT wait_for_blt(struct surface *s)
     return status.ddRVal == DDERR_UNSUPPORTED ? DD_OK : status.ddRVal;
 }
 
+/* A blit with a FourCC texture in system memory. SE does not fill them.
+ * YUV ones are only written whole. S_FALSE: an ordinary copy. */
+static HRESULT fourcc_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT *sr, DWORD flags,
+                          const DDBLTFX *fx, struct clip_iter *clips)
+{
+    DWORD mirror = 0;
+    if (!s || (flags & (DDBLT_COLORFILL | DDBLT_DEPTHFILL)))
+        return DDERR_UNSUPPORTED;
+    if ((flags & DDBLT_ROP) && fx->dwROP != SRCCOPY)
+        return fx->dwROP == BLACKNESS || fx->dwROP == WHITENESS ? DDERR_UNSUPPORTED : DDERR_NORASTEROPHW;
+    if (flags & DDBLT_DDFX) {
+        if (fx->dwDDFX & DDBLTFX_ARITHSTRETCHY)
+            return DDERR_NOSTRETCHHW;
+        mirror = fx->dwDDFX & (DDBLTFX_MIRRORLEFTRIGHT | DDBLTFX_MIRRORUPDOWN);
+    }
+    if (!is_dxt(d) && !is_dxt(s)) {
+        RECT all = { 0, 0, (LONG)d->desc.dwWidth, (LONG)d->desc.dwHeight };
+        if (d->fourcc_tex && (clips || mirror || memcmp(dr, &all, sizeof all) || memcmp(sr, &all, sizeof all) ||
+                              s->desc.dwWidth != d->desc.dwWidth || s->desc.dwHeight != d->desc.dwHeight))
+            return DDERR_UNSUPPORTED;
+        return S_FALSE;
+    }
+    if (flags & (DDBLT_KEYSRC | DDBLT_KEYSRCOVERRIDE | DDBLT_KEYDEST | DDBLT_KEYDESTOVERRIDE))
+        return DDERR_UNSUPPORTED;
+    return dxt_blt(d, dr, s, sr, mirror, clips);
+}
+
 /* Both software-only blits and the hardware fallback end up here. */
 HRESULT hel_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT *sr, DWORD flags,
                 const DDBLTFX *fx, struct blt_keys keys, struct clip_iter *clips)
@@ -866,6 +898,12 @@ HRESULT hel_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT
     /* The HEL permits Lock on alpha textures, but cannot draw on them. */
     if (d->desc.ddpfPixelFormat.dwFlags == DDPF_ALPHA)
         return DDERR_UNSUPPORTED;
+    if (d->fourcc_tex || (s && s->fourcc_tex)) {
+        HRESULT hr = fourcc_blt(d, dr, s, sr, flags, fx, clips);
+        if (hr != S_FALSE)
+            return hr;
+        keys.src = keys.dst = NULL;     /* SE ignores them on YUV */
+    }
     /* Nor on planar YUV or a FourCC of unknown layout: only the driver
      * knows where their samples are. Packed YUV copies as 16 bits. */
     if (!yuv_copyable(&d->desc.ddpfPixelFormat) || (s && !yuv_copyable(&s->desc.ddpfPixelFormat)))

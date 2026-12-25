@@ -11,6 +11,7 @@
 #define DD_H
 #define COBJMACROS
 #include <stddef.h>
+#include "dxt.h"
 #include "../lib/mini.h"
 #include <ddraw.h>
 #include <ddrawi.h>
@@ -266,6 +267,7 @@ struct surface {
     DDRAWI_DDRAWSURFACE_MORE more;
     BYTE *bits;                     /* == gbl.fpVidMem */
     void *sysmem;                   /* our allocation */
+    int sysmem_pages;               /* from VirtualAlloc, not from the heap */
     int client_mem;                 /* SetSurfaceDesc gave the memory */
     int in_vram;                    /* in the card's memory (disp.fb + vram_off) */
     int native_mem;                 /* a hosted HAL placed this surface */
@@ -276,6 +278,8 @@ struct surface {
     int vram_caps;                  /* a video memory texture the software HAL keeps in system memory */
     DWORD vram_off;
     LONG own_pitch;                 /* in a rectangular heap, whose pitch it has: the pitch it asked for; else 0 */
+    int fourcc_tex;                 /* a FourCC texture in system memory; a DXTn one has this kind (dxt.h), else FOURCC_YUV */
+    DWORD fourcc_bits;              /* its dwYUVBitCount as the program gave it: reported, never used */
     int is_primary;                 /* the visible page (front of the primary chain) */
     DWORD gen;                      /* mode_gen at creation: lost when it changes */
     int display_bpp;                /* desktop depth at creation, independent of the FourCC */
@@ -429,6 +433,10 @@ void pal_attach(struct palette *p);
 void pal_detach(struct palette *p);
 void pal_to_dac(struct palette *p, const DDGAMMARAMP *ramp);
 
+/* dxtblt.c */
+int dxt_converts(const struct surface *d, const struct surface *s);
+HRESULT dxt_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT *sr, DWORD mirror, struct clip_iter *clips);
+
 /* clipper.c */
 HRESULT clip_create(DWORD flags, IDirectDrawClipper **out, int init);
 struct clipper *clip_from(IDirectDrawClipper *c);
@@ -570,6 +578,20 @@ static inline int yuv_copyable(const DDPIXELFORMAT *pf)
 {
     return !(pf->dwFlags & DDPF_FOURCC) || yuv_bits(pf) == 16;
 }
+
+/* The kind of a DXTn code (dxt.h), 0 for others. */
+static inline int dxt_kind(const DDPIXELFORMAT *pf)
+{
+    if (!(pf->dwFlags & DDPF_FOURCC) || pf->dwFourCC < MAKEFOURCC('D', 'X', 'T', '1') ||
+        pf->dwFourCC > MAKEFOURCC('D', 'X', 'T', '5') || (pf->dwFourCC & 0xFFFFFF) != (MAKEFOURCC('D', 'X', 'T', 0)))
+        return 0;
+    return (int)(pf->dwFourCC >> 24) - '0';
+}
+#define FOURCC_YUV 16
+
+/* A system memory texture of 4x4 blocks: its lPitch is the size of the
+ * whole level (dwLinearSize). */
+static inline int is_dxt(const struct surface *s) { return s->fourcc_tex && s->fourcc_tex != FOURCC_YUV; }
 
 /* One lock over DirectDraw (main.c), as in Windows: every method of every
  * interface holds it, so that threads of a program can share objects;

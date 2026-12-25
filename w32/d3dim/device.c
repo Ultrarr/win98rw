@@ -702,6 +702,7 @@ static HRESULT WINAPI d_BeginScene(void *This)
             return hr;
     }
     d->in_scene = 1;
+    d->scene_failed = 0;
     return D3D_OK;
 }
 
@@ -713,7 +714,8 @@ static HRESULT WINAPI d_EndScene(void *This)
     d->in_scene = 0;
     if (d->legacy)
         return legacy_scene(d, D3DHAL_SCENE_CAPTURE_END);
-    return pipe_flush(d, NULL, 0, 0);
+    HRESULT hr = pipe_flush(d, NULL, 0, 0);
+    return SUCCEEDED(hr) && d->scene_failed ? D3DERR_SCENE_END_FAILED : hr;
 }
 
 /* -------------------------------------------------------- render target */
@@ -1062,6 +1064,8 @@ static HRESULT WINAPI d_ValidateDevice(void *This, DWORD *passes)
         if (op == D3DTOP_BUMPENVMAP || op == D3DTOP_BUMPENVMAPLUMINANCE)
             return D3DERR_UNSUPPORTEDCOLOROPERATION;
     }
+    if (pipe_texture_unreadable(d))
+        return DDERR_INVALIDPARAMS;
     return D3D_OK;
 }
 

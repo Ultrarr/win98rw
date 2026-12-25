@@ -35,6 +35,11 @@ DrawPrimitives2, and observed behaviour. No Microsoft code was looked at
   all eight operations, masks), alpha test, blending with all factors, texture
   colour key, face culling, wireframe and point fill modes, lines and
   points.
+- [FourCC textures](ddraw.md#fourcc-textures-in-system-memory) (YUY2, UYVY,
+  DXT1 to DXT5) are not listed and not drawn, as on Windows 98 SE: a primitive
+  with one succeeds without drawing, then `EndScene` returns
+  `D3DERR_SCENE_END_FAILED`; `ValidateDevice` returns `DDERR_INVALIDPARAMS`.
+  `Load` converts DXTn to RGB.
 - Managed textures (`DDSCAPS2_TEXTUREMANAGE`): priorities, `SetLOD`,
   `PreLoad`, `EvictManagedTextures`, see "Texture memory" below.
 - Render targets: 8 bits with a palette (all three devices), 16 (565,
