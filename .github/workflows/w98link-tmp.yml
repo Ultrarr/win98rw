@@ -9,14 +9,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - shell: pwsh
+        timeout-minutes: 4
         run: |
           curl.exe -sSfL -o c0c.zip https://sourceforge.net/projects/com0com/files/com0com/3.0.0.0/com0com-3.0.0.0-i386-and-x64-signed.zip/download
           Expand-Archive c0c.zip c0c
           Get-ChildItem -Recurse c0c | Select FullName
           $s = (Get-ChildItem -Recurse c0c -Filter *x64*.exe).FullName
-          $env:CNC_INSTALL_CNCA0_CNCB0_PORTS = "NO"
-          Start-Process -Wait $s "/S"
-          cd "C:\Program Files (x86)\com0com"
+          7z x -y -oinst $s | Select-Object -Last 3
+          $sys = Get-ChildItem -Recurse inst | Where-Object { $_.Extension -in '.sys', '.cat' }
+          foreach ($x in $sys) {
+            $c = (Get-AuthenticodeSignature $x.FullName).SignerCertificate
+            "$($x.FullName) $($c.Subject)"
+            if ($c) { [IO.File]::WriteAllBytes("$pwd\p.cer", $c.Export('Cert')); certutil -addstore -f TrustedPublisher p.cer | Select-Object -Last 1 }
+          }
+          cd (Get-ChildItem -Recurse inst -Filter setupc.exe | Select-Object -First 1).DirectoryName
+          Get-ChildItem | Select-Object Name
           .\setupc.exe --silent install PortName=COM21 PortName=COM22
           .\setupc.exe --silent install PortName=COM23,cts=!on PortName=COM24
           .\setupc.exe list
