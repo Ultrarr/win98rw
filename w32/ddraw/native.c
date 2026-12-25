@@ -67,6 +67,7 @@ static int in_vram(LPDDRAWI_DDRAWSURFACE_LCL l)
 
 static void clear_placement(struct surface *s)
 {
+    s->mem_root = NULL;
     s->gbl.fpVidMem = 0;
     s->gbl.dwBlockSizeX = s->gbl.dwBlockSizeY = 0;
     s->gbl.dwReserved1 = s->lcl.dwReserved1 = 0;
@@ -115,7 +116,7 @@ static DWORD driver_makes(LPDDHAL_CREATESURFACE make, struct surface *client, DD
 void native_release(struct surface *s)
 {
     s->native_mem = s->hal_seen = 0;
-    tell_destroy(s, s);
+    tell_destroy(s, s->mem_root ? s->mem_root : s);
     vram_discard(s);
     clear_placement(s);
 }
@@ -126,11 +127,12 @@ static int can_make(void)
     return own_vram || (dd_gbl.vmiData.dwNumHeaps && (dd_gbl.vmiData.pvmList[0].dwFlags & VIDMEM_ISLINEAR));
 }
 
+/* the levels of a mipmap chain (mem_root) can share one block */
 static int claim(struct surface *owner, struct surface *s, DWORD size)
 {
     if (own_vram)                       /* the driver's own bookkeeping */
         return s->gbl.fpVidMem > (FLATPTR)disp.fb && s->gbl.fpVidMem + size > s->gbl.fpVidMem;
-    return vram_claim(owner, s, s->gbl.fpVidMem, size);
+    return s->mem_root ? vram_holds(owner, s->gbl.fpVidMem, size) : vram_claim(owner, s, s->gbl.fpVidMem, size);
 }
 
 /* The driver's CreateSurface noted the surface (its dwReserved1) and left
@@ -372,6 +374,91 @@ static DDSURFACEDESC single_desc(const struct surface *s, DWORD caps)
     return desc;
 }
 
+/* another RGB format than the screen's needs the driver's word */
+static int needs_word(const DDPIXELFORMAT *pf, DWORD type)
+{
+    return active && (pf->dwFlags & DDPF_RGB) && !screen_format(pf) &&
+           !(type & (DDSCAPS_TEXTURE | DDSCAPS_ZBUFFER));
+}
+
+/* An offscreen flipping chain or a mipmap chain: one CanCreateSurface and
+ * one CreateSurface with all its surfaces, root first, as Windows 98 SE
+ * asks. The driver takes a block for each (BASE for flipping chains,
+ * ATIR3) or one for all (BASE for mipmaps). S_FALSE: the runtime places
+ * each of them; the driver's notes stay. */
+HRESULT native_list(struct surface *root, struct surface **part, int n)
+{
+    LPDDHAL_CREATESURFACE make = VCB(CreateSurface, CB32_CREATESURFACE);
+    const DDPIXELFORMAT *pf = &root->desc.ddpfPixelFormat;
+    DWORD caps = root->desc.ddsCaps.dwCaps & ~(DDSCAPS_FRONTBUFFER | DDSCAPS_LOCALVIDMEM);
+    int texture = (caps & DDSCAPS_TEXTURE) != 0;
+    int other = needs_word(pf, caps);
+    BOOL different = (root->lcl.dwFlags & DDRAWISURF_HASPIXELFORMAT) != 0;
+    DDSURFACEDESC desc = single_desc(root, caps | DDSCAPS_VIDEOMEMORY);
+    if (root->chain) {
+        desc.dwFlags |= DDSD_BACKBUFFERCOUNT;
+        desc.dwBackBufferCount = root->desc.dwBackBufferCount;
+    } else {
+        desc.dwFlags |= DDSD_MIPMAPCOUNT;
+        desc.dwMipMapCount = (DWORD)n;
+    }
+    if (different) {
+        desc.dwFlags |= DDSD_PIXELFORMAT;
+        desc.ddpfPixelFormat = *pf;
+    }
+    HRESULT hr;
+    int checked = driver_checks(&desc, different, &hr);
+    if (other && (!checked || FAILED(hr)))
+        return DDERR_INVALIDPIXELFORMAT;
+    if (FAILED(hr))
+        return hr == DDERR_UNSUPPORTED && !texture ? S_FALSE : hr;
+    if (!make || !can_make())
+        return S_FALSE;
+
+    LPDDRAWI_DDRAWSURFACE_LCL list[MAX_BACK + 1];
+    if (n > MAX_BACK + 1)
+        return S_FALSE;
+    for (int i = 0; i < n; i++) {
+        struct surface *s = part[i];
+        list[i] = &s->lcl;
+        s->lcl.ddsCaps.dwCaps = (s->desc.ddsCaps.dwCaps & ~DDSCAPS_SYSTEMMEMORY) |
+                                DDSCAPS_LOCALVIDMEM | DDSCAPS_VIDEOMEMORY;
+        s->gbl.fpVidMem = 0;
+        s->gbl.lPitch = 0;
+    }
+    DWORD r = driver_makes(make, root, &desc, list, (DWORD)n, &hr);
+    int placed = r == DDHAL_DRIVER_HANDLED && SUCCEEDED(hr), valid = placed;
+    for (int i = 0; i < n; i++)
+        placed = placed && part[i]->gbl.fpVidMem;
+    /* Claim the front last, so no two members can share a block. */
+    for (int i = n - 1; placed && i >= 0; i--) {
+        part[i]->mem_root = root->chain || !i ? NULL : root;
+        valid = claim_rows(root, part[i]) && valid;
+    }
+    if (placed && valid) {
+        calls++;
+        return DD_OK;
+    }
+    if (placed) {                       /* outside the driver's own blocks */
+        for (int i = n - 1; i >= 0; i--)
+            native_release(part[i]);
+        hr = S_FALSE;
+    } else
+        vram_discard(root);
+    for (int i = 0; i < n; i++) {
+        struct surface *s = part[i];
+        if (FAILED(hr) || placed)
+            clear_placement(s);
+        s->gbl.fpVidMem = 0;
+        s->gbl.dwBlockSizeX = s->gbl.dwBlockSizeY = 0;
+        s->gbl.lPitch = s->desc.lPitch;
+        s->hal_seen = s->gbl.dwReserved1 || s->lcl.dwReserved1;
+    }
+    if (r == DDHAL_DRIVER_HANDLED && FAILED(hr) && hr != DDERR_UNSUPPORTED)
+        return hr;
+    return pf->dwFlags & DDPF_FOURCC ? DDERR_INVALIDPIXELFORMAT : S_FALSE;   /* a layout only the driver knows */
+}
+
 int native_nonlocal(void) { return active && agp_active(); }
 
 /* An explicit request for nonlocal video memory (DDSCAPS_NONLOCALVIDMEM).
@@ -470,25 +557,24 @@ HRESULT native_place(struct surface *s)
     const DDPIXELFORMAT *pf = &s->desc.ddpfPixelFormat;
     int alpha = pf->dwFlags == DDPF_ALPHA;
     int yuv = (pf->dwFlags & DDPF_FOURCC) && native_overlays();
-    /* another RGB format than the screen's needs the driver's word */
-    int other = active && (pf->dwFlags & DDPF_RGB) && !screen_format(pf) &&
-                !(type & (DDSCAPS_TEXTURE | DDSCAPS_ZBUFFER));
+    int other = needs_word(pf, type);
+    int texture = (type & DDSCAPS_TEXTURE) != 0;
+    int plain = !type || type == DDSCAPS_OFFSCREENPLAIN;
     HRESULT declined = yuv ? DDERR_INVALIDPIXELFORMAT : S_FALSE;
-    if (!type)
-        type = DDSCAPS_OFFSCREENPLAIN;
+    if (s->root ? s->root->listed : s->listed)
+        return S_FALSE;                 /* native_list has asked */
     if (alpha)
-        declined = type == DDSCAPS_TEXTURE ? DDERR_UNSUPPORTED : DDERR_INVALIDPIXELFORMAT;
+        declined = texture ? DDERR_UNSUPPORTED : DDERR_INVALIDPIXELFORMAT;
     /* A driver with rectangular heaps places nothing itself, but only it
      * knows how large a YUV overlay is. */
-    int place = make && (type == DDSCAPS_OFFSCREENPLAIN || type == DDSCAPS_OVERLAY ||
-                         type == DDSCAPS_ZBUFFER || type == DDSCAPS_TEXTURE) &&
+    int place = make && !s->root && !(type & DDSCAPS_FLIP) &&
                 (can_make() || (yuv && type == DDSCAPS_OVERLAY && dd_gbl.vmiData.dwNumHeaps));
     if (!place && !other)
         return declined;
 
     BOOL different = (s->lcl.dwFlags & DDRAWISURF_HASPIXELFORMAT) != 0;
     DDSURFACEDESC desc = single_desc(s, type | DDSCAPS_VIDEOMEMORY);
-    if (type == DDSCAPS_ZBUFFER) {
+    if (type & DDSCAPS_ZBUFFER) {
         /* CanCreateSurface takes the old depth field. The driver's
          * surface global still needs the explicit pixel format. */
         if (!(pf->dwFlags & DDPF_ZBUFFER))
@@ -507,7 +593,7 @@ HRESULT native_place(struct surface *s)
         return S_FALSE;
     if (checked) {
         if (FAILED(check))
-            return check == DDERR_UNSUPPORTED && !alpha && !yuv && type != DDSCAPS_TEXTURE ? declined : check;
+            return check == DDERR_UNSUPPORTED && !alpha && !yuv && !texture ? declined : check;
     } else if (alpha) {
         /* For alpha-only formats NOTHANDLED offers no hardware path.
          * A successful check may still leave allocation to DirectDraw. */
@@ -546,7 +632,7 @@ HRESULT native_place(struct surface *s)
          * surface to DirectDraw (ATIR3: packed at 8 bpp, and YV12, of which
          * it only sets the pitch). An overlay still needs a driver
          * buffer. Never replace a short or otherwise invalid allocation. */
-        if (yuv && yuv_bits(pf) && type == DDSCAPS_OFFSCREENPLAIN && checked && check == DD_OK &&
+        if (yuv && yuv_bits(pf) && plain && checked && check == DD_OK &&
             SUCCEEDED(made) && !s->gbl.fpVidMem &&
             (r == DDHAL_DRIVER_NOTHANDLED || (s->gbl.lPitch > 0 && (DWORD)s->gbl.lPitch >= row_bytes(s->desc.dwWidth, pf))))
             hr = S_FALSE;
@@ -795,22 +881,21 @@ static void overlay_caps(const DDHALINFO *info)
 {
     static DWORD formats[32];
     const DDCORECAPS *c = &info->ddCaps;
-    if (!(c->dwCaps & DDCAPS_OVERLAY) || !info->lpdwFourCC ||
+    if (!(c->dwCaps & DDCAPS_OVERLAY) ||
         !(vsurf.dwFlags & SURFCB32_UPDATEOVERLAY) || !vsurf.UpdateOverlay ||
         !(vcb.dwFlags & CB32_CREATESURFACE) || !vcb.CreateSurface)
         return;
     /* Every code in driver order, as Windows 98 lists the driver's own
      * (BASE: IYUV IF09 YVU9 YV12 YUY2 UYVY; ATIR3 adds VBID). The
-     * driver decides which of them it can allocate and show. */
-    for (DWORD i = 0; i < c->dwNumFourCCCodes && native.nfourcc < sizeof formats / sizeof *formats; i++) {
+     * driver decides which of them it can allocate and show. ATIR3
+     * lists none at 8 bpp and has overlays all the same. */
+    for (DWORD i = 0; info->lpdwFourCC && i < c->dwNumFourCCCodes && native.nfourcc < sizeof formats / sizeof *formats; i++) {
         DWORD code = info->lpdwFourCC[i], k = 0;
         while (k < native.nfourcc && formats[k] != code)
             k++;
         if (code && k == native.nfourcc)
             formats[native.nfourcc++] = code;
     }
-    if (!native.nfourcc)
-        return;
     native.fourcc = formats;
     native.caps.dwNumFourCCCodes = native.nfourcc;
     native.caps.dwMaxVisibleOverlays = c->dwMaxVisibleOverlays;
@@ -895,24 +980,33 @@ void native_resume(void)
         active = 1;
 }
 
-/* GetDriverInfo(GUID_MiscellaneousCallbacks) */
+/* GetDriverInfo: GUID_MiscellaneousCallbacks and GUID_Miscellaneous2Callbacks */
 static DDHAL_DDMISCELLANEOUSCALLBACKS misc;
-static void ask_misc(void)
+static DDHAL_DDMISCELLANEOUS2CALLBACKS misc2;
+#define MISC2_CREATESURFACEEX 2         /* DDK: DDHAL_MISC2CB32_CREATESURFACEEX */
+int native_dx7(void) { return (misc2.dwFlags & MISC2_CREATESURFACEEX) != 0; }
+static void driver_info(const GUID *what, void *table, DWORD size, DWORD *flags)
 {
-    memset(&misc, 0, sizeof misc);
-    avail_memory = NULL;
+    memset(table, 0, size);
     if (!(hal.dwFlags & DDHALINFO_GETDRIVERINFOSET) || !hal.GetDriverInfo)
         return;
-    misc.dwSize = sizeof misc;
+    *(DWORD *)table = size;
     DDHAL_GETDRIVERINFODATA q;
     memset(&q, 0, sizeof q);
     q.dwSize = sizeof q;
-    q.guidInfo = GUID_MiscellaneousCallbacks;
-    q.dwExpectedSize = sizeof misc;
-    q.lpvData = &misc;
+    q.guidInfo = *what;
+    q.dwExpectedSize = size;
+    q.lpvData = table;
     q.dwContext = dd_gbl.dwReserved3;
     if (hal.GetDriverInfo(&q) != DDHAL_DRIVER_HANDLED || q.ddRVal != DD_OK)
-        misc.dwFlags = 0;
+        *flags = 0;
+}
+
+static void ask_misc(void)
+{
+    driver_info(&GUID_MiscellaneousCallbacks, &misc, sizeof misc, &misc.dwFlags);
+    driver_info(&GUID_Miscellaneous2Callbacks, &misc2, sizeof misc2, &misc2.dwFlags);
+    avail_memory = NULL;
     if (misc.dwFlags & DDHAL_MISCCB32_GETAVAILDRIVERMEMORY)
         avail_memory = misc.GetAvailDriverMemory;
 }

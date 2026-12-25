@@ -321,17 +321,20 @@ a new mode.
   descriptor, the HAL and Lock is the display pitch, so the bytes after
   a row's last pixel belong to a neighbour. Narrower heaps remain
   unsupported.
-- **Offscreen placement.** For a single OFFSCREENPLAIN surface in
-  local video memory with the display format and a linear heap,
-  DDRAW tries the driver's 32-bit CreateSurface before allocating
+- **Offscreen placement.** For any surface in local video memory and
+  a linear heap, DDRAW tries the driver's 32-bit CreateSurface before allocating
   space itself. If present, CanCreateSurface runs first. A driver
   can decline that query and still handle creation, as observed
   with [ATIR3](ati-base.md#driver-placement-of-offscreen-surfaces).
-  DDRAW passes one local surface with zero fpVidMem and lPitch.
+  A flipping chain or a mipmap chain is one call with all its surfaces,
+  the root first, and DDSD_BACKBUFFERCOUNT or DDSD_MIPMAPCOUNT in the
+  descriptor; others are passed alone. fpVidMem and lPitch are zero.
   It reads both results from the surface global. The pitch must
   cover the visible row and the whole pitch × height range must fit
   within a block allocated for this surface through the heap exports.
-  The first pixel may lie inside the block.
+  The first pixel may lie inside the block. The levels of a mipmap
+  chain may share a block, which goes with the root. If one address is
+  missing, DDRAW places every surface of the chain itself.
 - **Overlays in rectangular heaps.** S3MM.DRV answers CreateSurface for
   an overlay with NOTHANDLED, fpVidMem = 2 (the DDK's
   DDHAL_PLEASEALLOC_BLOCKSIZE), its pitch and dwBlockSizeX × dwBlockSizeY:
