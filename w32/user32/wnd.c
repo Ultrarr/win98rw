@@ -171,9 +171,9 @@ void gdi_link(void)
     void (WINAPI *over)(const volatile u32 *, int (WINAPI *)(HWND, const RECT *)) = GDI_PROC("GdiOverHook");
     if (over)
         over(&nsaves, saves_drawn);
-    void (WINAPI *fg)(BOOL (WINAPI *)(HWND)) = GDI_PROC("GdiForegroundHook");
+    void (WINAPI *fg)(BOOL (WINAPI *)(HWND), void (WINAPI *)(HWND)) = GDI_PROC("GdiForegroundHook");
     if (fg)
-        fg(in_foreground);
+        fg(in_foreground, palette_tell);
 }
 
 /* the screen, the desktop window and the built-in classes come on first use */
@@ -366,7 +366,7 @@ PROCESS_END_ENTRY EXPORT void WINAPI W98RW_UserProcessEnd(DWORD pid)
         return;
     int (WINAPI *pal_end)(DWORD) = GDI_PROC("GdiPaletteProcessEnd");
     if (pal_end && pal_end(pid))
-        RedrawWindow(desktop->h, NULL, NULL, RDW_WHOLE);
+        RedrawWindow(desktop->h, NULL, NULL, RDW_WHOLE), palette_tell(desktop->h);
 }
 
 /* KERNEL32: thread tid ends and its process goes on. Its windows are

@@ -1330,6 +1330,7 @@ void __stdcall start(void)
         test_inverting(sdc);
         test_other_colours(sdc);
         test_dib_words(sdc);
+        test_palette_windows();
         test_copy_around();
         test_screen_copies();
         test_rounded_shapes(sdc);

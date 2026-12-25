@@ -29,6 +29,14 @@
  * none). Then what RealizePalette returns when it is called again, the
  * places after SetSystemPaletteUse(SYSPAL_NOSTATIC), and which entries
  * AnimatePalette changes.
+ * /W measures what a palette on the 8-bit desktop means to other windows:
+ * which of them hear of WM_QUERYNEWPALETTE, WM_PALETTEISCHANGING and
+ * WM_PALETTECHANGED (from which window, during the call or later) when a
+ * window realizes one in the foreground, behind another window and with
+ * bForceBackground, and on activation; one of them belongs to a second
+ * process. And which entries PALETTERGB colours take in brushes, pens,
+ * SetPixel and GetNearestColor with a palette of 56 near blues
+ * (InstallShield 5's gradient).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define COBJMACROS
 #include <windows.h>
@@ -614,10 +622,235 @@ static void realized_places(void)
     ReleaseDC(win, dc);
 }
 
+/* /W: what other windows hear of a palette, and near colours */
+static HWND wins[8];
+static const char *const win_names[8] = { "A", "B", "child of A", "owned by A", "hidden", "disabled", "tool", "minimized" };
+static int inside, silent;
+
+static const char *name_of(HWND h)
+{
+    static char other[2][40];
+    static int k;
+    for (int i = 0; i < 8; i++)
+        if (h && wins[i] == h)
+            return win_names[i];
+    char *o = other[k ^= 1], cls[20] = "";
+    if (!h)
+        return "0";
+    GetClassNameA(h, cls, sizeof cls);
+    wsprintfA(o, "other (%s)", cls);
+    return o;
+}
+
+static LRESULT CALLBACK hear(HWND h, UINT m, WPARAM w, LPARAM l)
+{
+    LRESULT r = DefWindowProcA(h, m, w, l);
+    if (!silent && (m == WM_QUERYNEWPALETTE || m == WM_PALETTEISCHANGING || m == WM_PALETTECHANGED)) {
+        char s[200];
+        wsprintfA(s, "W   %s hears %s from %s, %s, default gives %ld", name_of(h),
+                  m == WM_QUERYNEWPALETTE ? "QUERYNEWPALETTE" : m == WM_PALETTECHANGED ? "PALETTECHANGED" : "PALETTEISCHANGING",
+                  m == WM_QUERYNEWPALETTE ? "-" : name_of((HWND)w), inside ? "during the call" : "later", (long)r);
+        note(s);
+    }
+    return r;
+}
+
+static void turns(int ms)
+{
+    MSG m;
+    DWORD t = GetTickCount();
+    while (GetTickCount() - t < (DWORD)ms) {
+        while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageA(&m);
+        Sleep(10);
+    }
+}
+
+/* 256 entries: 56 blues at 189 and up between static colours (kind 0), or
+ * reds (1), or the blues' colours elsewhere (2) */
+static HPALETTE ramp(int kind)
+{
+    rp.v = 0x300;
+    rp.n = 256;
+    for (int i = 0; i < 256; i++) {
+        int k = i - 189;
+        COLORREF c = i < 10 || i >= 246 ? static_colour(i < 10 ? i : i - 236) : RGB(0, 0, 0);
+        if (kind == 1 && i >= 10 && i < 246)
+            c = RGB(i, 3, 5);
+        if (kind == 2 && i >= 10 && i < 66)
+            c = RGB(0, 0, (i - 10) * 255 / 55);
+        if (kind == 0 && k >= 0 && k < 56)
+            c = RGB(0, 0, k * 255 / 55);
+        set_entry(i, c, i < 10 || i >= 246 ? 0 : PC_NOCOLLAPSE);
+    }
+    return CreatePalette((LOGPALETTE *)&rp);
+}
+
+static void realize_in(const char *what, HWND h, HPALETTE p, BOOL bg)
+{
+    char s[200];
+    PALETTEENTRY e[256];
+    HDC dc = GetDC(h);
+    HPALETTE o = SelectPalette(dc, p, bg);
+    wsprintfA(s, "W %s: %s realizes", what, name_of(h));
+    note(s);
+    inside = 1;
+    UINT n = RealizePalette(dc);
+    inside = 0;
+    SetPixel(dc, 1, 1, PALETTEINDEX(200));
+    SetPixel(dc, 2, 1, 0x02000000 | RGB(0, 0, 200));
+    GetSystemPaletteEntries(dc, 0, 256, e);
+    wsprintfA(s, "W   returned %u; system 10 %06lx 100 %06lx 200 %06lx; index 200 shows %06lx, 200 blue %06lx", n, rgb(&e[10]),
+              rgb(&e[100]), rgb(&e[200]), (unsigned long)GetPixel(dc, 1, 1), (unsigned long)GetPixel(dc, 2, 1));
+    note(s);
+    SelectPalette(dc, o, TRUE);
+    ReleaseDC(h, dc);
+    turns(300);
+}
+
+static void front(HWND h)
+{
+    char s[80];
+    wsprintfA(s, "W %s is activated", name_of(h));
+    note(s);
+    inside = 1;
+    SetForegroundWindow(h);
+    inside = 0;
+    turns(400);
+}
+
+/* the entry (0 to 55) of a blue of ramp(0) that is on the screen */
+static int blue_of(COLORREF c)
+{
+    for (int k = 0; k < 56; k++)
+        if ((c & 0xFFFFFF) == RGB(0, 0, k * 255 / 55))
+            return k;
+    return -1;
+}
+
+static void near_blues(HPALETTE hp)
+{
+    static const char *const how[] = { "brush", "pen", "SetPixel", "nearest", "text", "brush + 2" };
+    HDC dc = GetDC(wins[0]);
+    HPALETTE o = SelectPalette(dc, hp, FALSE);
+    RealizePalette(dc);
+    for (int m = 0; m < 6; m++) {
+        char s[400], *p = s + wsprintfA(s, "W blues, %s:", how[m]);
+        for (int k = 0; k < 56; k++) {
+            int v = k * 255 / 55 + (m == 5 && k < 55 ? 2 : 0);
+            COLORREF c = 0x02000000 | RGB(0, 0, v), got = 0;
+            RECT r = { 20, 20, 28, 28 };
+            HGDIOBJ b, was;
+            switch (m) {
+            case 0: case 5:
+                b = CreateSolidBrush(c);
+                FillRect(dc, &r, b);
+                DeleteObject(b);
+                got = GetPixel(dc, 22, 23);
+                break;
+            case 1:
+                was = SelectObject(dc, b = CreatePen(PS_SOLID, 1, c));
+                MoveToEx(dc, 20, 21, NULL);
+                LineTo(dc, 28, 21);
+                DeleteObject(SelectObject(dc, was));
+                got = GetPixel(dc, 22, 21);
+                break;
+            case 2: SetPixel(dc, 22, 22, c); got = GetPixel(dc, 22, 22); break;
+            case 3: got = GetNearestColor(dc, c); break;
+            case 4:
+                SetBkColor(dc, c);
+                ExtTextOutA(dc, 20, 20, ETO_OPAQUE, &r, "", 0, NULL);
+                got = GetPixel(dc, 22, 22);
+                break;
+            }
+            p += wsprintfA(p, " %d", blue_of(got));
+        }
+        note(s);
+    }
+    SelectPalette(dc, o, TRUE);
+    ReleaseDC(wins[0], dc);
+}
+
+static void other_windows(int child)
+{
+    static const DWORD style[8] = { WS_OVERLAPPEDWINDOW, WS_OVERLAPPEDWINDOW, WS_CHILD, WS_POPUP | WS_CAPTION,
+                                    WS_OVERLAPPEDWINDOW, WS_OVERLAPPEDWINDOW | WS_DISABLED, WS_POPUP | WS_CAPTION, WS_OVERLAPPEDWINDOW | WS_MINIMIZE };
+    WNDCLASSA wc = { 0 };
+    wc.lpfnWndProc = hear;
+    wc.hInstance = GetModuleHandleA(NULL);
+    wc.lpszClassName = child ? "palprobe2" : "palprobe1";
+    RegisterClassA(&wc);
+    if (child) {
+        HWND h = CreateWindowExA(0, wc.lpszClassName, "palprobe", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 420, 300, 150, 100, NULL, NULL, wc.hInstance, NULL);
+        turns(25000);
+        DestroyWindow(h);
+        ExitProcess(0);
+    }
+    silent = 1;
+    for (int i = 0; i < 8; i++)
+        wins[i] = CreateWindowExA(i == 6 ? WS_EX_TOOLWINDOW : 0, wc.lpszClassName, win_names[i], style[i] | (i == 4 ? 0 : WS_VISIBLE),
+                                  20 + 60 * (i % 4), 20 + 90 * (i / 4), 200, 120, i == 2 || i == 3 ? wins[0] : NULL, NULL, wc.hInstance, NULL);
+    PROCESS_INFORMATION pi;
+    STARTUPINFOA si = { sizeof si };
+    char me[MAX_PATH + 10];
+    GetModuleFileNameA(NULL, me, MAX_PATH);
+    lstrcatA(me, " /T /X");
+    CreateProcessA(NULL, me, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
+    turns(2000);
+    SetForegroundWindow(wins[0]);
+    turns(500);
+    silent = 0;
+    wsprintfA(line, "W the foreground is %s", name_of(GetForegroundWindow()));
+    note(line);
+    HPALETTE blue = ramp(0), red = ramp(1), blue2 = ramp(2);
+    realize_in("blue, first", wins[0], blue, FALSE);
+    realize_in("blue again", wins[0], blue, FALSE);
+    realize_in("equal colours elsewhere", wins[0], blue2, FALSE);
+    realize_in("red behind A", wins[1], red, FALSE);
+    realize_in("red behind A again", wins[1], red, FALSE);
+    realize_in("red as background", wins[0], red, TRUE);
+    realize_in("red", wins[0], red, FALSE);
+    realize_in("blue behind A", wins[1], blue, FALSE);
+    realize_in("blue in a child of A", wins[2], blue, FALSE);
+    realize_in("red in a window owned by A", wins[3], red, FALSE);
+    front(wins[1]);
+    realize_in("blue in front", wins[1], blue, FALSE);
+    front(wins[3]);
+    realize_in("red in front, owned", wins[3], red, FALSE);
+    realize_in("blue in its owner", wins[0], blue, FALSE);
+    for (int i = 0; i < 4; i++) {       /* the screen's DC, with a known palette and new ones */
+        static const char *const which[] = { "blue", "a new red", "a new blue", "the default palette" };
+        HPALETTE fresh = i == 0 ? blue : i == 1 ? ramp(1) : i == 2 ? ramp(2) : (HPALETTE)GetStockObject(DEFAULT_PALETTE);
+        HDC sdc = GetDC(i == 2 ? GetDesktopWindow() : NULL);
+        HPALETTE o = SelectPalette(sdc, fresh, FALSE);
+        PALETTEENTRY e[256];
+        wsprintfA(line, "W the screen's DC realizes %s", which[i]);
+        note(line);
+        inside = 1;
+        UINT n = RealizePalette(sdc);
+        inside = 0;
+        SetPixel(sdc, 600, 2, PALETTEINDEX(200));
+        GetSystemPaletteEntries(sdc, 0, 256, e);
+        wsprintfA(line, "W   returned %u; system 10 %06lx 100 %06lx 200 %06lx; index 200 shows %06lx", n, rgb(&e[10]), rgb(&e[100]),
+                  rgb(&e[200]), (unsigned long)GetPixel(sdc, 600, 2));
+        note(line);
+        SelectPalette(sdc, o, TRUE);
+        ReleaseDC(i == 2 ? GetDesktopWindow() : NULL, sdc);
+        if (i == 1 || i == 2)
+            DeleteObject(fresh);
+        turns(300);
+    }
+    front(wins[0]);
+    silent = 1;
+    near_blues(blue);
+    for (int i = 7; i >= 0; i--)
+        DestroyWindow(wins[i]);
+}
+
 void __stdcall start(void)
 {
     const char *cmd = GetCommandLineA();
-    int t = 0, dmode = 0, bmode = 0, rmode = 0;
+    int t = 0, dmode = 0, bmode = 0, rmode = 0, wmode = 0;
     for (const char *p = cmd; *p; p++) {
         if ((*p == '/' || *p == '-') && (p[1] | 32) == 't')
             t = 1;
@@ -627,6 +860,10 @@ void __stdcall start(void)
             bmode = 1;
         if ((*p == '/' || *p == '-') && (p[1] | 32) == 'r')
             rmode = 1;
+        if ((*p == '/' || *p == '-') && (p[1] | 32) == 'w')
+            wmode = 1;
+        if ((*p == '/' || *p == '-') && (p[1] | 32) == 'x')
+            other_windows(1);
     }
     if (!t) {
         if (!log_open("PALPROBE", OPEN_ALWAYS))
@@ -639,6 +876,11 @@ void __stdcall start(void)
     wc.hInstance = GetModuleHandleA(NULL);
     wc.lpszClassName = "palprobe";
     RegisterClassA(&wc);
+    if (wmode) {
+        other_windows(0);
+        note("PALPROBE: done");
+        ExitProcess(0);
+    }
     win = CreateWindowExA(WS_EX_TOPMOST, "palprobe", "PALPROBE", WS_POPUP | WS_VISIBLE, 0, 0, 640, 480, NULL, NULL,
                           wc.hInstance, NULL);
     pump();

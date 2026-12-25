@@ -105,6 +105,21 @@ static void act_send(HWND h, UINT m, WPARAM wp, LPARAM lp)
         SendNotifyMessageA(h, m, wp, lp);
 }
 
+/* GDI32: the window from put new colours into the hardware palette, or the
+ * desktop has its own again. Every top-level window hears of it, hidden
+ * ones and from itself too, as on Windows 98 SE (PALPROBE /W): they draw
+ * themselves again with the entries that are there now. */
+static void WINAPI palette_tell(HWND from)
+{
+    HWND list[128];
+    int n = 0;
+    for (struct wnd *s = desktop->child; s && n < 128; s = s->next)
+        if (s->tid)
+            list[n++] = s->h;
+    for (int i = 0; i < n; i++)
+        act_send(list[i], WM_PALETTECHANGED, (WPARAM)from, 0);
+}
+
 static int focus_within(struct wnd *w)
 {
     struct wnd *f = focus_w;

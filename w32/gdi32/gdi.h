@@ -426,7 +426,7 @@ struct gpal {
      * then the last colours of colour tables (PAL_TABLE_LAST, obj.c) */
     u8 *map15, *bg_map15;
     /* pal_place (obj.c): where the entries go in the hardware palette */
-    u8 mapped, realized;
+    u8 mapped, realized;    /* PAL_FRONT, PAL_BEHIND: where RealizePalette met it last */
     int map_nostatic;       /* for these static colours, */
     u32 map_gen;            /* looked at when the hardware palette was this one */
     u8 slot[256], own[256]; /* an entry's place; the entry brings its colour there */

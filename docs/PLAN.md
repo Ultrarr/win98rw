@@ -248,9 +248,6 @@ Left:
   found by some sound drivers, and a CD image has one data track, so
   games that check their audio tracks or play music from them need
   86Box with a cue sheet or a real drive ([GAMES.md](GAMES.md)).
-- The background window of Rock Raiders' setup is a slightly lighter blue in
-  the places where windows or the taskbar were, and the taskbar comes over it
-  while it shows a message. On Windows 98 SE it does neither.
 - The pages of the Control Panel do not follow Tab and the arrow keys.
 - DOS windows, left as they are for now:
   - planar VGA graphics drawn from protected mode, mode 0Fh and VESA

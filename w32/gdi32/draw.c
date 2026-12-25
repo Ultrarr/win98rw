@@ -192,20 +192,20 @@ static int static_screen(const struct surf *s)
 /* c as a pixel of DC d. On the 8-bit screen: PALETTEINDEX picks an entry
  * of the DC's logical palette where RealizePalette puts it (with the
  * default palette entries 0-19 are the static colours, the rest black);
- * PALETTERGB the nearest entry of the logical palette; a plain RGB colour
+ * PALETTERGB the entry of the logical palette nearest to the colour as it is; a plain RGB colour
  * a static colour (static_index). */
 u32 dc_color(struct dc *d, COLORREF c)
 {
     if (!static_screen(d->s)) {
         if ((c & 0x03000000) && d->s->bpp == 8 && d->s->pal_is_screen) {    /* SYSPAL_NOSTATIC */
-            u32 v = pal_screen_index(d, c & 0x02000000 ? c & 0xFFFFFF : c);
+            u32 v = c & 0x02000000 ? pal_table_index(d, c) : pal_screen_index(d, c);
             if (v != ~0u)
                 return v;
         }
         return point_pixel(d->s, c);
     }
     if (c & 0x03000000) {
-        u32 v = pal_screen_index(d, c & 0x02000000 ? c & 0xFFFFFF : c);
+        u32 v = c & 0x02000000 ? pal_table_index(d, c) : pal_screen_index(d, c);
         if (v != ~0u)
             return v;
         if (c & 0x01000000)

@@ -275,8 +275,10 @@ Leaving the training mission was not checked in this run. Found:
   right in 16-bit INF files.
   The setup repeated with this change makes no such folder, and
   `mplayer2.exe` is under `Program Files`.
-- Still different: setup's background window has lighter places where windows
-  or the taskbar were, and the taskbar comes over it with a message.
+- Setup's background window had lighter places where windows or the taskbar
+  had been: [`PALETTERGB` colours](cleanroom/palette-colours.md#what-the-other-windows-hear)
+  were rounded. The taskbar came over it with every message: it
+  [stays behind](testing/shell.md#the-taskbar-and-full-screen-windows) now.
 
 Loading times on QEMU with the same settings and disc image, each run from a
 cold boot, one system at a time, screenshots every 0.3 s. Median (range), in
