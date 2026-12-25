@@ -1534,6 +1534,20 @@ void __stdcall start(void)
     u32 r3s = W16_CallProc(slnone, sn, 1, 0);
     if (r != 0x5A002A || r2s != 0x5A03E7 || (u16)r3s != 0xBEEF)
         fail(49, "C16ThkSL01 to 32-bit targets", r);
+    /* A stub that keeps the target table's address (Rendition's
+     * CSVERITE.DLL makes them) works while we are connected and gives the
+     * API database's error value afterwards. */
+    u32 slold = W16_GetProcAddress(m, "SLOLD");
+    BYTE *slcode = mapsl(slold);
+    if (!slcode || slcode[3] != 0x66 || slcode[9] != 0x66 || slcode[10] != 0xBA)
+        fail(49, "SLOLD's code", (u32)slcode);
+    *(u32 *)(slcode + 11) = (u32)sltab.targets;
+    r = W16_CallProc(slold, sa, 2, 0);
+    tc32(&sl32, sltab.name, "W16TEST.DRV", "W16TEST.EXE", GetModuleHandleA(NULL), DLL_PROCESS_DETACH);
+    r2s = W16_CallProc(slold, sb2, 2, 0);
+    r3s = W16_CallProc(slsub, sb2, 2, 0);
+    if (r != 0x5A002A || r2s != 0xDEAD || r3s != 0xDEAD)
+        fail(49, "16-bit stubs after DLL_PROCESS_DETACH", r2s);
     /* SETUPX: an INF installed through the copy queue */
     static char dir[MAX_PATH], expect[MAX_PATH + 32], text[MAX_PATH + 32], fs[300];
     DWORD dl = GetCurrentDirectoryA(MAX_PATH - 16, dir);

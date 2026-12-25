@@ -204,7 +204,7 @@ Pascal `RETF`. Those imported by the observed drivers are marked *.
 | 8, 9, 10 | LocalLock, LocalUnlock, LocalSize | 2 | the handle itself; 0; the block's size (rounded to 4) |
 | 22 | GlobalFlags | 2 | Low byte is the [lock count](#global-lock-counts-on-windows-98-se), bit 8 discardable, bit 14 discarded |
 | 59 | WriteProfileString | 12 | (section, key, string) into WIN.INI |
-| 74 | OpenFile | 10 | (name, OFSTRUCT, style): KERNEL32's OpenFile, whose OFSTRUCT is the same 136 bytes; FFFFh on failure; 1 for OF_EXIST, OF_PARSE, OF_DELETE |
+| 74 | OpenFile | 10 | (name, OFSTRUCT, style): KERNEL32's OpenFile ([where it looks](../testing/win32.md#where-openfile-looks)), whose OFSTRUCT is the same 136 bytes; FFFFh on failure; 1 for OF_EXIST, OF_PARSE, OF_DELETE |
 | 82, 83, 84, 86 | _lread, _lcreat, _llseek, _lwrite | 8, 6, 8, 8 | (file, buffer, count), (path, attributes), (file, offset, origin), (file, buffer, count); FFFFh / FFFFFFFFh on failure |
 | 133 | GetExePtr | 2 | the module handle of an instance, module or segment handle; 0 if none |
 | 169 | GetFreeSpace | 2 | DX:AX = the free physical memory KERNEL32 reports |
@@ -1408,7 +1408,8 @@ returned no output to the caller. The driver returned zero.
 Win16 GDI.38 now hands the two original pointers to the driver's
 Control, which takes no count. This also leaves an outer ExtEscape
 buffer intact during a nested call. The Win32 path keeps its bounded
-copies. The same Win16 request then returned 98h, followed by 73E2h,
+copies, with up to 1 KiB more than the count of the input, as far as it can be read: on SE the driver can read on in the
+caller's memory. VeriteGL's escape 525Eh gives a count of 4 for a number with the name of a microcode file behind it. The same Win16 request then returned 98h, followed by 73E2h,
 735Ah, 7325h, 735Dh and 7312h, all with count zero and nonzero
 results. These are observations at the GDI interface. DriverInit
 still returned zero. HALTEST could lock the primary at F0000000h,

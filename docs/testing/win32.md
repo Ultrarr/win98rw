@@ -591,6 +591,19 @@ their own imports only use each other, never a program's copy. The lines in
 - `LOAD_LIBRARY_AS_DATAFILE` still loads the DLL in full and runs its
   `DllMain`.
 
+## Where OpenFile looks
+
+A probe (OPF, win98helpers `templates/cloud86box/packgfx`) put a file in one folder after another and opened it by name. Windows 98 SE, and win98rw since #796:
+
+| Name | Where |
+|---|---|
+| `NAME.EXT`, `DIR\NAME.EXT` | the program's folder, the current one, SYSTEM, WINDOWS, `PATH` |
+| with a drive, or starting with `\` or `.` | only there |
+| any, with `OF_CREATE`, `OF_PARSE` or `OF_REOPEN` | not looked for: the current folder |
+
+`szPathName` is the full path of the file found. When it fails only `nErrCode` changes. On success SE leaves an older number in
+`nErrCode`, ours is 0. KERNEL's 16-bit `OpenFile` is the same function. APPTEST check 5.
+
 ## Shared VirtualAlloc on Windows 98
 
 W32TEST checks 126–129 cover the Windows 9x allocation flag 08000000h

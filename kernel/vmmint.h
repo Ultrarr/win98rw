@@ -155,6 +155,7 @@ void vxdldr_unload_handle(u32 handle);
  * initialised, or counted once more if it is loaded. */
 u32 vxdldr_load_image(const u8 *f, u32 len, const char *file, struct ddb **ddb, u32 *handle);
 struct ddb *vxdldr_static_of(const u8 *f, u32 len);  /* the boot-time device an image names, or NULL */
+struct ddb *vxdldr_duplicate(void);       /* after a load failed: the same VxD, there already under its device id */
 u32 vxdldr_release(u32 handle);
 int vxdldr_module(u32 i, u32 *ddb, u32 *nobj, u32 *base, u32 *size);  /* 0 after the last */             /* one load less; the last one unloads */
 

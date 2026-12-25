@@ -202,6 +202,15 @@ void dioc_vendor_call(struct regs *r)
             break;
         }
         u32 h, le = vxdldr_load_image((const u8 *)f, n, name, &dd, &h);
+        if (le && (dd = vxdldr_duplicate()) != NULL && dd->control) {
+            d->ddb = dd;
+            d->ldr = 0;
+            d->unload = 0;
+            e = open_it(d, tag);
+            if (!e)
+                r->ebx = (u32)(d - tab) + 1;
+            break;
+        }
         if (le) {
             kprintf("dioc: %s not loaded (VXDLDR error %u)\n", name, le);
             e = le == 1 ? E_NOT_ENOUGH_MEMORY : le == 6 ? E_BAD_EXE : E_NOT_SUPPORTED;

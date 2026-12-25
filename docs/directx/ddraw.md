@@ -332,6 +332,20 @@ Alt+Tab goes to the shell's desktop (`SetShellWindow`). So a program keeps the u
 its keyboard hook eats Tab ([Need for Speed II SE](../GAMES.md#alttab-in-games))
 or a child window has the focus. Ctrl+Alt+Del works all the time.
 
+#### The window in exclusive mode
+
+What Windows 98 SE does to the program's window, seen with a probe (DDWIN, win98helpers `templates/cloud86box/packgfx`) and done here since #796:
+
+- `SetCooperativeLevel` for exclusive mode sizes the window to the screen, unless `DDSCL_NOWINDOWCHANGES` is there, and brings
+  it to the front, also one that is hidden and stays so. The window hears `WM_ACTIVATEAPP` then.
+- The same request again makes it topmost and activates nothing.
+- `SetDisplayMode` sizes it to the new mode, shows a hidden one and makes it topmost.
+
+The messages come in a slightly different order here. `GetMonitorFrequency` gives 80004001h on SE and 60 here,
+and `SetDisplayMode` with a refresh rate that the driver does not list 88760078h, here success. DXTEST checks the window.
+
+#### Losing and regaining the screen
+
 On `WM_ACTIVATEAPP FALSE` the primary chain becomes lost even when
 the application kept the desktop mode. `TestCooperativeLevel` answers
 `DDERR_NOEXCLUSIVEMODE` while away. DirectDraw restores the desktop

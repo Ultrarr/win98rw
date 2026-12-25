@@ -33,6 +33,7 @@
 #include "../common/monitor.h"
 #include "ntkapi.h"
 
+#define DLVXD_LOAD_DEVLOADER 1
 #define DLVXD_LOAD_DRIVER 2
 #define CONFIG_START_FIRST_START 1
 
@@ -1088,6 +1089,7 @@ void cm_dyn_key(struct devnode *d)
 static int same_file(const char *a, const char *b);
 static int key_says(struct rkey *sk, const char *name, const char *value);
 static const char *driver_list(struct rkey *sk);
+static int is_vxd_file(const char *s);
 
 static void pci_display_node(u32 bus, u32 dev, u32 fn)
 {
@@ -1125,8 +1127,7 @@ static u32 npcivxd;
 static void pci_vxd_node(u32 bus, u32 dev, u32 fn, const char *n, struct rkey *sk)
 {
     const char *drv = driver_list(sk);
-    u32 l = drv ? strlen(drv) : 0;
-    if ((drv ? l < 5 || !same_file(drv + l - 4, ".vxd") : !key_says(sk, "Enumerator", "*CONFIGMG")) || npcivxd >= MAX_PCIVXD)
+    if ((drv ? !is_vxd_file(drv) : !key_says(sk, "Enumerator", "*CONFIGMG")) || npcivxd >= MAX_PCIVXD)
         return;
     struct devnode *d = dn_new(n, root);
     if (!d)
@@ -1482,11 +1483,34 @@ static int key_says(struct rkey *sk, const char *name, const char *value)
     return v && same_file(v, value);
 }
 
+static int is_vxd_file(const char *s)
+{
+    u32 l = s ? strlen(s) : 0;
+    return l >= 5 && same_file(s + l - 4, ".vxd");
+}
+
+/* The VxD file that is the device's own loader and its whole driver:
+ * DevLoader=vsgl.vxd and no Driver (PowerVR PCX2). NULL when there is
+ * none; mmdevldr.vxd is only a step to the Driver it reads. */
+static const char *loader_file(struct rkey *sk)
+{
+    const char *l = reg_str(sk, "DevLoader");
+    return is_vxd_file(l) && !same_file(l, "mmdevldr.vxd") && !reg_str(sk, "Driver") ? l : NULL;
+}
+
 /* The VxDs that a software key names: Driver, or with DevLoader=*CONFIGMG
- * (the parent device of a card with several functions) DeviceDriver. */
+ * (the parent device of a card with several functions) DeviceDriver, or
+ * the loader itself. */
 static const char *driver_list(struct rkey *sk)
 {
-    return reg_str(sk, key_says(sk, "DevLoader", "*CONFIGMG") ? "DeviceDriver" : "Driver");
+    const char *l = loader_file(sk);
+    return l ? l : reg_str(sk, key_says(sk, "DevLoader", "*CONFIGMG") ? "DeviceDriver" : "Driver");
+}
+
+/* what PNP_NEW_DEVNODE asks of them */
+static u32 driver_step(struct devnode *d)
+{
+    return loader_file(config_dev_key(d->id, 1, NULL, 0)) ? DLVXD_LOAD_DEVLOADER : DLVXD_LOAD_DRIVER;
 }
 
 int cm_has_mf_children(struct devnode *d)
@@ -1555,7 +1579,7 @@ static void driver_of(struct devnode *d, struct ddb *const *devs, const char *co
         struct ddb *dd = load_driver(d, name, devs, files, n);
         if (!dd)
             continue;
-        vmm_control(dd, PNP_NEW_DEVNODE, (u32)d, DLVXD_LOAD_DRIVER, 0, 0, &cr);
+        vmm_control(dd, PNP_NEW_DEVNODE, (u32)d, driver_step(d), 0, 0, &cr);
         if (owner)
             continue;
         if (d->handler) {
@@ -1593,7 +1617,7 @@ u32 cm_offer_driver(struct devnode *d)
             joystick |= same_file(name, "vjoyd.vxd");
             continue;
         }
-        vmm_control(dd, PNP_NEW_DEVNODE, (u32)d, DLVXD_LOAD_DRIVER, 0, 0, &cr);
+        vmm_control(dd, PNP_NEW_DEVNODE, (u32)d, driver_step(d), 0, 0, &cr);
         kprintf("configmg: %s offered to %s: CR %x\n", d->id, name, cr);
         if (!d->driver && (cr == CR_SUCCESS || cr == CR_DEFAULT))
             d->driver = dd;

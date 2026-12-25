@@ -38,6 +38,8 @@ and copy protection do the same.
   `\\.\ATI2VXAG.VXD` from `ATI2CQAG.DLL` while the same VxD runs from
   `SYSTEM.INI`; a second copy refused `Sys_Dynamic_Device_Init` and
   EnableDevice failed. DIOCTEST checks it with the boot-time TESTVXD.
+  The module name may differ: when loading ends with a device id that is taken and the DDB there has the same name, that device is
+  opened. VeriteGL opens `V1000.VXD` by its path while it runs as the mini-VDD, and SE opens it.
 - Otherwise X is a device name: the loaded VxD (static, dynamic, or
   built into the kernel) whose DDB name is X, compared without case and
   blank-padded to 8 characters. If none is loaded, the value X under

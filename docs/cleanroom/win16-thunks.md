@@ -470,7 +470,13 @@ target table = `thunkData16Name + offsetTargetTable`;
 `td32->data = fpData`; 1. `DLL_PROCESS_DETACH`: when no other process
 is connected, the connection's table
 becomes 0 again (calls from 16-bit code fail from then on, our choice);
-1.
+1. The connection remembers the last four addresses of the table. `CSVERITE.DLL`'s own stubs keep the
+address they were made with, so a call that brings an old one is looked up there and goes to the table of now, or fails with the
+API database's value. Before #796 it jumped into freed memory when the last program ended on a V2200.
+
+A 32-bit DLL that 16-bit code loads this way, with [shared writable sections](win16-display.md#dlls-with-shared-writable-sections),
+stays in memory after its last process (`W98RW_KeepImage`), and the next one finds its data. The 16-bit DLL stays too and
+does not set the 32-bit one up again. On SE the process that loaded the display driver never ends. W32TEST check 134.
 
 **`C16ThkSL01`** (register based):
 
@@ -498,7 +504,7 @@ becomes 0 again (calls from 16-bit code fail from then on, our choice);
 W16TEST checks 47-49 run a hand-made pair: `ThunkConnect16`, a call
 before the 32-bit half is connected (the API database's error value),
 `ThunkConnect32`, then calls through the rewritten stub. Check 48 also wants the
-connection in shared memory. A return may pop any even number of bytes up to 510.
+connection in shared memory, and 49 a stub with the table's address in it, before and after `DLL_PROCESS_DETACH`. A return may pop any even number of bytes up to 510.
 
 ## 7. What W16HOST's built-in modules give 16-bit code
 

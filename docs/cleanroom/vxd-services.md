@@ -1532,6 +1532,7 @@ failed growth over the borrowed page, size and release.
 | 55h `_PageFree` | hMem, flags | also frees a reservation (hMem = its address) |
 | 54h `_PageReAllocate` | hMem, nPages, flags | EDX:EAX = new address and handle |
 | 58h `_PageGetSizeAddr` | hMem, flags | EAX = pages, EDX = address |
+| `_GetFreePageCount` | flags | EAX = free pages, EDX = those that can be locked (ours: the same). VSGL.VXD (PowerVR) takes the size of its DMA buffers from EDX |
 | 59h `_PageGetAllocInfo` | flags | EAX = free pages, EDX = largest contiguous run |
 | 133h `_PageModifyPermissions` | page, nPages, AND, OR | of the `PC_WRITEABLE` and `PC_USER` bits; nonzero |
 | 63h, 64h `_LinPageLock`, `_LinPageUnLock` | HLinPgStart, nPages, flags | nonzero; with `PAGEMAPGLOBAL` (40000000h) the lock returns the address usable in every context |

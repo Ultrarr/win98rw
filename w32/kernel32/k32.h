@@ -68,6 +68,7 @@ void lfn_find_fill(const char *key, WIN32_FIND_DATAA *fd);
 /* a long name for the kernel to create (vendor API 421h, 428h, 429h) */
 struct k32_lname { u16 n; u16 c[255]; };
 u32 name_tail(const char *name);
+int path_find(const char *file, const char *ext, char *found);   /* path.c: a bare name where SearchPath looks; found: MAX_PATH */
 int no_floppy_b(const char *name);           /* path.c */
 int lfn_new(const char *in, char *out, u32 size, struct k32_lname *ln);
 int lfn_last(const char *in, struct k32_lname *ln);
@@ -183,7 +184,7 @@ void idle_hooks_forget(u32 base, u32 size);  /* a module's W98RW_AddIdleHook hoo
 /* processes grow on demand (dyntab.h) up to MAX_PROCS: a handle keeps its
  * owner's index in a byte (and the kernel has fewer address spaces still) */
 #define MAX_PROCS 255
-#define TLS_SLOTS 64
+#define TLS_SLOTS 80        /* as in Windows 98 */
 #define SHARED_ARENA 0xB8000000u    /* the kernel's shared arena: up to 0xC0000000 */
 
 /* Win9x-style TIB, as far as programs read it, and our thread pointer */
@@ -197,13 +198,15 @@ struct teb {
     u32 r1[4];          /* 1C */
     void **tls_array;   /* 2C (NT) */
     void *peb;          /* 30 (NT: a zeroed block, BeingDebugged = 0) */
-    u32 r2[52];         /* 34 */
-    struct thread *thread;  /* 104: ours */
-    u32 flat_esp;           /* 108: W98RW_TEB_FLAT_ESP */
-    u32 tid;                /* 10C: W98RW_TEB_TID */
-    u32 cold;               /* 110: W98RW_TEB_COLD */
+    u32 r2[21];         /* 34 */
+    void *tls[TLS_SLOTS];   /* 88: TlsAlloc's slots, which 3dfx's Glide reads here itself */
+    struct thread *thread;  /* 1C8: ours */
+    u32 flat_esp;           /* 1CC: W98RW_TEB_FLAT_ESP */
+    u32 tid;                /* 1D0: W98RW_TEB_TID */
+    u32 cold;               /* 1D4: W98RW_TEB_COLD */
 };
-#define TEB_THREAD 0x104
+#define TEB_TLS 0x88
+#define TEB_THREAD 0x1C8
 
 enum { P_FREE, P_RUN, P_DONE };
 struct proc {
@@ -342,7 +345,6 @@ struct thread {
     u8 dbg_frozen;              /* stopped while its process's debugger looks at an event (debug.c) */
     CONTEXT *dbg_ctx;           /* its exception's context while its debugger has it (shared heap) */
     struct { PAPCFUNC fn; ULONG_PTR arg; } apc[8];
-    void *tls[TLS_SLOTS];
     void *exe_tls;              /* static TLS vector, one entry for the EXE */
     struct teb teb __attribute__((aligned(16)));
 };
@@ -365,7 +367,7 @@ static inline struct thread *k32_self(void)
                      : "=r"(lim), "=q"(ok) :: "cc");
     if (__builtin_expect(!ok || lim != sizeof(struct teb) - 1, 0))
         return k32_self_slow();
-    __asm__ volatile("movl %%fs:0x104, %0" : "=r"(t));
+    __asm__ volatile("movl %%fs:%c1, %0" : "=r"(t) : "i"(TEB_THREAD));
     return t;
 }
 #define cur (k32_self()->proc)

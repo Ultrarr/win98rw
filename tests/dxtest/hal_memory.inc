@@ -88,7 +88,7 @@ static void t_hal_primary(IDirectDraw *dd, HMODULE th, DWORD first)
     DWORD excl = DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN;
     HR(IDirectDraw_SetCooperativeLevel(dd, win, excl), DD_OK);
     DWORD free0 = hal_free(dd);
-    for (DWORD runtime = first; runtime <= 1; runtime++) {
+    for (DWORD runtime = first; runtime <= 2; runtime++) {     /* 2: the driver leaves the pitch 0 */
         page(runtime);
         DWORD left = free0 - 640 * 480 - (runtime ? 0 : 64);
         DDSURFACEDESC d = { 0 };

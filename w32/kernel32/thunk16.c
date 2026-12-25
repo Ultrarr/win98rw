@@ -280,6 +280,12 @@ static BOOL connect_sl(struct td_sl32 *t, LPSTR table16, LPSTR name16, LPSTR nam
     ((u32 *)conn)[0] = (u32)(table16 + t->off_targets);
     ((u32 *)conn)[1] = (u32)h32;
     ((u32 *)conn)[3] = GetCurrentProcessId();
+    u32 *known = (u32 *)conn + 4, k = 0;    /* struct sl_conn's (w16/kernel16.c) */
+    while (k < 4 && known[k] && known[k] != ((u32 *)conn)[0])
+        k++;
+    if (k == 4)
+        memmove(known, known + 1, (k = 3) * sizeof *known);
+    known[k] = ((u32 *)conn)[0];
     t->conn = conn;
     dbg("k32: ThunkConnect32 %s <- %s: targets %x\n", name32 ? name32 : "?", name16, (u32)(table16 + t->off_targets));
     return TRUE;

@@ -505,8 +505,13 @@ static HRESULT set_mode(struct ddraw *dd, DWORD w, DWORD h, DWORD bpp, DWORD ref
         }
     }
     TRACE("SetDisplayMode %ux%ux%u\n", w, h, bpp);
-    if ((dd->coop & DDSCL_EXCLUSIVE) && dd->hwnd && !(dd->coop & DDSCL_NOWINDOWCHANGES) && IsWindow(dd->hwnd))
-        SetWindowPos(dd->hwnd, HWND_TOPMOST, 0, 0, (int)w, (int)h, SWP_NOACTIVATE);
+    if ((dd->coop & DDSCL_EXCLUSIVE) && dd->hwnd && !(dd->coop & DDSCL_NOWINDOWCHANGES) && IsWindow(dd->hwnd)) {
+        /* SE's steps (DDWIN): the size, a hidden window is shown, topmost */
+        SetWindowPos(dd->hwnd, NULL, 0, 0, (int)w, (int)h, SWP_NOZORDER | SWP_NOACTIVATE);
+        if (!IsWindowVisible(dd->hwnd))
+            ShowWindow(dd->hwnd, SW_SHOW);
+        SetWindowPos(dd->hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
     return DD_OK;
 }
 
@@ -570,6 +575,7 @@ static HRESULT WINAPI dd_SetCooperativeLevel(void *This, HWND hwnd, DWORD flags)
         flags &= ~DDSCL_FULLSCREEN;
     if (hwnd && !IsWindow(hwnd))
         return DDERR_INVALIDPARAMS;
+    int entering = 0;
     if (flags & DDSCL_EXCLUSIVE) {
         if (!(flags & DDSCL_FULLSCREEN) || !hwnd)
             return DDERR_INVALIDPARAMS;
@@ -582,7 +588,8 @@ static HRESULT WINAPI dd_SetCooperativeLevel(void *This, HWND hwnd, DWORD flags)
          * were (Worms starts a match this way and goes on). */
         if (excl_owner == dd && dd->hwnd != hwnd)
             return DDERR_HWNDALREADYSET;
-        if (excl_owner != dd)
+        entering = excl_owner != dd;
+        if (entering)
             surf_lose_vram(dd);
         excl_owner = dd;
         dd->coop_ver = ver;
@@ -612,6 +619,19 @@ static HRESULT WINAPI dd_SetCooperativeLevel(void *This, HWND hwnd, DWORD flags)
         return DDERR_INVALIDPARAMS;
     dd->coop = flags;
     dd_lcl(dd);
+    /* SE covers the screen with an exclusive object's window and brings it
+     * to the front, hidden or not; a repeated request makes it topmost
+     * instead (DDWIN). PowerVR's SGL draws nothing until its own window
+     * hears WM_ACTIVATEAPP. */
+    if (flags & DDSCL_EXCLUSIVE) {
+        if (!(flags & DDSCL_NOWINDOWCHANGES)) {
+            SetWindowPos(hwnd, NULL, 0, 0, disp.w, disp.h, SWP_NOZORDER | SWP_NOACTIVATE);
+            if (!entering)
+                SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+        if (entering)
+            SetForegroundWindow(hwnd);
+    }
     return DD_OK;
 }
 

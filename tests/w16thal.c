@@ -26,6 +26,7 @@ static FLATPTR visible;
 static int flip_busy;
 static FLATPTR page;
 static DWORD runtime_pages;
+static DWORD mode_sets;                 /* W16RECT.DRV counts here */
 
 /* W16AGP.DRV's nonlocal heap: GetDriverInfo answers
  * GUID_MiscellaneousCallbacks with UpdateNonLocalHeap, which records
@@ -133,7 +134,8 @@ static DWORD create_primary(LPDDHAL_CREATESURFACEDATA d)
         if (b->lpGbl->fpVidMem || b->lpGbl->lPitch ||
             !(b->dwFlags & DDRAWISURF_PARTOFPRIMARYCHAIN) || !(b->ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY))
             return HANDLED;
-        b->lpGbl->lPitch = 640;
+        if (runtime_pages != 2)         /* CIRRUSMM.DRV leaves the pitch 0 as well */
+            b->lpGbl->lPitch = 640;
         if (!runtime_pages) {
             FLATPTR base = alloc(d->lpDD, 0, 640 * 480 + 64, 1);
             if (!base) {
@@ -530,10 +532,12 @@ __declspec(dllexport) DWORD WINAPI DriverInit(DWORD context)
     return driver_context;
 }
 
-/* W16RECT.DRV publishes its callbacks even with a zero init result. */
+/* W16RECT.DRV publishes its callbacks even with a zero init result. In its
+ * ReEnable it writes to our memory until its DestroyDriver, as ATI2DRAA.DRV does. */
 __declspec(dllexport) DWORD WINAPI InitZero(DWORD context)
 {
-    DriverInit(context);
+    if (DriverInit(context))
+        ((DWORD *)driver_context)[11] = (DWORD)&mode_sets;
     driver_context = 0;
     return 0;
 }
