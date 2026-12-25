@@ -115,7 +115,7 @@ The numeric ranges are the limits enforced by the Control Panel.
 | `VDSBDA` | `0`, `1` | kernel | experiment: sets the VDS bits (28h) of the BIOS data byte 40:7Bh as Windows 98 SE shows them ([vds.md](cleanroom/vds.md#the-bios-data-byte-407bh)); DOS programs would then expect VDS in V86 mode, which is not answered |
 | `PMAPILOG` | `0`, `1` | kernel | every VxD protected-mode API entry a program asks for (INT 2Fh AX=1684h) and every call into a loaded VxD's API, with registers in and out, ES and DS included (`vmm: PM API ...`) |
 | `DPMITRACE` | `0`, `1` | kernel | every software interrupt a protected-mode program or 16-bit driver makes (except INT 31h and the idle call INT 2Fh AX=1680h), with registers and the caller's address (`dpmi: INT ...`); DOS machines' programs are marked `(DOS VM)`. Very long: for one program's start-up |
-| `PCSPKTAP` | 0–1000000, default 0 (off) | WINMM | log the first N PC speaker pulse widths of each sound for tests |
+| `PCSPKTAP` | 0–1000000, default 0 (off) | WINMM | log the first N PC speaker pulse widths of each sound, when it stops, for tests |
 
 For `UMB`, `SOUND` and `DMPORT`, an explicit `auto` (any case) selects
 the same automatic choice as the default. A valid DirectMusic
