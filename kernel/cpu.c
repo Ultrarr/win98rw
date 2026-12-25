@@ -71,7 +71,7 @@ void tss_set_esp0(u32 esp0)
 
 u32 tss_get_esp0(void) { return tss.esp0; }
 
-void gdt_init(void)
+COLD void gdt_init(void)
 {
     struct { u16 limit; u32 base; } PACKED gdtr;
 
@@ -100,7 +100,7 @@ void gdt_init(void)
         :: "m"(gdtr) : "eax", "memory");
 }
 
-void idt_init(void)
+COLD void idt_init(void)
 {
     struct { u16 limit; u32 base; } PACKED idtr;
     for (int i = 0; i < 256; i++) {
@@ -112,7 +112,7 @@ void idt_init(void)
     }
     idtr.limit = sizeof idt - 1;
     idtr.base = (u32)idt;
-    __asm__ volatile("lidt %0" :: "m"(idtr));
+    __asm__ volatile("lidt %0" :: "m"(idtr) : "memory");
 }
 
 static const char *const exc_name[20] = {

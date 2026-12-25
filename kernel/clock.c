@@ -48,7 +48,7 @@ static u8 cmos(u8 r) { outb(0x70, (u8)(0x80 | r)); return inb(0x71); }
 
 /* At boot, and after the machine slept (apm.c): the time from the RTC;
  * seconds since 1980-01-01 */
-u32 kfs_clock_reset(void)
+COLD u32 kfs_clock_reset(void)
 {
     for (u32 i = 0; i < 100000 && (cmos(0x0A) & 0x80); i++)
         ;

@@ -178,7 +178,7 @@ int client_mem(uptr lin, u32 n, int write)
  * includes part of the far call frame, finish the return before copying
  * (see the Windows 98 VDD test in docs/cleanroom/vdd.md). Otherwise the
  * PM stub's ordinary RETF does the return. */
-void *dpmi_pm_output(struct regs *r, u32 bytes)
+COLD void *dpmi_pm_output(struct regs *r, u32 bytes)
 {
     u64 *data = sel_desc((u16)r->es);
     u32 off = LO16(r->edi);

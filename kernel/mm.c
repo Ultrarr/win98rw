@@ -556,7 +556,7 @@ void mm_pte_to_swap(u32 *pte, u32 slot)
 
 
 /* fmap.c: segment id (1-65535) for the frame table, made the first time */
-int mm_file_pages_init(void)
+COLD int mm_file_pages_init(void)
 {
     if (!frame_seg)
         frame_seg = heap_alloc(nframes * sizeof *frame_seg, 1);
@@ -1075,7 +1075,7 @@ void mm_free_pdes(u32 *pdes, u32 n)
 }
 
 /* The page table for 0-4 MiB belongs to the running VM (see vm.c). */
-u32 mm_vm_pt(void) { return pd[0] & ~0xFFFu; }
+COLD u32 mm_vm_pt(void) { return pd[0] & ~0xFFFu; }
 
 void mm_set_vm_pt(u32 pt)
 {
@@ -1083,7 +1083,7 @@ void mm_set_vm_pt(u32 pt)
     write_cr3(V2P(pd));
 }
 
-void mm_init(void)
+COLD void mm_init(void)
 {
     u32 total = 0x100000 + boot.ext_kb * 1024;
     if (total > 512u * 1024 * 1024)
@@ -1131,7 +1131,7 @@ void mm_init(void)
         kprintf("mm: no memory from %p to 16 MiB\n", hole * 4096);
 }
 
-int mm_selftest(void)
+COLD int mm_selftest(void)
 {
     volatile u8 *low = (volatile u8 *)P2V(0x500);
     u8 save = *low;
@@ -1152,7 +1152,7 @@ int mm_selftest(void)
 /* Lets ring 3 use mapped system pages, as Windows 9x does for its shared
  * system arena: a mini-VDD may point a display driver's selector at its
  * own data. Returns the pages it opened. */
-u32 mm_user_share(uptr lin, u32 len)
+COLD u32 mm_user_share(uptr lin, u32 len)
 {
     u32 n = 0;
     for (uptr p = lin & ~0xFFFu; len && p < lin + len; p += 0x1000) {
@@ -1243,7 +1243,7 @@ int mm_user_ok(uptr lin, u32 n, int write)
  * file, or in a program's own, are read while others run (kio.c), as many
  * at once as lie together. 1: the caller was given up, r is someone else.
  * What is not in memory after this mm_user_ok brings in, or refuses. */
-int mm_user_wait(struct regs *r, uptr lin, u32 n)
+COLD int mm_user_wait(struct regs *r, uptr lin, u32 n)
 {
     if (kio_ctx.kind != KIO_THREAD || !swap_used() || !n || !lin || lin >= KBASE || n > KBASE - lin)
         return 0;

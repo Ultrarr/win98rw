@@ -594,7 +594,7 @@ int dpmi_host0_io_done(void)
 
 /* vm.c: a thread of the Win32 programs other than the current one can
  * run (VM 1 given up for the disk runs again then) */
-int dpmi_host0_ready(void)
+COLD int dpmi_host0_ready(void)
 {
     struct dpmi_host *h = &host0;
     u32 now = NO_DUE;

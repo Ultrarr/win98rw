@@ -37,7 +37,7 @@ u32 fat_bootsum(const u8 *sector)
     return sum ? sum : 1;
 }
 
-int fat_mount(u32 dev, u32 start, u32 sectors, struct vol *v)
+COLD int fat_mount(u32 dev, u32 start, u32 sectors, struct vol *v)
 {
     fat_walk_forget();
     struct bcb *b = bc_get(dev, start, 0);
@@ -944,7 +944,7 @@ static u8 sum83(const u8 *n)
 }
 
 /* basis "LONGNAMETXT" -> the first free of "LONGNA~1TXT", "LONGNA~2TXT", ... */
-static int short_tail(struct vol *v, u32 dir, u8 *nm)
+static COLD int short_tail(struct vol *v, u32 dir, u8 *nm)
 {
     u32 bl = 8;
     while (bl && nm[bl - 1] == ' ')
@@ -1020,7 +1020,7 @@ int fat_long_name(struct vol *v, const struct dpos *pos, const struct dirent *e,
 
 /* the entry e (its name chosen by short_tail) with the long name ln in
  * front of it, at a free run of dir; *pos: where e is */
-static int put_long(struct vol *v, u32 dir, const struct lname *ln, const struct dirent *e, struct dpos *pos)
+static COLD int put_long(struct vol *v, u32 dir, const struct lname *ln, const struct dirent *e, struct dpos *pos)
 {
     u32 n = (ln->n + 12) / 13;
     struct dpos p;
@@ -1083,7 +1083,7 @@ int fat_create(struct vol *v, u32 dir, const u8 *name, const struct lname *ln, u
 }
 
 /* marks the entry and the long-name entries before it free */
-int fat_unlink(struct vol *v, const struct dpos *pos, int free_chain)
+COLD int fat_unlink(struct vol *v, const struct dpos *pos, int free_chain)
 {
     for (u32 i = pos->lfn; i <= pos->idx; i++) {
         struct dpos p;
@@ -1135,7 +1135,7 @@ static int fat_dir_empty(struct vol *v, u32 clus)
 }
 
 /* tail 0: as fat_create */
-int fat_mkdir(struct vol *v, u32 dir, const u8 *name, const struct lname *ln, int tail)
+COLD int fat_mkdir(struct vol *v, u32 dir, const u8 *name, const struct lname *ln, int tail)
 {
     struct dirent e;
     struct dpos pos;
@@ -1171,7 +1171,7 @@ int fat_mkdir(struct vol *v, u32 dir, const u8 *name, const struct lname *ln, in
     return k == E_DIRFULL ? E_ACC : k;  /* as Windows 98; for a file it is 52h */
 }
 
-int fat_rmdir(struct vol *v, u32 dir, const u8 *name)
+COLD int fat_rmdir(struct vol *v, u32 dir, const u8 *name)
 {
     struct dirent e;
     struct dpos pos;
@@ -1216,7 +1216,7 @@ static int dir_up(struct vol *v, u32 c, struct dpos *p, struct dirent *e)
 }
 
 /* tail 0: as fat_create */
-int fat_rename(struct vol *v, u32 sdir, const u8 *sname, u32 ddir, const u8 *dname, const struct lname *ln,
+COLD int fat_rename(struct vol *v, u32 sdir, const u8 *sname, u32 ddir, const u8 *dname, const struct lname *ln,
                int tail)
 {
     struct dirent e, x;

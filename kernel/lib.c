@@ -3,7 +3,7 @@
 
 /* A dword at a time, as on every CPU from the 386 on that is the fastest
  * simple loop (REP STOSD/MOVSD); the last 0-3 bytes one by one. */
-void *memset(void *d, int c, u32 n)
+USED void *memset(void *d, int c, u32 n)
 {
     u32 v = (u8)c * 0x01010101u, a, b;
     __asm__ volatile("rep stosl\n\t"
@@ -15,7 +15,7 @@ void *memset(void *d, int c, u32 n)
     return d;
 }
 
-void *memcpy(void *d, const void *s, u32 n)
+USED void *memcpy(void *d, const void *s, u32 n)
 {
     u32 a, b, c;
     __asm__ volatile("rep movsl\n\t"

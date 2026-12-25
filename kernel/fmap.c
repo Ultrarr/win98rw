@@ -319,7 +319,7 @@ static int kio_probe_sectors(struct ffile *f, u32 fsec, u32 ahead)
 
 /* kio.c's probe of fmap_read: the sectors file_sectors would read, over
  * the cache in probe mode (a miss is noted, nothing is read) */
-void fmap_probe(u32 id, uptr lin)
+COLD void fmap_probe(u32 id, uptr lin)
 {
     static u8 page[4608];
     struct fseg *s = seg_of(id);

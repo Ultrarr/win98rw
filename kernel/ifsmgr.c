@@ -345,7 +345,7 @@ static struct { u32 fn, prev; } hooks[MAX_HOOK];
 static u32 ccall1(u32 fn, u32 a)
 {
     u32 r = ((u32 (*)(u32))fn)(a);
-    __asm__ volatile("cli; cld");
+    __asm__ volatile("cli; cld" ::: "memory");
     return r;
 }
 
@@ -375,7 +375,7 @@ static int call(u32 fn, int id, u32 drive, struct ioreq *ir)
     calls++;
     u32 r = ((u32 (*)(u32, int, int, int, int, struct ioreq *))hook_top)(fn, id, (int)drive + 1,
             IFSFH_RES_LOCAL, BCS_WANSI, ir);
-    __asm__ volatile("cli; cld");
+    __asm__ volatile("cli; cld" ::: "memory");
     calls--;
     if (ifs_log)
         kprintf("ifs: fn %u on %c: -> %d (error %d, length %x, pos %x)\n", id, 'A' + drive, (int)r, ir->error,
@@ -1781,7 +1781,7 @@ static void block(u32 key, int events)
         }
     }
     if (fl & EFL_IF)
-        __asm__ volatile("sti");
+        sti();
 }
 
 static void c_block(u32 key) { block(key, 1); }
@@ -1859,7 +1859,7 @@ static void run_events(void)
         evq[k].ir.pid = range_dos();
         vxd_events++;
         ((void (*)(u32, u32))e->func)((u32)e, (u32)&evq[k].ir);
-        __asm__ volatile("cli; cld");
+        __asm__ volatile("cli; cld" ::: "memory");
         vxd_events--;
     }
     running = 0;

@@ -213,7 +213,7 @@ static int to_client(struct regs *r)
     td->edx = r->edx;
     td->edi = r->edi;
     td->ebp = r->ebp;
-    __asm__ volatile("cli");
+    cli();
     if (owed_first(r))
         return 0;
     vcpi_switches++;
@@ -260,8 +260,8 @@ NORETURN void vcpi_back(void)
     kbc_watch();
     u64 d = gdt_get(SEL_TSS) & ~(2ull << 40);      /* our TSS, not busy */
     gdt_set(SEL_TSS >> 3, d);
-    __asm__ volatile("ltr %w0" :: "r"(SEL_TSS));
-    __asm__ volatile("lldt %w0" :: "r"(SEL_LDT));
+    __asm__ volatile("ltr %w0" :: "r"(SEL_TSS) : "memory");
+    __asm__ volatile("lldt %w0" :: "r"(SEL_LDT) : "memory");
     struct regs *r = (struct regs *)(tss_get_esp0() - sizeof *r);
     memset(r, 0, sizeof *r);
     r->ebx = td->ebx;

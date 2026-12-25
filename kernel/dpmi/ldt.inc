@@ -34,7 +34,7 @@ void ldt_load(void)
     gdt_set(SEL_LDT >> 3, seg_desc(base, limit, 0x82, 0));
     if (ldt_alias)
         gdt_set(ldt_alias >> 3, seg_desc(base, limit, 0x92, 0x4));
-    __asm__ volatile("lldt %w0" :: "r"(SEL_LDT));
+    __asm__ volatile("lldt %w0" :: "r"(SEL_LDT) : "memory");
 }
 
 /* h's LDT ends after n descriptors now (whole pages): what depends on it */
@@ -78,7 +78,7 @@ static int ldt_page(struct dpmi_host *h, u32 i)
 
 /* Room for n descriptors in h's LDT; 0, and nothing changed, if there can
  * be none */
-static int ldt_grow(struct dpmi_host *h, u32 n)
+static COLD int ldt_grow(struct dpmi_host *h, u32 n)
 {
     if (n <= h->ldt_n)
         return 1;

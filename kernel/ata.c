@@ -124,7 +124,7 @@ static void model(char *dst, const u16 *id)
 }
 
 /* IDENTIFY DEVICE on channel ch, device sl: 1 a disk, 2 an ATAPI device, 0 nothing */
-static int identify(u32 ch, u32 sl, u16 *id)
+static COLD int identify(u32 ch, u32 sl, u16 *id)
 {
     u16 io = io_of(ch), ctl = ctl_of(ch);
     if (inb(io + 7) == 0xFF)
@@ -167,7 +167,7 @@ static u32 prd_phys;
  * one by PIO; else PIO. SET W98RW_IDEDMA=ON before W98RW drops the first
  * two conditions (as the DMA box of Windows 98's disk properties),
  * W98RW_IDEDMA=OFF keeps every drive on PIO. */
-static void dma_init(void)
+static COLD void dma_init(void)
 {
     const char *sw = vmm_getenv("W98RW_IDEDMA");
     int force = sw && (sw[0] | 0x20) == 'o' && (sw[1] | 0x20) == 'n';
@@ -280,7 +280,7 @@ static int io32_check(struct ata_dev *d, const u16 *id)
 }
 
 /* IDENTIFY PACKET DEVICE: 1 and the words in id, else 0 */
-static int identify_packet(u32 ch, u32 sl, u16 *id)
+static COLD int identify_packet(u32 ch, u32 sl, u16 *id)
 {
     u16 io = io_of(ch), ctl = ctl_of(ch);
     select_at(io, ctl, (int)sl, 0);
@@ -295,7 +295,7 @@ static int identify_packet(u32 ch, u32 sl, u16 *id)
     return (id[0] >> 14) == 2 && ((id[0] >> 8) & 0x1F) == 5;    /* ATAPI, a CD-ROM device */
 }
 
-void ata_init(void)
+COLD void ata_init(void)
 {
     static u16 id[256];
     for (u32 ch = 0; ch < 2; ch++) {
@@ -827,7 +827,7 @@ static int reset_channel(u32 ch)
  * alone, it would end later and the next request would get its data. So
  * the channel is reset. A read or write is then sent once more, from the
  * start of the command; else, and the second time, the request fails. */
-static void no_answer(void)
+static COLD void no_answer(void)
 {
     u8 phase = rq.phase;
     kprintf("ata: channel %x does not answer (phase %u)\n", io_of(rq.ch), phase);
@@ -907,7 +907,7 @@ static int wait_req(void)
         }
         ata_waiting--;
         if (fl & EFL_IF)
-            __asm__ volatile("sti");
+            sti();
     }
     tell();
     return rq.result;
@@ -1127,7 +1127,7 @@ int ata_irq(u32 irq, int in_vm)
  * the channels the kernel drives: once kfs knows which disks are its own,
  * and as long as no VxD or VM owns the line. A channel left to the BIOS
  * gets the drive's interrupt back on, as the BIOS left it. */
-void ata_irq_start(void)
+COLD void ata_irq_start(void)
 {
     for (u32 ch = 0; ch < 2; ch++) {
         int mine = 0;
@@ -1299,7 +1299,7 @@ static u32 command_again(struct atapi_dev *c, const u8 *cmd, void *buf, u32 len)
     return (e >> 16) == 6 ? command(c, cmd, buf, len) : e;
 }
 
-u32 atapi_ready(u32 i)
+COLD u32 atapi_ready(u32 i)
 {
     if (i >= atapi_count)
         return 0x20000;
@@ -1387,7 +1387,7 @@ static u8 panic_wait(u16 io, u8 want)
     return 0xFF;
 }
 
-int ata_panic_write(u32 dev, u32 lba, u32 n, const void *buf)
+COLD int ata_panic_write(u32 dev, u32 lba, u32 n, const void *buf)
 {
     if (dev >= ata_count || !ata[dev].lba)
         return -1;

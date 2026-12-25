@@ -1507,7 +1507,7 @@ u32 vmm_ccall6(u32 proc, u32 a, u32 b, u32 c, u32 d, u32 e, u32 f)
         }
     }
     u32 r = ((u32 (*)(u32, u32, u32, u32, u32, u32))proc)(a, b, c, d, e, f);
-    __asm__ volatile("cli; cld");
+    __asm__ volatile("cli; cld" ::: "memory");
     if (mini)
         guard = g.outer;
     return r;
@@ -2420,7 +2420,7 @@ void vmm_wait_irq(void)
     __asm__ volatile("pushfl; popl %0; sti; hlt; cli" : "=r"(fl) :: "memory");
     vmmev_run_blocked();            /* what is waited for may be done by an event */
     if (fl & EFL_IF)
-        __asm__ volatile("sti");
+        sti();
 }
 
 static u32 c_block_on_id(u32 id, u32 flags)

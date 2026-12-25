@@ -9,30 +9,46 @@ $(eval $(call dosc,SUBST.COM,tools/subst/subst.c))
 
 DEPFILES += $(KOBJS:.o=.d)
 
-# What runs when the machine or a DOS program starts, or once in a while:
-# for size, all of the kernel's code stays in memory. The rest is -O2.
-KERNEL_COLD := appy apmcall cmnode cmrange config configmg dispdrv dosrun gart isapnp kfsvol klog le mscdex pci pcivxd rminit subst vcpi vmclip vxdldr winexec
-$(KERNEL_COLD:%=$(B)/kernel/%.o): CFLAGS += -Os
+# The kernel stays in memory whole, so it is compiled for size (-Os), and
+# for speed (-O2) only the files whose code runs all the time: file calls,
+# memory, scheduling, interrupts and what a DOS program does to the machine.
+# Rare parts of those files are marked COLD (types.h) and are small as well.
+# tools/kernsize.py shows what takes the room.
+KERNEL_HOT := ata bcache clock cpu dpmi fat fmap heap kfs kfsdos kfsvol kfsw32 kio lib mm subst v86 vdd vm vmmsched vpic vpicd vtd vvga
+$(KERNEL_HOT:%=$(B)/kernel/%.o): KERNEL_OPT := -O2
+
+# The whole kernel is optimized at the link (-flto): a function no other
+# file, no assembly and no table needs takes its arguments in registers, is
+# inlined where it is called once, or is left out. What assembly calls and
+# whose address is taken keeps C's calling convention. There is no
+# frame pointer: the crash log prints the stack and does not follow EBP.
+# The kernel reads and writes structures of DOS, VxDs and disks through
+# pointers of other types, hence -fno-strict-aliasing.
+KERNEL_OPT = -Os
+KERNEL_LTO := -flto -fomit-frame-pointer -fno-strict-aliasing
+KERNEL_CFLAGS = $(CFLAGS) $(KERNEL_OPT) $(KERNEL_LTO)
 $(B)/kernel/%.o: kernel/%.c mk/kernel.mk mk/toolchain.mk
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) $(DEPFLAGS) -c -o $@ $<
+	$(CC) $(KERNEL_CFLAGS) $(DEPFLAGS) -c -o $@ $<
 
 # A generated header must exist before the first dependency scan.
 $(B)/kernel/ifsmgr.o: kernel/ifsmgr.c $(B)/cptab.h mk/kernel.mk mk/toolchain.mk
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) $(DEPFLAGS) -I$(B) -c -o $@ $<
+	$(CC) $(KERNEL_CFLAGS) $(DEPFLAGS) -I$(B) -c -o $@ $<
 
 # Shared with the Win32 tools (registry, INI files).
 $(B)/kernel/%.o: common/%.c mk/kernel.mk mk/toolchain.mk
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) $(DEPFLAGS) -c -o $@ $<
+	$(CC) $(KERNEL_CFLAGS) $(DEPFLAGS) -c -o $@ $<
 
 $(B)/kernel/%.o: kernel/%.asm
 	@mkdir -p $(B)/kernel
 	$(NASM) -f elf32 -w+all -o $@ $<
 
 $(B)/kernel.elf: $(KOBJS) kernel/kernel.ld
-	$(LD) -m elf_i386 -nostdlib -z noexecstack --no-warn-rwx-segments -T kernel/kernel.ld -Map $(B)/kernel.map -o $@ $(KOBJS)
+	$(CC) $(KERNEL_CFLAGS) -flto-partition=one -fuse-linker-plugin -nostdlib -static -no-pie \
+		-Wl,-z,noexecstack -Wl,--no-warn-rwx-segments -Wl,--build-id=none \
+		-Wl,-T,kernel/kernel.ld -Wl,-Map,$(B)/kernel.map -o $@ $(KOBJS)
 
 $(B)/W98RW.SYS: $(B)/kernel.elf
 	$(OBJCOPY) -O binary $< $@

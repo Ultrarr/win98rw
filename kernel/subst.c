@@ -119,7 +119,7 @@ const char *subst_of(u32 d, const char **real)
 
 /* Make drive d of the directory (checked by the caller: lfn_subst). dos:
  * DOS serves its drive. 0, or a DOS error. */
-int subst_make(u32 d, const char *show, const char *real, int dos)
+COLD int subst_make(u32 d, const char *show, const char *real, int dos)
 {
     u32 n = strlen(show), m = strlen(real);
     if (d >= 26 || subs[d] || n >= SUBST_MAX || m >= SUBST_REAL)
@@ -156,7 +156,7 @@ int subst_remove(u32 d)
  *   2 ask: ESI -> SUBST_MAX + SUBST_REAL bytes: the directory, and at
  *     SUBST_MAX the same in 8.3 names; error 2 if it is none
  *   3 the oldest change not told yet -> EBX (0: no more) */
-void subst_vendor_call(struct regs *r)
+COLD void subst_vendor_call(struct regs *r)
 {
     u32 p = dpmi_sel_base((u16)r->ds) + r->esi, d = r->ebx;
     char a[260];

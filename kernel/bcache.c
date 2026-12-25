@@ -48,7 +48,7 @@ static u32 hkey(u32 dev, u32 lba) { return (lba ^ (lba >> 10) ^ (dev << 7)) & (H
 static struct bcb *B(u32 i) { return &bcbs[i - 1]; }
 static u32 I(const struct bcb *b) { return (u32)(b - bcbs) + 1; }
 
-void bc_init(void)
+COLD void bc_init(void)
 {
     /* 1/32 of the memory, between 128 KiB and 2 MiB: 640 KiB on the 20 MB
      * Libretto, 1 MiB at 32 MB, 2 MiB from 64 MB */
@@ -279,7 +279,7 @@ static struct bcb *x_take(void)
 
 /* The clean pages at the end go back. An entry still in the write-back's
  * list is clean and so not looked at again; the list forgets it. */
-static void x_trim(u32 max)
+static COLD void x_trim(u32 max)
 {
     u32 had = nbcb;
     while (nbcb > maxbcb && max--) {
@@ -540,7 +540,7 @@ int bc_flush_drive(u32 dev)
  * One bit per disk that failed; the timer (force 0) leaves such a disk
  * alone for a second, and the USB disks to bc_usb_idle. The volumes IOS
  * serves come first, as they lie on the other disks. */
-static u32 flush_drives(int force)
+static COLD u32 flush_drives(int force)
 {
     u32 failed = 0;
     for (u32 d = DISK_NONE; d-- > 0 && drain_devs;)
@@ -836,7 +836,7 @@ void bc_forget(u32 dev, u32 lba, u32 n)
 
 /* a USB disk went (kfs_disk_gone): its sectors leave the cache, unwritten
  * changes too (there is nowhere to write them) */
-u32 bc_drop(u32 dev)
+COLD u32 bc_drop(u32 dev)
 {
     u32 lost = 0;
     if (dev < ATA_MAX)
@@ -1452,7 +1452,7 @@ void bc_give_back(void)
  * back at once. For the others their contents have to be written, which is
  * done here if the disk can be used now, 64 KiB at a time (TAIL): a program
  * that touches a lot of memory lets the others run in between. 1 if some memory came free. */
-int bc_reclaim(u32 n)
+COLD int bc_reclaim(u32 n)
 {
     if (nbcb <= maxbcb || busy)
         return 0;

@@ -993,7 +993,7 @@ static void load_regs(struct vm *v, struct vvga *g, const struct vmode *m)
 }
 
 /* INT 10h AH=00h in a window for a mode of the table: 0 if no memory */
-int vvga_set_mode(struct vm *v, u8 mode)
+COLD int vvga_set_mode(struct vm *v, u8 mode)
 {
     const struct vmode *m = find_mode(mode);
     struct vvga *g = m ? get(v) : NULL;
@@ -1064,7 +1064,7 @@ static u32 cols_of(struct vm *v) { u32 c = *vm_inst(v, 0x44A); return c ? c : 40
 static u32 rows_of(struct vm *v) { return *vm_inst(v, 0x484) + 1u; }
 
 /* one character cell: the glyph from the fonts the VM's INT 43h/1Fh point to */
-static void draw_char(struct vm *v, struct vvga *g, u32 col, u32 row, u8 c, u8 color)
+static COLD void draw_char(struct vm *v, struct vvga *g, u32 col, u32 row, u8 c, u8 color)
 {
     u32 h = g->ch;
     u32 vec = (h == 8 && c >= 0x80) ? 0x1F : 0x43;
@@ -1085,7 +1085,7 @@ static void draw_char(struct vm *v, struct vvga *g, u32 col, u32 row, u8 c, u8 c
 }
 
 /* scroll the character rectangle up (n > 0) or down (n < 0); 0 clears */
-static void scroll(struct vm *v, struct vvga *g, u32 c0, u32 r0, u32 c1, u32 r1, s32 n, u8 fill)
+static COLD void scroll(struct vm *v, struct vvga *g, u32 c0, u32 r0, u32 c1, u32 r1, s32 n, u8 fill)
 {
     u32 cols = cols_of(v), rows = rows_of(v), h = g->ch;
     if (c1 >= cols) c1 = cols - 1;
@@ -1109,7 +1109,7 @@ static void scroll(struct vm *v, struct vvga *g, u32 c0, u32 r0, u32 c1, u32 r1,
     }
 }
 
-static void teletype(struct vm *v, struct vvga *g, u8 c, u8 color)
+static COLD void teletype(struct vm *v, struct vvga *g, u8 c, u8 color)
 {
     u8 page = cur_page(v);
     u32 col, row, cols = cols_of(v), rows = rows_of(v);
@@ -1137,7 +1137,7 @@ static uptr es_dx(struct regs *r) { return ((uptr)r->v86_es << 4) + (r->edx & 0x
 
 /* INT 10h from a windowed VM in a virtual graphics mode (not AH=00h): 1 if
  * answered here, with the VM past the INT */
-int vvga_int10(struct regs *r)
+COLD int vvga_int10(struct regs *r)
 {
     struct vm *v = vm_cur;
     struct vvga *g = v->vga;

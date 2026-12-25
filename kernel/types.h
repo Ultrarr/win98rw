@@ -14,17 +14,25 @@ typedef u32 uptr;
 #define NELEM(a) (sizeof(a) / sizeof(a)[0])
 #define PAGES(bytes) (((bytes) + 4095) / 4096)
 #define NORETURN __attribute__((noreturn))
+/* A rarely called function of a file compiled for speed (KERNEL_HOT in
+ * mk/kernel.mk): for size, and away from the busy code. */
+#define COLD __attribute__((cold))
+/* Called by assembly or by the compiler itself (memcpy): stays a symbol. */
+#define USED __attribute__((used))
 
 #define KBASE 0xC0000000u
 #define P2V(p) ((void *)((uptr)(p) + KBASE))
 #define V2P(v) ((uptr)(v) - KBASE)
 
-static inline void outb(u16 p, u8 v) { __asm__ volatile("outb %0,%1" :: "a"(v), "Nd"(p)); }
-static inline u8 inb(u16 p) { u8 v; __asm__ volatile("inb %1,%0" : "=a"(v) : "Nd"(p)); return v; }
-static inline u16 inw(u16 p) { u16 v; __asm__ volatile("inw %1,%0" : "=a"(v) : "Nd"(p)); return v; }
-static inline void outw(u16 p, u16 v) { __asm__ volatile("outw %0,%1" :: "a"(v), "Nd"(p)); }
-static inline u32 inl(u16 p) { u32 v; __asm__ volatile("inl %1,%0" : "=a"(v) : "Nd"(p)); return v; }
-static inline void outl(u16 p, u32 v) { __asm__ volatile("outl %0,%1" :: "a"(v), "Nd"(p)); }
+/* Port access and the interrupt flag are barriers for the compiler, also
+ * where it sees the callers in other files (mk/kernel.mk, -flto): an
+ * interrupt or a device's DMA may have changed any memory. */
+static inline void outb(u16 p, u8 v) { __asm__ volatile("outb %0,%1" :: "a"(v), "Nd"(p) : "memory"); }
+static inline u8 inb(u16 p) { u8 v; __asm__ volatile("inb %1,%0" : "=a"(v) : "Nd"(p) : "memory"); return v; }
+static inline u16 inw(u16 p) { u16 v; __asm__ volatile("inw %1,%0" : "=a"(v) : "Nd"(p) : "memory"); return v; }
+static inline void outw(u16 p, u16 v) { __asm__ volatile("outw %0,%1" :: "a"(v), "Nd"(p) : "memory"); }
+static inline u32 inl(u16 p) { u32 v; __asm__ volatile("inl %1,%0" : "=a"(v) : "Nd"(p) : "memory"); return v; }
+static inline void outl(u16 p, u32 v) { __asm__ volatile("outl %0,%1" :: "a"(v), "Nd"(p) : "memory"); }
 /* 1, 2 or 4 bytes, as an instruction of a VM or a program asked for */
 static inline u32 in_size(u16 p, int size) { return size == 1 ? inb(p) : size == 2 ? inw(p) : inl(p); }
 static inline void out_size(u16 p, u32 v, int size)
@@ -37,17 +45,18 @@ static inline void out_size(u16 p, u32 v, int size)
         outl(p, v);
 }
 static inline void io_wait(void) { outb(0x80, 0); }
-static inline void cli(void) { __asm__ volatile("cli"); }
-static inline void hlt(void) { __asm__ volatile("hlt"); }
+static inline void cli(void) { __asm__ volatile("cli" ::: "memory"); }
+static inline void sti(void) { __asm__ volatile("sti" ::: "memory"); }
+static inline void hlt(void) { __asm__ volatile("hlt" ::: "memory"); }
 static inline u32 read_cr0(void) { u32 v; __asm__ volatile("mov %%cr0,%0" : "=r"(v)); return v; }
-static inline void write_cr0(u32 v) { __asm__ volatile("mov %0,%%cr0" :: "r"(v)); }
+static inline void write_cr0(u32 v) { __asm__ volatile("mov %0,%%cr0" :: "r"(v) : "memory"); }
 static inline u32 read_cr2(void) { u32 v; __asm__ volatile("mov %%cr2,%0" : "=r"(v)); return v; }
 static inline void write_cr3(u32 v) { __asm__ volatile("mov %0,%%cr3" :: "r"(v) : "memory"); }
 static inline void invlpg(uptr a) { __asm__ volatile("invlpg (%0)" :: "r"(a) : "memory"); }
 
 /* interrupts off, for a stretch that may already have them off */
 static inline u32 irq_off(void) { u32 f; __asm__ volatile("pushfl; popl %0; cli" : "=r"(f) :: "memory"); return f; }
-static inline void irq_restore(u32 f) { if (f & 0x200) __asm__ volatile("sti" ::: "memory"); }
+static inline void irq_restore(u32 f) { if (f & 0x200) sti(); }
 static inline void wbinvd(void) { __asm__ volatile("wbinvd" ::: "memory"); }
 
 /* Volatile access to physical/linear memory below the kernel (avoids the

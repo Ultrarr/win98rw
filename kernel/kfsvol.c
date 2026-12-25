@@ -106,7 +106,7 @@ static void add_none(u32 dev)
     vol_add(v);
 }
 
-static void scan_partitions(u32 dev)
+static COLD void scan_partitions(u32 dev)
 {
     static u8 mbr[512], s[512];
     if (bc_read(dev, 0, 1, mbr) || mbr[510] != 0x55 || mbr[511] != 0xAA)
@@ -392,7 +392,7 @@ static int media_same(u32 dev)
 /* Another disk is in the drive: its volumes take the old one's letters.
  * What was still to be written to the old one is lost, never written to
  * this one. */
-static void media_change(u32 dev)
+static COLD void media_change(u32 dev)
 {
     u8 let[FAT_MAX_VOL];
     u32 nl = 0, k = 0, open = 0, before[FAT_MAX_VOL] = { 0 };
@@ -555,7 +555,7 @@ int kfs_fsd_usb(u32 dev)
 /* A removable disk left to a driver, about to be mounted: where the FAT
  * volume of the medium that is in starts, what it is. Without one: 0,
  * a type of 0 and all the sectors there are. */
-u32 kfs_fsd_medium(u32 letter)
+COLD u32 kfs_fsd_medium(u32 letter)
 {
     u32 i = 0;
     while (i < nfsd && fsd_left[i].letter != letter)
@@ -642,7 +642,7 @@ static u32 letters_of(const char *s)
     return m;
 }
 
-void kfs_init(void)
+COLD void kfs_init(void)
 {
     fsd_letters = letters_of(vmm_getenv("W98RW_FATFSD"));
     const char *sw = vmm_getenv("W98RW_DISK");

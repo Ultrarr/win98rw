@@ -161,7 +161,7 @@ static u32 lin_take(u32 npages)
  * committed: every page has a frame promised, so the block must fit in
  * free memory; else it is address space whose pages get frames when they
  * are committed (vendor API 305h) or, while memory lasts, touched. */
-static int mem_alloc_at(u32 size, u32 want, int committed, u32 *lin)
+static COLD int mem_alloc_at(u32 size, u32 want, int committed, u32 *lin)
 {
     u32 npages = PAGES(size);
     int b = block_new();

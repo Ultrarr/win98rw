@@ -879,7 +879,7 @@ int node_truncate(struct fnode *f, u32 size)
  * vols[] with no drive letter of the kernel's, on a disk number that
  * reaches the volume through IOS (DISK_IOS0 on, fatfsd.c). */
 
-int kfs_fsd_mount(u32 dev, u32 sectors, int removable)
+COLD int kfs_fsd_mount(u32 dev, u32 sectors, int removable)
 {
     if (!kfs_on)
         return -1;
@@ -903,7 +903,7 @@ int kfs_fsd_mount(u32 dev, u32 sectors, int removable)
 
 /* the volume goes (a new mount of its drive): its nodes and changes
  * are written, the nodes dropped (IFSMgr forgot their handles) */
-void kfs_fsd_unmount(u32 vi)
+COLD void kfs_fsd_unmount(u32 vi)
 {
     if (vi >= nvols)
         return;
@@ -985,7 +985,7 @@ void kfs_fsd_info(void *n, struct dirent *e)
     e->attr = f->attr;
 }
 
-int kfs_fsd_set_time(void *n, u32 which, u32 datetime, u32 ms) { return node_set_time(n, which, datetime, ms); }
+COLD int kfs_fsd_set_time(void *n, u32 which, u32 datetime, u32 ms) { return node_set_time(n, which, datetime, ms); }
 
 /* an attribute change by name while the file is open: the node's copy too */
 void kfs_fsd_set_attr(u32 vi, const struct dpos *p, u8 attr)
@@ -1262,7 +1262,7 @@ int op_setattr(const char *full, u8 attr)
 }
 
 /* delete: wildcards allowed (FCB delete); open and read-only files are refused */
-int op_delete(const char *full)
+COLD int op_delete(const char *full)
 {
     struct target t;
     int k = resolve(full, &t, 1, E_FNF);
@@ -1328,7 +1328,7 @@ int op_isdir(const char *full)
 
 /* w32: a call of KERNEL32's, where a file's own name in another case is
  * a new name */
-int op_rename(const char *from, const char *to, const struct lname *ln, int w32)
+COLD int op_rename(const char *from, const char *to, const struct lname *ln, int w32)
 {
     struct target a, b;
     int k = resolve(from, &a, 0, E_FNF);
@@ -1536,7 +1536,7 @@ int kfs_swapfile(const char *full, u32 bytes, u32 *dev, u32 *vol, struct swext *
 
 /* the same for a file of the attributes attr (the kernel's log, klog.c:
  * read-only, so that no program writes to it or cuts it short) */
-int kfs_fixedfile(const char *full, u8 attr, u32 bytes, u32 *dev, u32 *vol, struct swext *ext, u32 max, u32 *n)
+COLD int kfs_fixedfile(const char *full, u8 attr, u32 bytes, u32 *dev, u32 *vol, struct swext *ext, u32 max, u32 *n)
 {
     struct fnode *f;
     u32 taken = 0;
@@ -1586,7 +1586,7 @@ kept:
  * the caller has waited until its FAT and what the cache had changed
  * of its new clusters, for a file that is gone, are on the disk
  * (kfs_commit_begin). Else that is done here. May be its own probe (KIO_TRY). */
-int kfs_swapfile_runs(const char *full, int settled, struct swext *ext, u32 max, u32 *n)
+COLD int kfs_swapfile_runs(const char *full, int settled, struct swext *ext, u32 max, u32 *n)
 {
     struct fnode *f;
     u32 taken = 0, dev, had = *n, cnt = had;
@@ -1617,7 +1617,7 @@ u32 kfs_commit_begin(u32 vi)
 
 /* A probe (kio.c) of kfs_swapfile: the directory and the FAT, as far as
  * the clusters the file has and those it gets are in it */
-void kfs_swapfile_ahead(const char *full, u32 bytes)
+COLD void kfs_swapfile_ahead(const char *full, u32 bytes)
 {
     static struct { u32 first, c, k; } at;  /* a probe goes on where the last one stopped */
     struct target t;
@@ -1744,7 +1744,7 @@ int kfs_lfn_create(const char *full, u8 attr, const struct lname *ln, u8 *name83
 
 /* which: 3 last write (date, time), 5 last access (date), 7 creation
  * (date, time, ms in 10 ms units) */
-int kfs_lfn_settime(const char *full, u32 which, u16 date, u16 time, u32 ms)
+COLD int kfs_lfn_settime(const char *full, u32 which, u16 date, u16 time, u32 ms)
 {
     struct target t;
     int k = resolve(full, &t, 0, E_FNF);
