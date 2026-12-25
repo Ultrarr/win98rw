@@ -4,6 +4,7 @@
  * Get/SetBitmapBits convert to the 2-byte padding Windows uses for them.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"
+#include "../lib/ahead.h"
 
 #define SHARED_ARENA 0x08000000u       /* VirtualAlloc: every process sees it */
 #define SURF_PAGES 2                    /* surf.owned: bits from VirtualAlloc */
@@ -35,6 +36,13 @@ void surf_colors(struct surf *s)
     if (!++last)
         last++;
     s->table = last;
+}
+
+/* Before a call of the program's makes a bitmap: memory for it */
+static void bits_room(int wait, int w, int h, int bpp)
+{
+    if (w > 0 && h > 0 && w <= 16384 && h <= 16384)
+        room_ahead(wait, (DWORD)(dib_pitch(w, bpp) * h));
 }
 
 /* fill: what its bits are at first */
@@ -184,6 +192,7 @@ EXPORT_TURN HBITMAP WINAPI CreateBitmap(int w, int h, UINT planes, UINT bpp, con
     if (planes != 1 || (bpp != 1 && bpp != 4 && bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32))
         bpp = bpp > 1 ? 8 : 1;
     if (!w || !h) { w = 1; h = 1; bpp = 1; }
+    bits_room(turn_, iabs(w), iabs(h), (int)bpp);
     struct surf *s = surf_new(iabs(w), iabs(h), (int)bpp, NULL, 0);
     if (s && bpp == 16 && screen.bpp == 16) {   /* a device bitmap: the screen's format */
         s->rmask = screen.rmask; s->gmask = screen.gmask; s->bmask = screen.bmask;
@@ -206,6 +215,9 @@ EXPORT_TURN HBITMAP WINAPI CreateCompatibleBitmap(HDC h, int w, int ht)
         return NULL;
     if (!w || !ht)
         return CreateBitmap(1, 1, 1, 1, NULL);
+    bits_room(turn_, iabs(w), iabs(ht), d->s->bpp);
+    if (!(d = dc_get(h)))               /* others have run */
+        return NULL;
     struct surf *s = d->s;
     if (d->def_bitmap && s->bpp == 1)
         return CreateBitmap(w, ht, 1, 1, NULL);
@@ -251,6 +263,7 @@ EXPORT_TURN HBITMAP WINAPI CreateDIBSection(HDC h, const BITMAPINFO *bmi, UINT u
         *bits = NULL;
     if (!bmi || !surf_from_bmi(&t, bmi, dummy, usage, dc_get(h)))
         return NULL;
+    bits_room(turn_, t.w, t.h, t.bpp);
     struct surf *s = surf_make(t.w, t.h, t.bpp, t.bpp <= 8 ? t.pal : NULL, t.npal, BITS_SECTION);
     if (!s)
         return NULL;
@@ -912,6 +925,7 @@ EXPORT_TURN HBITMAP WINAPI CreateDIBitmap(HDC h, const BITMAPINFOHEADER *hd, DWO
     disp_init();
     int w = hd->biWidth, ht = hd->biHeight < 0 ? -hd->biHeight : hd->biHeight;
     HBITMAP b;
+    bits_room(turn_, w, ht, screen.bpp);
     struct dc *d = dc_get(h);
     int init_bits = (init & CBM_INIT) && bits && bmi;
     struct surf t;

@@ -32,10 +32,10 @@
  * stop KFLOOR frames short of the end instead.
  *
  * Growth: when a program commits more than the file and the free memory
- * can back, the file grows (swap_prepare_for, from the same places that
- * make it): by what is missing, at least GROW_MIN, while it stays within
- * half of the drive's room (its free room and the file itself) and
- * MAX_MB. A request that would not fit even then grows nothing. The
+ * can back, the file grows (swap_prepare_part: a part at a time while the
+ * others run; swap_prepare_for: in one piece where nobody may wait): by
+ * what is missing, at least GROW_MIN, while it stays within half of the
+ * drive's room (its free room and the file itself) and MAX_MB. A request that would not fit even then grows nothing. The
  * next start of win98rw makes it its set size again.
  *
  * Settings (docs/SETTINGS.md): W98RW_SWAP=OFF turns it off;
@@ -51,6 +51,8 @@
 #define GROW_MIN 2048               /* pages (8 MiB) the file grows by at least (our choice) */
 #define SLOT_SECS 8                 /* 4 KiB in 512-byte sectors */
 
+static char name[128];              /* its 8.3 name, which kfs opens */
+static u32 held;                    /* pages it has on the disk: nslots, or more while it grows */
 static u32 want_pages;              /* the size asked for (0: off) */
 static int grow = 1;                /* W98RW_SWAPGROW */
 static char path[128] = "C:\\pagefile.swap";
@@ -131,11 +133,10 @@ static int swap_open(void)
     u32 t0 = vtd_ms();
     if (!ext && !(ext = heap_alloc(MAX_EXT * sizeof *ext, 0)))
         return 0;
-    /* a long name (pagefile.swap) is made with its 8.3 alias, which kfs opens */
-    static char sp[128];
-    int k = lfn_kernel_short(path, sp, sizeof sp, A_HID | A_SYS, 1);
+    /* a long name (pagefile.swap) is made with its 8.3 alias */
+    int k = lfn_kernel_short(path, name, sizeof name, A_HID | A_SYS, 1);
     if (!k)
-        k = kfs_swapfile(sp, pages * 4096, &dev, &vol, ext, MAX_EXT, &next);
+        k = kfs_swapfile(name, pages * 4096, &dev, &vol, ext, MAX_EXT, &next);
     if (k) {
         kprintf("swap: %s cannot be made (error %u)\n", path, k);
         return 0;
@@ -149,7 +150,7 @@ static int swap_open(void)
         kprintf("swap: no memory for the slot table\n");
         return 0;
     }
-    nfree = nslots;
+    nfree = held = nslots;
     opened = 1;
     failed = 0;
     kprintf("swap: %s, %u MiB in %u pieces on disk %u, %u ms\n", path, nslots / 256, next, dev, vtd_ms() - t0);
@@ -318,20 +319,125 @@ static u64 grow_limit(u64 room, u32 have)
     return limit > (u64)MAX_MB * 256 ? (u64)MAX_MB * 256 : limit;
 }
 
+/* the pages the file should have so that need can be promised: 0 if even
+ * all it may get would not do. Not asked for: at least GROW_MIN more. */
+#define REFUSED_MS 2000             /* our choice: so long swap_timer asks for no more */
+static u32 refused;                 /* when a file that is short could not grow (0: it could) */
+static u32 grow_target(u32 need)
+{
+    u32 missing = need - mm_commit_frames(), add = missing < GROW_MIN ? GROW_MIN : missing;
+    u64 limit = grow_limit(kfs_free_bytes(file_drive()), held);
+    add = (add + 255) & ~255u;
+    refused = 0;
+    if ((u64)nslots + add > limit) {
+        if ((u64)nslots + missing > limit) {
+            refused = vtd_ms() | 1;
+            return 0;
+        }
+        add = (u32)limit - nslots;
+    }
+    return nslots + add > held ? nslots + add : held;
+}
+
+/* The pages the file got since swap_open become slots. The runs that were
+ * there stay as they are: pages are out in them. r, settled: as in
+ * grow_part and kfs_swapfile_runs. 1 done, 0 not, -1 r is someone else now. */
+static int grow_use(struct regs *r, int settled)
+{
+    u32 n = next, pages = held;
+    int k;
+    if (r)
+        KIO_TRY(r, k = kfs_swapfile_runs(name, settled, ext, MAX_EXT, &n), return -1);
+    else
+        k = kfs_swapfile_runs(name, settled, ext, MAX_EXT, &n);
+    if (!k && n > MAX_EXT) {        /* too many pieces: no further than the last one that has room */
+        n = MAX_EXT;
+        pages = (ext[n - 1].fsec + ext[n - 1].n) / SLOT_SECS;
+        grow = 0;
+    }
+    u32 *nb = k ? NULL : heap_alloc((pages + 31) / 32 * 4, 1);
+    if (!nb) {
+        kprintf("swap: %s cannot grow to %u MiB (error %u)\n", path, held / 256, k);
+        refused = vtd_ms() | 1;
+        return 0;
+    }
+    memcpy(nb, bits, (nslots + 31) / 32 * 4);
+    heap_free(bits);
+    bits = nb;
+    next = n;
+    nfree += pages - nslots;
+    nslots = pages;
+    kprintf("swap: %s grew to %u MiB in %u pieces%s\n", path, nslots / 256, next, grow ? "" : ", no further");
+    return 1;
+}
+
+#define PART_PAGES 1024             /* our choice: the file grows by 4 MiB */
+#define SETTLE_MS 30000             /* our choice: an older wait begins again (its caller was ended) */
+
+/* 32Ah with a file that is there: a part of what it has to grow by. Only
+ * the clusters first (what the FAT reads for it comes in while others
+ * run), then all that is changed goes to the disk in the background, since
+ * the cache may still hold changes of a deleted file whose clusters these
+ * were: written later they would destroy pages. Only then are they slots.
+ * As nothing but held remembers how far it is, any caller can go on
+ * where one was ended. 1: call again, 0: enough, or it cannot,
+ * -1: r is someone else now. */
+static int grow_part(struct regs *r, u32 need)
+{
+    static u32 settling, since;     /* bc_commit_step's state */
+    if (!grow || !kfs_vol_ours(vol))
+        return 0;
+    u32 pages = grow_target(need), d, v;
+    if (!pages)
+        return 0;
+    if (held < pages) {
+        u32 size = held + PART_PAGES < pages ? held + PART_PAGES : pages;
+        KIO_GATE(r, kfs_swapfile_ahead(name, size * 4096), return -1);
+        busy = 1;
+        int k = kfs_swapfile(name, size * 4096, &d, &v, NULL, 0, NULL);
+        busy = 0;
+        if (k)
+            return 0;               /* swap_grow tells */
+        held = size;
+        settling = 0;
+        return 1;
+    }
+    int step = BC_OLD_WAY;
+    if (kio_ctx.kind == KIO_THREAD) {
+        if (!settling || vtd_ms() - since > SETTLE_MS) {
+            settling = kfs_commit_begin(vol);
+            since = vtd_ms();
+        }
+        while (settling && (step = bc_commit_step(&settling)) == BC_WAIT) {
+            int w = kio_wait_write(r, 0);
+            if (w == KIO_SWITCHED)
+                return -1;
+            if (w == KIO_GO)
+                break;
+        }
+    }
+    int k = grow_use(r, step == BC_DONE);
+    if (k >= 0)
+        settling = 0;
+    return k;
+}
+
 /* The same a part at a time (32Ah): making the file takes 0.2 s on a 486
  * with an old disk, more on a big one, and nobody else runs meanwhile. A
  * caller that may wait (kio.c) lets the others run while the disk brings
  * what a part reads, and at the end while it takes the FAT's changes; r's
- * EBX counts those rounds. 1: call again for the next part, -1: r is
+ * EBX counts those rounds. A file that is there grows by a part (grow_part)
+ * until need pages can be promised. 1: call again for the next part, -1: r is
  * someone else now. A part that fails is left to swap_prepare, which tells. */
 #define PART_MS 15                  /* our choice: of counting free clusters */
-#define PART_PAGES 1024             /* our choice: the file grows by 4 MiB */
 #define PARTS 1000                  /* programs that change the FAT all the time start the count again */
 #define PART_WAITS 64               /* our choice */
-int swap_prepare_part(struct regs *r)
+int swap_prepare_part(struct regs *r, u32 need)
 {
     static u32 parts;
     u32 drive = file_drive();
+    if (opened && !failed && !busy && !ata_sync_busy())
+        return grow_part(r, need);
     if (opened || failed || !want_pages || busy || ata_sync_busy() || !kfs_ata_drive(drive))
         return 0;
     if (parts++ < PARTS) {
@@ -367,16 +473,17 @@ int swap_prepare_part(struct regs *r)
                 break;
         }
     }
-    swap_prepare();
-    return 0;
+    return swap_prepare();          /* it may be too small */
 }
 
-/* Every tick: KERNEL32 calls 32Ah for every block, however small, while
- * the memory is nearly promised and the file is not made (sched_hint.lent) */
+/* Every tick and when memory was promised: KERNEL32 calls 32Ah for every
+ * block, however small, while the memory is nearly promised and the file is
+ * not made or may grow (sched_hint.lent) */
 #define SHORT_FRAMES 128u           /* our choice: 512 KiB */
 void swap_timer(void)
 {
-    if (want_pages && !failed && !opened && mm_commit_frames() < SHORT_FRAMES)
+    if (want_pages && !failed && mm_commit_frames() < SHORT_FRAMES &&
+        (!opened || (grow && (!refused || vtd_ms_seen() - refused > REFUSED_MS))))
         sched_hint.lent |= HINT_SHORT;
     else
         sched_hint.lent &= ~HINT_SHORT;
@@ -390,7 +497,7 @@ void swap_timer(void)
 u32 swap_limit_pages(int count, int *more)
 {
     static u32 found;               /* 1 + the pages of a file from an earlier start */
-    u32 drive = file_drive(), now = swap_total_pages(), have = nslots;
+    u32 drive = file_drive(), now = swap_total_pages(), have = held;
     *more = 0;
     if (!now || failed || busy || ata_sync_busy() || (opened ? !grow || !kfs_vol_ours(vol) : !kfs_ata_drive(drive)))
         return now;
@@ -418,59 +525,26 @@ u32 swap_limit_pages(int count, int *more)
     return limit < now ? now : (u32)limit;
 }
 
-/* The file grows so that `need` more pages can be promised: what is
- * missing (at least GROW_MIN), if half of the drive's room allows it. Only
- * from a place where the file system may be used. 1 if it grew. */
+/* The file grows in one piece so that `need` more pages can be promised.
+ * Only from a place where the file system may be used. 1 if it grew. */
 static int swap_grow(u32 need)
 {
     if (!grow || !opened || failed || busy || ata_sync_busy() || !kfs_vol_ours(vol))
         return 0;
-    u32 have = mm_commit_frames();
-    if (have >= need)
-        return 1;
-    u32 add = need - have;
-    if (add < GROW_MIN)
-        add = GROW_MIN;
-    add = (add + 255) & ~255u;
-    u32 drive = file_drive();
-    u64 limit = grow_limit(kfs_free_bytes(drive), nslots);
-    if (nslots + add > limit) {
-        if (nslots + (need - have) > limit)
-            return 0;               /* not even all of the room would do */
-        add = (u32)limit - nslots;
-    }
-    u32 pages = nslots + add;
-    struct swext *e = heap_alloc(MAX_EXT * sizeof *e, 0);
-    u32 *nb = heap_alloc((pages + 31) / 32 * 4, 1);
-    if (!e || !nb) {
-        heap_free(e);
-        heap_free(nb);
+    u32 pages = grow_target(need), d, v;
+    if (!pages)
         return 0;
-    }
     busy = 1;
-    u32 t0 = vtd_ms(), d, v, n;
-    static char sp[128];
-    int k = lfn_kernel_short(path, sp, sizeof sp, A_HID | A_SYS, 0);
-    if (!k)
-        k = kfs_swapfile(sp, pages * 4096, &d, &v, e, MAX_EXT, &n);
-    busy = 0;
-    if (k || d != dev) {
-        /* the old runs are as they were: the clusters it had come first */
+    int k = held < pages ? kfs_swapfile(name, pages * 4096, &d, &v, NULL, 0, NULL) : 0;
+    if (k) {
         kprintf("swap: %s cannot grow to %u MiB (error %u)\n", path, pages / 256, k);
-        heap_free(e);
-        heap_free(nb);
-        return 0;
+        refused = vtd_ms() | 1;
+    } else {
+        held = pages;
+        k = !grow_use(NULL, 0);
     }
-    memcpy(nb, bits, (nslots + 31) / 32 * 4);
-    heap_free(bits);
-    heap_free(ext);
-    bits = nb;
-    ext = e;
-    next = n;
-    nfree += pages - nslots;
-    nslots = pages;
-    kprintf("swap: %s grew to %u MiB in %u pieces, %u ms\n", path, nslots / 256, next, vtd_ms() - t0);
-    return mm_commit_frames() >= need;
+    busy = 0;
+    return !k && mm_commit_frames() >= need;
 }
 
 /* swap_prepare, and the file grown if `need` pages cannot be promised

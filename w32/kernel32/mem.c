@@ -161,12 +161,11 @@ static u32 va_aligned(u32 a, u32 len, DWORD type, u32 *h)
 
 /* The kernel's disk cache borrows free memory for what a program wrote. A
  * program that asks for so much that the disk has to take that first, or
- * that the swap file has to be made, lets the others run meanwhile. Only
- * for the program's own calls: the system DLLs' are not interrupted. */
-#define ROOM_BYTES 0x10000u         /* our choice */
+ * that the swap file has to be made or to grow, lets the others run
+ * meanwhile. Only for the program's own calls: the system DLLs' are not interrupted. */
 #define ROOM_SHORT 0x40000u         /* our choice: more than SHORT_FRAMES less KERNEL_SPARE (the kernel's) */
 #define ROOM_TURN_MS 40             /* our choice: the others' turn after so long */
-static __attribute__((noinline)) void make_room(u32 size)
+__attribute__((noinline)) void make_room(u32 size)
 {
     u32 since = k32_ms(), waited = 0, rounds = 0;
     if (*k32_lent & LENT_SHORT)
@@ -182,11 +181,15 @@ static __attribute__((noinline)) void make_room(u32 size)
     if (waited)
         k32_pass();                 /* the call itself takes a while, too */
 }
-/* A smaller block, too, while the cache has memory to give back, and any
- * while the swap file is about to be needed (k32_lent): a heap may grow. */
-#define MAKE_ROOM(size) \
-    (((size) >= ROOM_BYTES || (*k32_lent && ((size) >= 0x1000 || *k32_lent & LENT_SHORT))) && K32_WAITS() ? \
-     make_room(size) : (void)0)
+
+/* The shared DLLs' own requests for size bytes (w32/lib/ahead.h), in a call the
+ * program's own code made, before anything is held or changed */
+EXPORT void WINAPI W98RW_RoomAhead(DWORD size)
+{
+    if (ROOM_WANTED(size) && !cur->loader.OwningThread)
+        make_room(size);
+}
+EXPORT const volatile u32 *WINAPI W98RW_LentAddr(void) { return k32_lent; }
 
 EXPORT LPVOID WINAPI VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD prot)
 {
@@ -1039,7 +1042,7 @@ static void *heap_resize(HANDLE h, DWORD flags, void *p, SIZE_T n, int open)
     HeapFree(h, 0, p);
     return q;
 }
-EXPORT LPVOID WINAPI HeapReAlloc(HANDLE h, DWORD flags, LPVOID p, SIZE_T n) { return heap_resize(h, flags, p, n, K32_WAITS() != 0); }
+EXPORT LPVOID WINAPI HeapReAlloc(HANDLE h, DWORD flags, LPVOID p, SIZE_T n) { MAKE_ROOM(n); return heap_resize(h, flags, p, n, K32_WAITS() != 0); }
 
 /* Derive every block address from the arena bounds and sizes. Check
  * both links against that order without following a damaged link.
@@ -1100,13 +1103,13 @@ EXPORT LPVOID WINAPI GlobalLock(HGLOBAL p) { return p; }
 EXPORT BOOL WINAPI GlobalUnlock(HGLOBAL p) { (void)p; return TRUE; }
 EXPORT SIZE_T WINAPI GlobalSize(HGLOBAL p) { return HeapSize(GetProcessHeap(), 0, p); }
 /* GMEM_MODIFY / LMEM_MODIFY change the flags only: the block stays */
-EXPORT HGLOBAL WINAPI GlobalReAlloc(HGLOBAL p, SIZE_T n, UINT f) { if (f & GMEM_MODIFY) return p; return heap_resize(own_heap(), ZEROINIT(f), p, n, K32_WAITS() != 0); }
+EXPORT HGLOBAL WINAPI GlobalReAlloc(HGLOBAL p, SIZE_T n, UINT f) { if (f & GMEM_MODIFY) return p; MAKE_ROOM(n); return heap_resize(own_heap(), ZEROINIT(f), p, n, K32_WAITS() != 0); }
 EXPORT HLOCAL WINAPI LocalAlloc(UINT f, SIZE_T n) { MAKE_ROOM(n); return heap_get(own_heap(), ZEROINIT(f), n, 0, K32_WAITS() != 0); }
 EXPORT HLOCAL WINAPI LocalFree(HLOCAL p) { return HeapFree(GetProcessHeap(), 0, p) ? NULL : p; }
 EXPORT LPVOID WINAPI LocalLock(HLOCAL p) { return p; }
 EXPORT BOOL WINAPI LocalUnlock(HLOCAL p) { (void)p; return TRUE; }
 EXPORT SIZE_T WINAPI LocalSize(HLOCAL p) { return HeapSize(GetProcessHeap(), 0, p); }
-EXPORT HLOCAL WINAPI LocalReAlloc(HLOCAL p, SIZE_T n, UINT f) { if (f & LMEM_MODIFY) return p; return heap_resize(own_heap(), ZEROINIT(f), p, n, K32_WAITS() != 0); }
+EXPORT HLOCAL WINAPI LocalReAlloc(HLOCAL p, SIZE_T n, UINT f) { if (f & LMEM_MODIFY) return p; MAKE_ROOM(n); return heap_resize(own_heap(), ZEROINIT(f), p, n, K32_WAITS() != 0); }
 
 #define STATUS_PARTS 1000           /* programs that change the FAT all the time start the count again */
 

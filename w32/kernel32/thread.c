@@ -316,6 +316,7 @@ EXPORT HANDLE WINAPI CreateThread(LPSECURITY_ATTRIBUTES sa, SIZE_T size, LPTHREA
     (void)sa;
     if (!k32_have_vendor())
         return fail_null(ERROR_NOT_SUPPORTED);
+    MAKE_ROOM(0x1000);                  /* its stack */
     /* at least what the program's header reserves, as on Windows 98 */
     u32 least = exe_stack(cur->exe);
     if (size < least)

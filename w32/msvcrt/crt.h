@@ -74,6 +74,7 @@ K32 int GetExitCodeProcess(HANDLE, u32 *);
 K32 int GetFileTime(HANDLE, u32 *, u32 *, u32 *);
 K32 int GetLocaleInfoA(u32, u32, char *, int);
 K32 u32 GetLogicalDrives(void);
+K32 HANDLE GetModuleHandleA(const char *);
 K32 void *GetProcAddress(HANDLE, const char *);
 K32 u32 GetTempPathA(u32, char *);
 K32 int GetTimeZoneInformation(void *);

@@ -516,8 +516,8 @@ static void as_vendor_call(struct regs *r)
     case W98RW_MEM_ROOM: {
         /* ECX bytes are to be committed. If the disk cache has lent itself
          * the memory, a part of it comes back; if there is not enough even
-         * then, a part of the swap file is made. ECX 1: call again for
-         * more, after others have run. With KIO_MAYWAIT others run while
+         * then, a part of the swap file is made, or it grows by one. ECX 1:
+         * call again for more, after others have run. With KIO_MAYWAIT others run while
          * the disk takes what is in that memory; EBX (0 at first) counts
          * the rounds: others may fill the cache as fast. */
         u32 need = r->ecx / 4096 + KERNEL_SPARE, t0 = vtd_ms();
@@ -532,7 +532,7 @@ static void as_vendor_call(struct regs *r)
         }
         int more = 0;
         if (need > mm_commit_frames() && (!bc_borrowed() || bc_reclaim(1)) &&   /* else not now */
-            need > mm_commit_frames() && !(more = bc_borrowed() != 0) && (more = swap_prepare_part(r)) < 0)
+            need > mm_commit_frames() && !(more = bc_borrowed() != 0) && (more = swap_prepare_part(r, need)) < 0)
             return;                 /* r is someone else now */
         r->eax = 0;
         r->ecx = (u32)more;
@@ -573,7 +573,8 @@ static void as_vendor_call(struct regs *r)
                  (!swap_prepare_for(n + KERNEL_SPARE) || !mm_commit(lin, n, KERNEL_SPARE))) {
             r->eax = 8;
             return;
-        }
+        } else
+            swap_timer();           /* the next request may be the one that needs more */
         r->eax = 0;
         return;
     }

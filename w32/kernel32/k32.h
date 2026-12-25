@@ -422,7 +422,15 @@ int pe_file_pages(void);                    /* pe.c: W98RW_FILEPAGES is not OFF 
 u32 k32_kio_handle(HANDLE h);               /* file.c: the kernel's handle behind a file handle, 0 if DOS has it */
 int k32_have_vendor(void);
 extern const volatile u32 *k32_lent;        /* bit 0: the kernel's disk cache has borrowed memory */
-#define LENT_SHORT 2u                       /* bit 1: its swap file is needed soon, and not made */
+#define LENT_SHORT 2u                       /* bit 1: its swap file is needed soon, and not made, or has to grow */
+/* Before a call commits size bytes: the disk cache gives back what it
+ * needs and the swap file is made or grows, others may run meanwhile. A
+ * smaller block, too, while the cache has memory to give back, and any
+ * while the file is about to be needed: a heap may grow. */
+#define ROOM_BYTES 0x10000u                 /* our choice */
+#define ROOM_WANTED(size) ((size) >= ROOM_BYTES || (*k32_lent && ((size) >= 0x1000 || *k32_lent & LENT_SHORT)))
+void make_room(u32 size);                   /* mem.c */
+#define MAKE_ROOM(size) (ROOM_WANTED(size) && K32_WAITS() ? make_room(size) : (void)0)
 extern u32 k32_cpu_sig, k32_cpu_features;   /* loader's CPUID.1 EAX and EDX, or zero */
 u32 k32_kcall(u32 fn, const u32 *args);     /* proc.c: the kernel's registry; a Win32 error code */
 u32 k32_reg_set(HKEY root, const char *key, const char *name, const char *v);     /* sys98.c: a REG_SZ value; 0 or the error */

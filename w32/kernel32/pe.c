@@ -1575,6 +1575,8 @@ static __attribute__((noinline)) int ahead_file(struct ahead *a, const char *pat
         return 0;
     const IMAGE_OPTIONAL_HEADER32 *o = &nt->OptionalHeader;
     const IMAGE_SECTION_HEADER *s = IMAGE_FIRST_SECTION(nt);
+    if (ROOM_WANTED(o->SizeOfImage) && o->SizeOfImage < 0x80000000u)
+        make_room(o->SizeOfImage);
     a->hsize = o->SizeOfHeaders;
     a->nsec = 0;
     for (u32 i = 0; i < nt->FileHeader.NumberOfSections && i < 16 && (const u8 *)(s + i + 1) <= h + sizeof h; i++) {

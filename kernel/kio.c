@@ -36,7 +36,7 @@
 
 enum { S_FREE, S_READING, S_READY };
 static struct slot {
-    u8 state;
+    u8 state, taken;                /* taken: somebody has had what it holds */
     u32 dev;                        /* ata[] number, or KIO_CD + the CD drive */
     u64 lba;                        /* 512-byte sectors; CD: 2048-byte blocks */
     u32 n, at;                      /* units held; vtd_ms when the read ended */
@@ -85,7 +85,10 @@ int kio_has(u32 dev, u64 lba, u32 n) { return holding(dev, lba, n) != NULL; }
 const u8 *kio_sector(u32 dev, u64 lba)
 {
     struct slot *s = holding(dev, lba, 1);
-    return s ? s->buf + (u32)(lba - s->lba) * unit(dev) : NULL;
+    if (!s)
+        return NULL;
+    s->taken = 1;
+    return s->buf + (u32)(lba - s->lba) * unit(dev);
 }
 
 /* n units at lba from a slot into buf: 1 if a slot had them all */
@@ -94,6 +97,7 @@ int kio_take(u32 dev, u64 lba, u32 n, void *buf)
     struct slot *s = holding(dev, lba, n);
     if (!s)
         return 0;
+    s->taken = 1;
     memcpy(buf, s->buf + (u32)(lba - s->lba) * unit(dev), n * unit(dev));
     return 1;
 }
@@ -168,9 +172,15 @@ static int start(void)
     for (u32 i = 0; i < KIO_SLOTS && !s; i++)
         if (slots[i].state == S_FREE || expired(&slots[i]))
             s = &slots[i];
-    for (u32 i = 0; i < KIO_SLOTS && !s; i++)
-        if (!s || slots[i].at < s->at)
-            s = &slots[i];          /* the oldest ready one */
+    /* else a ready one that its reader has had, else the oldest: one that
+     * is still waited for would have to be read again, and two threads that
+     * bring in pages could take each other's for ever */
+    if (!s) {
+        s = slots;
+        for (u32 i = 1; i < KIO_SLOTS; i++)
+            if (slots[i].taken != s->taken ? slots[i].taken : (int)(slots[i].at - s->at) < 0)
+                s = &slots[i];
+    }
     u32 bytes = kio_missing.n * unit(kio_missing.dev);   /* as much as the run: memory is tight on small machines */
     if (s->buf && s->size < bytes) {
         heap_free(s->buf);
@@ -182,6 +192,7 @@ static int start(void)
         s->size = bytes;
     }
     s->state = S_READING;
+    s->taken = 0;
     s->dev = kio_missing.dev;
     s->lba = kio_missing.lba;
     s->n = kio_missing.n;
