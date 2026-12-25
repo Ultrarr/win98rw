@@ -1871,6 +1871,9 @@ What SE does ([keys.c](../../w32/user32/keys.c) and [kbd.c](../../w32/user32/kbd
 - `keybd_event` and `SendInput` pass on the key and the place as they get them. A place without a key gives virtual key 0:
   `KEYEVENTF_SCANCODE` and `KEYEVENTF_UNICODE` are Windows 2000's. Bit 24 of lParam follows `KEYEVENTF_EXTENDEDKEY`, bit 30
   says whether the key was down.
+- A key belongs to the window that has the focus when the message is read, not when the key was pressed (GUITEST 296, `DLGTEST`).
+  Before, a key typed ahead of a change of the focus went to the old control. If that was destroyed the key was lost: a lost
+  release of Ctrl left it down for `GetKeyState`.
 - Caps Lock, Num Lock and Scroll Lock turn when a program presses them, and `SetKeyboardState` sets them.
 - The low bit of `GetKeyState` turns with every press of any key. `VK_LSHIFT` and the other five sides are keys of their own that nothing
   sets; ours also answer for the real keys.
@@ -2283,7 +2286,7 @@ sheet's first messages.
 
 ### Dialogs and menus
 
-GUITEST checks 220 (dialogs), 296 (groups of controls), 13 (message boxes) and 237 (menus), all in [dialogs.c](../../tests/guitest/dialogs.c),
+GUITEST checks 220 (dialogs), 296 (groups of controls, keys typed ahead), 13 (message boxes) and 237 (menus), all in [dialogs.c](../../tests/guitest/dialogs.c),
 write down what a program sees: the messages in their order, whether the owner is enabled and the dialog
 visible, the focus, return values, item states and `GetMenuBarInfo` while a menu waits. Each text has to be the
 one that Windows 98 SE gave. The few exceptions are named at the top of the file.

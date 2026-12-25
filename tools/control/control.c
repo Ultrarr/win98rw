@@ -6,6 +6,12 @@
  * offers it, take effect at once. Drivers are installed from
  * Windows 95/98 INF files with the code of DRVINST.EXE.
  *
+ * The keyboard works as in Windows 98's property sheets: the page buttons
+ * are the tabs (one stop for Tab, the arrow keys change the page),
+ * Ctrl+Tab and Ctrl+PgDn go to the next page from anywhere, Tab and
+ * Alt+letter to the page's controls, Enter presses the default button and
+ * Esc closes the window (docs/testing/shell.md).
+ *
  *   CONTROL [display | sound | mouse | drivers | language | joystick | settings | devices]
  *   CONTROL /T    test: goes through the pages with a timer, changes the
  *                 mouse settings, installs TESTDRV.INF's second device,
@@ -13,7 +19,8 @@
  *                 settings and puts them back, opens the device manager
  *                 and a device's sheet with a 32-bit provider's page,
  *                 reads the Sound Blaster's resources, disables and
- *                 removes a device of its own, and
+ *                 removes a device of its own, goes through every page
+ *                 with the keyboard, and
  *                 prints CONTROL: PASS to the QEMU debug console
  *   CONTROL /T:H1 ... /T:H5   Device Manager on the shell suite's reboot disk
  *
@@ -63,7 +70,10 @@ enum { TIMER_TEST = 1, TIMER_JOY = 2 };
 
 static HINSTANCE inst;
 static HWND mainwnd, nav[NPAGES], ctl[24], status;
+static HWND last_focus;                 /* the control with the focus when the window was left */
 static HFONT font;
+static int def_id;                      /* the default button (DM_GETDEFID) */
+static int last_kind = -1;              /* the BS_* type of the control added last, -1: no button */
 static int nctl, page = -1, installed;
 static int note = LBN_SELCHANGE;       /* WM_COMMAND's notification (the test's calls: a change) */
 static char windir[MAX_PATH];
@@ -127,8 +137,17 @@ static HWND child(const char *cls, const char *text, DWORD style, int x, int y, 
     return c;
 }
 
+/* A control of the page. Tab stops at each one except labels and radio
+ * buttons (of those BM_SETCHECK makes the checked one a stop). Buttons of
+ * one kind that follow each other are a group for the arrow keys. */
 static HWND add(const char *cls, const char *text, DWORD style, int x, int y, int w, int h, int id)
 {
+    int kind = strcmp(cls, "BUTTON") ? -1 : (int)(style & 0xF);
+    if (strcmp(cls, "STATIC") && kind != BS_AUTORADIOBUTTON)
+        style |= WS_TABSTOP;
+    if (kind < 0 || kind != last_kind)
+        style |= WS_GROUP;
+    last_kind = kind;
     HWND c = child(cls, text, style, x, y, w, h, id);
     if (c && nctl < (int)(sizeof ctl / sizeof ctl[0]))
         ctl[nctl++] = c;
@@ -138,6 +157,12 @@ static HWND add(const char *cls, const char *text, DWORD style, int x, int y, in
 static HWND label(const char *text, int x, int y, int w)
 {
     return add("STATIC", text, SS_LEFT, x, y, w, 18, -1);
+}
+
+/* text that is not ours, or no name of a control: an & is an & */
+static HWND plain(const char *text, int x, int y, int w, int h, int id)
+{
+    return add("STATIC", text, SS_LEFT | SS_NOPREFIX, x, y, w, h, id);
 }
 
 /* a push button, 26 high, and a radio button or check box, 18 high; text
@@ -158,6 +183,31 @@ static void listbox(int x, int y, int w, int h, int id)
 }
 
 static HWND item(int id) { return GetDlgItem(mainwnd, id); }
+static UINT dlg_code(HWND h) { return (UINT)SendMessageA(h, WM_GETDLGCODE, 0, 0); }
+
+/* Button id is the one that Enter presses, with the thick border unless
+ * the focus is on another push button. */
+static void set_default(int id)
+{
+    HWND was = item(def_id), now = item(id);
+    def_id = id;
+    if (was && was != now && (dlg_code(was) & DLGC_DEFPUSHBUTTON))
+        SendMessageA(was, BM_SETSTYLE, BS_PUSHBUTTON, TRUE);
+    if (now && !(dlg_code(GetFocus()) & (DLGC_DEFPUSHBUTTON | DLGC_UNDEFPUSHBUTTON)))
+        SendMessageA(now, BM_SETSTYLE, BS_DEFPUSHBUTTON, TRUE);
+}
+
+/* the focus to the page's first control, an edit's text selected */
+static void focus_first(void)
+{
+    HWND c = GetNextDlgTabItem(mainwnd, nav[page], FALSE);
+    if (!c)
+        return;
+    if (dlg_code(c) & DLGC_HASSETSEL)
+        SendMessageA(c, EM_SETSEL, 0, -1);
+    SetFocus(c);
+}
+
 static void set_text(int id, const char *s) { SetWindowTextA(item(id), s); }
 static void check(int id, int on) { SendMessageA(item(id), BM_SETCHECK, on ? BST_CHECKED : BST_UNCHECKED, 0); }
 static int checked(int id) { return SendMessageA(item(id), BM_GETCHECK, 0, 0) == BST_CHECKED; }
@@ -290,7 +340,7 @@ static void display_page(void)
     }
     lb_set(ID_LIST, find_mode(&cur_mode));
     snprintf(b, sizeof b, T(S_DSP_NOW), cur_mode.w, cur_mode.h, cur_mode.bpp);
-    mode_label = label(b, X0, 134, 300);
+    mode_label = plain(b, X0, 134, 300, 18, -1);
     button(S_APPLY, X0 + 260, 32, 140, ID_APPLY);
     button(S_WP_COLOR, X0 + 260, 66, 140, ID_WP_COLOR);
 
@@ -316,9 +366,9 @@ static void display_page(void)
     lb_set(ID_WP_LIST, wp_find(desk.wallpaper));
     button(S_WP_BROWSE, X0 + 260, 178, 140, ID_BROWSE);
     label(T(S_WP_HOW), X0 + 260, 212, 140);
-    choice(S_WP_CENTER, BS_RADIOBUTTON | WS_GROUP, X0 + 260, 230, 140, ID_WP_CENTER);
-    choice(S_WP_TILE, BS_RADIOBUTTON, X0 + 260, 250, 140, ID_WP_TILE);
-    choice(S_WP_STRETCH, BS_RADIOBUTTON, X0 + 260, 270, 140, ID_WP_STRETCH);
+    choice(S_WP_CENTER, BS_AUTORADIOBUTTON, X0 + 260, 230, 140, ID_WP_CENTER);
+    choice(S_WP_TILE, BS_AUTORADIOBUTTON, X0 + 260, 250, 140, ID_WP_TILE);
+    choice(S_WP_STRETCH, BS_AUTORADIOBUTTON, X0 + 260, 270, 140, ID_WP_STRETCH);
     wp_style_show();
 }
 
@@ -427,7 +477,7 @@ static void sound_page(void)
     button(S_SND_TEST, X0 + 150, 188, 110, ID_TEST);
     const char *bl = getenv("BLASTER");
     snprintf(b, sizeof b, "BLASTER=%s", bl ? bl : T(S_SND_NOBLASTER));
-    label(b, X0, 226, 390);
+    plain(b, X0, 226, 390, 18, -1);
 }
 
 static void sound_apply(void)
@@ -511,6 +561,7 @@ static void mouse_apply(void)
 static void fill_devices(void)
 {
     char b[260];
+    int keep = lb_sel(ID_LIST);
     reg_begin();
     ndevs = cpl_devices(devs, MAXDEVS, NULL);
     lb_clear(ID_LIST);
@@ -521,6 +572,8 @@ static void fill_devices(void)
     }
     if (!ndevs)
         lb_add(ID_LIST, T(S_DRV_NONE));
+    else
+        lb_set(ID_LIST, keep >= 0 && keep < ndevs ? keep : 0);
 }
 
 static void drivers_page(void)
@@ -757,7 +810,7 @@ static const DLGTEMPLATE *page_template(WORD *buf, size_t size, int tab)
     t->cx = 220;
     t->cy = 150;
     WORD *w = (WORD *)(t + 1) + 3;          /* no menu, class, title */
-    w = tmpl_item(w, WS_CHILD | WS_VISIBLE | SS_LEFT, 7, 7, 206, tab == 2 ? 136 : 118, 100, 0x0082, "");
+    w = tmpl_item(w, WS_CHILD | WS_VISIBLE | SS_LEFT | SS_NOPREFIX, 7, 7, 206, tab == 2 ? 136 : 118, 100, 0x0082, "");
     if (tab == 0) {
         char caption[100];
         snprintf(caption, sizeof caption, T(S_DM_DISABLE), cpl_profile());
@@ -1185,7 +1238,7 @@ static void devmgr_page(void)
     if (icc)
         icc();
     label(T(S_DM_LABEL), X0, 10, 380);
-    add(WC_TREEVIEWA, "", WS_BORDER | WS_TABSTOP | TVS_HASLINES | TVS_HASBUTTONS | TVS_LINESATROOT | TVS_SHOWSELALWAYS,
+    add(WC_TREEVIEWA, "", WS_BORDER | TVS_HASLINES | TVS_HASBUTTONS | TVS_LINESATROOT | TVS_SHOWSELALWAYS,
         X0, 30, 390, 222, ID_TREE);
     button(S_DM_REFRESH, X0, 260, 100, ID_APPLY);
     button(S_DM_REMOVE, X0 + 145, 260, 100, ID_REMOVE);
@@ -1252,17 +1305,17 @@ static void lang_page(void)
     reg_begin();
     cpl_get_lang(&lang);
     label(T(S_LNG_UI), X0, 12, 250);
-    choice(S_LNG_ENGLISH, BS_AUTORADIOBUTTON | WS_GROUP, X0 + 10, 32, 200, ID_LANG_EN);
+    choice(S_LNG_ENGLISH, BS_AUTORADIOBUTTON, X0 + 10, 32, 200, ID_LANG_EN);
     choice(S_LNG_RUSSIAN, BS_AUTORADIOBUTTON, X0 + 10, 52, 200, ID_LANG_RU);
-    add("STATIC", T(S_LNG_SWITCH), SS_LEFT | WS_GROUP, X0, 84, 250, 18, -1);
-    choice(S_LNG_ALTSHIFT, BS_AUTORADIOBUTTON | WS_GROUP, X0 + 10, 104, 200, ID_KEY_ALT);
+    add("STATIC", T(S_LNG_SWITCH), SS_LEFT, X0, 84, 250, 18, -1);
+    choice(S_LNG_ALTSHIFT, BS_AUTORADIOBUTTON, X0 + 10, 104, 200, ID_KEY_ALT);
     choice(S_LNG_CTRLSHIFT, BS_AUTORADIOBUTTON, X0 + 10, 124, 200, ID_KEY_CTRL);
     choice(S_LNG_NOKEY, BS_AUTORADIOBUTTON, X0 + 10, 144, 200, ID_KEY_NONE);
-    choice(S_LNG_LAYOUT, BS_AUTOCHECKBOX | WS_GROUP, X0, 176, 390, ID_LAYOUT_RU);
+    choice(S_LNG_LAYOUT, BS_AUTOCHECKBOX, X0, 176, 390, ID_LAYOUT_RU);
     snprintf(b, sizeof b, T(S_LNG_CODEPAGES), lang.acp, lang.oemcp);
     label(b, X0, 208, 390);
     add("STATIC", T(S_LNG_NOTE), SS_LEFT, X0, 234, 390, 32, -1);
-    add("BUTTON", T(S_APPLY), BS_PUSHBUTTON | WS_GROUP, X0 + 260, 30, 100, 26, ID_APPLY);
+    add("BUTTON", T(S_APPLY), BS_PUSHBUTTON, X0 + 260, 30, 100, 26, ID_APPLY);
     lang_show();
 }
 
@@ -1316,8 +1369,8 @@ static void joy_page(void)
     check(ID_RUDDER, (joycfg.usage & JOY_US_HASRUDDER) != 0);
     button(S_APPLY, X0 + 270, 32, 120, ID_APPLY);
     button(S_JOY_CAL, X0 + 270, 66, 120, ID_JOYCAL);
-    add("STATIC", "", SS_LEFT, X0, 200, 390, 18, ID_JOYSTATE);
-    add("STATIC", "", SS_LEFT, X0, 224, 390, 34, ID_TEST);
+    plain("", X0, 200, 390, 18, ID_JOYSTATE);
+    plain("", X0, 224, 390, 34, ID_TEST);
     SetTimer(mainwnd, TIMER_JOY, 100, NULL);
 }
 
@@ -1531,8 +1584,8 @@ static void settings_page(void)
     add("BUTTON", T(S_SET_GENERAL), BS_AUTORADIOBUTTON, X0, 8, 130, 20, ID_GRP_GEN);
     add("BUTTON", T(S_SET_ADVANCED), BS_AUTORADIOBUTTON, X0 + 140, 8, 260, 20, ID_GRP_ADV);
     check(opt_group == OPT_GENERAL ? ID_GRP_GEN : ID_GRP_ADV, 1);
-    listbox(X0, 32, 400, 134, ID_LIST);
-    add("STATIC", "", SS_LEFT, X0, 170, 400, 32, ID_HELP);
+    listbox(X0, 32, 400, 108, ID_LIST);
+    plain("", X0, 146, 400, 54, ID_HELP);     /* the longest help has four lines */
     label(T(S_SET_VALUE), X0, 206, 200);
     listbox(X0, 226, 260, 72, ID_LIST2);
     add("EDIT", "", WS_BORDER | ES_AUTOHSCROLL, X0, 226, 260, 22, ID_EDIT);
@@ -1630,6 +1683,7 @@ static int lb_count(int id) { return (int)SendMessageA(item(id), LB_GETCOUNT, 0,
 
 static void show_page(int p);
 static void command(int id);
+static void dispatch(MSG *m);
 
 /* /T:H1 through /T:H5 run on successive boots of the same disposable disk.
  * No BLASTER override: compare CONFIGMG's allocations with the saved INF. */
@@ -1715,6 +1769,159 @@ static void test_hardware(void)
             return test_end(42, "second profile disable");
     }
     test_end(0, "");
+}
+
+/* a key as from the keyboard, with mod held (0: none), and what it does */
+static void press(int vk, int mod)
+{
+    MSG m;
+    if (mod)
+        keybd_event((BYTE)mod, 0, 0, 0);
+    keybd_event((BYTE)vk, 0, 0, 0);
+    keybd_event((BYTE)vk, 0, KEYEVENTF_KEYUP, 0);
+    if (mod)
+        keybd_event((BYTE)mod, 0, KEYEVENTF_KEYUP, 0);
+    for (int idle = 0; idle < 2; idle++, Sleep(1))
+        for (; PeekMessageA(&m, NULL, 0, 0, PM_REMOVE); idle = 0)
+            dispatch(&m);
+}
+
+/* the letter after the & of a text, 0 for none */
+static int letter(const char *s)
+{
+    for (; *s; s++)
+        if (*s == '&' && *++s != '&')
+            return (BYTE)(UINT_PTR)CharUpperA((LPSTR)(UINT_PTR)(BYTE)*s);
+    return 0;
+}
+
+static int id_of(HWND h) { return GetDlgCtrlID(h); }
+
+/* Alt+letter of control id; 0 if the letter is not a Latin one */
+static int press_alt(int id)
+{
+    char t[100];
+    GetWindowTextA(item(id), t, sizeof t);
+    int c = letter(t);
+    if (c < 'A' || c > 'Z')
+        return 0;
+    press(c, VK_MENU);
+    return 1;
+}
+
+/* The page's controls with Tab: each once, forward and back, a letter of
+ * its own for each name, and a default button. NULL if all is right. */
+static const char *test_tabs(void)
+{
+    char t[300];
+    BYTE used[256] = { 0 };
+    int stops = 0;
+    for (int i = 0; i < nctl; i++) {
+        LONG st = GetWindowLongA(ctl[i], GWL_STYLE);
+        if (!(st & WS_VISIBLE))
+            continue;
+        stops += (st & WS_TABSTOP) != 0;
+        GetClassNameA(ctl[i], t, sizeof t);
+        if ((_stricmp(t, "BUTTON") && _stricmp(t, "STATIC")) || (!_stricmp(t, "STATIC") && (st & SS_NOPREFIX)))
+            continue;
+        int button = !_stricmp(t, "BUTTON");
+        GetWindowTextA(ctl[i], t, sizeof t);
+        int c = letter(t);
+        if (button && !c)
+            return "a button without a letter";
+        if (c && used[c]++)
+            return "two controls with one letter";
+    }
+    HWND first = GetFocus();
+    if (nctl == 0 || first == nav[page] || GetParent(first) != mainwnd)
+        return "the first control has no focus";
+    HWND d = item(def_id);
+    if (!d || !(dlg_code(d) & DLGC_DEFPUSHBUTTON))
+        return "no default button";
+    for (int way = 0; way < 2; way++) {
+        int n = 0;
+        for (; GetFocus() != nav[page] && n <= stops; n++) {
+            LONG st = GetWindowLongA(GetFocus(), GWL_STYLE);
+            if (!(st & WS_TABSTOP) || !(st & WS_VISIBLE))
+                return "the focus on a control without a stop";
+            press(VK_TAB, way ? VK_SHIFT : 0);
+        }
+        if (n != stops)
+            return way ? "Shift+Tab does not go through the page" : "Tab does not go through the page";
+        press(VK_TAB, way ? 0 : VK_SHIFT);
+        if (way && GetFocus() != first)
+            return "Tab from the page buttons";
+    }
+    return NULL;
+}
+
+static const char *test_keys(void)
+{
+    static char b[160];
+    SetForegroundWindow(mainwnd);
+    show_page(PG_DEVMGR);
+    focus_first();
+    for (int p = 0; p < NPAGES; p++) {  /* round the end first */
+        press(p & 1 ? VK_NEXT : VK_TAB, VK_CONTROL);
+        const char *e = page != p ? "Ctrl+Tab or Ctrl+PgDn" : test_tabs();
+        if (e) {
+            snprintf(b, sizeof b, "%s, page %d of %d, focus on %d", e, p, page, id_of(GetFocus()));
+            return b;
+        }
+    }
+    press(VK_TAB, VK_SHIFT);            /* the page buttons and the arrow keys */
+    press(VK_DOWN, 0);
+    if (page != PG_DISPLAY || GetFocus() != nav[PG_DISPLAY])
+        return "Down on the last page button";
+    press(VK_RIGHT, 0);
+    press(VK_UP, 0);
+    press(VK_PRIOR, VK_CONTROL);
+    if (page != PG_DEVMGR || GetFocus() != nav[PG_DEVMGR])
+        return "Up and Ctrl+PgUp on the page buttons";
+    show_page(PG_SET);
+    focus_first();
+    if (id_of(GetFocus()) != ID_GRP_GEN)
+        return "the checked radio button has no focus";
+    press(VK_DOWN, 0);
+    if (!checked(ID_GRP_ADV) || checked(ID_GRP_GEN) || opt_group != OPT_ADVANCED)
+        return "an arrow key in the group of radio buttons";
+    press(VK_UP, 0);
+    press(VK_TAB, 0);
+    press(VK_DOWN, 0);
+    if (opt_group != OPT_GENERAL || id_of(GetFocus()) != ID_LIST || lb_sel(ID_LIST) != 1)
+        return "Down in the list of settings";
+    show_page(PG_DRIVERS);
+    focus_first();
+    press(VK_TAB, 0);
+    press(VK_TAB, 0);
+    if (id_of(GetFocus()) != ID_EDIT || def_id != ID_BROWSE)
+        return "the default button of the INF's path";
+    show_page(PG_MOUSE);
+    focus_first();
+    press(VK_TAB, 0);
+    if (id_of(GetFocus()) != ID_EDIT)
+        return "Tab to the double-click time";
+    press('7', 0);                      /* takes the selected text's place */
+    press(VK_RETURN, 0);                /* Apply */
+    GetWindowTextA(item(ID_EDIT), b, sizeof b);
+    if (strcmp(b, "7"))
+        return "the text was not selected";
+    GetWindowTextA(status, b, sizeof b);
+    if (strcmp(b, T(S_MOU_RANGE)))
+        return "Enter did not press Apply";
+    int swap = mouse.swap;
+    if (press_alt(ID_SWAP) && mouse.swap == swap)
+        return "Alt+letter";
+    HWND f = GetFocus();                /* leaving the window and coming back */
+    HWND o = CreateWindowExA(0, "STATIC", "", WS_POPUP | WS_VISIBLE, 0, 0, 20, 20, mainwnd, NULL, inst, NULL);
+    SetActiveWindow(o);
+    if (GetFocus() == f)
+        return "another window did not take the focus";
+    DestroyWindow(o);
+    SetActiveWindow(mainwnd);
+    if (GetFocus() != f)
+        return "the focus did not come back";
+    return NULL;
 }
 
 static void test_tick(void)
@@ -1967,6 +2174,14 @@ static void test_tick(void)
                 return test_end(35, "a removed device's flags left");
         }
         break;
+    case 14: {                  /* the keyboard; press() dispatches messages: no tick meanwhile */
+        KillTimer(mainwnd, TIMER_TEST);
+        const char *e = test_keys();
+        if (e)
+            return test_end(43, e);
+        SetTimer(mainwnd, TIMER_TEST, 200, NULL);
+        break;
+    }
     default:
         test_end(0, "");
     }
@@ -1978,31 +2193,70 @@ static void show_page(int p)
 {
     static void (*const show[NPAGES])(void) = { display_page, sound_page, mouse_page, drivers_page,
                                                 lang_page, joy_page, settings_page, devmgr_page };
+    /* what Enter presses on a page; default_for has the Drivers page's others */
+    static const int def[NPAGES] = { ID_APPLY, ID_APPLY, ID_APPLY, ID_PROPS, ID_APPLY, ID_APPLY, ID_APPLY, ID_PROPS };
     if (p == page)
         return;
+    int old = page;
+    HWND f = GetFocus();
+    int in_page = 0;
+    for (int i = 0; i < nctl; i++)
+        in_page |= f && ctl[i] == f;
+    page = p;
+    for (int i = 0; i < NPAGES; i++) {  /* Tab stops at the open page's button only */
+        LONG st = GetWindowLongA(nav[i], GWL_STYLE);
+        SetWindowLongA(nav[i], GWL_STYLE, i == p ? st | WS_TABSTOP : st & ~WS_TABSTOP);
+    }
+    if (in_page)                        /* its control goes: the focus to the new page's first one below */
+        SetFocus(nav[p]);
     for (int i = 0; i < nctl; i++)
         DestroyWindow(ctl[i]);
     nctl = 0;
-    if (page == PG_JOY)
+    last_kind = -1;
+    if (old == PG_JOY)
         KillTimer(mainwnd, TIMER_JOY);
-    int old = page;
-    page = p;
     if (old >= 0 && old < NPAGES)       /* the page buttons show which one is open */
         InvalidateRect(nav[old], NULL, FALSE);
     InvalidateRect(nav[p], NULL, FALSE);
     say("");
     show[p]();
+    set_default(def[p]);
+    if (in_page)
+        focus_first();
     char t[100];
     snprintf(t, sizeof t, T(S_TITLE_PAGE), T(S_PAGE + p));
     SetWindowTextA(mainwnd, t);
 }
 
+/* A page button, as the tabs of a Windows 98 property sheet: an arrow key
+ * brings the focus and with it the page; a click on another page's goes
+ * to that page's first control, a click on the open one's stays. */
+static void nav_command(int p, int code)
+{
+    if (code == BN_SETFOCUS && !(GetKeyState(VK_LBUTTON) & 0x80))
+        show_page(p);
+    else if (code == BN_CLICKED && p != page) {
+        show_page(p);
+        focus_first();
+    }
+}
+
+/* The Drivers page has a button for each of its lists and for the INF's
+ * path: the one of the control that gets the focus is the default. */
+static void default_for(int id, int code)
+{
+    if (page != PG_DRIVERS)
+        return;
+    if (id == ID_LIST && code == LBN_SETFOCUS)
+        set_default(ID_PROPS);
+    else if (id == ID_LIST2 && code == LBN_SETFOCUS)
+        set_default(ID_INSTALL);
+    else if (id == ID_EDIT && code == EN_SETFOCUS)
+        set_default(ID_BROWSE);
+}
+
 static void command(int id)
 {
-    if (id >= ID_NAV && id < ID_NAV + NPAGES) {
-        show_page(id - ID_NAV);
-        return;
-    }
     switch (page * 1000 + id) {
     case PG_DISPLAY * 1000 + ID_APPLY: display_apply(); break;
     case PG_DISPLAY * 1000 + ID_BROWSE: wp_browse(); break;
@@ -2081,6 +2335,15 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         }
         break;
     case WM_COMMAND:
+        if (LOWORD(wp) == IDCANCEL) {   /* Esc */
+            SendMessageA(h, WM_CLOSE, 0, 0);
+            return 0;
+        }
+        if (LOWORD(wp) >= ID_NAV && LOWORD(wp) < ID_NAV + NPAGES) {
+            nav_command(LOWORD(wp) - ID_NAV, HIWORD(wp));
+            return 0;
+        }
+        default_for(LOWORD(wp), HIWORD(wp));
         note = HIWORD(wp);
         command(LOWORD(wp));
         note = LBN_SELCHANGE;
@@ -2099,11 +2362,69 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         else
             test_tick();
         return 0;
+    /* IsDialogMessage's questions, which DefWindowProc does not answer */
+    case DM_GETDEFID:
+        return MAKELONG(def_id, DC_HASDEFID);
+    case DM_SETDEFID:
+        set_default((int)wp);
+        return TRUE;
+    case WM_ACTIVATE:                   /* the focus comes back to the control that had it */
+        if (LOWORD(wp) == WA_INACTIVE && IsChild(h, GetFocus()))
+            last_focus = GetFocus();
+        break;
+    case WM_SETFOCUS:
+        if (last_focus && IsChild(h, last_focus))
+            SetFocus(last_focus);
+        else if (page >= 0)
+            focus_first();
+        return 0;
     case WM_DESTROY:
         PostQuitMessage(0);
         return 0;
     }
     return DefWindowProcA(h, m, wp, lp);
+}
+
+/* Ctrl+Tab and Ctrl+PgDn: the next page, with Shift or Ctrl+PgUp the one
+ * before, round the ends (docs/cleanroom/propsheet.md, "Keys") */
+static int page_key(const MSG *m)
+{
+    if (m->message != WM_KEYDOWN || !(GetKeyState(VK_CONTROL) & 0x80) ||
+        (m->hwnd != mainwnd && !IsChild(mainwnd, m->hwnd)))
+        return 0;
+    int step = m->wParam == VK_TAB ? (GetKeyState(VK_SHIFT) & 0x80 ? -1 : 1)
+             : m->wParam == VK_NEXT ? 1 : m->wParam == VK_PRIOR ? -1 : 0;
+    if (!step)
+        return 0;
+    int p = (page + step + NPAGES) % NPAGES, on_tabs = GetFocus() == nav[page];
+    show_page(p);
+    if (on_tabs)                        /* they keep the focus */
+        SetFocus(nav[p]);
+    return 1;
+}
+
+static void dispatch(MSG *m)
+{
+    if (page_key(m) || IsDialogMessageA(mainwnd, m))
+        return;
+    TranslateMessage(m);
+    DispatchMessageA(m);
+}
+
+/* The window whole inside the screen without the taskbar: on 640x480 the
+ * place that CW_USEDEFAULT gives may be too low. */
+static void keep_on_screen(void)
+{
+    RECT a, r;
+    if (!SystemParametersInfoA(SPI_GETWORKAREA, 0, &a, 0))
+        return;
+    GetWindowRect(mainwnd, &r);
+    int x = r.right > a.right ? a.right - (r.right - r.left) : r.left;
+    int y = r.bottom > a.bottom ? a.bottom - (r.bottom - r.top) : r.top;
+    x = x < a.left ? a.left : x;
+    y = y < a.top ? a.top : y;
+    if (x != r.left || y != r.top)
+        SetWindowPos(mainwnd, NULL, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 int WINAPI WinMain(HINSTANCE hi, HINSTANCE prev, LPSTR cmd, int show)
@@ -2132,12 +2453,13 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE prev, LPSTR cmd, int show)
                               CW_USEDEFAULT, CW_USEDEFAULT, W, H, NULL, NULL, hi, NULL);
     if (!mainwnd)
         return 1;
+    keep_on_screen();
     font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
     for (int i = 0; i < NPAGES; i++)
-        nav[i] = child("BUTTON", T(S_PAGE + i), BS_OWNERDRAW, 10, 12 + i * 36, NAV_W, 30, ID_NAV + i);
+        nav[i] = child("BUTTON", T(S_PAGE + i), BS_OWNERDRAW | BS_NOTIFY | (i ? 0 : WS_GROUP), 10, 12 + i * 36, NAV_W, 30, ID_NAV + i);
     RECT rc;
     GetClientRect(mainwnd, &rc);
-    status = child("STATIC", "", SS_LEFT, 10, rc.bottom - STATUS_H - 4, rc.right - 20, STATUS_H, -1);
+    status = child("STATIC", "", SS_LEFT | SS_NOPREFIX | WS_GROUP, 10, rc.bottom - STATUS_H - 4, rc.right - 20, STATUS_H, -1);
 
     int p = PG_DISPLAY;
     while (cmd && *cmd == ' ')
@@ -2153,10 +2475,8 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE prev, LPSTR cmd, int show)
     ShowWindow(mainwnd, show);
     UpdateWindow(mainwnd);
     MSG msg;
-    while (GetMessageA(&msg, NULL, 0, 0) > 0) {
-        TranslateMessage(&msg);
-        DispatchMessageA(&msg);
-    }
+    while (GetMessageA(&msg, NULL, 0, 0) > 0)
+        dispatch(&msg);
     drop_inf();
     return 0;
 }

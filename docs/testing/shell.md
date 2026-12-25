@@ -265,6 +265,33 @@ folders are asked for, and answers as SE's SHELL32 4.72 (COMTEST 31):
 SE also lists Printers. FM.EXE shows the drives only; its Control Panel is
 the desktop's icon and the Start menu's entry.
 
+### Control Panel from the keyboard
+
+`CONTROL.EXE` can be used without a mouse. Its page buttons are the tabs of a
+[property sheet of Windows 98 SE](../cleanroom/propsheet.md#keys):
+
+| Key | What it does |
+|---|---|
+| Tab, Shift+Tab | the next or previous control of the page. The page buttons are one stop, a group of radio buttons too |
+| arrow keys | on the page buttons the next page, which opens at once; in a group the next radio button, which gets checked; in a list the next line |
+| Ctrl+Tab, Ctrl+PgDn; with Shift, Ctrl+PgUp | the next page or the one before, from anywhere and round the ends |
+| Alt and the underlined letter | that control. A push button is pressed without getting the focus |
+| Enter | the button with the thick border: Apply, or on Drivers the one that belongs to the list or the path with the focus, on Device Manager Properties |
+| Space | the button or box with the focus |
+| Esc | closes the window; what was not applied is dropped |
+
+A page opens with the focus on its first control, unless the page buttons
+have it and keep it. The focus comes back to the same control after a
+device's sheet, a message box or another window. The underlined letters
+are those of the interface language, so Alt with a Russian one needs the
+Russian layout. The window opens inside the screen without the taskbar.
+
+`CONTROL /T` goes through every page with Tab and Shift+Tab, checks that
+no two controls of a page share a letter, and presses the other keys
+except Esc. All pages were looked at on 640x480 with 256 colours in both
+languages: nothing is cut, and the longest help text of win98rw Settings
+has room for its four lines.
+
 ### Foreground and taskbar buttons
 
 `TASKPROB.EXE` (`tools/taskprobe/taskprobe.c`, built by `make images`)

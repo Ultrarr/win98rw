@@ -454,11 +454,26 @@ PROCESS_END void queue_window_gone(HWND h)
         MSG *m = &Q(i)->m;
         if (m->hwnd != h)
             continue;
+        if (Q(i)->key) {                            /* its thread reads it all the same */
+            m->hwnd = NULL;
+            continue;
+        }
         if (IS_DDE_MSG(m->message))
             dde_msg_dropped(m);
         m->hwnd = NO_HWND;                          /* peek drops it */
         m->message = WM_NULL;
     }
+}
+
+/* A key goes to the window of its thread that has the focus when it is
+ * read, not when it was pressed: what is typed ahead of a change of the
+ * focus reaches the new control, and the release of a key whose window is
+ * gone still ends it for GetKeyState. */
+static void key_to_focus(MSG *m)
+{
+    struct wnd *t = key_target();
+    if (t && t->tid == MET())
+        m->hwnd = t->h;
 }
 
 /* What a look with this filter leaves new, as on Windows 98 SE: input it
@@ -508,6 +523,8 @@ static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
         for (int i = 0; i < qlen; i++) {
             struct qmsg *x = Q(i);
             MSG *m = &x->m;
+            if (x->key && x->tid == me)
+                key_to_focus(m);
             if (m->hwnd && !W(m->hwnd)) {           /* window gone: drop */
                 if (IS_DDE_MSG(m->message))
                     dde_msg_dropped(m);

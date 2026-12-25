@@ -45,7 +45,7 @@ damage, preserve the [H01 test order](testing/win32.md#wine-sequence-through-d3d
 | 1 | [DOS windows](plan/shell.md#h-desktop-tools) (H39) | Done ([#826](https://github.com/Ultrarr/win98rw/pull/826)). A DOS window [ended from outside](testing/dos.md#a-dos-window-ended-from-outside) takes its DOS machine, memory and open files along. |
 | 2 | [G · storage](plan/vxd.md#g-storage-and-driver-packs) | Done (#824): the [boot with ESDI_506.PDR](BENCH.md#boots-that-stopped-after-the-cd-rom-drive) no longer stops on a loaded host. Next: the pauses left in VFAT.VXD's directory calls and next to a DOS program. |
 | 3 | [B18, B19 · installers](plan/games.md#b-games) | Tomb Raider II's `D:\DATA\SETUP.EXE` stops with "Error 106". Repeat LEGO Rock Raiders' own setup since WININIT.INI is served (#677), and compare its loading time with SE. |
-| 4 | [Control Panel](plan/shell.md#h-desktop-tools) | Tab and the arrow keys do not move between the controls of its pages. |
+| 4 | [Control Panel](plan/shell.md#h-desktop-tools) (H40) | Done (#PRNUM). Every page [works from the keyboard](testing/shell.md#control-panel-from-the-keyboard) as a property sheet of SE does. |
 | 5 | [I · speed on the 486](plan/hardware.md#i-performance) | What is still slower than SE: `GetTickCount` and very short strings. Compare each change with the [I09 reference](BENCH.md#i09-on-the-pinned-qemu). |
 | 6 | [K · hardware 3D](plan/directx.md#k-hardware-3d) | In 86Box: the [differences left](cleanroom/d3dhal.md#what-still-differs) on the Rage Pro, then `DrawPrimitives2` drivers of other cards. |
 

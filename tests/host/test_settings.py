@@ -80,3 +80,30 @@ class SettingsTest(unittest.TestCase):
                         labels = strings[name, 2].split("|")
                         self.assertEqual(len(labels), len(values))
                         self.assertTrue(all(labels))
+
+    def test_letters(self):
+        """The Alt+letter of each control: one per button, no two alike on a page."""
+        code = (CONTROL / "control.c").read_text(encoding="utf-8")
+        rc = (CONTROL / "control.rc").read_text(encoding="utf-8")
+        pages = re.findall(r"^static void (\w+_page)\(void\)\n\{(.*?)^\}", code, re.M | re.S)
+        self.assertEqual(len(pages), 8)
+        # texts that take the place of another one on the same control
+        other = {"mouse_page": ["S_MOU_LEFT", "S_MOU_RIGHT"], "joy_page": ["S_JOY_CAL", "S_JOY_NEXT"]}
+        for block in re.split(r"^LANGUAGE\s+", rc, flags=re.M)[1:]:
+            text = dict(re.findall(r'^\s+(S_\w+), "(.*)"', block, re.M))
+            for page, body in pages:
+                buttons = re.findall(r'(?:button|choice)\((S_\w+)|add\("BUTTON", T\((S_\w+)\)', body)
+                buttons = {a or b for a, b in buttons}
+                names = buttons | set(re.findall(r"label\(T\((S_\w+)\)", body))
+                for swap in other.get(page, [None]):
+                    shown = names - set(other.get(page, [])) | ({swap} if swap else set())
+                    letters = {}
+                    for name in sorted(shown):
+                        letter = re.search(r"&([^&])", text[name])
+                        with self.subTest(language=block.splitlines()[0], page=page, name=name):
+                            if name in buttons or name == swap:
+                                self.assertIsNotNone(letter)
+                            if letter:
+                                key = letter[1].upper()
+                                self.assertNotIn(key, letters)
+                                letters[key] = name
