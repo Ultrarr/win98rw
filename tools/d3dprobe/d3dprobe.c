@@ -10,7 +10,9 @@
  * target. /P also logs the target of each scene as rows of pixels. /M gives
  * the device textures in system memory and a nonlocal target too: BASE for
  * the Rage Pro crashes on them on Windows 98 SE. /B draws only the scenes
- * with clipped vertices and vertex buffers.
+ * with clipped vertices and vertex buffers. /V validates one texture stage:
+ * the Banshee's driver crashes Windows 98 SE on the second. /W waits before
+ * it reads a scene: 86Box draws a Voodoo's in threads of its own.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define COBJMACROS
 #define INITGUID
@@ -40,7 +42,7 @@ static IDirect3D7 *d3d;
 static IDirect3DDevice7 *dev;
 static IDirectDrawSurface7 *rt, *zb;
 static DWORD bpp = 16;
-static int soft, pixels, system_textures, only_buffers;
+static int soft, pixels, system_textures, only_buffers, one_stage, slow_card;
 
 #define SAY(...) do { wsprintfA(line, "D3DPROBE: " __VA_ARGS__); note(line); } while (0)
 
@@ -322,6 +324,8 @@ static void result(IDirectDrawSurface7 *s, const char *name)
 {
     DDSURFACEDESC2 d = { 0 };
     d.dwSize = sizeof d;
+    if (slow_card)
+        Sleep(60);
     HRESULT hr = IDirectDrawSurface7_Lock(s, NULL, &d, DDLOCK_WAIT, NULL);
     if (hr) {
         SAY("%s: %08lx, lock %08lx", name, failed, hr);
@@ -637,6 +641,24 @@ static void buffer_scenes(void)
     ok(IDirect3DDevice7_SetTransform(dev, D3DTRANSFORMSTATE_PROJECTION, &old));
 }
 
+/* Does the device list this format? Savage4's driver crashes Windows 98 SE
+ * when it draws with one that it does not list. */
+static HRESULT WINAPI on_listed(DDPIXELFORMAT *p, void *ctx)
+{
+    int *f = ctx;
+    if (*f < NFORMATS && p->dwFlags == formats[*f].flags && p->dwRGBBitCount == formats[*f].bits &&
+        (*f == FPAL8 || (p->dwRBitMask == formats[*f].r && p->dwGBitMask == formats[*f].g &&
+                         p->dwRGBAlphaBitMask == formats[*f].a)))
+        *f = NFORMATS;
+    return D3DENUMRET_OK;
+}
+
+static int listed(int f)
+{
+    IDirect3DDevice7_EnumTextureFormats(dev, on_listed, &f);
+    return f == NFORMATS;
+}
+
 static void texture_scenes(void)
 {
     char name[64];
@@ -658,6 +680,11 @@ static void texture_scenes(void)
             }
             if (hr)
                 continue;
+            if (!soft && !listed(f)) {
+                SAY("%s: not listed", name);
+                IDirectDrawSurface7_Release(t);
+                continue;
+            }
             begin();
             ok(IDirect3DDevice7_SetTexture(dev, 0, t));
             quad(16, 8, 240, 120, .5f, 0xFFFFFFFF, 1, 1);
@@ -782,7 +809,7 @@ static void validate(void)
     if (texture(F565, soft ? SYSTEM : LOCAL, 32, 32, 1, &t))
         return;
     failed = 0;
-    for (DWORD st = 0; st < 2; st++)
+    for (DWORD st = 0; st < (one_stage ? 1 : 2); st++)
         for (DWORD op = D3DTOP_DISABLE; op <= D3DTOP_DOTPRODUCT3; op++) {
             defaults();
             IDirect3DDevice7_SetTexture(dev, 0, t);
@@ -1106,6 +1133,8 @@ void __stdcall start(void)
     pixels = has(cmd, 'p');
     system_textures = has(cmd, 'm');
     only_buffers = has(cmd, 'b');
+    one_stage = has(cmd, 'v');
+    slow_card = has(cmd, 'w');
     if (has(cmd, '3'))
         bpp = 32;
     WNDCLASSA wc = { 0 };

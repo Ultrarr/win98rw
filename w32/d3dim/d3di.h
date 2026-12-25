@@ -113,6 +113,7 @@ struct d3d_driver {
        (IDirect3D7::EvictManagedTextures) */
     void (*EvictManaged)(void);
     BYTE display;                       /* the display driver: draws in video memory only */
+    BYTE far_is_far;                    /* takes z = 1 as the far plane (pipe.c, FAR_Z) */
     BYTE native;                        /* the display driver, by DrawPrimitives2 */
 };
 extern struct d3d_driver sw_rgb, sw_mmx, sw_ramp;
@@ -144,6 +145,7 @@ const struct d3d_driver *hal_driver(void);                  /* NULL: it has no D
 int hal_tables(LPDDRAWI_DIRECTDRAW_GBL *dd, D3DHAL_GLOBALDRIVERDATA *g, D3DHAL_CALLBACKS *cb);
 HRESULT hal_result(DWORD rc, HRESULT hr);                   /* of a driver's callback */
 HRESULT hal_formats(LPD3DENUMPIXELFORMATSCALLBACK cb, LPD3DENUMTEXTUREFORMATSCALLBACK old, void *ctx);
+int hal_depth_formats(LPD3DENUMPIXELFORMATSCALLBACK f, void *ctx);  /* 0: the driver has no list */
 HRESULT hal_target_ok(const struct d3d_driver *drv, LPDDRAWI_DDRAWSURFACE_LCL rt, LPDDRAWI_DDRAWSURFACE_LCL zb);
 HRESULT hal_scene(struct device *d, DWORD flag);
 HRESULT hal_clear(struct device *d, RECT *r, DWORD flags, DWORD color, float z, DWORD stencil);
@@ -159,6 +161,7 @@ HRESULT hal_before_draw(struct device *d);
 HRESULT hal_validate(struct device *d, DWORD *passes);
 
 /* legacy.c: execute buffers */
+LPD3DHAL_DRAWPRIMITIVESCB hal_draw_primitives(void);    /* of a DirectX 5 driver, or null */
 HRESULT legacy_create(struct device *d);
 void legacy_surface_gone(LPDDRAWI_DDRAWSURFACE_LCL s);
 void legacy_destroy(struct device *d);
@@ -301,6 +304,8 @@ struct vsrc {
 
 /* our transformed vertex, the D3DFVF_TLVERTEX layout with two coordinate
  * sets: what the geometry pipeline hands the driver */
+struct rectf { float left, top, right, bottom; };
+
 struct tlv {
     float x, y, z, rhw;
     DWORD diffuse, specular;
@@ -428,7 +433,10 @@ struct device {
     float uplane[6][4];                 /* in clip space */
     int uplane_idx[6];                  /* which of clipplane[] */
     float vp_scale[3], vp_off[3];       /* clip space -> screen */
-    float guard;                        /* guard band in clip space units */
+    float vp_low[2];                    /* the screen's x at -w and y at -w */
+    float edge[4];                      /* x and y are clipped at edge * w: left, right, bottom, top */
+    int by_handle;                      /* the texture came by TEXTUREHANDLE, not SetTexture */
+    int sets_given;                     /* the driver gets the program's coordinate sets and TEXCOORDINDEX */
     int nactive;                        /* enabled lights, in camera space: */
     struct alight {
         int type;
@@ -441,6 +449,9 @@ struct device {
     int tl_screen;                      /* clipped vertices are on the screen, not in clip space */
     WORD *clipc;                        /* their clip codes (geom.c: C_*) */
     DWORD tl_max;
+    BYTE *vout;                         /* tl as a DrawPrimitives2 display driver gets it */
+    DWORD vout_max;
+    DWORD vout_fvf;                     /* what a draw's vertices have for it */
     WORD *idx;
     DWORD idx_max;
     WORD *ridx;                         /* pipe_draw: indices from the first vertex in use */
@@ -490,13 +501,15 @@ DWORD fvf_size(DWORD fvf);
 DWORD fvf_of_vt(D3DVERTEXTYPE vt);
 
 /* geom.c */
+void fpu_for_device(const struct device *d);
 void geom_update(struct device *d);
 /* transform (and light) n vertices into d->tl from first; returns the AND
  * of the clip codes (non-zero: all outside one plane) */
 DWORD geom_process(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *out, WORD *codes,
                    int light);
 void geom_to_screen(struct device *d, struct tlv *t);
-WORD geom_screen_code(const struct tlv *t, float x0, float y0, float x1, float y1, int depth);
+WORD geom_screen_code(const struct tlv *t, const struct rectf *r, int depth);
+int geom_guard(const struct device *d, struct rectf *r);
 int geom_clip_tri(struct device *d, struct tlv *in[3], const WORD codes[3], struct tlv *out, int max);
 void geom_clip_line(struct device *d, struct tlv *a, struct tlv *b, WORD ca, WORD cb, struct tlv *out, int *n);
 

@@ -47,7 +47,7 @@ damage, preserve the [H01 test order](testing/win32.md#wine-sequence-through-d3d
 | 3 | [B18, B19 · installers](plan/games.md#b-games) | Done ([#832](https://github.com/Ultrarr/win98rw/pull/832)). Tomb Raider II's own setup finds [versions of 16-bit files](cleanroom/file-versions.md) and runs to its end, LEGO Rock Raiders' does too, and [the game loads faster than on SE](GAMES.md#lego-rock-raiders) on QEMU. |
 | 4 | [Control Panel](plan/shell.md#h-desktop-tools) (H40) | Done ([#830](https://github.com/Ultrarr/win98rw/pull/830)). Every page [works from the keyboard](testing/shell.md#control-panel-from-the-keyboard) as a property sheet of SE does. |
 | 5 | [I · speed on the 486](plan/hardware.md#i-performance) | Done ([#833](https://github.com/Ultrarr/win98rw/pull/833)). [Very short strings](BENCH.md#text-and-waking-a-thread-on-the-486) take as long as on SE, and [opening and reading files](BENCH.md#saved-reference-of-25-december-2026) less than on 23 December. `GetTickCount` stays slower than SE on purpose: it has steps of 1 ms, SE's of 5. Compare each change with the [I09 reference](BENCH.md#i09-on-the-pinned-qemu). |
-| 6 | [K · hardware 3D](plan/directx.md#k-hardware-3d) | In 86Box: the [differences left](cleanroom/d3dhal.md#what-still-differs) on the Rage Pro, then `DrawPrimitives2` drivers of other cards. |
+| 6 | [K · hardware 3D](plan/directx.md#k-hardware-3d) | Done ([#835](https://github.com/Ultrarr/win98rw/pull/835)). In 86Box [ten cards and drivers](cleanroom/d3dhal.md#cards-compared) draw as on SE, except for a few [known differences](cleanroom/d3dhal.md#what-still-differs). |
 
 The device and game checks below can run independently. Use
 separate disk copies and build directories. Compare with Windows 98 SE
@@ -89,7 +89,7 @@ stall, record the control and move on without changing that path.
 | [F · sound](plan/directx.md#f-sound) · [G · storage and driver packs](plan/vxd.md#g-storage-and-driver-packs) | Verify installation through first use. Exercise additional volumes without changing the boot disk path. |
 | [H · compatibility](plan/win32.md#h-stability-and-compatibility) · [desktop](plan/shell.md#h-desktop-tools) | Check [FM](plan/shell.md#h-desktop-tools) alongside application, driver and installer failures. Use the [486 work order](#responsiveness-on-the-486) for disk, loader, VxD and system DLL waits. |
 | [I · performance](plan/hardware.md#i-performance) · [J · hardware](plan/hardware.md#j-laptop-preparation) | Keep measuring in CI. Defer NFS II SE tuning. Egor [runs the laptops himself](plan/hardware.md#j-laptop-preparation). |
-| [K · hardware 3D](plan/directx.md#k-hardware-3d) | Keep the [Rage Pro results and games](GAMES.md#direct3d-games-on-the-rage-pro-pci) as emulator controls. Check other cards' drivers in 86Box, laptops after validation. |
+| [K · hardware 3D](plan/directx.md#k-hardware-3d) | Keep the [Rage Pro results and games](GAMES.md#direct3d-games-on-the-rage-pro-pci) as emulator controls. [Other cards' drivers](cleanroom/d3dhal.md#cards-compared) are compared in 86Box; laptops after validation. |
 
 For a change, start with the [module guide](README.md) and the
 [smallest relevant check](BUILD.md#focused-builds-and-tests). Update
