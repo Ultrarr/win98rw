@@ -295,6 +295,33 @@ caps and joins. All of it is filled as one area by the polygon rule above.
   bytes with a NULL buffer.
 - The stock `BLACK_PEN`, `WHITE_PEN` and `NULL_PEN` have width 0.
 
+## Pens and the miter limit in metafiles
+
+Measured with `APIPROBE /G:mfpen`. An enhanced metafile:
+
+- **Recording.** `SetMiterLimit` writes a `SETMITERLIMIT` record (58) with the bits
+  of the `FLOAT` each time, also for the same value and for one that the
+  call refuses (below 1). The metafile's DC has a limit of its own, 10 at first, which
+  `SaveDC` and `RestoreDC` keep.
+- **Playing** starts with a limit of 10 whatever the target has, and the target
+  has its own back at the end. If the target is a metafile too, a record of
+  the 10 is written only when it had another limit.
+- **A record of a value below 1** (an integer 3 is one, read as a `FLOAT`) changes nothing.
+  `PlayEnhMetaFileRecord` returns 0 with `ERROR_INVALID_PARAMETER`; `PlayEnhMetaFile`
+  goes on, draws the rest and returns 0.
+- **Pens.** `ExtCreatePen`'s pens are recorded like `CreatePen`'s, as `CREATEPEN`
+  with the width in both fields: their caps and joins are lost, and the corners
+  come out round on both systems. `GetObject` of the played pen gives both fields. The
+  limit therefore only shows with a pen the program selects itself while it plays, or with the next kind.
+- **`EXTCREATEPEN` records**, which Windows NT writes. SE makes a one-pixel pen of every one,
+  and takes the brush from one field too early: the colour from the brush's style
+  (black for a solid one), and no pen at all for a width of 1. This is a
+  defect and not copied: win98rw makes the pen with its width, colour, caps and joins, and
+  the miter limit applies. A style `ExtCreatePen` refuses draws a solid line.
+
+A Windows metafile's DC has no miter limit: `SetMiterLimit` and `GetMiterLimit`
+return 0 and tell nothing.
+
 ## Fourth byte
 
 At 32 bits a raster operation works on the unused fourth byte like on the
@@ -326,6 +353,11 @@ above):
   (`ext-round-bevel-path`, `ext-round-miter-path`, `ways-w7-1`, `ways-w13-1`): a
   side of the line is half a pixel off in some directions
   ([paths.md](paths.md#limits)).
+
+- Wide pens where the two axes have different scales, in `MM_ANISOTROPIC` or in a
+  metafile played into a rectangle of other proportions: SE's pen is scaled
+  along each axis (width 6 at 2:1 is 12 pixels across and 6 high),
+  ours has the horizontal scale both ways.
 
 Of the random figures of SE, with pens of 1 to 40 pixels, the same picture in win98rw:
 

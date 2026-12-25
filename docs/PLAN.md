@@ -215,9 +215,6 @@ Left:
 
 ## Known problems
 
-- [File locks](plan/win32.md#other-gaps) are incomplete on other file
-  system drivers. On IOS FAT drives, a locked range can prevent the
-  entire mapping from opening.
 - [System Shock 2](GAMES.md#other-startup-failures) installs and its panel
   exits, but its SafeDisc 1 loader faults at 0042424Ch reading the
   interrupt table. SE rejects the same disc image (B12).

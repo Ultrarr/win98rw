@@ -19,6 +19,7 @@ void shares(const char *me);                 /* files.c */
 void attrs(void);
 void views(void);
 void metafiles(void);
+void mfpens(void);                          /* mfpen.c */
 void locks(const char *me);                 /* locks.c */
 void lockbox(void);
 void lock_kid(const char *cmd);

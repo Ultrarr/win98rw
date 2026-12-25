@@ -83,7 +83,7 @@ measured with small programs of their own.
   each weighted with its length. The point where it is the line's own direction,
   rounded to half pixels, is the end of the half pen.
 - A miter goes up to the point where the outer sides meet, no farther
-  than ten half widths; a sharper corner is bevelled.
+  than ten half widths (the default of `SetMiterLimit`); a sharper corner is bevelled.
 - A cosmetic pen or `NULL_PEN` cannot widen: 0, and the path stays.
 - `StrokePath` fills all of a wide pen's polygons as one area with the
   winding rule, whatever `SetPolyFillMode` says.
