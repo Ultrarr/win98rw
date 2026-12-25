@@ -30,11 +30,11 @@ jobs:
           pip install pyserial
       - shell: cmd
         run: |
-          tools\w98link\build.cmd
+          call tools\w98link\build.cmd
           copy tools\w98link\w98link.exe new.exe
           git fetch -q --depth 1 origin f8c608a913d5604d5a0b142ab3735e4ecf153201
           git show f8c608a913:tools/w98link/w98link.cs > tools\w98link\w98link.cs
-          tools\w98link\build.cmd
+          call tools\w98link\build.cmd
           copy tools\w98link\w98link.exe old.exe
       - shell: pwsh
         run: python .github/w98link-tmp.py
