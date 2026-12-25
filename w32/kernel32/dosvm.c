@@ -196,6 +196,9 @@ EXPORT BOOL WINAPI W98RW_DosVmRequestFullScreen(DWORD vm)
  * W32RUN's memory, runs the program and ends the VM when the program
  * ends. */
 #include "dosvmstub.h"
+#define VM_IDS 16                   /* the kernel's ids are below (MAX_VMS) */
+static u32 vm_owner[VM_IDS];        /* the id of the process that created the VM, 0 none */
+
 EXPORT DWORD WINAPI W98RW_DosVmCreate(LPCSTR program, LPCSTR args)
 {
     char path[128];
@@ -277,5 +280,20 @@ EXPORT DWORD WINAPI W98RW_DosVmCreate(LPCSTR program, LPCSTR args)
                      : "memory", "cc", "edx", "esi");
     if (cf || (r->flags & 1) || !(r->eax & 0xFFFF))
         return fail(ERROR_NOT_ENOUGH_MEMORY);
-    return r->eax & 0xFFFF;
+    u32 vm = r->eax & 0xFFFF;
+    if (vm < VM_IDS)
+        vm_owner[vm] = cur->pid;
+    return vm;
+}
+
+/* Process p ends (NULL: all do): the DOS VMs it created have no window any
+ * more, and nobody else could end them. One that ended before is not there,
+ * or is another process's by now. */
+void dosvm_proc_end(const struct proc *p)
+{
+    for (u32 vm = 0; vm < VM_IDS; vm++)
+        if (vm_owner[vm] && (!p || vm_owner[vm] == p->pid)) {
+            vm_owner[vm] = 0;
+            d9(0xD918, vm, 0, 0, 0, NULL, NULL, NULL, NULL);
+        }
 }

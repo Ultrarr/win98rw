@@ -42,7 +42,7 @@ damage, preserve the [H01 test order](testing/win32.md#wine-sequence-through-d3d
 
 | Order | Task | What to verify |
 |---|---|---|
-| 1 | [DOS windows](plan/shell.md#h-desktop-tools) | A DOS window ended from outside (`TerminateProcess`) leaves its DOS machine behind. End the machine too, then check that its memory returns and that `DOSRUN` still gets the machine to itself. |
+| 1 | [DOS windows](plan/shell.md#h-desktop-tools) (H39) | Done ([#825](https://github.com/Ultrarr/win98rw/pull/825)). A DOS window [ended from outside](testing/dos.md#a-dos-window-ended-from-outside) takes its DOS machine, memory and open files along. |
 | 2 | [G · storage](plan/vxd.md#g-storage-and-driver-packs) | The boot with ESDI_506.PDR and a CD drive hangs at times on a loaded host. Find the cause and repeat the boot in series. Then the pauses left in VFAT.VXD's directory calls and next to a DOS program. |
 | 3 | [B18, B19 · installers](plan/games.md#b-games) | Tomb Raider II's `D:\DATA\SETUP.EXE` stops with "Error 106". Repeat LEGO Rock Raiders' own setup since WININIT.INI is served (#677), and compare its loading time with SE. |
 | 4 | [Control Panel](plan/shell.md#h-desktop-tools) | Tab and the arrow keys do not move between the controls of its pages. |
@@ -251,8 +251,9 @@ Left:
 - Tomb Raider II's InstallShield setup, `D:\DATA\SETUP.EXE`, stops with
   "Error 106" in 86Box. The cause is not known.
 - The pages of the Control Panel do not follow Tab and the arrow keys.
-- A DOS window that is ended with `TerminateProcess` leaves its DOS
-  machine running.
+- GDI32 keeps the palettes a program did not delete when it ends, about
+  36 KiB for one that was used on a 256-colour desktop. Seen with DOS
+  windows ended in graphics mode; other GDI objects were not checked.
 - DOS windows, left as they are for now:
   - planar VGA graphics drawn from protected mode, mode 0Fh and VESA
     modes are not shown in a window: the program waits for the full

@@ -10,6 +10,8 @@
  *   - each time: the program's exit code is 0, the handover happened,
  *     the memory, the window and the thread are as they were, the free
  *     memory is what it was;
+ *   - before that a DOS window whose program never ends (DOSHANG.COM) is
+ *     ended from outside: a DOS machine it left would keep the handover off;
  *   - a DOS program without DPMI (XMSTEST.COM) runs without a handover,
  *     and with W98RW_DOSRUN=OFF or unset (the default) DPMITEST is refused
  *     DPMI in VM 1 (DRUNTEST is a console program: a GUI program's DOS
@@ -81,6 +83,36 @@ static DWORD run(const char *line, DWORD *in)
         in[i] = 0;
     CHECK(info(in), "W98RW_DosRunInfo");
     return code;
+}
+
+static DWORD machines(void)
+{
+    DWORD ax = 0xD903, bx = 0;      /* INT 2Fh AX=D903h: BX = DOS machines, ours too */
+    __asm__ volatile("int $0x2f" : "+a"(ax), "+b"(bx) : : "ecx", "edx", "memory", "cc");
+    return bx & 0xFFFF;
+}
+
+/* a DOS window ended from outside: its machine goes too */
+static void window_killed(void)
+{
+    static char cmd[] = "DOSPRMPT.EXE C:\\DOSHANG.COM S";
+    static STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    DWORD vms = machines(), t0 = GetTickCount();
+    si.cb = sizeof si;
+    DeleteFileA("C:\\DOSHANG.DAT");
+    CHECK(CreateProcessA(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi), "CreateProcess %s", cmd);
+    while (GetFileAttributesA("C:\\DOSHANG.DAT") == INVALID_FILE_ATTRIBUTES && GetTickCount() - t0 < 30000)
+        Sleep(20);
+    CHECK(machines() == vms + 1, "DOSHANG does not run in a DOS machine");
+    CHECK(TerminateProcess(pi.hProcess, 9), "TerminateProcess");
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    for (t0 = GetTickCount(); machines() != vms && GetTickCount() - t0 < 5000;)
+        Sleep(10);
+    CHECK(machines() == vms, "the DOS machine of an ended window is still there");
+    CHECK(DeleteFileA("C:\\DOSHANG.DAT"), "the file of an ended window's program is still open");
+    note("a DOS window ended from outside took its machine along");
 }
 
 static void handover(const char *mode, int want_disk)
@@ -176,6 +208,7 @@ void __stdcall start(void)
     DWORD code = run("XMSTEST.COM", in);
     CHECK(code == 0, "XMSTEST failed with %lu", code);
     CHECK(in[6] == count0, "a handover for a program without DPMI");
+    window_killed();
 
     handover("AUTO", -1);
     handover("DISK", 1);

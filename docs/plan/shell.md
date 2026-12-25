@@ -86,6 +86,7 @@ Done:
 | H35 | Done ([#778](https://github.com/Ultrarr/win98rw/pull/778)) | [Files written by w98link.exe](../W98LINK.md#windows-download-failures): `get` and `shot` replace the local file only once the new one is written whole. Checked on Windows with a full NTFS and a full FAT32 disk, against an agent in memory, not over a cable. |
 | H37 | Done ([#782](https://github.com/Ultrarr/win98rw/pull/782)) | [Flush before a replaced file goes](../testing/shell.md#one-flush-for-many-files), in FM and `SHFileOperation`: one for 64 files. If the disk fails, the old files come back. Checked with a disk that fails every write. Many marked files moved to another drive share one flush too. |
 | H38 | Done ([#782](https://github.com/Ultrarr/win98rw/pull/782), [#814](https://github.com/Ultrarr/win98rw/pull/814)) | [Files sent over the serial link](../W98LINK.md#replacing-a-file) with `put` and `sync` arrive under another name and take their place whole, by the new REPLACE request of W98AGENT and W98SYNC. Checked on QEMU's COM1 and, for broken links, against an agent in memory; not over a cable. |
+| H39 | Done ([#825](https://github.com/Ultrarr/win98rw/pull/825)) | [A DOS window ended from outside](../testing/dos.md#a-dos-window-ended-from-outside) (`TerminateProcess`, Close Program) takes its DOS machine along: the memory, XMS blocks and open files come back and `DOSRUN` gets the machine to itself. |
 
 See [H01–H05](win32.md#h-stability-and-compatibility) for kernel, Win32
 and Win16 diagnostics.
