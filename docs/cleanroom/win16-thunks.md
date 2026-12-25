@@ -199,14 +199,14 @@ INT 21h pointers, so W16HOST does:
 
 | AH | served as |
 |----|-----------|
-| 0Eh, 19h, 3Bh, 47h | current drive and directory (`SetCurrentDirectory`, `GetCurrentDirectory`) |
+| 0Eh, 19h, 3Bh, 47h | current drive and directory (`SetCurrentDirectory`, `GetCurrentDirectory`); 3Bh to another drive leaves the current drive alone, 47h gives 8.3 names |
 | 1Ah, 2Fh | the caller's DTA, kept as a 16:16 pointer |
 | 25h, 35h | protected-mode vectors (DPMI 0205h, 0204h) |
 | 2Ah, 2Ch | date and time (`GetLocalTime`) |
 | 30h | version 7.10, as Windows 98 |
 | 36h | free space (`GetDiskFreeSpace`) |
 | 39h, 3Ah, 41h, 43h, 56h | directories, delete, attributes, rename |
-| 3Ch, 3Dh, 5Bh, 6Ch | create / open: a Win32 file; DOS handles 5-19 name them (a 16-bit C runtime keeps handles under 20) |
+| 3Ch, 3Dh, 5Bh, 6Ch | create / open with DOS's access and sharing modes: a Win32 file; DOS handles 5-19 name them (a 16-bit C runtime keeps handles under 20) |
 | 3Eh, 3Fh, 40h, 42h, 45h, 57h | close, read, write (0 bytes: truncate), seek, duplicate, date and time |
 | 44h | IOCTL: device information (handles 0-4 are character devices, files are on the current drive), status, "not removable" |
 | 4Eh, 4Fh | find first / next: `FindFirstFile`, the search kept in the DTA's reserved bytes (our choice); 8.3 names |
@@ -214,7 +214,7 @@ INT 21h pointers, so W16HOST does:
 | 59h | the last error |
 | 48h-4Ah | DOS memory: refused (error 8 / 9) |
 | 4Ch | refused and logged: a DLL does not end the program |
-| 71h | long names: refused (AX = 7100h), so the runtime uses 8.3 calls |
+| 71h | [long file names](#41-long-file-names) |
 
 KERNEL's file functions (`_lopen`, `_lcreat`, `OpenFile`, `_lread`,
 `_hread`, `_lwrite`, `_hwrite`, `_llseek`, `_lclose`) and LZEXPAND's
@@ -229,6 +229,64 @@ Writes to handles 0-4 go to the host's log; reads from them return 0
 bytes. Other functions without pointers go to DOS as they are (DPMI
 0300h); the rest are refused with error 1 and logged. Win32 error codes
 up to 58h equal DOS's; others become 5 (access denied).
+
+Names are in the DOS code page on both ways, as on Windows 98 (the
+functions of KERNEL, `_lopen` and the others, take the ANSI one;
+`OpenFile` leaves its path in capitals and the DOS code page in
+`szPathName`).
+
+### 4.1 Long file names
+
+INT 21h AX=71xxh of 16-bit code, also through `DOS3Call`: `w16/lfn16.c`.
+The calls, their registers and records are those of [lfn.md](lfn.md);
+they work on the process's Win32 files, so on every drive Win32 has,
+floppies included. Open files are the same DOS handles 5-19. Setting
+times and the SUBST calls go to the kernel's functions (`kernel/lfn.c`)
+with the name in DOS memory.
+
+LFNPROBE (`tools/lfnprobe/`, a Win16 program) makes 378 calls;
+`lfnref.h` has what Windows 98 SE answered on 2026-12-25 (QEMU, FAT32)
+and W16TEST check 141 compares ours. What SE does beyond the documentation:
+
+- A `\` or `/` behind a name gives error 3 everywhere but in 713Bh and
+  7160h, which keeps it.
+- Wildcards where one name is meant: error 3 for 7139h, 713Ah and 713Bh, 2 for
+  716Ch, 7141h (SI=0), 7143h, 7156h and 7160h (CL 1 and 2). A drive that is
+  not there: 2 for 716Ch, 7156h and 7160h, 0Fh for 71A0h, 7147h and 71AAh,
+  else 3. An empty name: 2 for 716Ch, else 3.
+- 716Ch: DL is checked first: a low digit above 2, a high one above 1
+  or both 0 give error 1. Access modes 3 and 4 read, 5-7 and sharing
+  modes 5-7 give 0Ch. A sharing conflict is error 5. Attribute bits
+  other than read-only, hidden, system and archive for a new file: 5 (3 for the label).
+- 7143h: BL=1 refuses the same bits with 5; BL=2 is what the file takes
+  on the disk, whole clusters (an empty file and the root 0, a directory one);
+  times can be set on read-only files and directories, not on the root;
+  a date or time that does not exist and SI above 199: 5.
+- 714Eh and 714Fh: SI above 1 gives 12h. An unknown handle is 12h for
+  714Fh and 6 for 71A1h. 71A6h answers an unknown one with 7100h.
+- 7160h: CL=0 puts the directories in capitals and leaves the last name
+  as it was given; a missing file is error 3 for CL 1 and 2; a device is
+  `C:/NUL`.
+- 71A8h: the low digit of DL is the name's code page, the high one the
+  result's (0 ANSI, 1 DOS).
+- 71A9h: error 1.
+
+Where win98rw answers otherwise (26 lines):
+
+- 71A8h with DH=1 ends the name with a zero byte, as documented. SE does
+  not, and puts `_` behind some names.
+- SE gives a file that is renamed twice within seconds its earlier
+  long name back (`Mixed.Txt` to `MIXED.TXT` stays `Mixed.Txt`); with
+  Win32's `MoveFile` too. We do not.
+- KERNEL's `OpenFile` takes long names. SE cuts them to 8.3 and does not
+  find the file (`_lopen` and `_lcreat` take them on both).
+- AH=47h for a SUBST drive gives the path on that drive, SE the one on
+  the real drive.
+- 71A2h-71A5h and 71ABh, which are not documented: AX=7100h.
+
+Limits: 71A6h gives the last write time for all three times (KERNEL32's
+`GetFileTime`); on drives of file system drivers only files that can be
+written to get new times.
 
 ## 5. WinDirect on this
 

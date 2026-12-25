@@ -4,6 +4,7 @@
  * Pascal arguments: the last one is at offset 0 of the frame's args.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "api16.h"
+#include "dos16.h"
 #include <tlhelp32.h>
 
 /* ---------------------------------------------------------- constants */
@@ -1079,7 +1080,8 @@ static u32 lcreat16(struct w16frame *f)          /* (path, attributes) */
 }
 
 /* OpenFile(name, OFSTRUCT, style): KERNEL32's, whose OFSTRUCT is the
- * same 136 bytes */
+ * same 136 bytes. Its path is in capitals and the DOS code page here, as
+ * on Windows 98 */
 static u32 OpenFile16(struct w16frame *f)
 {
     const char *name = P(f, 6);
@@ -1087,7 +1089,16 @@ static u32 OpenFile16(struct w16frame *f)
     u16 style = A(f, 0);
     if (!of)
         return 0xFFFF;
+    char path[OFS_MAXPATHNAME];
+    if (style & OF_REOPEN) {        /* the path it left there before */
+        strncpy_(path, of->szPathName, sizeof path);
+        dos16_code(CP_ACP, path, path);
+        name = path;
+        style &= (u16)~OF_REOPEN;
+    }
     HFILE r = OpenFile(nz(name), of, style);
+    dos16_upper(of->szPathName, strlen(of->szPathName));
+    dos16_code(CP_OEMCP, of->szPathName, of->szPathName);
     if (w16_trace)
         w16_log("OpenFile(%s, %x) -> %x", nz(name), style, (u32)r);
     if (r == HFILE_ERROR)

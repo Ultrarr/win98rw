@@ -230,9 +230,10 @@ Need for Speed II SE без звуковой карты Windows 98 молчит,
   ([cleanroom/dosclip.md](cleanroom/dosclip.md)).
 - Длинные имена для DOS-программ (INT 21h AX=71xxh) есть только на дисках
   ядра (FAT и CD-ROM): на дискетах, которые обслуживают DOS и BIOS, функции
-  отвечают AX=7100h, как без длинных имён. Нет 71A2h–71A5h;
-  Win16-программы длинных имён от своего INT 21h не получают
-  ([cleanroom/lfn.md](cleanroom/lfn.md)).
+  отвечают AX=7100h, как без длинных имён. Нет 71A2h–71A5h
+  ([cleanroom/lfn.md](cleanroom/lfn.md)). У Win16-программ длинные имена
+  работают на всех дисках
+  ([cleanroom/win16-thunks.md](cleanroom/win16-thunks.md#41-long-file-names)).
 
 **Диски**
 
