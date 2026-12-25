@@ -12,7 +12,7 @@ static int has_help(struct wnd *w)
            !(w->style & (WS_MAXIMIZEBOX | WS_MINIMIZEBOX));
 }
 
-static void caption_buttons(struct wnd *w, struct caps *c)
+FRAME_CODE static void caption_buttons(struct wnd *w, struct caps *c)
 {
     int b = border_w(w), small = (w->exstyle & WS_EX_TOOLWINDOW) != 0;
     int bw = GetSystemMetrics(small ? SM_CXSMSIZE : SM_CXSIZE) - 2, bh = GetSystemMetrics(small ? SM_CYSMSIZE : SM_CYSIZE) - 4;
@@ -28,7 +28,7 @@ static void caption_buttons(struct wnd *w, struct caps *c)
 }
 
 /* where the leftmost of them begins */
-static int buttons_left(const struct caps *c)
+FRAME_CODE static int buttons_left(const struct caps *c)
 {
     return !rc_empty(&c->min) ? c->min.left : !rc_empty(&c->help) ? c->help.left : c->close.left;
 }
@@ -62,7 +62,7 @@ static void caption_icon_rect(struct wnd *w, RECT *r)
     rc_set(r, b + 1, y, b + 1 + n, y + n);
 }
 
-static void dot(HDC dc, int x, int y, int cx, int cy, HBRUSH b)
+FRAME_CODE static void dot(HDC dc, int x, int y, int cx, int cy, HBRUSH b)
 {
     RECT r;
     rc_set(&r, x, y, x + cx, y + cy);
@@ -71,7 +71,7 @@ static void dot(HDC dc, int x, int y, int cx, int cy, HBRUSH b)
 
 /* a title button with its sign, greyed when it does nothing; its light edge
  * is the outer one. Held down it is sunken and the sign moves by a pixel. */
-void title_button(HDC dc, const RECT *r, int kind, int works, int down)
+FRAME_ENTRY void title_button(HDC dc, const RECT *r, int kind, int works, int down)
 {
     RECT f = *r;
     if (down) {

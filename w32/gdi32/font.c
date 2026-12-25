@@ -569,7 +569,7 @@ EXPORT BOOL WINAPI RemoveFontResourceA(LPCSTR name)
     return FALSE;
 }
 
-void face_metrics(const struct face *f, const struct font *ft, TEXTMETRICA *tm)
+FRAME_CODE void face_metrics(const struct face *f, const struct font *ft, TEXTMETRICA *tm)
 {
     memset(tm, 0, sizeof *tm);
     tm->tmHeight = f->h;

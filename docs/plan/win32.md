@@ -270,7 +270,8 @@ Left from H03:
   where others may run, and the title buttons need no line drawing.
 - **CreateProcess** and the **parts of composite glyphs**. Done ([#676](https://github.com/Ultrarr/win98rw/pull/676)): FM.EXE's [first window](../BENCH.md#the-pauses-left-after-internal-reads)
   stops others for 20 ms instead of 69, SE 24. CreateProcess looked for the program and read its headers without letting others run,
-  and a font's Cyrillic letters need the outlines of Latin ones.
+  and a font's Cyrillic letters need the outlines of Latin ones. It was back at 84 ms after USER32 had grown. Done ([#PRNUM](https://github.com/Ultrarr/win98rw/pull/PRNUM)): [14 ms](../BENCH.md#code-that-a-windows-title-needs),
+  and the place of the code no longer matters. New code that only a window's title or its end needs gets `FRAME_CODE` or `PROCESS_END`.
 - **A font file opened for the first time** and **a program found along PATH**. Done ([#683](https://github.com/Ultrarr/win98rw/pull/683)): the [first text](../BENCH.md#first-starts-path-fonts-and-cds)
   in a font stops others for 3 to 5 ms instead of 180, SE 12, and CreateProcess for 4 instead of 36, SE 17. INI files: Done ([#667](https://github.com/Ultrarr/win98rw/pull/667)).
 - **Files that system DLLs read for a program** and the first call of a DLL's function. Done ([#667](https://github.com/Ultrarr/win98rw/pull/667)):

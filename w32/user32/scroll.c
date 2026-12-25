@@ -313,7 +313,7 @@ void sb_cancel(struct wnd *w)
 }
 
 /* the window goes, perhaps with its program in the middle of a drag */
-void sb_forget(struct wnd *w)
+PROCESS_END void sb_forget(struct wnd *w)
 {
     if (pressed_w == w) {
         pressed_w = NULL;

@@ -807,7 +807,8 @@ come. The function then does its work as always and finds them in the cache. So 
   (`card_ahead`). The search for the card also goes card by card, and others run between two of them.
 - `CreateWindowEx` with a caption and `SetWindowText`: the glyphs of the title font. A composite glyph's parts
   come with it (`W98TT_Ahead`): in the Liberation fonts many Cyrillic letters are composites of Latin ones. The first
-  such window also brings in the pages of USER32 that paint the frame (`frame_ahead`).
+  such window also brings in the code that paints the frame (`frame_ahead`). USER32 and GDI32 keep it together (`FRAME_CODE` in `w32/lib/mini.h`), so its
+  place and size do not matter.
 
 An interrupt that wakes a waiter while the running thread is inside a system
 DLL cannot switch there. The kernel tries again at the next timer tick.

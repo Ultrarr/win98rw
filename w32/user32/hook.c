@@ -201,7 +201,7 @@ static int rgn_slot(HWND h)
     return -1;
 }
 
-void rgn_window_gone(HWND h)
+PROCESS_END void rgn_window_gone(HWND h)
 {
     int i = rgn_slot(h);
     if (i >= 0) {

@@ -5962,6 +5962,30 @@ disk with 12 ms per seek and 1.5 MiB/s, CD with 120 ms and 1200 KiB/s. [All samp
 - **Checks.** test-qemu.sh on the 486 build: main, sound, video and usb pass. In system `system-tests-pentium3-64m` fails GUITEST check
   282 with the same sum as main `5b0bfa6`, the other 20 runs pass. [cdpage.sh](testing/win32.md#programs-on-a-cd) with changed, missing and unreadable discs passes. Not run: a physical drive.
 
+### Code that a window's title needs
+
+The first window of FM.EXE was slow again on main `c7fa246`, 25 December. `scripts/loadgap.sh`, plain 486, disk with 12 ms per seek and
+1.5 MiB/s, up to four machines at a time. With 20 MiB three runs each, with 8 MiB one. [All samples](bench/frame-code.json). Longest gap of the busy peer, median (worst), ms.
+
+| | Main, 20 MiB | Now | Main, 8 MiB | Now |
+|---|---:|---:|---:|---:|
+| FM.EXE's first window (SE 24, [measured before](#the-pauses-left-after-internal-reads)) | 84 (86) | 14 (14) | 80 | 13 |
+| FM.EXE ended by another program, its window goes | 98 (99) | 5 (7) | 96 | 2 |
+| Start to idle, time | 563 (575) | 436 (450) | 477 | 346 |
+
+- **The cause.** A trace of the disk reads that nobody could run during, with the stack of each: three pages of USER32's code, 34 ms each, for the width
+  of the title font's letters, the rectangles of the frame and the signs of the title buttons. Two of them came one right after the other. The desktop has
+  no title, so nobody had used them. `frame_ahead` knew only some of these functions, by their place and a fixed number of pages, and
+  USER32 had grown since. The end was the same: two pages of USER32 and one of GDI32 for what a destroyed window goes through.
+- **The change.** The linker now keeps these functions together, wherever the rest of the code moves (`FRAME_CODE` in `w32/lib/mini.h`, about 5 KB in USER32
+  and 1.5 KB in GDI32), and `frame_ahead` reads from the first to the last. What every destroyed window calls lies with the code for the end of a process
+  (`PROCESS_END`). The same trace now shows no such read from the start of FM.EXE to its end.
+- **With [#794](https://github.com/Ultrarr/win98rw/pull/794)** (main `bc9862d`): 12 (13) and 5 (5) ms, with 8 MiB 12 and 7.
+- **Unchanged:** the probe's other rows with `READS=1` and `STARTS=1`, one run each. The [bench](#results) with -icount on the 486: FM.EXE 52.0 and 50.9 ms, a program's
+  window 11.91 and 11.90, a window 3.41 and 3.41, memory in use 5540 and 5552 KB. PostMessage took 64.6 µs in place of 47.7 in one run and 47.6 in the three others.
+- **What is left.** The [first text in a monochrome bitmap](#first-starts-path-fonts-and-cds) stops others for 84 to 89 ms on main and now: three reads of GDI32's
+  code (`combine_rect`, `glyph_rows`, `px_put`). Not run: a physical drive, SE again.
+
 ### A swap file that grows
 
 [swapgap.sh](testing/win32.md#pauses-while-the-swap-file-grows) on main `4cc9859`, the change ([#794](https://github.com/Ultrarr/win98rw/pull/794)) and Windows 98 SE: QEMU 8.2.2, plain 486,

@@ -103,7 +103,7 @@ EXPORT BOOL WINAPI EqualRect(const RECT *a, const RECT *b)
 }
 EXPORT BOOL WINAPI PtInRect(const RECT *r, POINT p) { return r && rc_in(r, p.x, p.y); }
 EXPORT BOOL WINAPI OffsetRect(RECT *r, int dx, int dy) { if (!r) return FALSE; rc_off(r, dx, dy); return TRUE; }
-EXPORT BOOL WINAPI InflateRect(RECT *r, int dx, int dy)
+FRAME_CODE EXPORT BOOL WINAPI InflateRect(RECT *r, int dx, int dy)
 {
     if (!r) return FALSE;
     r->left -= dx; r->right += dx; r->top -= dy; r->bottom += dy;
@@ -148,7 +148,7 @@ EXPORT_TURN int WINAPI FillRect(HDC dc, const RECT *r, HBRUSH b)
     return 1;
 }
 
-EXPORT_TURN int WINAPI FrameRect(HDC dc, const RECT *r, HBRUSH b)
+FRAME_CODE EXPORT_TURN int WINAPI FrameRect(HDC dc, const RECT *r, HBRUSH b)
 {
     USER_TURN;
     if (rc_empty(r))
@@ -222,7 +222,7 @@ static void border(HDC dc, RECT *r, int a, int b, UINT f)
     if (f & BF_RIGHT) r->right--;
 }
 
-void draw_edge(HDC dc, RECT *rc, UINT edge, UINT f)
+FRAME_CODE void draw_edge(HDC dc, RECT *rc, UINT edge, UINT f)
 {
     RECT r = *rc;
     if (f & BF_MONO) {

@@ -1595,7 +1595,7 @@ about 20 s. It boots a copy of `bench.img` from a disk served by
 every request that does not follow the last one and `KIBPS=` (1536) for the data.
 [LOADGAP](../../tools/diskbg/loadgap.c) prints the time, the longest gap of a busy
 peer and the lateness of a 10 ms timer for each first load and program
-start. It then ends a thread and a program during their load.
+start. `fm-end` is FM.EXE ended by the probe, with 100 ms of Sleep for what its window covered. It then ends a thread and a program during their load.
 Require `LOADGAP ended ok` and `LOADGAP done`. `B=` picks the build and
 `LOADGAP_FILES=` the directory with the probes. A build from before H03 stops at
 `thread done too early`, since its load does not let the test run. So

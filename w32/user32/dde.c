@@ -227,7 +227,7 @@ void dde_msg_dropped(MSG *m)
 }
 
 /* window h is gone: its EXECUTE handles stay with their processes */
-void dde_window_gone(HWND h)
+PROCESS_END void dde_window_gone(HWND h)
 {
     for (int i = 0; i < MAX_PAIRS; i++)
         if (pairs[i].client == h || pairs[i].server == h)
