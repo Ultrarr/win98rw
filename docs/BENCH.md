@@ -391,7 +391,7 @@ probe's 2 s decides it. Two local pairs of the Pentium III build gave 0.30 befor
 now, then no difference, the other way round from the table.
 
 Opening a file and reading 256 KB still cost 5 to 8 % more on the 486
-than on 23 December. That is won back ([#PRNUM](https://github.com/Ultrarr/win98rw/pull/PRNUM)), local
+than on 23 December. That is won back ([#833](https://github.com/Ultrarr/win98rw/pull/833)), local
 QEMU 8.2, 486 with 20 MB, the three builds from one compiler:
 
 | | 23 December (`035bd68`) | `main` at `1a560ec` | now |
@@ -8494,7 +8494,7 @@ What was still behind then, the same way:
   array, STRINGS the text; both also with `W98RW_ACCEL=0` and `compat`, at 16 and
   24 bits and with a display driver.
 
-The rest of it ([#PRNUM](https://github.com/Ultrarr/win98rw/pull/PRNUM)), the same way:
+The rest of it ([#833](https://github.com/Ultrarr/win98rw/pull/833)), the same way:
 
 | | before | now | Windows 98 SE |
 |---|---:|---:|---:|
