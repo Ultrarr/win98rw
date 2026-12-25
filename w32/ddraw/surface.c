@@ -2017,11 +2017,14 @@ static HRESULT WINAPI s_Flip(void *This, void *target_iface, DWORD flags)
         /* Copy the back buffer to the screen. Without a hardware device
          * Windows 98 SE copies at once, whatever the flags, and the first
          * back buffer stays the first (NOHAL.EXE). On the VBE desktop
-         * the copy waits for the retrace and the back buffers turn. */
+         * the copy does not wait either, but the back buffers turn. It
+         * waits for the retrace only where the display driver has a HAL,
+         * whose flips on SE do. */
         int emulated = dd_creation == DDCREATE_EMULATIONONLY;
+        int sync = !emulated && native_connected();
         if (dd_fps)
             fps_before_flip(f, back);
-        for (int i = 0; i < waits && !emulated; i++)
+        for (int i = 0; i < waits && sync; i++)
             hel_vblank(0);
         struct bsurf ds = bits_of(f), ss = bits_of(back);
         ds.vram = 1;
