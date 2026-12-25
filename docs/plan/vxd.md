@@ -207,7 +207,7 @@ the process handle. Check both results after termination.
 
 ## Other open issues
 
-- [x] Done (#PRNUM): the boot with ESDI_506, DISKTSD and VOLTRACK stopped
+- [x] Done (#824): the boot with ESDI_506, DISKTSD and VOLTRACK stopped
   after the CD-ROM drive on a loaded host. *Result:* `CB_Client_Pointer`
   stayed on a finished nested frame and DISKTSD looped;
   [none of 80 boots](../BENCH.md#boots-that-stopped-after-the-cd-rom-drive) stops now.
