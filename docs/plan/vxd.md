@@ -149,7 +149,7 @@ An interrupt handler can signal a waiter but must never sleep.
 
 **The first real driver that blocks** is a file system driver: SE's VFAT.VXD
 waits in reads, writes and commits, for up to 0.7 s on a slow USB disk and 2.3 s
-next to a DOS program. Done ([#PRNUM](https://github.com/Ultrarr/win98rw/pull/PRNUM)): ordinary builds run these calls on
+next to a DOS program. Done ([#812](https://github.com/Ultrarr/win98rw/pull/812)): ordinary builds run these calls on
 [a stack of their own](../cleanroom/ifsmgr.md#11-a-drivers-calls-on-a-stack-of-their-own),
 one call at a time. The conditions, with the [results](../BENCH.md#a-driver-that-waits-vfatvxd):
 

@@ -4366,7 +4366,7 @@ of three runs. [All numbers](bench/h02b-parts.json). Milliseconds.
 | DOS with 8 MiB: 1 MiB and a disk reset | 875 | 4 | 1372 | 1711 | – | – |
 
 - **The removable USB disk** was the kernel's own file system's in this measurement, not IFSMgr's: the script did not set
-  `W98RW_FATFSD=D` for it. It does since #PRNUM. Through IFSMgr and the kernel's FAT FSD a flush of 1 MiB next to the peer then takes 2319 ms
+  `W98RW_FATFSD=D` for it. It does since #812. Through IFSMgr and the kernel's FAT FSD a flush of 1 MiB next to the peer then takes 2319 ms
   with a gap of 37, the close 2375 and 38, `CopyFile` 2721 and 86 (one run).
 - **The time next to a busy program grows** by up to 72% on USB disks and through IFSMgr. On main the other program got nothing
   during the flush, now it gets a turn after every part. Alone the flushes take 1 to 3% longer (256 KiB through IFSMgr 9%).
@@ -4390,7 +4390,7 @@ of three runs. [All numbers](bench/h02b-parts.json). Milliseconds.
 SE's VFAT.VXD serves D: behind IFSMgr, on a removable USB disk and on an IDE disk. The driver waits inside its
 calls, and nobody else ran meanwhile. Now [others do](cleanroom/ifsmgr.md#11-a-drivers-calls-on-a-stack-of-their-own).
 [flushgap.sh](testing/win32.md#pauses-while-files-are-flushed) with `VFAT=`, QEMU 8.2.2, plain 486, 20 MiB, 12 ms a seek and
-1536 KiB/s, main `1e53ded` and the change (#PRNUM), two runs each, 25 December 2026. [All numbers](bench/driver-stacks.json).
+1536 KiB/s, main `1e53ded` and the change (#812), two runs each, 25 December 2026. [All numbers](bench/driver-stacks.json).
 Milliseconds, the longer of the two gaps and the mean of the times.
 
 | USB disk | Longest gap of the peer, main | Now | Time next to the peer, main | Now | Alone, main | Now |
