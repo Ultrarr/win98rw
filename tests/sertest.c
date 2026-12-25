@@ -107,7 +107,10 @@ void __stdcall start(void)
     if (keys)
         keys_mouse();
     if (restart) {
-        struct vr w = { W98RW_COM_CONTROL, restart == 'w' ? 5 : 6, 2, 0, 0, 0 };
+        /* the log off the port, as while the agent runs: the reason must
+         * still go out */
+        struct vr w = { W98RW_COM_CONTROL, restart == 'w' ? 5 : 6, 2, 0, 0, 0 }, off = { W98RW_COM_CONTROL, 0, 0, 0, 0, 0 };
+        CHECK(vcall(&off) == 0, "45Bh 0 failed");
         if (restart == 'b')
             note("waiting for three breaks");
         else {

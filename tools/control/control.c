@@ -70,6 +70,7 @@ static char windir[MAX_PATH];
 
 /* page state */
 static struct cpl_display modes[64], cur_mode;
+static HWND mode_label;                 /* the display page: "Now: ..." */
 static int nmodes;
 #define MAXWP 48
 static struct cpl_desktop desk;         /* the wallpaper and background the page shows */
@@ -289,7 +290,7 @@ static void display_page(void)
     }
     lb_set(ID_LIST, find_mode(&cur_mode));
     snprintf(b, sizeof b, T(S_DSP_NOW), cur_mode.w, cur_mode.h, cur_mode.bpp);
-    label(b, X0, 134, 300);
+    mode_label = label(b, X0, 134, 300);
     button(S_APPLY, X0 + 260, 32, 140, ID_APPLY);
     button(S_WP_COLOR, X0 + 260, 66, 140, ID_WP_COLOR);
 
@@ -393,7 +394,10 @@ static void display_apply(void)
     dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
     if (ChangeDisplaySettingsA(&dm, CDS_TEST) == DISP_CHANGE_SUCCESSFUL &&
         ChangeDisplaySettingsA(&dm, 0) == DISP_CHANGE_SUCCESSFUL) {
+        char b[MAX_PATH + 8];
         cur_mode = modes[i];
+        snprintf(b, sizeof b, T(S_DSP_NOW), cur_mode.w, cur_mode.h, cur_mode.bpp);
+        SetWindowTextA(mode_label, b);
         say(T(S_DSP_CHANGED));
     } else
         say(T(S_DSP_NEXT));

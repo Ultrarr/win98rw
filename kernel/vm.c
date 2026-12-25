@@ -305,10 +305,20 @@ static u32 most_urgent(u16 lines)   /* 16: none */
     return best;
 }
 
+u16 vm_in_service(const struct vm *v)
+{
+    return (u16)(v->visr | (v->tick_isr ? 1 : 0) | (v->kbd_isr ? 2 : 0));
+}
+
+u16 vm_requested(const struct vm *v)
+{
+    return (u16)(v->virr | (v->tick_pending ? 1 : 0) | (v->kbd_pending ? 2 : 0));
+}
+
 /* the lines in service at VM v's virtual PIC, the cascade apart */
 static u16 in_service(const struct vm *v)
 {
-    return (u16)((v->visr & ~4u) | (v->tick_isr ? 1 : 0) | (v->kbd_isr ? 2 : 0));
+    return vm_in_service(v) & (u16)~4u;
 }
 
 /* The lines of VM v that its virtual PIC could deliver now: requested,
@@ -391,7 +401,9 @@ void vm_deliver_pending(struct regs *r)
             return;
         if (!v->kq_n && (vm_count == 1 || dpmi_direct(r)) && !kbd_byte())
             return;                 /* the VM polled the byte meanwhile */
-        v->kbd_isr = 1;
+        /* a client that writes its EOI straight to the PIC: ended now, as
+         * nothing would tell us (raise_tick does the same) */
+        v->kbd_isr = !dpmi_direct(r);
         vm_raise(r, 1);
         return;
     }
@@ -597,18 +609,22 @@ int vm_io_block(struct regs *r, u32 gen, u32 rewind, u32 eax, int threads)
 }
 
 /* kio.c, at the drive's interrupt: a VM whose wait for the disk ended
- * runs now, if the running one may be switched out */
+ * runs now, if the running one may be switched out. So does VM 1 when a
+ * Win32 thread's wait ended: the others were idle and gave the time away
+ * (INT 2Fh 1680h), and a DOS window at its prompt takes a whole slice. */
 void vm_io_wake(struct regs *r)
 {
     if (vm_count < 2 || !vm_switchable(0xFF))
         return;
     for (u32 i = 0; i < MAX_VMS; i++) {
         struct vm *w = &vms[i];
-        if (w != vm_cur && w->io_wait && w->io_gen != kio_gen && eligible(w)) {
+        if (w != vm_cur && (w->io_wait ? w->io_gen != kio_gen : !i && dpmi_host0_io_done()) && eligible(w)) {
             struct vm *v = vm_cur;
             u8 computes = v->computes;
             vm_switch(r, w);
             v->computes |= computes;    /* cut short by the drive */
+            if (!i)
+                dpmi_io_wake(r);        /* that thread, not the idle one */
             return;
         }
     }
@@ -684,7 +700,10 @@ int vm_dos_gate(struct regs *r, u32 rewind)
 /* INT 28h from DOS's idle loop: park there if another VM wants DOS. The
  * INT 28h itself is reflected first, so the parked VM goes on from the
  * idle callback when it runs again. A VM that only waits in DOS's idle
- * loop too (another console reader) gets its turn after a while. */
+ * loop too (another console reader) gets its turn after a while. A VM that
+ * has work of its own runs at once: a DOS window at its prompt has nothing
+ * to do with a time slice, and a Win32 program that gives time away
+ * between steps (PeekMessage in a copy loop) would lose 50 ms each time. */
 int vm_int28(struct regs *r)
 {
     struct vm *v = vm_cur;
@@ -700,6 +719,9 @@ int vm_int28(struct regs *r)
             (w->state == VM_PARKED && (slice_used >= (s32)SLICE / 4 || urgent(w) || v != vm_focus)))
             to = w;
     }
+    for (u32 i = 0; i < MAX_VMS && !to && !v->kq_n; i++)
+        if (&vms[i] != v && vms[i].state == VM_READY && eligible(&vms[i]))
+            to = &vms[i];
     if (!to) {
         v->state = VM_READY;
         return 0;

@@ -59,8 +59,11 @@ BYTEQ(tx, 8192);
 BYTEQ(rx, 16384);
 static u32 log_pos, crlf;
 static u32 n_irqs, n_errs, n_lost, n_sent, n_got;
+static u8 log_set;                  /* W98RW_COMLOG is not OFF */
 static u8 break_on;
 static u32 brk[3];                  /* when the last three breaks came */
+static u8 brk_wait;                 /* a break came, nothing since */
+static u32 brk_at, rx_at;           /* when; when anything last came in */
 static u32 wd_ms, wd_at;            /* the watchdog: its time, when it was last called */
 
 enum { FLOW_AUTO, FLOW_ON, FLOW_OFF };
@@ -108,15 +111,29 @@ static int cts_ok(void)
     return cts || flow == FLOW_OFF || (flow == FLOW_AUTO && !cts_seen);
 }
 
-/* a break: the line held at 0 for longer than a character */
-static void got_break(void)
+/* A break: the line held at 0 for longer than a character. So does a far
+ * end at a lower speed with every 0 byte it sends, so only a break with
+ * nothing else around it counts: BRK_ALONE ms of silence before it and
+ * after it (break_tick). */
+enum { BRK_ALONE = 200 };
+
+static void got_break(u32 now)
+{
+    brk_wait = now - rx_at >= BRK_ALONE;
+    brk_at = now;
+}
+
+static void break_tick(void)
 {
     u32 now = vtd_ms();
+    if (!brk_wait || now - brk_at < BRK_ALONE)
+        return;
+    brk_wait = 0;
     brk[0] = brk[1];
     brk[1] = brk[2];
-    brk[2] = now | 1;
+    brk[2] = brk_at | 1;
     kprintf("com: a break on the line\n");
-    if (break_on && brk[0] && now - brk[0] < 3000)
+    if (break_on && brk[0] && brk[2] - brk[0] < 3000)
         kernel_restart("three breaks on the serial line within 3 s");
 }
 
@@ -147,16 +164,18 @@ static void service(void)
 {
     for (u32 guard = 0; guard < 8; guard++) {
         u8 lsr = inb(base + 5);
-        u32 k = 0;
+        u32 k = 0, now = lsr & 0x01 ? vtd_ms() : 0;
         while ((lsr & 0x01) && k++ < 64) {
             u8 c = inb(base + 0);
             if (lsr & 0x10)
-                got_break();        /* its 0 byte is not data */
+                got_break(now);     /* its 0 byte is not data */
             else {
+                brk_wait = 0;
                 if (lsr & 0x0E)
                     n_errs++;       /* overrun, parity, framing */
                 rx_put(c);
             }
+            rx_at = now;
             lsr = inb(base + 5);
         }
         if (lsr & 0x0E)
@@ -269,7 +288,7 @@ void com_init(void)
         baud = 115200;
     const char *f = vmm_getenv("W98RW_COMFLOW");
     flow = setting_is_off(f) ? FLOW_OFF : setting_is_on(f) ? FLOW_ON : FLOW_AUTO;
-    log_on = !setting_is_off(vmm_getenv("W98RW_COMLOG"));
+    log_on = log_set = !setting_is_off(vmm_getenv("W98RW_COMLOG"));
     break_on = !setting_is_off(vmm_getenv("W98RW_COMBREAK"));
     line_setup();
     if (!vpicd_line_busy(irq) && !(kdrv_lines() >> irq & 1)) {
@@ -326,13 +345,18 @@ void com_tick(void)
     if (log_on)
         feed_log();
     service();
+    break_tick();
     if (tx.n)
         ier_update();
 }
 
 /* panic(): the transmit buffer, the rest of the log and the message, by
- * polling, with interrupts off. Before com_init the default port is
- * tried at the default speed. */
+ * polling, with interrupts off. While the test agent keeps the log off the
+ * port, only the log's end goes out: the other computer has read the rest,
+ * or can. Before com_init the default port is tried at the default speed. */
+enum { PANIC_LOG = 2048 };
+u32 con_ring_end(void);             /* console.c */
+
 static void poll_out(u8 c)
 {
     for (u32 i = 0; i < 20000 && !(inb(base + 5) & 0x20); i++)
@@ -352,7 +376,7 @@ void com_panic(void)
         baud = 115200;
         line_setup();
         state = ON;
-        log_on = 1;
+        log_on = log_set = 1;
     }
     if (state != ON)
         return;
@@ -361,8 +385,14 @@ void com_panic(void)
     while (tx.n) {
         poll_out(bq_get(&tx));
     }
-    if (!log_on)
+    if (!log_set)
         return;
+    if (!log_on) {
+        u32 end = con_ring_end();
+        log_pos = end > PANIC_LOG ? end - PANIC_LOG : 0;
+        poll_out('\r');
+        poll_out('\n');
+    }
     char buf[256];
     u32 n;
     while ((n = con_ring_copy(&log_pos, buf, sizeof buf)) != 0)

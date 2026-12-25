@@ -109,6 +109,8 @@ struct dw {
         BITMAPINFOHEADER h;
         RGBQUAD c[256];
     } f_bmi;
+    HPALETTE f_pal;                     /* f_bmi's colours on a 256-colour screen, or NULL */
+    int f_pal_old;                      /* they have changed since */
 };
 static struct dw *D;                    /* the window being handled */
 #define vm (D->f_vm)
@@ -697,10 +699,14 @@ static int poll_screen(void)
             int w = h[2] | h[3] << 8, ht = h[4] | h[5] << 8;
             for (int i = 0; i < 256; i++) {
                 const BYTE *c = D->f_gfx + 16 + i * 3;
+                RGBQUAD was = D->f_bmi.c[i];
                 D->f_bmi.c[i].rgbRed = (BYTE)(c[0] << 2 | c[0] >> 4);
                 D->f_bmi.c[i].rgbGreen = (BYTE)(c[1] << 2 | c[1] >> 4);
                 D->f_bmi.c[i].rgbBlue = (BYTE)(c[2] << 2 | c[2] >> 4);
                 D->f_bmi.c[i].rgbReserved = 0;
+                if (was.rgbRed != D->f_bmi.c[i].rgbRed || was.rgbGreen != D->f_bmi.c[i].rgbGreen ||
+                    was.rgbBlue != D->f_bmi.c[i].rgbBlue)
+                    D->f_pal_old = 1;
             }
             if (w != D->f_gw || ht != D->f_gh || !D->f_shown_gfx) {
                 D->f_gw = w;
@@ -965,9 +971,41 @@ static int on_mouse(UINT m, WPARAM wp, LPARAM lp)
     return 1;
 }
 
+/* On a 256-colour screen the picture brings its own colours: without a
+ * palette it would be drawn with the 20 of the system. */
+static void use_palette(HDC dc)
+{
+    struct {
+        WORD ver, n;
+        PALETTEENTRY e[256];
+    } p;
+    if (!(GetDeviceCaps(dc, RASTERCAPS) & RC_PALETTE))
+        return;
+    if (!D->f_pal || D->f_pal_old) {
+        p.ver = 0x300;
+        p.n = 256;
+        for (int i = 0; i < 256; i++) {
+            p.e[i].peRed = D->f_bmi.c[i].rgbRed;
+            p.e[i].peGreen = D->f_bmi.c[i].rgbGreen;
+            p.e[i].peBlue = D->f_bmi.c[i].rgbBlue;
+            p.e[i].peFlags = 0;
+        }
+        if (D->f_pal)
+            SetPaletteEntries(D->f_pal, 0, 256, p.e);
+        else
+            D->f_pal = CreatePalette((const LOGPALETTE *)&p);
+        D->f_pal_old = 0;
+    }
+    if (D->f_pal) {
+        SelectPalette(dc, D->f_pal, FALSE);
+        RealizePalette(dc);
+    }
+}
+
 static void paint(HDC dc)
 {
     if (gfx_mode) {
+        use_palette(dc);
         StretchDIBits(dc, 0, 0, D->f_gw * D->f_sx, D->f_gh * D->f_sy, 0, 0, D->f_gw, D->f_gh,
                       D->f_gfx + 16 + 768, (const BITMAPINFO *)&D->f_bmi, DIB_RGB_COLORS, SRCCOPY);
         if (sel) {
@@ -1088,6 +1126,11 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     }
     case WM_ERASEBKGND:
         return 1;
+    case WM_QUERYNEWPALETTE:
+    case WM_PALETTECHANGED:             /* another window took the screen's colours */
+        if (D->f_pal && (HWND)wp != h)
+            InvalidateRect(h, NULL, FALSE);
+        return D->f_pal != NULL;
     case WM_SYSKEYDOWN:
         if (wp == VK_RETURN) {          /* Alt+Enter */
             if (vm)
@@ -1161,6 +1204,8 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             CloseHandle(D->f_wx_proc);
         if (D->f_gfx)
             HeapFree(GetProcessHeap(), 0, D->f_gfx);
+        if (D->f_pal)
+            DeleteObject(D->f_pal);
         HeapFree(GetProcessHeap(), 0, D);
         D = NULL;
         if (--windows == 0 && standalone)

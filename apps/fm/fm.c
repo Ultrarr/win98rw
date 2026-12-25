@@ -592,9 +592,12 @@ static void moved(void)
     redraw();
 }
 
-/* Shows a status line during long operations and lets Esc cancel them */
+/* Shows a status line during long operations and lets Esc cancel them. Many
+ * small files go by faster than a 486 draws their names: PROGRESS_MS. */
+#define PROGRESS_MS 100
 static void progress(const char *what, const char *name)
 {
+    static DWORD drawn;
     MSG m;
     HDC dc;
     char f[128];
@@ -602,10 +605,13 @@ static void progress(const char *what, const char *name)
     if (lstrlenA(f) + lstrlenA(what) + lstrlenA(name) >= (int)sizeof status)
         name = base_name(name);
     wsprintfA(status, f, what, name);
-    dc = GetDC(hwnd);
-    SelectObject(dc, font);
-    draw_bottom(dc);
-    ReleaseDC(hwnd, dc);
+    if (GetTickCount() - drawn >= PROGRESS_MS) {
+        dc = GetDC(hwnd);
+        SelectObject(dc, font);
+        draw_bottom(dc);
+        ReleaseDC(hwnd, dc);
+        drawn = GetTickCount();
+    }
     while (PeekMessageA(&m, 0, 0, 0, PM_REMOVE)) {
         if (m.message == WM_KEYDOWN && m.wParam == VK_ESCAPE)
             cancel = 1;

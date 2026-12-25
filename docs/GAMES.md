@@ -1443,7 +1443,7 @@ mode.
 
 | Program | What was run | What it needed | Open |
 |---|---|---|---|
-| Doom II 1.9 | the game and its time demo; it takes the full screen itself (planar graphics from protected mode) | #194, #240 | |
+| Doom II 1.9 | the game and its time demo; it takes the full screen itself (planar graphics from protected mode); with a Sound Blaster it needs [POPF to restore the interrupt flag](DOSRUN.md#dpmi-in-dos-windows) | #194, #240 | |
 | Duke Nukem 3D | the game in a DOS window, and with the desktop unloaded (`DOSRUN=AUTO`) | #194, #229, #235 | |
 | Wing Commander: Privateer | the game in MS-DOS mode (its JEMM needs VCPI), mouse, music and speech | #200, #208, #210, #212 | its floppy installer's PKUNZIP stops at the last disk, in plain FreeDOS too |
 | Dune II (CD) | the CD's setup, the game starts | #197, #206 | |

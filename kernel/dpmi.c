@@ -505,10 +505,28 @@ static void vendor_call(struct regs *r)
     vendor_dispatch(r);
 }
 
+static int client_trap(struct regs *r);
+
 int dpmi_trap(struct regs *r)
 {
-    if (!H->active)
+    struct dpmi_host *h = H;
+    if (!h->active)
         return 0;
+    if (!h->if_steps || (r->vec == 13 && !r->err))
+        return client_trap(r);      /* dos_gp goes on with the steps itself */
+    u32 left = h->if_steps, cs = r->cs, eip = r->eip;
+    if_steps_end(r);
+    int done = client_trap(r);
+    /* an INT that the kernel has done at once (INT 31h): on to the POPF */
+    if (done && (r->err & 2) && H == h && h->active && !(r->eflags & EFL_VM) && r->cs == cs && r->eip == eip + 2) {
+        h->if_steps = left;
+        if_step(r);
+    }
+    return done;
+}
+
+static int client_trap(struct regs *r)
+{
     if (r->vec == 13 && (r->err & 2) && r->eip == STUB_VENDOR && is_host32(r->cs)) {
         r->eip += 2;                /* the vendor API, KERNEL32's way in: first; on to the RETF */
         vendor_call(r);
@@ -692,6 +710,7 @@ int dpmi_trap(struct regs *r)
         return 1;
     if (DOSHOST && r->vec == 13 && !r->err && dos_gp(r))
         return 1;
+    if_steps_end(r);
     if (r->vec == 13 && peek8(sel_ptr((u16)r->cs, r->eip)) == 0xF4) {
         r->eip++;                   /* HLT: idle */
         vm_yield(r);

@@ -37,18 +37,20 @@ serial_run() { # NAME
 # serial.img whose AUTOEXEC starts SERTEST /W (the watchdog armed and left
 # alone), /P (a test panic with W98RW_PANICREBOOT=1) or /B (three breaks
 # from scripts/serbreak.py on a telnet chardev). Each must reset the
-# machine (QEMU -no-reboot then exits with 0) with its reason in the log.
+# machine (QEMU -no-reboot then exits with 0) with its reason in the log and
+# out of COM1, from which SERTEST has taken the log as the agent does.
 restart_run() { # NAME MODE PATTERN
-    local base=${logs:?}/$1 set= ser=() peer=
-    local img=$base.img sock=$base.sock bat=$base.bat
+    local base=${logs:?}/$1 set= peer=
+    local img=$base.img sock=$base.sock bat=$base.bat com1=$base-com1.txt
+    local ser=(-serial "file:$com1")
     log=$base.log ok=1
-    rm -f "$log" "$sock"
+    rm -f "$log" "$sock" "$com1"
     cp "$b/serial.img" "$img"
     [[ $2 == P ]] && set=$'SET W98RW_PANICREBOOT=1\r\n'
     printf '@ECHO OFF\r\n%sW98RW /T\r\nW32RUN SERTEST /T /%s\r\nDONE\r\n' "$set" "$2" > "$bat"
     mcopy -o -i "$img@@32256" "$bat" ::/AUTOEXEC.BAT
     if [[ $2 == B ]]; then
-        python3 "$root/scripts/serbreak.py" "$sock" "$log" & peer=$!
+        python3 "$root/scripts/serbreak.py" "$sock" "$log" "$com1" & peer=$!
         ser=(-chardev "socket,id=com1,path=$sock,server=on,wait=on,telnet=on" -serial chardev:com1)
     fi
     boot 90 "$cpu" "$ram" "$log" "${ser[@]}" -drive "$ide,file=$img"
@@ -57,6 +59,8 @@ restart_run() { # NAME MODE PATTERN
     rm -f "$img" "$sock" "$bat"
     has "$3"
     never 'SERTEST: FAIL'
+    [[ $2 != B ]] || times 3 'com: a break on the line'
+    log=$com1 has "$3"
     # 0 is the reset, 1 would be DONE.COM
     case $rc in 0) rc=1 ;; 1) miss 'no reset' ;; esac
     report "$1" '^(restart|com|console): |SERTEST: |PANIC'

@@ -30,6 +30,8 @@ u32 con_ring_end(void) { return ring_pos; }
  * *pos moves past them */
 u32 con_ring_copy(u32 *pos, char *buf, u32 n)
 {
+    if (*pos > ring_pos)
+        *pos = 0;                   /* a position in the log before a restart */
     if (ring_pos - *pos > sizeof ring)
         *pos = ring_pos - sizeof ring;
     u32 k = 0;
