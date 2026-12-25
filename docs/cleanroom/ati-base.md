@@ -2436,6 +2436,19 @@ increments are specific to these measurements. Keep the dwCaps2
 differences and the [rectangular heap](ddhal.md#8-heap-manager-exported-by-ddrawdll)
 test separate.
 
+Other kinds with `VMPROBE /L` at 8 and 16 bpp on SE (memory taken; row = width in bytes):
+
+| Request | BASE | ATIR3 |
+| --- | --- | --- |
+| target, `3DDEVICE` alone, texture with or without `3DDEVICE` or `ALLOCONLOAD` | row to 64 × height + 64 | the same |
+| no kind | the same | declined: DirectDraw takes row × height |
+| flipping chain | a block for each page, as above | the same |
+| mipmap chain | one block for all levels, their sum + 64, pitches down to 1 pixel | a block for each level, pitch at least 8 |
+
+The driver must see the whole list at once: asked level by level, BASE takes 64 bytes more for each.
+ATIR3 lists no FourCC codes at 8 bpp but creates overlays there, RGB ones too. An overlay whose format the
+program names is passed as a different format even if it is the screen's.
+
 See the [2D results](../testing/rage-pro.md#ati-base-with-the-default-settings)
 and [Jazz 2](../GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci). None of
 these tests submits a 3D scene.

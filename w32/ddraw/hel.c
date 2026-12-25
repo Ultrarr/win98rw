@@ -72,10 +72,17 @@ static int nheaps;
 /* The blocks of the linear heaps, heap by heap and in address order
  * within one, as many as there are surfaces (Windows 98 fills 4 MiB
  * with 922 surfaces of 64x64 bytes). off is an offset from disp.fb. */
-struct vblock { DWORD off, size; int used, heap; struct surface *owner; };
+struct vblock {
+    DWORD off, size;
+    DWORD seq;                          /* when it became free as it is now */
+    int used, heap;
+    struct surface *owner;
+};
 static struct vblock block0[64], *blocks = block0;
 static int nblocks, max_blocks = 64;
+static DWORD free_seq;
 #define VRAM_GRAIN 4                    /* sizes and starts, as SE places 33x7 then 1x1 */
+#define LEAST_REST 16                   /* a block that would leave less is taken whole, as on SE (VMPROBE /L) */
 
 /* v: n of the driver's heaps, whose addresses are in disp.fb's mapping */
 static void set_heaps(const VIDMEM *v, int n)
@@ -95,7 +102,7 @@ static void set_heaps(const VIDMEM *v, int n)
             h->pitch = 0;
             h->end = (DWORD)v[i].fpEnd + 1 - (DWORD)disp.fb;
             h->desc.lpHeap = (LPVMEMHEAP)h;
-            blocks[nblocks++] = (struct vblock){ h->start, h->end - h->start, 0, nheaps++, NULL };
+            blocks[nblocks++] = (struct vblock){ h->start, h->end - h->start, free_seq++, 0, nheaps++, NULL };
         }
     }
     hel_publish_heaps();
@@ -161,8 +168,9 @@ static int more_blocks(void)
 }
 
 /* Best fit within one heap, as Windows 98 SE places surfaces (VMPROBE):
- * the smallest free block that holds the request, the lowest address
- * among equals. */
+ * the smallest free block that holds the request, the one free for the
+ * longest time among equals. What is left of a block that was cut, and
+ * a block that grew by a free neighbour, count as free from then on. */
 static DWORD vram_alloc(int heap, DWORD size, struct surface *owner)
 {
     if (!size || size > ~(DWORD)(VRAM_GRAIN - 1))
@@ -171,16 +179,17 @@ static DWORD vram_alloc(int heap, DWORD size, struct surface *owner)
     int i = -1;
     for (int k = 0; k < nblocks; k++)
         if (blocks[k].heap == heap && !blocks[k].used && blocks[k].size >= size &&
-            (i < 0 || blocks[k].size < blocks[i].size))
+            (i < 0 || blocks[k].size < blocks[i].size ||
+             (blocks[k].size == blocks[i].size && (LONG)(blocks[k].seq - blocks[i].seq) < 0)))
             i = k;
     if (i < 0)
         return 0;
-    if (blocks[i].size > size) {
+    if (blocks[i].size - size >= LEAST_REST) {
         if (!more_blocks())
             return 0;
         memmove(&blocks[i + 2], &blocks[i + 1], (DWORD)(nblocks - i - 1) * sizeof *blocks);
         nblocks++;
-        blocks[i + 1] = (struct vblock){ blocks[i].off + size, blocks[i].size - size, 0, heap, NULL };
+        blocks[i + 1] = (struct vblock){ blocks[i].off + size, blocks[i].size - size, free_seq++, 0, heap, NULL };
         blocks[i].size = size;
     }
     blocks[i].used = 1;
@@ -237,10 +246,13 @@ static void block_free(DWORD off, struct surface *owner)
             continue;
         blocks[i].used = 0;
         blocks[i].owner = NULL;
+        blocks[i].seq = free_seq++;
         if (free_pair(i))
             merge_next(i);
-        if (free_pair(i - 1))
+        if (free_pair(i - 1)) {
+            blocks[i - 1].seq = blocks[i].seq;
             merge_next(i - 1);
+        }
         return;
     }
 }
@@ -257,18 +269,27 @@ void vram_free(DWORD off)
     block_free(off, NULL);
 }
 
-/* The returned pointer may be aligned up within the block. For a
- * chain, transfer each back buffer out of the front's allocations. */
-int vram_claim(struct surface *owner, struct surface *s, FLATPTR p, DWORD size)
+/* The owner's block with all of these bytes. The returned pointer may
+ * be aligned up within it. */
+static struct vblock *block_with(struct surface *owner, FLATPTR p, DWORD size)
 {
     DWORD off = (DWORD)p - (DWORD)disp.fb;
     for (int i = 0; i < nblocks; i++)
-        if (blocks[i].owner == owner && size <= blocks[i].size && off >= blocks[i].off &&
-            off - blocks[i].off <= blocks[i].size - size) {
-            blocks[i].owner = s;
-            return 1;
-        }
-    return 0;
+        if (blocks[i].used && blocks[i].owner == owner && size <= blocks[i].size && off >= blocks[i].off &&
+            off - blocks[i].off <= blocks[i].size - size)
+            return &blocks[i];
+    return NULL;
+}
+
+int vram_holds(struct surface *owner, FLATPTR p, DWORD size) { return block_with(owner, p, size) != NULL; }
+
+/* For a chain, transfer each back buffer out of the front's allocations. */
+int vram_claim(struct surface *owner, struct surface *s, FLATPTR p, DWORD size)
+{
+    struct vblock *b = block_with(owner, p, size);
+    if (b)
+        b->owner = s;
+    return b != NULL;
 }
 
 /* The driver may have allocated more than just the visible rows.
@@ -626,6 +647,14 @@ static DWORD desktop_mode;              /* the desktop's, when the display was t
 static DWORD owned_mode;                /* the mode set while disp_owned */
 static struct w98rw_disp desktop_disp;  /* the desktop's screen, as desktop_mode */
 
+/* GDI32 describes the card. A driver's heaps can end before its memory
+ * does (hel_use_heaps): the size to compare is what they left. */
+static void size_by_heaps(struct w98rw_disp *d)
+{
+    if (native_active())
+        d->vram_size = disp.vram_size;
+}
+
 /* The desktop's own mode, taken by an exclusive program or given back:
  * the same frame buffer, picture and heap. Windows 98 sets no mode then
  * and no surface is lost (SCRPROBE). */
@@ -672,7 +701,9 @@ static DWORD PASCAL hel_SetMode(LPDDHAL_SETMODEDATA d)
                     disp_setstart(0);
                 disp_setmode(NULL, NULL);
                 disp_owned = 0;
-                if (disp_info(&now) && same_screen(&disp, &now)) {
+                int known = disp_info(&now);
+                size_by_heaps(&now);
+                if (known && same_screen(&disp, &now)) {
                     disp = now;
                     memset(&flip, 0, sizeof flip);
                     redraw_all();
@@ -712,6 +743,8 @@ static DWORD PASCAL hel_SetMode(LPDDHAL_SETMODEDATA d)
         d->ddRVal = DDERR_UNSUPPORTEDMODE;
         return DDHAL_DRIVER_HANDLED;
     }
+    if (!disp_owned && d->dwModeIndex == desktop_mode)
+        size_by_heaps(&next);
     if (!disp_owned && d->dwModeIndex == desktop_mode && (next.flags & W98RW_DISP_GDI) && same_screen(&disp, &next)) {
         disp = next;
         disp_owned = 1;

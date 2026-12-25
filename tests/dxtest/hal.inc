@@ -706,7 +706,7 @@ static void t_hal(IDirectDraw *dd)
     counts(c);
     CHECK(c[0] == c0[0] + !rect_heap, "depth fills by the driver");
     t_alpha_surfaces(dd, !rect_heap, 0);
-    t_fourcc_textures(dd, 0);
+    t_fourcc_textures(dd, 1);
     HR(IDirectDraw_GetCaps(dd, &hw, NULL), DD_OK);
     CHECK(hw.dwVidMemFree == heap_bytes, "video memory after release: %u", (unsigned)hw.dwVidMemFree);
     if (rect_heap) {

@@ -117,7 +117,9 @@ static void t_dxt_pixels(IDirectDraw7 *dd)
     IDirectDrawSurface7_Release(dxt1);
 }
 
-static void t_fourcc_textures(IDirectDraw *dd1, int emulation)
+/* narrow: a chain stops where one side is 1 (no driver, or one older than
+ * DirectX 7; docs/directx/ddraw.md, "Video memory heap") */
+static void t_fourcc_textures(IDirectDraw *dd1, int narrow)
 {
     static const struct { const char *name; DWORD block; } f[] = {
         { "YUY2", 0 }, { "UYVY", 0 }, { "DXT1", 8 }, { "DXT2", 16 }, { "DXT3", 16 }, { "DXT4", 16 }, { "DXT5", 16 } };
@@ -170,7 +172,7 @@ static void t_fourcc_textures(IDirectDraw *dd1, int emulation)
         d.ddsCaps.dwCaps |= DDSCAPS_MIPMAP | DDSCAPS_COMPLEX;
         HR(IDirectDraw7_CreateSurface(dd, &d, &s, NULL), DD_OK);
         HR(IDirectDrawSurface7_GetSurfaceDesc(s, &g), DD_OK);
-        CHECK(g.dwMipMapCount == (emulation ? 4 : 5), "%s: %u levels", f[i].name, (unsigned)g.dwMipMapCount);
+        CHECK(g.dwMipMapCount == (narrow ? 4 : 5), "%s: %u levels", f[i].name, (unsigned)g.dwMipMapCount);
         IDirectDrawSurface7 *level = s;             /* the chain goes with its top level */
         IDirectDrawSurface7_AddRef(level);
         for (int n = 0; n < 3; n++) {               /* down to 2x1 */

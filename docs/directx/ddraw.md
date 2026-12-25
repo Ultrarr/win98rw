@@ -426,9 +426,7 @@ topmost; win98rw keeps its rectangle and drops the topmost style. SE
 sends the game's window `WM_ACTIVATEAPP FALSE` twice on Alt+Tab away,
 win98rw once. The first Alt+Tab after the return does nothing on SE and
 leaves here; a window of a process that ends gets one from win98rw and
-none on SE. After Alt+Tab away in the desktop's own mode the lost
-surfaces keep their video memory until `Restore` or `Release` here; SE
-frees it at once. When another program's window comes to the front by
+none on SE. When another program's window comes to the front by
 itself, SE goes on holding Alt+Tab and Ctrl+Esc; win98rw lets them go,
 also when the process that held them ends. Alt+Esc does nothing here and
 goes to the next window on SE. The taskbar's differences are in
@@ -498,8 +496,10 @@ Refused with any driver and in any location, before the width:
 - `DDERR_INVALIDPARAMS`: `MIPMAP` with a side that is not a power of two; `TEXTURE` with `ZBUFFER` in a
   format that is not a depth format; a DXTn texture whose sides are not multiples of 4.
 
-A mip chain without `DDSD_MIPMAPCOUNT` goes down to 1×1. On an emulation-only object it stops at the first
-level that has a side of 1: 32×16 gives 5 levels instead of 6, 64×1 only one.
+A mip chain without `DDSD_MIPMAPCOUNT` stops at the first level that has a side of 1: 32×16 gives 5 levels,
+64×1 only one. It goes down to 1×1 only when `IDirectDraw7` makes it on a driver with DirectX 7's callbacks
+(`CreateSurfaceEx` in `GUID_Miscellaneous2Callbacks`: BASE has it, ATIR3 does not, `VMPROBE /L`). The built-in
+drivers go down to 1×1 for `IDirectDraw7` too. `MIPMAP` always comes back with `DDSD_MIPMAPCOUNT`, 1 for a single level.
 
 ### Kinds and formats
 
@@ -509,7 +509,8 @@ Also from `VMPROBE /C` on the S3 and the GD5429 ([results](../testing/s3.md#kind
   `bIsDifferentPixelFormat`. S3MM.DRV refuses, CIRRUSMM.DRV has no such function, and both
   give `DDERR_INVALIDPIXELFORMAT`. Without a location the surface goes to system memory. Textures and depth
   buffers have their own checks.
-- `3DDEVICE` alone and a request without a kind take only the screen's format, in system memory too.
+- `3DDEVICE` alone and a request without a kind take only the screen's format, in system memory too. The ATI
+  drivers accept others in video memory.
 - Plain surfaces, `3DDEVICE` ones and those without a kind try video memory first when no location is
   given. The caps of a surface without a kind stay without one.
 - An overlay without `DDCAPS_OVERLAY` in the driver's caps is `DDERR_NOOVERLAYHW` in any location, after the width.
@@ -556,9 +557,13 @@ CIRRUSMM in QEMU (`-vga cirrus`, 4 MiB, 640×480×8 exclusive mode):
 - Blocks are the surface's rows (pitch × height) rounded to 4 bytes and
   start on 4 bytes: 33×7 costs 252 bytes and a 1×1 surface goes right
   after it. Release gives every byte back and joins neighbours.
-- Placement is best fit: the smallest free block that holds the request,
-  the lowest address among equals. A 64×32 request goes into a 64×64
-  hole rather than a larger joined block at a lower address.
+- Placement is best fit: the smallest free block that holds the request.
+  A 64×32 request goes into a 64×64 hole rather than a larger joined
+  block at a lower address. Among equals the block that has been free the
+  longest wins. What is left of a cut block, and a block joined with a
+  free neighbour, count as free from that moment.
+- A block that would leave less than 16 bytes is given whole: 244 bytes
+  in a hole of 256 take all 256, 240 bytes leave 16.
 - Video memory fills to the last block (922 surfaces of 64×64 on SE).
   Then explicit video requests give `DDERR_OUTOFVIDEOMEMORY` and requests
   without a location go to system memory. Two holes that are not
@@ -615,6 +620,32 @@ SE (BASE: SVB `DDCAPS_BLT` only, VSB and SSB none). win98rw used to
 report the HEL's caps for all three. Copies in every direction between
 system, local and nonlocal memory read back correctly on both systems,
 because the runtime emulates what the driver does not list.
+
+### Chains, mipmaps, lost surfaces and late releases
+
+`VMPROBE /L` (and `/L /D` for 16 bpp) makes and releases every kind of surface in
+random order, then releases surfaces late: lost ones in their own mode and in another,
+after a flip, while locked, through a second interface, with a depth buffer attached,
+after exclusive mode and after the DirectDraw object. Its 3,870 lines
+(address, pitch and free bytes after each step) are the same on SE and win98rw with
+BASE and with ATIR3 on Rage Pro PCI (86Box) and with CIRRUSMM (QEMU). SE's rules:
+
+- An offscreen flipping chain or a mipmap chain is one `CreateSurface` with the whole
+  list for the driver ([what the ATI drivers take](../cleanroom/ati-base.md#driver-placement-of-offscreen-surfaces)).
+  If the driver declines, DirectDraw places each surface.
+- Without a location chains, mipmaps, 3D targets and textures of any kind go to a driver's
+  video memory if the whole chain fits, else to system memory. Managed textures and
+  those of the software Direct3D HAL stay in system memory.
+- A surface without a kind reaches the driver without `OFFSCREENPLAIN`. If DirectDraw
+  places it, the pitch is a multiple of the driver's `dwOffscreenAlign`.
+- The video memory of a lost surface is free at once: when an object enters exclusive mode
+  and on Alt+Tab away, also when the display mode stays. Returning to the desktop's own mode
+  loses nothing.
+- `AddAttachedSurface` holds a reference on the interface it was given.
+- A `ZBUFFER` request without a depth is `DDERR_INVALIDPARAMS` from `IDirectDraw` and `IDirectDraw2`.
+
+`VMPROBE /C` differs only in YUY2 requests with a wrong bit count, whose short pitches are
+[not copied](../cleanroom/ati-base.md#fourcc-codes-that-the-driver-does-not-list). The nonlocal heap's choice among equal blocks was not compared.
 
 ## Blitters
 

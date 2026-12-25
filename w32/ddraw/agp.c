@@ -158,7 +158,8 @@ static int commit(DWORD off, DWORD n)
     return 1;
 }
 
-/* Best fit, the lowest address among equals, as the local heap (hel.c). */
+/* Best fit, the lowest address among equals. The local heap takes the one
+ * free the longest (hel.c), as SE does; here it was not compared. */
 FLATPTR agp_alloc(DWORD bytes, DWORD align)
 {
     if (!agp_active() || !bytes || bytes > size)
