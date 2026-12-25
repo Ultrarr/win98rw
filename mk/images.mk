@@ -53,7 +53,7 @@ image-files: $(TESTCOMS) $(B)/LDTPROBW.EXE $(FD)/boot.img
 
 # Multimedia and compatibility DLLs
 image-files: $(addprefix $(B)/,MSACM32.DLL MCIAVI32.DLL QUARTZ.DLL AMSTREAM.DLL QZTEST.EXE MPGFILE.DLL SHDOCVW.DLL)
-image-files: $(addprefix $(B)/,RPCRT4.DLL IMM32.DLL MPR.DLL TAPI32.DLL NTDLL.DLL LZ32.DLL CTL3D32.DLL)
+image-files: $(addprefix $(B)/,RPCRT4.DLL IMM32.DLL MPR.DLL TAPI32.DLL RASAPI32.DLL NTDLL.DLL LZ32.DLL CTL3D32.DLL)
 
 image-files: $(B)/MBR.BIN $(FD)/FAT16.BIN
 

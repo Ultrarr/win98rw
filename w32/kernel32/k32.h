@@ -69,6 +69,8 @@ void lfn_find_fill(const char *key, WIN32_FIND_DATAA *fd);
 struct k32_lname { u16 n; u16 c[255]; };
 u32 name_tail(const char *name);
 int path_find(const char *file, const char *ext, char *found);   /* path.c: a bare name where SearchPath looks; found: MAX_PATH */
+enum { PORT_OTHER, PORT_ABSENT, PORT_THERE };
+int k32_port(const char *name);              /* path.c */
 int no_floppy_b(const char *name);           /* path.c */
 int lfn_new(const char *in, char *out, u32 size, struct k32_lname *ln);
 int lfn_last(const char *in, struct k32_lname *ln);

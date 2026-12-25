@@ -67,6 +67,12 @@ WNDPROC w16_proc32_of(segptr p);
 w16fn DialogBox16, DialogBoxParam16, CreateDialog16, CreateDialogParam16, DialogBoxIndirect16, DialogBoxIndirectParam16,
     CreateDialogIndirect16, CreateDialogIndirectParam16, IsDialogMessage16, CallWindowProc16, DefDlgProc16;
 
+/* nodev16.c: printing and ports without a printer and a modem */
+extern u32 w16_cderr;                           /* CommDlgExtendedError */
+w16fn SetAbortProc16, StartDoc16, StartPage16, PrintFails16, ResetDC16, Escape16, PrintDlg16, CommDlgExtendedError16,
+    OpenComm16, CommFails16, SetCommState16, GetCommState16, ReadComm16, GetCommError16, CommClosed16, CommClosed16w,
+    EscapeCommFunction16, BuildCommDCB16;
+
 /* 16-bit PROPSHEETPAGE (COMMCTRL): byte offsets of its fields */
 #define PSP16_FLAGS 4
 #define PSP16_INST 8

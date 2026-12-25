@@ -210,7 +210,8 @@ the main run and in `make test-apis`. Without switches it also writes
 `C:\APIPROBE.LOG`; group names (`stubs`, `process`, `memory`, `pipes`,
 `gdi`, `colours`, `fot`, `files`, `protect`, `drives`, `owner`, `share`,
 `locks`, `lockbox`, `masks`, `times`, `attr`, `view`, `mfile`, `subst`, `levels`, `user`, `events`,
-`classes`, `settings`, `fibers`) run only those. `/D:x` lets `share`, `attr`,
+`classes`, `settings`, `fibers`, and `spool`, `printer` and `modem` for a
+machine [without a printer and a modem](../cleanroom/no-printer.md)) run only those. `/D:x` lets `share`, `attr`,
 `view`, `mfile`, `locks`, `masks` and `times` work on drive x instead of C:. `subst` and `locks` also start `APIPROBD.COM`, which has to lie next
 to it (both in the root of C: or on the `PATH`).
 Remake the file after a deliberate change with

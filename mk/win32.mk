@@ -144,6 +144,8 @@ $(eval $(call system_dll,MPR.DLL,0xBF330000,w32/mpr/mpr.c w32/lib/mini.c))
 # what games with modem play import. Not in the shared arena: who has
 # called lineInitialize is each process's own matter.
 $(eval $(call system_dll,TAPI32.DLL,0x73200000,w32/tapi32/tapi32.c w32/lib/mini.c))
+# RASAPI32.DLL: Dial-Up Networking without a modem, no devices or connections
+$(eval $(call system_dll,RASAPI32.DLL,0x73300000,w32/rasapi32/rasapi32.c w32/lib/mini.c))
 
 # LZ32.DLL: expanding files packed by COMPRESS.EXE (SZDD), for the
 # installers of the time; process memory, its handle table is per process
@@ -160,7 +162,7 @@ $(eval $(call system_dll,NTDLL.DLL,0xBF350000,w32/ntdll/ntdll.c w32/lib/mini.c,,
 # KSUSER.DLL: kernel streaming's object creation for programs (docs/WDM.md)
 $(eval $(call system_dll,KSUSER.DLL,0xBF320000,w32/ksuser/ksuser.c w32/lib/mini.c))
 
-$(eval $(call system_dll,WINSPOOL.DRV,0xBF3D0000,w32/winspool/winspool.c w32/lib/mini.c))
+$(eval $(call system_dll,WINSPOOL.DRV,0xBF3D0000,w32/winspool/winspool.c w32/winspool/stub98.c w32/lib/mini.c))
 
 # SHELL32.DLL (w32/shell32): ShellExecute, drag and drop, special
 # folders, item ID lists, SHGetFileInfo, SHFileOperation, the folder

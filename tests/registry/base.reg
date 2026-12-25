@@ -114,3 +114,12 @@ REGEDIT4
 "Name"="ALi M1541"
 "Path"="PCIMP.PCI"
 "Instance"=hex:02,00,00,00
+
+; Printing and modems without a printer or a modem: the keys programs look
+; into are there and empty (docs/cleanroom/no-printer.md).
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\Print\Environments]
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\Print\Monitors]
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\Print\Printers]
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\Print\Providers]
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\Class\Modem]
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\Class\Printer]

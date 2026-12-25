@@ -423,6 +423,8 @@ static HANDLE create_file(LPCSTR name, DWORD access, DWORD share, DWORD disp, DW
     }
     if (name[0] == '\\' && name[1] == '\\' && (name[2] == '.' || name[2] == '?') && name[3] == '\\')
         return wdm_open(name + 4);
+    if (k32_port(name) == PORT_ABSENT)
+        return fail_handle(ERROR_FILE_NOT_FOUND);
     if (name_tail(name))
         return fail_handle(ERROR_PATH_NOT_FOUND);
     /* INT 21h/6Ch: action 1 open, 2 truncate, 10h create */

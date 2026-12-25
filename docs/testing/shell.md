@@ -262,7 +262,7 @@ folders are asked for, and answers as SE's SHELL32 4.72 (COMTEST 31):
 - `ShellExecuteEx` with `SEE_MASK_IDLIST` opens Control Panel, a page, My
   Computer (FM.EXE) or whatever file or folder the list names.
 
-SE also lists Printers. FM.EXE shows the drives only; its Control Panel is
+SE also lists Printers; win98rw does not, as it has [no printing](../cleanroom/no-printer.md). FM.EXE shows the drives only; its Control Panel is
 the desktop's icon and the Start menu's entry.
 
 ### Control Panel from the keyboard
