@@ -20,6 +20,9 @@ $(eval $(call window,SHFTEST,w32/lib/mini.c tests/shftest.c))
 probe = $(call window,$1,tools/$2.c $5,$3,$4)
 
 $(eval $(call probe,W32PROBE,w32probe/w32probe))
+# The benchmark for a real laptop, in its Windows and in win98rw (docs/BENCH.md).
+$(eval $(call probe,W98BENCH,w98bench/w98bench))
+$(eval $(call probe,W98BNCHX,w98bench/w98bench,-DWITH_DIRECTX))
 # Same desktop test on Windows 98 and win98rw (docs/TESTING.md).
 $(eval $(call probe,DISPCHK,dispchk/dispchk))
 # Drawing on the screen through the driver (docs/testing/gd5429.md).

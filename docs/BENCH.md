@@ -8188,6 +8188,47 @@ commands without `-s`, and from `build/kernel.elf`. The numbers are exact
 and identical from run to run. Needs QEMU with plugins and its
 `qemu-plugin.h` (`QEMU_PLUGIN_H=directory`), and glib.
 
+## On a real laptop
+
+`W32PROBE` and the profiles above count instructions. What a user sees on a
+laptop also depends on its processor, video chip and drive, so there is a
+program to run by hand, first in the laptop's own Windows and then in
+win98rw: [`W98BENCH.EXE`](../tools/w98bench/w98bench.c), and
+`W98BNCHX.EXE`, the same with DirectDraw in full screen at the end. On the
+system disk both are in `C:\TESTS`.
+
+1. Copy the programs to a folder on the hard disk (the drive test needs up
+   to 42 MB there; with less room it takes a smaller file and says so).
+   Connect the power supply, close other programs, start `W98BENCH.EXE` and
+   press Start.
+2. At the end the numbers fill a 640x480 screen, to be photographed. They
+   are also in `WIN95.TXT`, `WIN98.TXT` or `WIN98RW.TXT` next to the
+   program (`-2`, `-3`... for later runs; `W98BNCHX` adds an `X`:
+   `WIN95X.TXT`). Take the file off the laptop before its drive is changed.
+3. Put the file into the program's folder on the win98rw disk and run the
+   program there: it adds pages with both systems side by side and writes
+   `COMPARE.TXT` (`COMPAREX.TXT`).
+
+A Windows 95 without DirectX has no DirectDraw: `W98BNCHX` says so and
+gives the other numbers.
+
+| Lines | What |
+|---|---|
+| `mem.` | memory the system has and what is in use (Windows fills free memory with its disk cache, which counts) |
+| `cpu.`, `mem.copy`, `mem.fill`, `mem.read` | the processor and the memory: the same on both systems, or something slows one down (a cache that is off, for example). `cpu.system`: what the resting system takes from a busy program |
+| `run.`, `thr.`, `mem.alloc`, `mem.heap`, `clk.ask`, `clk.sleep` | programs, threads, memory calls, the clock |
+| `win.`, `msg.` | windows, controls, messages |
+| `gdi.` | drawing on the screen through GDI |
+| `file.` | files that are in the disk cache |
+| `disk.` | the drive: a file larger than the memory (24 MB with 20 MB), written, read, read in random places; `disk.left` and `disk.with`: how much processor a program keeps while another one reads, and how much that one reads. Compare them only when both systems ran from the same drive: a CF card against the laptop's hard disk says nothing about the systems |
+| `dd.` | DirectDraw at 640x480 with 256 colours, frames per second |
+| `clk.count`, `clk.tick` | the system's clocks against the CMOS clock over the whole run. Far from 100 % the system loses time, and its other numbers are wrong by as much |
+
+A time is the median of three rounds of at least 0.3 s each. The clock is
+`QueryPerformanceCounter`: the 486 of the Libretto 20CT has no time stamp
+counter. Every line is on the disk before the next test starts, so after a
+hang the file shows how far it got.
+
 ## The reference image
 
 The same Windows 98 installation is the reference for everything that is
