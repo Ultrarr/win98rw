@@ -138,6 +138,35 @@ static BOOL c_copy(DWORD doff, DWORD dpitch, DWORD soff, DWORD spitch, int bypp,
     return TRUE;
 }
 
+/* Bits in the video memory with their colours. Where the zeros leave what
+ * is there, the older chips compare the colour that would be written with
+ * GR34-35, so the background is one that the foreground is not. */
+static BOOL c_expand(DWORD off, DWORD pitch, int bypp, int w, int h, DWORD src, DWORD fg, DWORD bg, int clear)
+{
+    if (clear)
+        bg = ~fg;
+    wait_idle();
+    gr(0x00, bg); gr(0x01, fg);
+    if (bypp > 1) {
+        gr(0x10, bg >> 8); gr(0x11, fg >> 8);
+    }
+    if (bypp > 2) {
+        gr(0x12, bg >> 16); gr(0x13, fg >> 16);
+        gr(0x14, bg >> 24); gr(0x15, fg >> 24);
+    }
+    if (clear) {
+        gr(0x34, bg); gr(0x35, bypp > 1 ? bg >> 8 : bg);
+        gr(0x38, 0); gr(0x39, 0);
+    }
+    gr(0x30, 0x80u | pw_bits[bypp] | (clear ? 0x08u : 0));
+    gr(0x32, 0x0D);
+    if (solid)
+        gr(0x33, 0x00);
+    geometry(w * bypp, h, pitch, (DWORD)(w + 7) >> 3, off, src);
+    gr(0x31, 0x02);
+    return TRUE;
+}
+
 /* a Windows cursor's masks as the two planes: plane 0 the XOR mask,
  * plane 1 the AND mask inverted; colour 0 black, colour 1 white */
 static void c_cur_load(u8 *img, const u8 *andm, const u8 *xorm)
@@ -222,6 +251,8 @@ static int cirrus_bind(u16 device, int legacy, struct w98rw_accel *a, struct acc
     o->set_start = c_set_start;
     o->fill = c_fill;
     o->copy = c_copy;
+    o->expand = c_expand;
+    o->expand_bpp = 0x06;
     o->busy = c_busy;
     o->ready = c_ready;
     if (legacy) {

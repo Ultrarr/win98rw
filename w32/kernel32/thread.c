@@ -883,7 +883,7 @@ static void cs_signal(LPCRITICAL_SECTION cs)
         best = sooner(best, t);
     }
     if (best)
-        k32_signal(best->tid);
+        thread_signal(best);
 }
 
 EXPORT BOOL WINAPI TryEnterCriticalSection(LPCRITICAL_SECTION cs) { return cs_take(cs); }
@@ -1442,14 +1442,14 @@ static void obj_signal(struct kobj *o, u32 n)
         struct thread *best = NULL;
         for (u32 i = 0; i < threads_top; i++) {
             struct thread *t = &threads[i];
-            if (t->state != T_RUN || !t->obj_wait || t->obj_told || !obj_for(t, ref))
+            if (!t->obj_wait || t->state != T_RUN || t->obj_told || !obj_for(t, ref))
                 continue;
             best = sooner(best, t);
         }
         if (!best)
             return;
         best->obj_told = 1;
-        k32_signal(best->tid);
+        thread_signal(best);
         if (best->obj_n == 1)
             n--;
     }
@@ -1462,7 +1462,7 @@ void obj_wake(void)
         return;
     for (u32 i = 0; i < threads_top; i++)
         if (threads[i].state == T_RUN && threads[i].obj_wait && obj_for(&threads[i], OBJ_ENDS))
-            k32_signal(threads[i].tid);
+            thread_signal(&threads[i]);
 }
 
 /* 1: signalled (taken when take), 2: an abandoned mutex, 0: not, -1: bad */
@@ -1520,10 +1520,10 @@ static DWORD wait_objs(DWORD n, const HANDLE *h, BOOL all, DWORD ms, BOOL alerta
 {
     if (!n || n > MAXIMUM_WAIT_OBJECTS)
         return fail_all(ERROR_INVALID_PARAMETER);       /* WAIT_FAILED */
-    for (DWORD i = 0; i < n; i++)
+    for (DWORD i = 0; (n > 1 || all) && i < n; i++)
         if (sig(h[i], 0) < 0)
             return fail_all(ERROR_INVALID_HANDLE);
-    DWORD end = GetTickCount() + ms;
+    DWORD end = 0, now = 0;             /* the clock is read only for a wait that ends by it */
     u32 no = 0;
     for (;;) {
         if (alertable && run_apcs())
@@ -1542,11 +1542,19 @@ static DWORD wait_objs(DWORD n, const HANDLE *h, BOOL all, DWORD ms, BOOL alerta
                 int s = sig(h[i], 1);
                 if (s > 0)
                     return (s == 2 ? WAIT_ABANDONED_0 : WAIT_OBJECT_0) + i;
+                if (s < 0 && !no)
+                    return fail_all(ERROR_INVALID_HANDLE);
             }
         }
-        DWORD now = GetTickCount();
-        if (ms != INFINITE && (int)(now - end) >= 0)
+        if (!ms)
             return WAIT_TIMEOUT;
+        if (ms != INFINITE) {
+            now = GetTickCount();
+            if (!no)
+                end = now + ms;
+            else if ((int)(now - end) >= 0)
+                return WAIT_TIMEOUT;
+        }
         /* blocked, not polling: the thread runs again when something it
          * may wait for is signalled (obj_signal) or after OBJ_SLICE ms at
          * most, for what changes without telling (a handle of a file is
@@ -1568,7 +1576,7 @@ static DWORD wait_objs(DWORD n, const HANDLE *h, BOOL all, DWORD ms, BOOL alerta
         me->obj_told = 0;
         me->wait_no = no;
         obj_waiters++;
-        k32_wait(slice, 0);
+        k32_wait(slice, slice == OBJ_SLICE ? WAIT_ABOUT : 0);
         obj_waiters--;
         me->obj_wait = 0;
     }

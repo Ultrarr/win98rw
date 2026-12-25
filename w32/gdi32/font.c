@@ -379,6 +379,7 @@ const struct gtab *face_glyphs(const struct face *cf)
     struct gtab *t = mem_alloc(sizeof *t);
     if (!t)
         return NULL;
+    t->clean = 1;
     for (int c = 0; c < 256; c++) {
         const u8 *g;
         int w = glyph(f, (u8)c, &g);
@@ -395,6 +396,8 @@ const struct gtab *face_glyphs(const struct face *cf)
                 if (g[k * f->h + r]) {
                     if (r < top) top = r;
                     if (r + 1 > bot) bot = r + 1;
+                    if (k * 8 + 8 > w && (g[k * f->h + r] << (w & 7) & 0xFF))
+                        t->clean = 0;
                 }
         if (top > bot)
             top = bot = 0;

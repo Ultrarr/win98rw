@@ -30,13 +30,14 @@ static u32 want_period = 65536;     /* what the VMs asked for (at least 64) */
 static u32 base_period = 65536;     /* the same as the PIT can do it (whole samples) */
 static u32 hw_period = 65536;       /* what the PIT runs at */
 /* clock_ms is the hint page's ms: time since boot in ms; clock_frac: PIT
- * counts * 1000 not yet in it */
+ * counts * 1000 not yet in it. The rest is there too: KERNEL32 reads the PIT
+ * itself (common/vendor/clock.h), a call into the kernel cost it more. */
 struct sched_hint sched_hint __attribute__((aligned(4096), section(".bss.pagealigned")));
 #define clock_ms sched_hint.ms
-static u32 clock_frac;
-static u32 clock_last;
+#define clock_frac sched_hint.clock.frac
+#define clock_last sched_hint.clock.last
+#define clock_counts sched_hint.clock.counts    /* PIT counts since boot */
 static u32 clock_wraps;              /* pcspk.slow at clock_last */
-static u64 clock_counts;            /* PIT counts since boot */
 static u8 clock_early;              /* a read saw the counter start over before that IRQ 0 came */
 static u32 restart_cost;            /* PIT counts that pass while restart() programs it */
 
@@ -97,6 +98,7 @@ static void restart(u32 p)
     next_at = start_at + vtd_real_period;
     started = 1;
     clock_last = 0;                 /* the counter starts over */
+    sched_hint.clock.period = samples ? 0 : hw;
     clock_wraps = pcspk.slow;
 }
 

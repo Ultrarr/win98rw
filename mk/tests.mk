@@ -156,7 +156,7 @@ DISKBG += LOADGAP:loadgap FLUSHGAP:flushgap FSDWAIT:fsdwait WRITESPD:writespd SW
 # (SAVETIME), of a list view (LVTIME), of paths, curves and regions
 # (CURVTIME); checksums of random drawing, the same on two builds of GDI32
 # (DRAWSUM)
-DISKBG += WNDGAP:wndgap GDIGAP:gdigap CPUSHARE:cpushare SIGNALS:signals LOWPRIO:lowprio INVPROBE:invprobe \
+DISKBG += WNDGAP:wndgap GDIGAP:gdigap CPUSHARE:cpushare SIGNALS:signals LOWPRIO:lowprio LAPPROBE:lapprobe INVPROBE:invprobe \
 	TEXTTIME:texttime SAVETIME:savetime CURVTIME:curvtime DRAWSUM:drawsum
 $(foreach p,$(DISKBG),$(eval $(call diskbg,$(word 1,$(subst :, ,$p)),$(word 2,$(subst :, ,$p)))))
 $(eval $(call diskbg,LVTIME,lvtime,,comctl32))

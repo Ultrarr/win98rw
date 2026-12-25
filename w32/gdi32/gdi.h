@@ -167,6 +167,13 @@ void accel_init(void);
 void accel_sync(void);                       /* before the CPU touches the card's memory */
 int accel_fill(const RECT *r, u32 v);        /* a screen rectangle; 0: draw it yourself */
 int accel_copy(int dx, int dy, int sx, int sy, int w, int h);   /* screen to screen */
+/* Bits given two colours by the chip: h rows of w pixels (bit 7 of a byte
+ * is the leftmost), pitch bytes apart, at (x, y) of the screen, at most
+ * ACCEL_ROWS_BYTES in all, a row's in whole bytes. clear: only the ones
+ * are drawn. 0: draw it yourself */
+#define ACCEL_ROWS_BYTES 4088
+int accel_expands(int bypp);
+int accel_expand(int x, int y, int w, int h, const u8 *rows, int pitch, u32 fg, u32 bg, int clear);
 /* the chip's hardware cursor, the 32x32 image in masks as cursor_ops'
  * cur_load takes them, its top left at (x, y); 0: draw it yourself */
 int accel_cursor(const u8 *andm, const u8 *xorm, int x, int y, int show);
@@ -185,6 +192,11 @@ void pci_write(int bus, int dev, int fn, int reg, u32 v);
 struct accel_ops {
     BOOL (*fill)(DWORD off, DWORD pitch, int bypp, int w, int h, DWORD color);
     BOOL (*copy)(DWORD doff, DWORD dpitch, DWORD soff, DWORD spitch, int bypp, int w, int h, DWORD flags, DWORD key);
+    /* optional, with bit n of expand_bpp for n bytes a pixel: draws from
+     * bits in the card's memory at src, each row in whole bytes and right
+     * behind the one above; clear: the zeros leave what is there */
+    u32 expand_bpp;
+    BOOL (*expand)(DWORD off, DWORD pitch, int bypp, int w, int h, DWORD src, DWORD fg, DWORD bg, int clear);
     int (*busy)(void);
     void (*ready)(u8 *vram);    /* optional: the memory is mapped now */
     /* optional, a hardware cursor of at least 32x32 pixels, its image in
@@ -304,6 +316,7 @@ struct face {
 struct gtab {
     u8 w[256], adv[256], top[256], bot[256];
     const u8 *bits[256];
+    int clean;              /* there are no bits right of a character's columns */
 };
 /* A glyph of a face at an angle: what gtab.bits points at. The bitmap's
  * rows from the top, (w + 7) / 8 bytes each; its top left corner lies left

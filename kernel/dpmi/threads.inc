@@ -210,11 +210,9 @@ static inline __attribute__((always_inline)) int ct_ready(struct ct *t, u32 *now
         return 0;
     if (t->wake_input && t->wake_irqs != irq_events)
         goto wake;
-    if (t->wake_cad && (t->cad_seen != sched_hint.cad || sched_hint.msgsrv_start))
-        goto wake;
-    if (t->wake_power && t->power_seen != sched_hint.power)
-        goto wake;
-    if (t->wake_msgsrv && t->msgsrv_seen != sched_hint.msgsrv)
+    if (t->wake_rare && ((t->wake_cad && (t->cad_seen != sched_hint.cad || sched_hint.msgsrv_start)) ||
+                         (t->wake_power && t->power_seen != sched_hint.power) ||
+                         (t->wake_msgsrv && t->msgsrv_seen != sched_hint.msgsrv)))
         goto wake;
     if (t->wake_ms == NO_DUE)
         return 0;
@@ -508,8 +506,14 @@ static void ct_signal(u32 i)
             H->nsignals = 1;
         t->wake_no = H->nsignals;
     }
-    if (t->prio >= H->cts[H->ct_cur].prio)
-        sched_hint.turn = H->ct_cur + 1;
+    if (t->prio < H->cts[H->ct_cur].prio)
+        return;
+    /* 327h would let it wait (ct_early): two threads that wake each other in
+     * turn made that call each time for nothing. The next tick looks again. */
+    if (t->prio == H->cts[H->ct_cur].prio && vtd_ms_seen() - H->ct_since < CT_QUANTUM &&
+        (vtd_ms_slack() <= CT_AGAIN ? vtd_ms_seen() : vtd_ms()) - t->let_ms < CT_AGAIN)
+        return;
+    sched_hint.turn = H->ct_cur + 1;
 }
 
 static void ct_wake_all(struct dpmi_host *h)

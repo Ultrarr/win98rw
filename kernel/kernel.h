@@ -559,6 +559,7 @@ u32 vtd_ms_slack(void);                     /* how far vtd_ms() can be past vtd_
  * KERNEL32 may read, not write, so that Sleep(0) and other yields skip
  * the trip into the kernel when no other thread can run (dpmi.c). */
 #include "../common/vendor/bankwin.h"
+#include "../common/vendor/clock.h"
 struct sched_hint {
     volatile u32 ms;                        /* vtd_ms_seen() */
     volatile u32 slack;                     /* vtd_ms_slack() */
@@ -576,7 +577,8 @@ struct sched_hint {
     volatile u32 lent;                      /* HINT_LENT, HINT_SHORT: allocations call 32Ah first */
     volatile u32 cold;                      /* W98RW_COLD_BIT of the messages whose pages are known (cold.c), 0 while none had to go */
     volatile u32 removable;                 /* a file on a removable disk was written to: its close writes it out (kfs.c) */
-    u8 rest[4096 - 28 - 64 - 28 - sizeof(struct w98rw_bankwin)];           /* the page holds nothing else */
+    struct w98rw_clock clock;               /* the clock as vtd.c last read it: KERNEL32 goes on from there itself */
+    u8 rest[4096 - 28 - 64 - 28 - sizeof(struct w98rw_bankwin) - sizeof(struct w98rw_clock)];  /* the page holds nothing else */
 };
 #define HINT_LENT 1u                        /* the disk cache has borrowed memory (bcache.c) */
 #define HINT_SHORT 2u                       /* the swap file will soon be needed and is not made, or grow (swap.c) */
@@ -673,6 +675,7 @@ void vmm_pm_callback(struct regs *r, u32 i);    /* vmm.c */
 int vmm_v86_break(struct regs *r);              /* vmm.c: 1 if a VxD breakpoint */
 void dpmi_init(void);
 int dpmi_trap(struct regs *r);              /* fault/INT from a ring 3 client */
+int dpmi_thread_call(struct regs *r);       /* the same, first of all: a thread waits or wakes one */
 void dpmi_kernel_fault(struct regs *r, u32 cr2, u32 err, u32 keip);    /* see cpu.c */
 int dpmi_irq(struct regs *r, u8 vec);       /* IRQ while the client runs */
 void dpmi_preempt(struct regs *r, u32 now);          /* timer: switch client threads */

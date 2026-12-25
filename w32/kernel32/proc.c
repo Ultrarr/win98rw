@@ -23,6 +23,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
 #include "../../common/vendor/bankwin.h"
+#include "../../common/vendor/clock.h"
 #include "../../common/vendor/drivers.h"
 #include "../../common/vendor/platform.h"
 #include "../../common/vendor/process.h"
@@ -50,6 +51,7 @@ static const volatile struct {
     u32 lent;                       /* an allocation calls 32Ah first (k32_lent) */
     u32 cold;                       /* messages whose pages are known (32Dh) */
     u32 removable;                  /* a file on a removable disk was written to (k32_removable) */
+    struct w98rw_clock clock;       /* what the kernel's clock goes on from (pit_clock) */
 } *hint;
 static const u32 not_lent;
 const volatile u32 *k32_lent = &not_lent, *k32_removable = &not_lent;
@@ -140,7 +142,7 @@ void proc_init(void)
     nls_open_code();
 }
 
-/* The kernel's clock (vendor API 401h): ms and PIT counts since boot.
+/* The kernel's clock (pit_clock, vendor API 401h): ms and PIT counts since boot.
  * Without it, the BIOS tick count at 40:6C (55 ms steps). */
 static u32 bios_ticks(void)
 {
@@ -152,8 +154,48 @@ static u32 bios_ticks(void)
 
 static int have_clock = -1;
 
+/* The same from the PIT, without a call into the kernel: programs ask for
+ * the time thousands of times a second. Interrupts are off meanwhile: IRQ 0
+ * moves the numbers on the page, and the kernel reads the counter too. */
+static int pit_clock(u32 *ms, u64 *counts)
+{
+    u32 flags, d, t, p, now;
+    u8 lo, hi;
+    if (!hint || !hint->clock.period)
+        return 0;
+    __asm__ volatile("pushfl\n\tpopl %0\n\tcli" : "=r"(flags) :: "memory");
+    p = hint->clock.period;
+    if (!p) {
+        __asm__ volatile("pushl %0\n\tpopfl" :: "r"(flags) : "memory", "cc");
+        return 0;
+    }
+    __asm__ volatile("outb %b2, $0x43\n\tinb $0x40, %b0\n\tmovb %b0, %b1\n\tinb $0x40, %b0"
+                     : "=a"(hi), "=&q"(lo) : "0"((u8)0));   /* latch channel 0 */
+    d = (u32)hi << 8 | lo;              /* what is left of the period, 0: 65536 */
+    if (!d)
+        d = 65536;
+    if (d > p)
+        d %= p;
+    d = d ? p - d : 0;                  /* how far into it */
+    t = hint->clock.last;
+    d = d < t ? p - t + d : d - t;      /* since then: the counter may have started over once */
+    t = hint->clock.frac;
+    now = hint->ms;
+    if (counts)
+        *counts = hint->clock.counts + d;
+    __asm__ volatile("pushl %0\n\tpopfl" :: "r"(flags) : "memory", "cc");
+    for (t += d * 1000; t >= 1193182 * 8; t -= 1193182 * 8)
+        now += 8;
+    for (; t >= 1193182; t -= 1193182)
+        now++;
+    *ms = now;
+    return 1;
+}
+
 static int kclock(u32 *ms, u64 *counts)
 {
+    if (pit_clock(ms, counts))
+        return 1;
     if (have_clock == 0 || !have_vendor)
         return 0;
     u32 eax = W98RW_CLOCK, b = 0, c = 0, d = 0;
@@ -173,8 +215,9 @@ static int kclock(u32 *ms, u64 *counts)
 /* With the PIT at 1 ms or faster (a program asked timeBeginPeriod, or
  * sound), the kernel's clock on the hint page is never more than a
  * millisecond behind the PIT: it is read there, without a vendor call.
- * The kernel updates it at least once a period (IRQ 0) and on each 401h,
- * so the time never goes back between the two ways. */
+ * The kernel updates it at least once a period (IRQ 0), on each 401h and
+ * before the PIT gets another period, so the time never goes back between
+ * the ways. */
 u32 k32_ms(void)
 {
     u32 ms;
@@ -387,7 +430,7 @@ EXPORT VOID WINAPI W98RW_YieldQuiet(void)
  * that run meanwhile never pass through this one's message loop. */
 static u32 nwaiting;
 
-/* how: 318h's ECX (1: until input too, 4-16: until the count seen changes).
+/* how: 318h's ECX (1: until input too, 4-16: until the count seen changes, WAIT_ABOUT).
  * With to that thread is woken first and runs at once. The kernel's answer. */
 static u32 kernel_wait(u32 ms, u32 how, u32 seen, const struct thread *to)
 {
@@ -411,13 +454,13 @@ static u32 kernel_wait(u32 ms, u32 how, u32 seen, const struct thread *to)
 
 /* 0: another thread woke it (USER32: a message), 1: its time came or an
  * interrupt did */
-u32 k32_wait(u32 ms, int input)
+u32 k32_wait(u32 ms, int how)
 {
     if (!have_vendor) {
         k32_yield();
         return 1;
     }
-    u32 e = kernel_wait(ms, input ? 1 : 0, 0, NULL);
+    u32 e = kernel_wait(ms, (u32)how, 0, NULL);
     turn_over();
     return e ? 1 : 0;
 }
@@ -443,19 +486,20 @@ struct thread *thread_by_tid(u32 tid)
 }
 
 /* tid's thread (0: every thread) goes on if it waits in k32_wait */
-static void wake_one(u32 tid, u32 signal)
+static void wake_thread(const struct thread *t, u32 signal)
 {
-    struct thread *t = nwaiting ? thread_by_tid(tid) : NULL;
     if (t && t->waiting) {
         u32 k = t->kid;
         k32_vcall(W98RW_WAKE, &k, &signal, NULL, NULL, NULL);
     }
 }
+static void wake_one(u32 tid, u32 signal) { wake_thread(nwaiting ? thread_by_tid(tid) : NULL, signal); }
 
 /* tid's thread goes on if it waits in k32_wait: something it waits for was
  * signalled. It runs as soon as the call that did so returns to the program
  * (K32_TURN, USER32's USER_TURN), not when this thread's quantum ends. */
 void k32_signal(u32 tid) { wake_one(tid, 1); }
+void thread_signal(const struct thread *t) { wake_thread(t, 1); }
 
 void k32_wake(u32 tid)
 {
