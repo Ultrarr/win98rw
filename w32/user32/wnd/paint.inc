@@ -111,7 +111,8 @@ static HDC dc_for(struct wnd *w, const RECT *clip, struct rl *in)
     struct own_dc *own = own_of(w);
     HDC dc = own && own->dc ? own->dc : gdi_screen_dc(w->h);
     if (own) {
-        own->dc = dc;
+        if (!own->dc)                   /* it goes with the window or the class */
+            own->dc = gdi_share(dc);
         own->h = w->h;
     }
     return dc_on(dc, w, client_part(w), clip, in);
@@ -415,7 +416,7 @@ EXPORT BOOL WINAPI EndPaint(HWND h, const PAINTSTRUCT *ps)
 
 /* GetDCEx's region belongs to the DC: it goes with ReleaseDC, or with
  * the next region for a window's own DC (Windows 98 SE) */
-static struct { HDC dc; HRGN rgn; } kept_rgn[16];
+static struct { HDC dc; HRGN rgn; DWORD pid; } kept_rgn[16];
 
 static void dc_keeps(HDC dc, HRGN rgn)
 {
@@ -423,8 +424,17 @@ static void dc_keeps(HDC dc, HRGN rgn)
         if (!kept_rgn[i].dc) {
             kept_rgn[i].dc = dc;
             kept_rgn[i].rgn = rgn;
+            kept_rgn[i].pid = ME();
             return;
         }
+}
+
+/* process pid ended: GDI32 deletes its DCs and regions */
+PROCESS_END static void dc_regions_end(DWORD pid)
+{
+    for (int i = 0; i < 16; i++)
+        if (kept_rgn[i].pid == pid)
+            kept_rgn[i].dc = NULL;
 }
 
 static void dc_leaves(HDC dc)
@@ -461,9 +471,9 @@ EXPORT HDC WINAPI GetDCEx(HWND h, HRGN clip, DWORD flags)
         if (other || (flags & (DCX_INTERSECTRGN | DCX_EXCLUDERGN))) {
             if (own->rgn && !other)
                 DeleteObject(own->rgn);
-            own->rgn = clip;
+            own->rgn = gdi_share(clip);
             if (clip && clip == w->nc_rgn) {    /* which nc_paint_update deletes */
-                own->rgn = CreateRectRgn(0, 0, 0, 0);
+                own->rgn = gdi_share(CreateRectRgn(0, 0, 0, 0));
                 CombineRgn(own->rgn, clip, NULL, RGN_COPY);
             }
             own->outside = (flags & DCX_EXCLUDERGN) != 0;

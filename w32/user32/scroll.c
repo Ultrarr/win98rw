@@ -114,7 +114,7 @@ void fill_dither(HDC dc, const RECT *r)
     if (!tile || GetObjectType(tile) != OBJ_BITMAP || f != face || l != light || bits != depth) {
         if (tile && GetObjectType(tile) == OBJ_BITMAP)
             DeleteObject(tile);
-        tile = CreateCompatibleBitmap(dc, N + 2, N + 2);
+        tile = gdi_share(CreateCompatibleBitmap(dc, N + 2, N + 2));
         SelectObject(mem, tile);
         for (int y = 0; y < 2; y++)
             for (int x = 0; x < 2; x++)

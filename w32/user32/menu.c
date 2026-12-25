@@ -577,7 +577,7 @@ static HGDIOBJ item_font(const struct mitem *it)
         return menu_font();
     if (!bold && GetObjectA(menu_font(), sizeof lf, &lf)) {
         lf.lfWeight = FW_BOLD;
-        bold = CreateFontIndirectA(&lf);
+        bold = gdi_share(CreateFontIndirectA(&lf));
     }
     return bold ? bold : menu_font();
 }
@@ -596,7 +596,7 @@ void menu_font_changed(void)
 static HDC mdc(void)
 {
     if (!measure_dc) {
-        measure_dc = CreateCompatibleDC(NULL);
+        measure_dc = gdi_share(CreateCompatibleDC(NULL));
         SelectObject(measure_dc, menu_font());
     }
     return measure_dc;

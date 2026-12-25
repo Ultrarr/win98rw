@@ -24,7 +24,7 @@ HBRUSH sysbrush(int i)
     if (i < 0 || i >= 31)
         return NULL;
     if (!brushes[i] || GetObjectType(brushes[i]) != OBJ_BRUSH)
-        brushes[i] = CreateSolidBrush(colors[i]);
+        brushes[i] = gdi_share(CreateSolidBrush(colors[i]));
     return brushes[i];
 }
 

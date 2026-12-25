@@ -447,7 +447,7 @@ void pal_words(const struct dc *d, const RGBQUAD *q, int n, int screen, WORD *w)
 void pal_claim(int all);        /* a DirectDraw palette is on the screen, or gone */
 struct gobj {
     u8 type, stock;
-    u16 sel_count;
+    u32 pid;                    /* the process it goes with; 0: none (W98RW_GdiShare) */
     u32 serial;                 /* no other object ever had it: a handle used again is another object */
     union {
         struct pen pen;
@@ -604,6 +604,7 @@ void mf_stretchdib(struct dc *d, int x, int y, int w, int h, int sx, int sy, int
 void mf_fill(struct dc *d, const RECT *rc, int n, HBRUSH b, DWORD rop);
 void mf_cliprgn(struct dc *d, HRGN r, int mode);
 void mf_dc_deleted(struct dc *d);
+void mf_lose_file(struct gobj *o);      /* it is another process's, which closes the file's handle */
 int mf_is_wmf(const struct dc *d);
 /* a recorded call that draws through other GDI calls: those are not recorded again */
 #define MF_QUIET(d, T, call) __extension__ ({ struct mfrec *mfq_ = (d)->mf; (d)->mf = NULL; \

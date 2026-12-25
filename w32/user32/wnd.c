@@ -134,6 +134,15 @@ void *sys_proc(const char *dll, const char *name)
     return m ? (void *)GetProcAddress(m, name) : NULL;
 }
 
+/* also before wnd_init: GetSysColorBrush needs no window */
+HGDIOBJ gdi_share(HGDIOBJ h)
+{
+    static HGDIOBJ (WINAPI *share)(HGDIOBJ);
+    if (!share)
+        share = GDI_PROC("GdiShare");
+    return share && h ? share(h) : h;
+}
+
 void gdi_link(void)
 {
     static const struct { void *to; const char *name; } calls[] = {
@@ -337,6 +346,7 @@ PROCESS_END_ENTRY EXPORT void WINAPI W98RW_UserProcessEnd(DWORD pid)
     ddeml_end(pid, 0);              /* its DDE partners hear that it is gone */
     end_windows(pid, 0);
     batches_end(pid);
+    dc_regions_end(pid);
     pointer_recheck();
     for (struct cls **pp = &classes; *pp; ) {
         struct cls *c = *pp;

@@ -52,7 +52,7 @@ static HBRUSH halftone(void)
 {
     static HBRUSH br;
     if (!br)
-        br = chess_brush(1);
+        br = gdi_share(chess_brush(1));
     return br;
 }
 

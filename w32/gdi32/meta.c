@@ -918,6 +918,14 @@ static void rec_free(struct mfrec *m)
     mem_free(m);
 }
 
+void mf_lose_file(struct gobj *o)
+{
+    if (o->type == O_EMF || o->type == O_WMF)
+        ((struct mfdata *)o->u.meta)->file = NULL;
+    else if (o->u.dc->mf)
+        o->u.dc->mf->out = NULL;
+}
+
 /* a DC deleted while it records: the recording is dropped */
 void mf_dc_deleted(struct dc *d)
 {

@@ -146,8 +146,8 @@ static struct { int height, lead, ave; } fsize[FONTS];     /* height 0: not meas
 FRAME_CODE static HFONT font(int i)
 {
     if (!fonts[i])
-        fonts[i] = CreateFontIndirectA(i == 0 ? &par.nc.lfCaptionFont : i == 1 ? &par.nc.lfSmCaptionFont :
-                                       i == 2 ? &par.nc.lfMenuFont : &par.nc.lfMessageFont);
+        fonts[i] = gdi_share(CreateFontIndirectA(i == 0 ? &par.nc.lfCaptionFont : i == 1 ? &par.nc.lfSmCaptionFont :
+                                                 i == 2 ? &par.nc.lfMenuFont : &par.nc.lfMessageFont));
     return fonts[i] ? fonts[i] : GetStockObject(DEFAULT_GUI_FONT);
 }
 FRAME_CODE HFONT caption_font(int small) { return font(small != 0); }

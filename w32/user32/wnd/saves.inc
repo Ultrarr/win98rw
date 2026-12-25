@@ -212,6 +212,7 @@ static void save_take(struct wnd *w)
         mem_free(s);
         return;
     }
+    gdi_share(s->bm);                   /* whoever shows w, it goes with w */
     save_copy(s->bm, &r, NULL);
     w->save = s;
     nsaves++;
