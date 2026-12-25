@@ -786,7 +786,7 @@ does for pictures. Not started:
   [`scripts/fatvol.sh`](../cleanroom/fatfsd.md#fat12-and-fat32)) stopped in
   about half of the runs. VFAT works with interrupts on, and the kernel now
   [allows for that as SE does](../cleanroom/vxd-services.md#143-events-and-time-outs-register-based)
-- [x] Done (#PRNUM). `GetFileTime` gives the creation time and the last use,
+- [x] Done (#795). `GetFileTime` gives the creation time and the last use,
   not the last write three times, `SetFileTime` sets them, and closing a file
   makes its last use today, [as on SE](../testing/win32.md#the-times-of-a-file)
 - [ ] The Winamp browser window stays empty (it hosts Internet Explorer)
