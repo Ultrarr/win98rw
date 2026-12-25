@@ -171,6 +171,12 @@ The same probe on Windows 98 SE with a USB mass storage driver:
 - An empty drive: opening, searching and GetVolumeInformation fail with
   21, GetDiskFreeSpace with 15, creating a directory and deleting with 5.
 
+A drive tells of another medium once (sense 6/28h). When that answer gets
+lost, or a reset (6/29h) is told in its place, the kernel (`usbmsd.c`)
+takes the medium for unknown: nothing is written until the boot sector has
+been read and compared. Until 2026-12-25 it went on as if nothing had
+changed and wrote the first disk's directory and FAT to the second.
+
 Ours answers the same. Differences:
 
 - SE writes a closed file up to a few seconds later. A disk pulled out

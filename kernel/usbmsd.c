@@ -108,9 +108,17 @@ static int sense(struct msd *m, u8 lun, u8 *key, u8 *asc)
     return 0;
 }
 
+/* Does this answer leave open which medium is in? A device tells of a change
+ * once, and a reset (29h) told in its place hides it: any unit attention of
+ * a removable disk counts, and so does an answer that got lost (key 0). */
+static int medium_open(const struct udisk *u, u8 key, u8 asc)
+{
+    return (u->rmb && (key == 6 || !key)) || (key == 6 && asc == 0x28) || (key == 2 && asc == 0x3A);
+}
+
 /* A command, once more after a unit attention or a broken transport. For
- * a disk in use (u) "medium may have changed" (28h) and "no medium" (3Ah)
- * end it, and every later one until usbmsd_ready has told. */
+ * a disk in use (u) what may be a change of the medium ends it, and
+ * every later one until usbmsd_ready has told. */
 static int cmd(struct msd *m, struct udisk *u, u8 lun, const u8 *cdb, u32 cdblen, void *data, u32 len, int in)
 {
     for (u32 t = 0; t < 3; t++) {
@@ -123,21 +131,15 @@ static int cmd(struct msd *m, struct udisk *u, u8 lun, const u8 *cdb, u32 cdblen
         if (m->d->gone)
             return -1;
         u8 key = 0, asc = 0;
-        if (r != 1)
-            continue;
-        if (sense(m, lun, &key, &asc)) {
-            if (u && u->rmb) {
-                u->changed = 1;     /* it may have been just that */
-                return -1;
-            }
-            continue;
-        }
-        if (u && ((key == 6 && asc == 0x28) || (key == 2 && asc == 0x3A))) {
+        int told = r == 1 && !sense(m, lun, &key, &asc);
+        if (u && medium_open(u, key, asc)) {
             u->changed = 1;
             if (key == 2)
                 u->sectors = 0;
             return -1;
         }
+        if (!told)
+            continue;
         if (key != 6 && key != 2)
             return -1;              /* a real error, not a reset or "becoming ready" */
     }
@@ -192,13 +194,15 @@ int usbmsd_flush(u32 i)
         }
         if (u->m->d->gone)
             return -1;
-        if (r == 1 && !sense(u->m, u->lun, &key, &asc)) {
-            if ((key == 6 && asc == 0x28) || (key == 2 && asc == 0x3A)) {
-                u->changed = 1;
-                if (key == 2)
-                    u->sectors = 0;
+        int told = r == 1 && !sense(u->m, u->lun, &key, &asc);
+        if (medium_open(u, key, asc)) {
+            u->changed = 1;
+            if (key == 2)
+                u->sectors = 0;
+            if (key || u->synced)
                 return -1;
-            }
+        }
+        if (told) {
             if (key == 6 || key == 2)
                 continue;           /* a reset, or "becoming ready" */
             if (key && key != 5)
@@ -265,16 +269,16 @@ int usbmsd_ready(u32 i)
             u->changed = 0;
             return 1;
         }
-        if (r < 0 || sense(u->m, u->lun, &key, &asc))
+        int told = r == 1 && !sense(u->m, u->lun, &key, &asc);
+        if (medium_open(u, key, asc))
+            u->changed = 1;
+        if (!told)
             continue;
         if (key == 2 && asc == 0x3A) {
             u->sectors = 0;
-            u->changed = 1;
             return 2;
         }
-        if (key == 6 && asc == 0x28)
-            u->changed = 1;
-        else if (key == 2)
+        if (key == 2)
             usb_delay(100);         /* spinning up */
     }
     return -1;
