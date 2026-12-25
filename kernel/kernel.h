@@ -133,6 +133,7 @@ int mm_page_in(uptr lin);                   /* a page of it gets a zeroed frame;
 void mm_page_out(uptr lin);
 u32 mm_total_frames(void);
 u32 mm_top_frame(void);
+int mm_lazy_fault(uptr lin);                /* first touch of the kernel's own LAZY data */
 u32 mm_lin_to_phys(uptr lin);                /* ~0 if not mapped */
 int mm_frame_is_ram(u32 f);
 u32 frame_alloc_contig(u32 n);              /* 0 if no run of n frames */
@@ -185,6 +186,8 @@ void klog_init(void);                       /* klog.c: the log file C:\W98RW.LOG
 void klog_timer(void);
 void klog_sync(void);
 void klog_panic(void);
+int klog_on(void);
+void con_ring_shrink(u32 *from, u32 *to);   /* console.c */
 void klog_vendor_call(struct regs *r);
 int swap_active(void);                      /* the swap file may be used (made or not) */
 int swap_read(u32 slot, u32 frame);         /* a page of the file into frame: 0 or -1 */

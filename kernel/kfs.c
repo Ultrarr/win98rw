@@ -45,7 +45,7 @@
 #include "ifs.h"
 
 /* ---------------------------------------------------------- file nodes */
-struct fnode nodes[MAX_NODES];
+struct fnode nodes[MAX_NODES] LAZY(nodes);
 int nodes_dirty;                    /* a node may have F_DIRTY: kfs_timer looks */
 u32 nodes_top;                      /* no node at or past it has been used */
 
@@ -640,7 +640,7 @@ static void node_changed(struct fnode *f)
         f->created |= A_ARC;
 }
 
-static u8 zeros[4096];
+static u8 zeros[4096] LAZY(zeros);
 
 /* kio.c's probe of node_write_ (n not 0): the sectors it reads before and
  * between its changes, the FAT and those written only in part. Nothing is

@@ -173,7 +173,7 @@ static void id_text(const u8 *b, char *o)
              b[2], b[3]);
 }
 
-static struct want *want(struct ldev *v, u8 type, u8 func, u8 info)
+static INIT struct want *want(struct ldev *v, u8 type, u8 func, u8 info)
 {
     static struct want none;
     struct want *w = v->n < MAX_WANT ? &v->w[v->n++] : &none;
@@ -189,7 +189,7 @@ static struct want *want(struct ldev *v, u8 type, u8 func, u8 info)
 
 /* The descriptors of the logical device being read. Returns the tag that
  * ended it: the next device's (its five bytes in b), or 0 at the end. */
-static u32 read_device(struct ldev *v, u8 b[64])
+static INIT u32 read_device(struct ldev *v, u8 b[64])
 {
     u8 func = 0;
     for (;;) {
@@ -492,8 +492,8 @@ static INIT void port_node(void)
 
 INIT void isapnp_scan(void)
 {
-    static u8 ids[MAX_CARDS][9];
-    static struct ldev v;
+    static u8 ids[MAX_CARDS][9] INITBSS;
+    static struct ldev v INITBSS;
     if (setting_is_off(vmm_getenv("W98RW_ISAPNP")))
         return;
     u32 n = find_cards(ids);

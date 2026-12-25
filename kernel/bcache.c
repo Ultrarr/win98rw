@@ -18,7 +18,9 @@
 #include "kfs.h"
 
 #define HASH 2048
-#define RUN 128                     /* sectors per disk request through the bounce buffer */
+#define RUN 128                     /* sectors per disk request through the bounce buffer ... */
+#define RUN_SMALL 32                /* ... and on a machine with little memory: 96 KiB less for the two */
+static u32 run_max = RUN;
 
 static struct bcb *bcbs;            /* the entries, index + 1 in the links */
 static u32 nbcb, maxbcb, *pages;    /* maxbcb: without the borrowed ones, which come after it */
@@ -36,8 +38,8 @@ static u32 flight_n;
 #define X_WORTH 512u                /* sectors, 256 KiB: for less a big write goes past the cache */
 #define X_SMALL (X_WORTH / 8)       /* so much, in pages, may be borrowed with less to spare while others run ... */
 #define X_SMALL_LEAVE 64u           /* ... leaving 256 KiB: enough to write in the background */
-static u8 bounce[RUN * 512] __attribute__((aligned(16)));   /* reads */
-static u8 wbuf[RUN * 512] __attribute__((aligned(16)));     /* bc_flush (it can run inside a read) */
+static u8 bounce[RUN * 512] LAZY(bounce);   /* reads */
+static u8 wbuf[RUN * 512] LAZY(wbuf);     /* bc_flush (it can run inside a read) */
 u32 bc_hits, bc_misses, bc_kb;
 #ifdef KFS_WAIT_TRACE
 u32 bc_forced;
@@ -56,6 +58,8 @@ INIT void bc_init(void)
     if (kb < 128) kb = 128;
     if (kb > 2048) kb = 2048;
     maxbcb = kb * 2;
+    if (mm_total_frames() < 12 * 256)
+        run_max = RUN_SMALL;
     xmax = mm_total_frames() / X_SHARE;
     if (xmax > X_FRAMES)
         xmax = X_FRAMES;
@@ -420,8 +424,8 @@ static void pin(struct bcb *b)
  * entries; the first one is returned pinned. */
 static struct bcb *fill(u32 dev, u32 lba, u32 n)
 {
-    if (n > RUN)
-        n = RUN;
+    if (n > run_max)
+        n = run_max;
     if (disk_rw(dev, lba, n, bounce, 0))
         return NULL;
     struct bcb *first = NULL;
@@ -630,7 +634,7 @@ static struct bcb *bc_get_(u32 dev, u32 lba, u32 ahead)
         ahead = lba < size ? (u32)(size - lba - 1) : 0;
     if (ahead > maxbcb / 4)
         ahead = maxbcb / 4;
-    u32 k = missing_run(dev, lba, 1 + ahead, RUN);
+    u32 k = missing_run(dev, lba, 1 + ahead, run_max);
     if (kio_probing && (dev < DISK_IOS0 || dev >= DISK_CD0) && probe_miss(dev, lba, k))
         return NULL;
     return fill(dev, lba, k);
@@ -737,7 +741,7 @@ static int bc_read_(u32 dev, u32 lba, u32 n, void *dst)
         /* a run of misses: one disk request, straight into dst, and kept
          * unless the transfer is big */
         int keep = !big(n);
-        u32 k = missing_run(dev, lba, n, keep ? RUN : 256);
+        u32 k = missing_run(dev, lba, n, keep ? run_max : 256);
         if (kio_probing && dev < DISK_IOS0) {
             if (probe_miss(dev, lba, k))
                 return -1;
@@ -999,7 +1003,7 @@ static u32 gather(const u32 *x, u32 n)
     u32 j = 0;
     do
         memcpy(wbuf + j * 512, B(x[j])->data, 512);
-    while (++j < n && j < RUN && B(x[j])->dirty && B(x[j])->dev == f->dev && B(x[j])->lba == f->lba + j);
+    while (++j < n && j < run_max && B(x[j])->dirty && B(x[j])->dev == f->dev && B(x[j])->lba == f->lba + j);
     return j;
 }
 
@@ -1486,7 +1490,7 @@ int bc_room(u32 n)
     x_trim(n);
     u32 got = (had - nbcb) / 8;
     if (got < n && nbcb > maxbcb) {
-        u32 runs = (n - got - 1) / TAIL + 1, all = borrowed() / RUN + 1;
+        u32 runs = (n - got - 1) / TAIL + 1, all = borrowed() / run_max + 1;
         tail_runs = runs < all ? runs : all;
         tail_at = vtd_ms_seen();
         goes = !ata_idle() || tail_next();
@@ -1526,6 +1530,17 @@ struct bcb *bc_find(u32 dev, u32 lba)
         pin(b);
     busy--;
     return b;
+}
+
+/* A sector's data if the cache has it, for the panic: the disk may not have
+ * it yet, or may just be writing it. The cache may be in the middle of a
+ * change, so no link is followed that cannot be right. */
+COLD const u8 *bc_panic_find(u32 dev, u32 lba)
+{
+    for (u32 i = hash[hkey(dev, lba)], n = 0; i && i <= maxbcb + xmax && n < 256; i = B(i)->hnext, n++)
+        if (B(i)->lba == lba && B(i)->dev == dev)
+            return B(i)->data;
+    return NULL;
 }
 
 /* As bc_new, for a sector of a table that changes again and again

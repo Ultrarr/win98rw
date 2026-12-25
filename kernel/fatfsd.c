@@ -203,7 +203,7 @@ static int find_elem(struct vol *v, u32 dir, const struct elem *el, struct diren
     if (to_fcb(el->s, el->n, fcb, &cased) && (k = fat_lookup(v, dir, fcb, e, pos)) != E_FNF)
         return k;
     u32 idx = 0;
-    static struct lname ln;
+    static struct lname ln LAZY(fatfsd);
     while (!(k = fat_dir_next(v, dir, &idx, any, A_HID | A_SYS | A_DIR, e, pos)))
         if (pos->lfn != pos->idx && !fat_long_name(v, pos, e, &ln) && same_ci(ln.c, ln.n, el->s, el->n))
             return 0;
@@ -445,7 +445,7 @@ static const struct hndlmisc file_misc = {
 static void fill_find(struct w32find *fd, struct vol *v, struct dirent *e, const struct dpos *pos)
 {
     kfs_fsd_entry((u32)(v - vols), pos, e);     /* the size and time it has now */
-    static struct lname ln;
+    static struct lname ln LAZY(fatfsd);
     memset(fd, 0, sizeof *fd);
     fd->attr = e->attr;
     fill_times(e, fd->ctime, fd->atime, fd->wtime);
@@ -525,7 +525,7 @@ static int v_open(struct ioreq *ir)
         if (!(act & 0x10))
             return fsd_fail(ir, E_FNF);
         u8 fcb[11];
-        static struct lname ln;
+        static struct lname ln LAZY(fatfsd);
         const struct lname *lp;
         int tail;
         if ((k = new_name(v, h.parent, pp, (const u16 *)ir->aux2, keep_case(ir), fcb, &ln, &lp, &tail)) != 0)
@@ -656,7 +656,7 @@ static int v_dir(struct ioreq *ir)
         if (k != E_FNF)
             return fsd_fail(ir, k);
         u8 fcb[11];
-        static struct lname ln;
+        static struct lname ln LAZY(fatfsd);
         const struct lname *lp;
         int tail;
         if ((k = new_name(v, h.parent, pp, (const u16 *)ir->aux2, keep_case(ir), fcb, &ln, &lp, &tail)) != 0)
@@ -690,7 +690,7 @@ static int v_delete(struct ioreq *ir)
         u16 pat[262];
         fsd_pattern(pp, pat, 260);
         u32 dir = h.root ? 0 : dir_clus(v, &h.e), idx = 0, gone = 0, denied = 0;
-        static struct w32find fd;
+        static struct w32find fd LAZY(fatfsd);
         while (!(k = fat_dir_next(v, dir, &idx, any, ir->length & (A_HID | A_SYS), &h.e, &h.pos))) {
             fill_find(&fd, v, &h.e, &h.pos);
             if (!matches(pat, &fd))
@@ -738,7 +738,7 @@ static int v_rename(struct ioreq *ir)
     if (same && (d.root || d.pos.sec != s.pos.sec || d.pos.off != s.pos.off))
         return fsd_fail(ir, E_ACC);     /* the new name is taken */
     u8 fcb[11];
-    static struct lname ln;
+    static struct lname ln LAZY(fatfsd);
     const struct lname *lp;
     int tail;
     int lfn = (ir->pos & FILE_FLAG_KEEP_CASE) != 0 || keep_case(ir);

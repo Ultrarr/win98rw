@@ -70,7 +70,7 @@ int cm_disabled(const char *id)
 }
 
 #define MAX_DEVNODES 48
-struct devnode cm_nodes[MAX_DEVNODES];
+struct devnode cm_nodes[MAX_DEVNODES] LAZY(cm_nodes);
 u32 cm_nnodes;                      /* slots used so far; a removed node's has an empty id */
 static struct devnode *root;
 

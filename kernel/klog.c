@@ -27,9 +27,9 @@
  *    of a 486, 90 samples of the PC speaker;
  *  - when the desktop ends (dpmi.c, before the file system's last flush)
  *    and before a restart (the vendor API's 456h, from ExitWindowsEx);
- *  - on a panic: the sectors written last (KEEP of them, which the cache
- *    may not have written yet) and the end with the panic's message, by
- *    programmed I/O with interrupts off (ata_panic_write).
+ *  - on a panic: the sectors written last (KEEP of them), which the disk
+ *    may not have yet, from the disk cache, and the end with the panic's
+ *    message, by programmed I/O with interrupts off (ata_panic_write).
  *
  * Only on C: of one of the kernel's ATA disks. SET W98RW_LOGFILE=OFF
  * (or the switch "Kernel log file" in the control panel's win98rw
@@ -47,8 +47,9 @@ u32 con_ring_end(void);
 #define LOG_BYTES (256 * 1024)      /* our choice: a boot is 10 to 30 KiB */
 #define NSEC (LOG_BYTES / 512)
 #define WRAP (NSEC / 4)             /* where a full file goes on */
-#define KEEP 32                     /* sectors kept for a panic (16 KiB) */
+#define KEEP 32                     /* sectors (16 KiB) that a panic looks for in the cache */
 #define LOG_MS 2000
+#define LOG_MUCH 2048               /* so much new text does not wait for LOG_MS: the ring is small */
 #define PART 512                    /* bytes of new text a tick, and a 16th of what waits */
 #define MAX_EXT 64
 
@@ -62,8 +63,7 @@ static u32 rpos;                    /* the ring's position read up to */
 static u32 sec;                     /* the file sector being filled */
 static u8 cur[512];
 static u32 fill;
-static u8 keep[KEEP][512];          /* the last full sectors, by file sector % KEEP */
-static u32 keep_sec[KEEP];          /* + 1; 0: none */
+static u32 kept[KEEP];              /* the last full sectors, + 1; 0: none */
 static u32 last_ms;
 static u8 more;                     /* the timer has not written all of it yet */
 
@@ -89,11 +89,8 @@ static void put(char c, int panic)
     cur[fill++] = (u8)c;
     if (fill < sizeof cur)
         return;
-    u32 k = sec % KEEP;
-    memcpy(keep[k], cur, sizeof cur);
-    keep_sec[k] = sec + 1;
-    if (!panic)
-        put_sector(sec, cur, 0);
+    kept[sec % KEEP] = panic ? 0 : sec + 1;
+    put_sector(sec, cur, panic);
     fill = 0;
     if (++sec == NSEC)
         sec = WRAP;
@@ -115,7 +112,7 @@ static void put_num(u32 v, int panic)
 }
 
 /* the ring's new text, about `most` bytes of it, into the file's sectors
- * (full ones written, or kept for the panic's write) */
+ * (full ones written) */
 static void take(int panic, u32 most)
 {
     char buf[256];
@@ -194,11 +191,12 @@ INIT void klog_init(void)
         return;
     }
     /* spaces in all of it: what the clusters held before is not shown */
-    memset(keep, ' ', sizeof keep);
+    static u8 blank[KEEP * 512] INITBSS;
+    memset(blank, ' ', sizeof blank);
     for (u32 i = 0; i < next; i++)
         for (u32 s = 0; s < ext[i].n; s += KEEP) {
             u32 n = ext[i].n - s < KEEP ? ext[i].n - s : KEEP;
-            if (ata_rw(dev, ext[i].lba + s, n, keep, 1)) {
+            if (ata_rw(dev, ext[i].lba + s, n, blank, 1)) {
                 kprintf("klog: %s cannot be written\n", LOG_PATH);
                 return;
             }
@@ -212,7 +210,7 @@ INIT void klog_init(void)
 /* vm_irq0: what is new, every LOG_MS, in parts */
 void klog_timer(void)
 {
-    if (!on || (!more && vtd_ms_seen() - last_ms < LOG_MS) || rpos == con_ring_end() ||
+    if (!on || (!more && vtd_ms_seen() - last_ms < LOG_MS && con_ring_end() - rpos < LOG_MUCH) || rpos == con_ring_end() ||
         !kfs_vol_ours(vol) || bc_busy())
         return;
     write_now(PART + (con_ring_end() - rpos) / 16);
@@ -226,18 +224,22 @@ void klog_sync(void)
         write_now(ALL);
 }
 
+/* the file has the log so far, the console's ring need not */
+int klog_on(void) { return on; }
+
 /* panic(): interrupts are off, the disk may be in the middle of anything */
 void klog_panic(void)
 {
     if (!on || in_panic || !kfs_vol_ours(vol))
         return;
     in_panic = 1;
-    take(1, ALL);
-    for (u32 i = 1; i <= KEEP; i++) {       /* oldest first */
-        u32 k = (sec + i) % KEEP;
-        if (keep_sec[k])
-            put_sector(keep_sec[k] - 1, keep[k], 1);
+    for (u32 i = 0; i < KEEP; i++) {        /* oldest first */
+        u32 s = kept[(sec + i) % KEEP], lba = s ? lba_of(s - 1) : 0;
+        const u8 *data = lba ? bc_panic_find(dev, lba) : NULL;
+        if (data)
+            ata_panic_write(dev, lba, 1, data);
     }
+    take(1, ALL);
     write_tail(1);
 }
 

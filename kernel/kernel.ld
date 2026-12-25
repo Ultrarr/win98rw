@@ -20,6 +20,11 @@ SECTIONS
     .rodata ALIGN(16) : AT(ADDR(.rodata) - KBASE) { *(.rodata*) }
     .data ALIGN(16) : AT(ADDR(.data) - KBASE) { *(.data*) }
     _image_end = .;
+    /* data that gets its memory at the first touch (LAZY, types.h): above
+     * the kernel's address range for devices (mm.c), 512 KiB at most */
+    .lazy 0xFF780000 (NOLOAD) : { _lazy_start = .; *(SORT_BY_NAME(.bss.lazy.*)) . = ALIGN(4096); _lazy_end = .; }
+    ASSERT(_lazy_end <= 0xFF800000, "too much LAZY data")
+    . = _image_end;
     .bss ALIGN(4096) (NOLOAD) : AT(ADDR(.bss) - KBASE)
     {
         _bss_start = .;

@@ -178,6 +178,8 @@ extern char vxdcall_text[], vxdcall_end[], iosent_text[], iosent_end[];
 static int page_fault(struct regs *r, int from_v86, int from_client)
 {
     uptr at = read_cr2();
+    if (!from_v86 && !from_client && mm_lazy_fault(at))
+        return 1;                   /* the kernel's own data, touched for the first time */
     if ((from_v86 || from_client) && dpmi_null_fault(r, at))
         return 1;                   /* the null-pointer page, for code that may read it */
     if (from_client && !(r->err & 1) && (vflat_fault(at) || vbank_fault(at, r)))

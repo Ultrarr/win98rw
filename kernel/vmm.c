@@ -3868,8 +3868,8 @@ static INIT u32 reg_vxds(struct vxdsrc *src, u32 n)
 
 INIT void vmm_init(struct regs *init)
 {
-    static char files[MAX_VXDS][13];
-    static struct vxdsrc src[MAX_VXDS];
+    static char files[MAX_VXDS][13] INITBSS;
+    static struct vxdsrc src[MAX_VXDS] INITBSS;
     u32 n = boot.vxd_count;
     cur_frame = init;
     vmm_trace = boot.testmode || vmm_flag("W98RW_VMMTRACE");

@@ -210,7 +210,7 @@ static INIT void dma_init(void)
         prd_phys = f;
         prd = (u32 *)P2V(f);
     }
-    static u8 a[4096] __attribute__((aligned(4096))), b[4096] __attribute__((aligned(4096)));
+    static u8 a[4096] INITBSS, b[4096] INITBSS;
     for (u32 i = 0; i < ata_count; i++) {
         struct ata_dev *d = &ata[i];
         if (!d->dma)

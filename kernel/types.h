@@ -20,6 +20,12 @@ typedef u32 uptr;
 /* Called by assembly or by the compiler itself (memcpy): stays a symbol. */
 #define USED __attribute__((used))
 
+/* Zeroed data that many machines never use, or not all of it: a page of it
+ * gets its memory when it is first touched (mm_lazy_fault, mm.c), so it is
+ * not for what runs before mm_init. Data of one group g lies together.
+ * V2P does not work on it: mm_lin_to_phys does. */
+#define LAZY(g) __attribute__((section(".bss.lazy." #g)))
+
 #define KBASE 0xC0000000u
 #define P2V(p) ((void *)((uptr)(p) + KBASE))
 #define V2P(v) ((uptr)(v) - KBASE)

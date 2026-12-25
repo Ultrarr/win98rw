@@ -11,7 +11,7 @@
 #include "bootinfo.h"
 
 #define MAX_FRAMES (512u * 1024 * 1024 / 4096)
-static u32 bitmap[MAX_FRAMES / 32];
+static u32 bitmap[MAX_FRAMES / 32] __attribute__((aligned(4096)));
 static u32 nframes, nfree, nhole;
 /* Frames promised to committed demand-zero pages that have not been
  * touched yet. Nobody else may take them: every allocation below leaves
@@ -23,7 +23,7 @@ static u32 lin2phys(uptr lin, int pin);
 
 u32 boot_pd[1024] __attribute__((aligned(4096), section(".bss.init.page")));
 u32 boot_pt0[1024] __attribute__((aligned(4096), section(".bss.init.page")));
-extern char _init_end[], _text_end[], _bss_start[], _usb_end[], _init_bss_end[], _usb_bss_end[], _kernel_end[];
+extern char _init_end[], _text_end[], _bss_start[], _usb_end[], _init_bss_end[], _usb_bss_end[], _kernel_end[], _lazy_start[], _lazy_end[];
 
 static void mark(u32 f, int used)
 {
@@ -435,6 +435,24 @@ static u32 *pte_of(uptr lin)
     return &((u32 *)P2V(pde & ~0xFFFu))[(lin >> 12) & 1023];
 }
 
+/* The kernel's LAZY data (types.h). Each page has a frame promised from
+ * mm_init on, so the first touch, wherever in the kernel it is, takes one
+ * and nothing else: no cache is asked, nothing is paged out. 1: lin had
+ * none until now. */
+int mm_lazy_fault(uptr lin)
+{
+    if (lin < (u32)_lazy_start || lin >= (u32)_lazy_end)
+        return 0;
+    u32 *pte = pte_of(lin);
+    if (*pte & 1)
+        return 0;
+    if (!nfree)
+        panic("no memory for the kernel's data at %p", lin);
+    nreserved--;
+    *pte = frame_take() | 3;
+    return 1;
+}
+
 /* The frame behind a linear address, plus the offset; ~0 if not mapped. */
 u32 mm_lin_to_phys(uptr lin)
 {
@@ -443,6 +461,8 @@ u32 mm_lin_to_phys(uptr lin)
         return ~0u;
     if (pde & 0x80)
         return (pde & 0xFFC00000u) | (lin & 0x3FFFFFu);
+    if (lin >= (u32)_lazy_start && lin < (u32)_lazy_end)
+        mm_lazy_fault(lin);         /* a device is about to use it */
     u32 pte = *pte_of(lin);
     return pte & 1 ? (pte & ~0xFFFu) | (lin & 0xFFFu) : ~0u;
 }
@@ -899,7 +919,7 @@ void mm_kernel_range(uptr lin, u32 len)
 
 /* Device memory (a frame buffer, say) at 0xF0000000 and up, uncached. */
 #define DEV_LIN 0xF0000000u
-#define DEV_END 0xFF800000u
+#define DEV_END ((u32)_lazy_start)     /* the kernel's own data from there (LAZY) */
 static u32 dev_end = DEV_END;               /* above it: mm_reserve's */
 u32 mm_map_device(u32 phys, u32 len)
 {
@@ -1122,8 +1142,9 @@ INIT void mm_init(void)
         ok &= map(p, p, 6);
     for (u32 p = 0; p < 0x10000; p += 4096)
         ok &= map(0x100000 + p, p, 6);  /* HMA wraps to 0: A20 virtually off */
-    if (!ok)
+    if (!ok || !pt_for((u32)_lazy_start))
         panic("not enough memory for the page tables");
+    nreserved += PAGES((u32)(_lazy_end - _lazy_start));
     write_cr3(V2P(pd));
     write_cr0(read_cr0() | 0x10000);    /* WP: honour read-only pages in ring 0 */
     kprintf("mm: %u KiB total, %u KiB free, kernel ends at %p\n",
@@ -1154,6 +1175,12 @@ void mm_init_free(void)
     text_start = (u32)(usb_nhc ? _init_end : _usb_end);
     u32 n = give_back(KBASE + 0x100000, text_start) +
             give_back((u32)_bss_start, (u32)(usb_nhc ? _init_bss_end : _usb_bss_end));
+    n += give_back((u32)(bitmap + (nframes + 31) / 32), (u32)(bitmap + NELEM(bitmap)));
+    if (klog_on()) {
+        u32 from, to;
+        con_ring_shrink(&from, &to);
+        n += give_back(from, to);
+    }
     kprintf("mm: %u KiB of the kernel's start freed, %u KiB free\n", n * 4, nfree * 4);
 }
 

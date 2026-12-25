@@ -358,7 +358,7 @@ static int prog_ok(u32 lin, u32 n, int write)
  * not there. */
 static u32 as_copy(u32 a, u32 src, u32 dst, u32 n, int to_other)
 {
-    static u8 buf[4096];
+    static u8 buf[4096] LAZY(move);
     u32 done = 0, mine = H->cur_as;
     while (done < n) {
         u32 s = src + done, d = dst + done, c = n - done;
