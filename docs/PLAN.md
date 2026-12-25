@@ -42,7 +42,12 @@ damage, preserve the [H01 test order](testing/win32.md#wine-sequence-through-d3d
 
 | Order | Task | What to verify |
 |---|---|---|
-| 1 | [I09 · 486 reference](plan/hardware.md#i-performance) | Done ([#786](https://github.com/Ultrarr/win98rw/pull/786)). The [reference on the pinned QEMU](BENCH.md#i09-on-the-pinned-qemu) stands beside the fixed [I09 measurements](BENCH.md#stage-0-on-the-486), and the compatibility checks passed on both builds. Compare the next 486 change with it. |
+| 1 | [DOS windows](plan/shell.md#h-desktop-tools) | A DOS window ended from outside (`TerminateProcess`) leaves its DOS machine behind. End the machine too, then check that its memory returns and that `DOSRUN` still gets the machine to itself. |
+| 2 | [G · storage](plan/vxd.md#g-storage-and-driver-packs) | The boot with ESDI_506.PDR and a CD drive hangs at times on a loaded host. Find the cause and repeat the boot in series. Then the pauses left in VFAT.VXD's directory calls and next to a DOS program. |
+| 3 | [B18, B19 · installers](plan/games.md#b-games) | Tomb Raider II's `D:\DATA\SETUP.EXE` stops with "Error 106". Repeat LEGO Rock Raiders' own setup since WININIT.INI is served (#677), and compare its loading time with SE. |
+| 4 | [Control Panel](plan/shell.md#h-desktop-tools) | Tab and the arrow keys do not move between the controls of its pages. |
+| 5 | [I · speed on the 486](plan/hardware.md#i-performance) | What is still slower than SE: `GetTickCount` and very short strings. Compare each change with the [I09 reference](BENCH.md#i09-on-the-pinned-qemu). |
+| 6 | [K · hardware 3D](plan/directx.md#k-hardware-3d) | In 86Box: the [differences left](cleanroom/d3dhal.md#what-still-differs) on the Rage Pro, then `DrawPrimitives2` drivers of other cards. |
 
 The device and game checks below can run independently. Use
 separate disk copies and build directories. Compare with Windows 98 SE
@@ -83,8 +88,8 @@ stall, record the control and move on without changing that path.
 | [C · Rage and AGP](plan/display.md#c-rage-and-agp) · [D · Radeon](plan/display.md#d-radeon-and-mobility) · [E · other adapters](plan/display.md#e-other-display-drivers) | Keep the Stage C results as controls. D04 needs an RV100 command processor. Apply the D08 package and subsystem checks before testing Mobility cards. |
 | [F · sound](plan/directx.md#f-sound) · [G · storage and driver packs](plan/vxd.md#g-storage-and-driver-packs) | Verify installation through first use. Exercise additional volumes without changing the boot disk path. |
 | [H · compatibility](plan/win32.md#h-stability-and-compatibility) · [desktop](plan/shell.md#h-desktop-tools) | Check [FM](plan/shell.md#h-desktop-tools) alongside application, driver and installer failures. Use the [486 work order](#responsiveness-on-the-486) for disk, loader, VxD and system DLL waits. |
-| [I · performance](plan/hardware.md#i-performance) · [J · hardware](plan/hardware.md#j-laptop-preparation) | Keep measuring in CI. Defer NFS II SE tuning. Stay on emulators until hardware testing is explicitly authorized. |
-| [K · hardware 3D](plan/directx.md#k-hardware-3d) | Keep the Rage Pro PCI result as an emulator control. Extend driver coverage after laptop validation. |
+| [I · performance](plan/hardware.md#i-performance) · [J · hardware](plan/hardware.md#j-laptop-preparation) | Keep measuring in CI. Defer NFS II SE tuning. Egor [runs the laptops himself](plan/hardware.md#j-laptop-preparation). |
+| [K · hardware 3D](plan/directx.md#k-hardware-3d) | Keep the [Rage Pro results and games](GAMES.md#direct3d-games-on-the-rage-pro-pci) as emulator controls. Check other cards' drivers in 86Box, laptops after validation. |
 
 For a change, start with the [module guide](README.md) and the
 [smallest relevant check](BUILD.md#focused-builds-and-tests). Update
@@ -243,6 +248,11 @@ Left:
   found by some sound drivers, and a CD image has one data track, so
   games that check their audio tracks or play music from them need
   86Box with a cue sheet or a real drive ([GAMES.md](GAMES.md)).
+- Tomb Raider II's InstallShield setup, `D:\DATA\SETUP.EXE`, stops with
+  "Error 106" in 86Box. The cause is not known.
+- The pages of the Control Panel do not follow Tab and the arrow keys.
+- A DOS window that is ended with `TerminateProcess` leaves its DOS
+  machine running.
 - DOS windows, left as they are for now:
   - planar VGA graphics drawn from protected mode, mode 0Fh and VESA
     modes are not shown in a window: the program waits for the full

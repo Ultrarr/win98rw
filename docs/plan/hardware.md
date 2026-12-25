@@ -92,6 +92,11 @@ drivers and the PCMCIA and CardBus services needed for storage devices.
 Check battery status, the lid, sleep keys, the panel and device recovery
 [on the actual machine](../cleanroom/apm.md#7-on-real-hardware) when possible.
 
-Writing physical media and testing on laptops need explicit authorization.
+Egor installs win98rw on the laptops himself (since 25 December 2026),
+starting with the Libretto 20CT; the 70CT and the C1X follow. Measure the
+laptop's own Windows first with [W98BENCH](../BENCH.md#on-a-real-laptop),
+then win98rw. win98rw has no driver for PCMCIA and CardBus sockets, so files
+go to the laptop on its disk or [by cable](../SERIAL.md). Nothing else writes
+to physical media or runs on a laptop unless Egor asks for it.
 Start with the main tier and record [manual results](../TESTING.md)
 per device. Extend [hardware 3D](directx.md#k-hardware-3d) to the laptops after validation.

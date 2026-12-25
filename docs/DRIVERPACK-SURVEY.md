@@ -211,8 +211,8 @@ USER32's `CharUpperW`, `GetWindowLongW`, `SetWindowLongW` and
 | `PCI` (0043h) | 2 (2) | GFX | Done (#636): the Voodoo 3's mini-VDD searches the bus with [`_PCI_Read_Config`](cleanroom/vxd-services.md#257-pci) |
 
 Failures observed at run time with drivers that link are tracked where
-they were seen, not here: [pack drivers in 86Box](testing/drivers.md#pack-drivers-in-86box), Rage Pro with BASE on the first desktop and
-ATIR3's video memory size ([plan/display.md](plan/display.md)).
+they were seen, not here: [pack drivers in 86Box](testing/drivers.md#pack-drivers-in-86box) and
+[the display tasks](plan/display.md).
 
 ## INF directives
 

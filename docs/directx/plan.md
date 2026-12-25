@@ -20,7 +20,7 @@ Rage Pro. Broader driver coverage follows laptop validation.
 |---|---|---|---|
 | DX-0 prerequisites in Win32 and the kernel | done, with MCI CD audio on the kernel's CD-ROM drives (#225) | CD audio heard on a real drive (the emulators in CI have no audio tracks) | [../STRUCTURE.md](../STRUCTURE.md) |
 | DX-1 identity, stubs, tests | done: COM activation, the DirectX keys and versions, DSETUP and DirectPlay without a network, Wine's tests, the call logger | the failures Wine's tests still find | [files.md](files.md), [winetest.md](winetest.md), [dxlog.md](dxlog.md) |
-| DX-2 DirectDraw 1–7 | HEL, driver Flip, mode changes, local heaps and a tested nonlocal path | [Games and 2D](../plan/games.md), [nonlocal memory on ATI](../plan/display.md#c06-nonlocal-video-memory) | [ddraw.md](ddraw.md) |
+| DX-2 DirectDraw 1–7 | HEL, driver Flip, mode changes, local heaps and a tested nonlocal path | nothing planned; [games and 2D](../plan/games.md) and [nonlocal memory on ATI](../plan/display.md#c06-nonlocal-video-memory) are done | [ddraw.md](ddraw.md) |
 | DX-3 DirectSound 1–8 | software mixer and capture, [deferred 3D settings and focus](dsound.md#deferred-3d-settings-and-focus) as Windows 98 SE (F07, F08), [several programs at once](dsound.md#several-programs) | check hardware mixing through Yamaha's Windows 98 DS-XG driver and test recording on the laptops | [dsound.md](dsound.md) |
 | DX-4 DirectInput 3–8 | done: keyboard, mouse, game port joysticks, action maps | the joystick checked in 86Box and on hardware | [dinput.md](dinput.md) |
 | DX-5 Existing 2D acceleration | Cirrus Logic, C&T HiQV, NeoMagic, ATI Mach64 and Radeon (#87, #102, #119–#122) | retain as fallback and compare with installed drivers on matching hardware | [hal.md](hal.md) |
@@ -93,7 +93,9 @@ The [display driver HAL](d3d.md#display-driver-hal) draws through
 ATIR3's execute buffers and through BASE's DrawPrimitives2. With both
 drivers `D3DPROBE` gives [SE's results](../cleanroom/d3dhal.md) at 16
 and 32 bits. The [Rage Pro PCI comparison](../GAMES.md#rage-pro-direct3d-on-pentium-mmx)
-covers specific 16-bit scenes on an emulated Pentium MMX. The 486
+covers specific 16-bit scenes on an emulated Pentium MMX, and
+[six games and 3DMark2000](../GAMES.md#direct3d-games-on-the-rage-pro-pci) ran
+through BASE. The 486
 build was compiled only. Physical laptops remain untested here.
 
 After laptop validation, check what Direct3D capabilities the installed
