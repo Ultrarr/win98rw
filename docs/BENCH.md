@@ -7853,24 +7853,32 @@ system disk.
 | Game and measure | FreeDOS | Windows 98 | win98rw |
 |---|---:|---:|---:|
 | Doom II 1.9, `-timedemo demo1`: real tics for 1,205 game tics (fewer is faster) | 432 | 433 (DOS box, full screen) | 438 (DOS window, full screen) |
-| Quake II 3.24, `timedemo` of `demo1.dm2`, software renderer at 640x480 in 8 bpp, no sound card | – | 65.7 s, 10.5 fps | 66.4 s, 10.4 fps |
+| Quake II 3.24, `timedemo` of `demo1.dm2`, software renderer at 640x480 in 8 bpp, no sound card | – | 65.7 s, 10.5 fps | 66.6 s, 10.3 to 10.4 fps |
 | Need for Speed II SE, intro video at 640x480 in 16 bpp: flips per second | – | 5.36 | 6.07 |
-| Need for Speed II SE, a race from its start: unlocks of the primary surface per second, no sound card | – | 133.4 | 122.3 |
-| the same with `W98RW_PCSPK=0` (silent, as Windows 98 is without a card) | – | 133.4 | 131.6 |
-| the same with a Sound Blaster 16 | – | not measured | 125.2 |
+| Need for Speed II SE, a race from its start: unlocks of the primary surface per second, no sound card | – | 134.0 | 123.6 |
+| the same with `W98RW_PCSPK=0` (silent, as Windows 98 is without a card) | – | 134.0 | 131.1 |
+| the same with a Sound Blaster 16 | – | 130.2 | 126.0 |
+| Unreal Gold, `timedemo 1` in the first view of `Vortex2`, software renderer at 640x480 in 16 bpp, Sound Blaster 16, 64 MiB ([details](GAMES.md#unreal-gold)) | – | 6.48 fps | 7.02 fps |
 
 Doom II is after #240 (a cache of each open file's cluster runs, no
 desktop painting under a full-screen DOS VM, INT 33h from DPMI served in
-the kernel; 452 real tics before). Quake II and the intro video were
-measured on `main` after #233. The race is after #244 (the clock and the
-sound interrupt counts read from the scheduler's hint page instead of
-through calls into the kernel).
+the kernel; 452 real tics before). The intro video was measured on `main`
+after #233. Quake II, the race and Unreal were measured again on
+25 December 2026 on both systems in one session: `main` at fdaf2fa
+(after #838 and #840) built with Ubuntu's GCC and MinGW, and a fresh
+install of the reference image. Each number is the median of three runs,
+with a card or the PC speaker the mean of two. Runs of the race differ by
+0.1 at most, of Quake II by 0.1 s, of Unreal by 0.01 fps. Before, on
+10 to 23 December, win98rw had 10.4 fps (66.4 s) in Quake II, 131.6 silent,
+122.3 on the speaker and 125.2 on the card in the race, and 7.07 fps in
+Unreal. The compilers differ between those builds, so changes below 1 %
+are not a result.
 
 The race does not flip: it draws straight into the primary surface,
 about 20 `Lock`/`Unlock` pairs a frame, so the measure is the primary's
 unlocks per second over the last 60 s of game time, counted by a
-`DDRAW.DLL` wrapper next to the game. With sound win98rw draws 6 to 8 %
-less than Windows 98, silent 1 % less. Windows 98 without a sound card
+`DDRAW.DLL` wrapper next to the game. win98rw draws 3 % less than
+Windows 98 with a Sound Blaster 16 on both and 2 % less with both silent. Windows 98 without a sound card
 is silent, while win98rw then plays through the PC speaker, whose
 carrier needs the timer at 18.6 kHz. [Sound on the race](#sound-on-the-race)
 splits the cost by part. Windows 98 spends 98.8 % of the race's instructions in

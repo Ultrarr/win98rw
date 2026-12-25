@@ -35,6 +35,7 @@ What it does, in about four minutes:
 
 Numbers depend on the compilers: compare runs made with the same toolchain.
 On 12.12.2026 with Ubuntu's GCC and QEMU 8.2: `main` 130, Windows 98 133.4.
+On 25.12.2026: `main` 131.1, Windows 98 134.0.
 One run per monitor socket (`MON`); runs in parallel need their own `MON`
 and `WORK`.
 
