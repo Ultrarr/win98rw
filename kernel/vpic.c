@@ -109,7 +109,7 @@ static void pic_out(u16 port, u32 val, int size)
     outb(port, v);
 }
 
-void vpic_init(void)
+INIT void vpic_init(void)
 {
     static const u16 ports[] = { 0x20, 0x21, 0xA0, 0xA1 };
     for (u32 i = 0; i < 4; i++)

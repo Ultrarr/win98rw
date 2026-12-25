@@ -449,7 +449,7 @@ u8 vpicd_mask_write(u32 n, u8 v)
 
 /* The IRQ mask the BIOS left: unmasked lines are global (VPICD's default
  * handling in Windows starts from the same state). */
-void vpicd_boot_mask(u16 mask)
+INIT void vpicd_boot_mask(u16 mask)
 {
     global = (u16)(~mask & 0xFFF8u);
 }
@@ -829,7 +829,7 @@ static void s_virt_count(struct sregs *f)
 struct ddb vpicd_ddb = { .req_device = 3, .name = "VPICD   " };
 static u32 vpicd_tab[32];
 
-void vpicd_services(void)
+INIT void vpicd_services(void)
 {
     static const struct builtin_svc s[] = {
         { 0x00, s_version },

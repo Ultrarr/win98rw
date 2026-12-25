@@ -962,7 +962,7 @@ u16 dpmi_nest_ret(u32 *off)
     return sel_host16;
 }
 
-COLD void dpmi_init(void)
+INIT void dpmi_init(void)
 {
     if (!host_reset(&host0))
         panic("dpmi: no memory for the host's tables");

@@ -23,13 +23,14 @@
  *         name; each value: type, 0, name length (word), data length
  *         (word), name, data.
  * Strings are stored without their terminating zero. */
+#include "init.h"
 #include "creg.h"
 
 static uint32_t rd32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
 static uint32_t rd16(const uint8_t *p) { return (uint32_t)(p[0] | p[1] << 8); }
 static void wr32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
 static void wr16(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
-static int tag(const uint8_t *p, const char *t) { return p[0] == t[0] && p[1] == t[1] && p[2] == t[2] && p[3] == t[3]; }
+static INIT int tag(const uint8_t *p, const char *t) { return p[0] == t[0] && p[1] == t[1] && p[2] == t[2] && p[3] == t[3]; }
 
 #define NONE 0xFFFFFFFFu
 #define DKE 0x1Cu
@@ -39,7 +40,7 @@ static int tag(const uint8_t *p, const char *t) { return p[0] == t[0] && p[1] ==
 
 struct blk { uint32_t off, size, nids; uint32_t *ids; };
 
-static int load_values(struct rkey *k, const uint8_t *d, const uint8_t *end)
+static INIT int load_values(struct rkey *k, const uint8_t *d, const uint8_t *end)
 {
     uint32_t nl = rd16(d + 12), nv = rd16(d + 14);
     const uint8_t *v = d + 0x14 + nl;
@@ -59,7 +60,7 @@ static int load_values(struct rkey *k, const uint8_t *d, const uint8_t *end)
     return 0;
 }
 
-int creg_load(struct rkey *top, const uint8_t *img, uint32_t len)
+INIT int creg_load(struct rkey *top, const uint8_t *img, uint32_t len)
 {
     if (!top || len < 0x40 || !tag(img, "CREG") || !tag(img + 0x20, "RGKN"))
         return CREG_BAD;

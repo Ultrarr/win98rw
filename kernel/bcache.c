@@ -48,7 +48,7 @@ static u32 hkey(u32 dev, u32 lba) { return (lba ^ (lba >> 10) ^ (dev << 7)) & (H
 static struct bcb *B(u32 i) { return &bcbs[i - 1]; }
 static u32 I(const struct bcb *b) { return (u32)(b - bcbs) + 1; }
 
-COLD void bc_init(void)
+INIT void bc_init(void)
 {
     /* 1/32 of the memory, between 128 KiB and 2 MiB: 640 KiB on the 20 MB
      * Libretto, 1 MiB at 32 MB, 2 MiB from 64 MB */

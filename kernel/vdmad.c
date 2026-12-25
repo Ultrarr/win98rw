@@ -207,7 +207,7 @@ void vdmad_trap(int on)
     }
 }
 
-void vdmad_init(void)
+INIT void vdmad_init(void)
 {
     for (u32 i = 0; i < NELEM(ports); i++)
         v86_port_hook_off(ports[i], dma_in, dma_out);
@@ -633,7 +633,7 @@ static void s_set_virt_addr(struct sregs *f)
 struct ddb vdmad_ddb = { .req_device = 4, .name = "VDMAD   " };
 static u32 vdmad_tab[40];
 
-void vdmad_services(void)
+INIT void vdmad_services(void)
 {
     static const struct builtin_svc s[] = {
         { 0x00, s_version },

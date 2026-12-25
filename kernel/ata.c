@@ -111,7 +111,7 @@ static int select_idle(u16 io, u16 ctl, int slave, u8 head_bits)
     return wait_idle(io) == 0xFF ? -1 : 0;
 }
 
-static void model(char *dst, const u16 *id)
+static INIT void model(char *dst, const u16 *id)
 {
     u32 n = 0;
     for (u32 w = 27; w <= 46; w++) {
@@ -124,7 +124,7 @@ static void model(char *dst, const u16 *id)
 }
 
 /* IDENTIFY DEVICE on channel ch, device sl: 1 a disk, 2 an ATAPI device, 0 nothing */
-static COLD int identify(u32 ch, u32 sl, u16 *id)
+static INIT int identify(u32 ch, u32 sl, u16 *id)
 {
     u16 io = io_of(ch), ctl = ctl_of(ch);
     if (inb(io + 7) == 0xFF)
@@ -167,7 +167,7 @@ static u32 prd_phys;
  * one by PIO; else PIO. SET W98RW_IDEDMA=ON before W98RW drops the first
  * two conditions (as the DMA box of Windows 98's disk properties),
  * W98RW_IDEDMA=OFF keeps every drive on PIO. */
-static COLD void dma_init(void)
+static INIT void dma_init(void)
 {
     const char *sw = vmm_getenv("W98RW_IDEDMA");
     int force = sw && (sw[0] | 0x20) == 'o' && (sw[1] | 0x20) == 'n';
@@ -238,7 +238,7 @@ static COLD void dma_init(void)
 
 /* Two PCI IDE controllers whose data register is known not to be safe for
  * 32-bit accesses: CMD640 and RZ1000 (disk.md) */
-static int io32_unsafe(void)
+static INIT int io32_unsafe(void)
 {
     for (u32 bus = 0; bus < 8; bus++)
         for (u32 dv = 0; dv < 32; dv++)
@@ -255,7 +255,7 @@ static int io32_unsafe(void)
 /* 1 if the drive's IDENTIFY data read 32 bits at a time is id again. On a
  * 16-bit bus the upper half of a 32-bit access at 1F0h goes to 1F2h, the
  * sector count and number, so the data does not match there. */
-static int io32_check(struct ata_dev *d, const u16 *id)
+static INIT int io32_check(struct ata_dev *d, const u16 *id)
 {
     static u16 again[256];
     for (u32 k = 0; k < 2; k++) {
@@ -280,7 +280,7 @@ static int io32_check(struct ata_dev *d, const u16 *id)
 }
 
 /* IDENTIFY PACKET DEVICE: 1 and the words in id, else 0 */
-static COLD int identify_packet(u32 ch, u32 sl, u16 *id)
+static INIT int identify_packet(u32 ch, u32 sl, u16 *id)
 {
     u16 io = io_of(ch), ctl = ctl_of(ch);
     select_at(io, ctl, (int)sl, 0);
@@ -295,7 +295,7 @@ static COLD int identify_packet(u32 ch, u32 sl, u16 *id)
     return (id[0] >> 14) == 2 && ((id[0] >> 8) & 0x1F) == 5;    /* ATAPI, a CD-ROM device */
 }
 
-COLD void ata_init(void)
+INIT void ata_init(void)
 {
     static u16 id[256];
     for (u32 ch = 0; ch < 2; ch++) {
@@ -1127,7 +1127,7 @@ int ata_irq(u32 irq, int in_vm)
  * the channels the kernel drives: once kfs knows which disks are its own,
  * and as long as no VxD or VM owns the line. A channel left to the BIOS
  * gets the drive's interrupt back on, as the BIOS left it. */
-COLD void ata_irq_start(void)
+INIT void ata_irq_start(void)
 {
     for (u32 ch = 0; ch < 2; ch++) {
         int mine = 0;
@@ -1158,7 +1158,7 @@ COLD void ata_irq_start(void)
 
 /* Windows 98's port driver takes channel ch (ios.c): its IRQ goes back,
  * with the drive's interrupt on, as the BIOS left it. */
-void ata_irq_give(u32 ch)
+INIT void ata_irq_give(u32 ch)
 {
     ata_quiesce();
     if (chans[ch].on) {

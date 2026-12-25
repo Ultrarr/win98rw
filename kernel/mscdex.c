@@ -49,7 +49,7 @@ static u32 cd_header(void)
 
 /* Global V86 data can only be had while the system initialises: the
  * header is made then, whether a program asks for it later or not. */
-void kfs_v86_reserve(void) { cd_header(); }
+INIT void kfs_v86_reserve(void) { cd_header(); }
 
 /* a Red Book address (frame, second, minute, 0) of block lba */
 static u32 msf(u32 lba)

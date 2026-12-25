@@ -236,7 +236,7 @@ static u32 c_conflict(u32 hard, const struct fmode *want, int (*next)(struct fmo
     return clash ? E_SHARE : 0;
 }
 
-void range_services(u32 *tab)
+INIT void range_services(u32 *tab)
 {
     tab[0x52] = (u32)c_conflict;
     tab[0x53] = (u32)c_lock;

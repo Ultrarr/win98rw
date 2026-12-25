@@ -126,7 +126,7 @@ u32 dpmi_video_ldt(u32 base, u32 limit)
 }
 
 /* The view shows a page the LDT gets after it was made (test boots). */
-static int video_ldt_selftest(void)
+static INIT int video_ldt_selftest(void)
 {
     u32 view = dpmi_video_ldt((u32)host0.ldt, host0.ldt_n * 8 - 1), i = host0.ldt_n;
     if (!view || view == (u32)host0.ldt || !ldt_grow(&host0, i + 1))

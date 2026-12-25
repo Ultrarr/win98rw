@@ -350,7 +350,7 @@ static const struct usb_hc_ops ops = { "UHCI", port_status, port_reset, port_dis
 
 /* ------------------------------------------------------------- set up */
 
-int uhci_attach(u32 bus, u32 dev, u32 fn)
+INIT int uhci_attach(u32 bus, u32 dev, u32 fn)
 {
     u32 bar = pci_read(bus, dev, fn, 0x20);
     if (!(bar & 1) || !(bar & ~3u))

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * The monitor's registry keys and what follows from them (see monitor.h). */
+#include "init.h"
 #include "monitor.h"
 
 #define CLASS_MONITOR "System\\CurrentControlSet\\Services\\Class\\Monitor"
@@ -102,7 +103,7 @@ static int timing(const uint8_t *e, int i, struct timing *t)
 }
 
 /* the data of the display descriptor of this type (FCh name, FDh ranges) */
-static const uint8_t *descriptor(const uint8_t *e, uint8_t type)
+static INIT const uint8_t *descriptor(const uint8_t *e, uint8_t type)
 {
     for (const uint8_t *p = e + 54; p < e + 126; p += 18)
         if (!p[0] && !p[1] && !p[2] && p[3] == type)
@@ -114,7 +115,7 @@ static const uint8_t *descriptor(const uint8_t *e, uint8_t type)
 
 /* A driver key for the generic monitor: like the standard display adapter
  * (stdvga.c) without InfPath, so that an INF's driver can take its place. */
-static const char *generic_driver(struct rkey *ek, int ddc)
+static INIT const char *generic_driver(struct rkey *ek, int ddc)
 {
     struct rkey *ck = reg_open(reg_predef(HKEY_LOCAL_MACHINE), CLASS_MONITOR, 1);
     char drv[16] = "Monitor\\0000";
@@ -160,7 +161,7 @@ int monitor_is_generic(const char *driver)
     return m && (!cfg_stricmp(m, "*PNP09FF") || !cfg_stricmp(m, "Monitor\\Default_Monitor")) && !reg_str(k, "InfPath");
 }
 
-static void edid_values(struct rkey *ek, const uint8_t *e)
+static INIT void edid_values(struct rkey *ek, const uint8_t *e)
 {
     const uint8_t *d = descriptor(e, 0xFD);
     char b[64] = "";
@@ -202,7 +203,7 @@ static void edid_values(struct rkey *ek, const uint8_t *e)
     }
 }
 
-int monitor_node(char *id, uint32_t cap, const char *adapter, const uint8_t *edid)
+INIT int monitor_node(char *id, uint32_t cap, const char *adapter, const uint8_t *edid)
 {
     struct rkey *enumk = reg_open(reg_predef(HKEY_LOCAL_MACHINE), "Enum", 1);
     char inst[200] = "";

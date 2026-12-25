@@ -244,7 +244,7 @@ int vmm_invalid_page(struct regs *r, uptr lin)
     return 0;
 }
 
-void vmmfault_services(void (*reg)(u32, void (*)(struct sregs *)))
+INIT void vmmfault_services(void (*reg)(u32, void (*)(struct sregs *)))
 {
     chain_end = vmm_thunk(0x1007F, s_chain_end);
     reg(0x16, s_get_nmi);           /* Get_NMI_Handler_Addr */

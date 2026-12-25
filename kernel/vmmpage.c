@@ -327,7 +327,7 @@ int vmmpage_free(u32 h)
 
 /* A mini-VDD can redirect a page without going through _PageCommitPhys.
  * Alias two test pages and verify that both original frames return once. */
-int vmmpage_selftest(void)
+INIT int vmmpage_selftest(void)
 {
     u32 lin = vmmpage_alloc(2);
     if (!lin)
@@ -589,7 +589,7 @@ static void s_map_lin_to_vm(struct sregs *f)
     f->eflags &= ~EFL_CF;
 }
 
-void vmmpage_services(void (*creg)(u32, const void *), void (*reg)(u32, void (*)(struct sregs *)))
+INIT void vmmpage_services(void (*creg)(u32, const void *), void (*reg)(u32, void (*)(struct sregs *)))
 {
     creg(0x11D, c_page_reserve);
     creg(0x11E, c_page_commit);

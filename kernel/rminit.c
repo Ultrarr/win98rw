@@ -130,7 +130,7 @@ static void ldr_service(struct regs *r)
 /* The object the loader calls: 16-bit and not discardable. The header's
  * entry point says where in it, but not that it is there: VxDs of Windows
  * 3.x leave it 0. */
-static int real_object(const struct le_image *img)
+static INIT int real_object(const struct le_image *img)
 {
     for (u32 i = 0; i < img->nobj; i++)
         if (!(img->flags[i] & (OBJ_BIG | OBJ_DISCARD)) && img->size[i])
@@ -140,7 +140,7 @@ static int real_object(const struct le_image *img)
 
 /* Runs img's real-mode initialisation, if it has one; 0 if the VxD must
  * not be loaded. */
-int vmm_real_init(const struct le_image *img, struct ddb *d)
+INIT int vmm_real_init(const struct le_image *img, struct ddb *d)
 {
     static u16 svc_seg, svc_off;
     int o = real_object(img);

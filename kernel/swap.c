@@ -67,7 +67,7 @@ static u32 st_dropped;
 
 static int slot_used(u32 s) { return (bits[s / 32] >> (s % 32)) & 1; }
 
-void swap_init(void)
+INIT void swap_init(void)
 {
     if (setting_off_or_zero(vmm_getenv("W98RW_SWAP"))) {
         kprintf("swap: off (W98RW_SWAP)\n");

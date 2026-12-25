@@ -36,7 +36,7 @@ static u32 c_write(u32 bus, u32 devfn, u32 off, u32 v)
     return 1;
 }
 
-void pcivxd_services(void)
+INIT void pcivxd_services(void)
 {
     static const struct builtin_svc s[] = { { 0x00, s_version } };
     VMM_BUILTIN(&pci_ddb, pci_tab, s);

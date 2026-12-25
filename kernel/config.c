@@ -18,7 +18,7 @@ void cfg_free(void *p) { if (p) heap_free(p); }
 static char *ini;                   /* SYSTEM.INI, prepared (NUL-separated lines) */
 static u32 ini_len;
 
-void config_load(const char *dir)
+INIT void config_load(const char *dir)
 {
     char path[160];
     u32 n = str_add(path, 0, sizeof path - 15, dir), len;
@@ -417,7 +417,7 @@ u32 config_reg_call(u32 n, const u32 *a)
     return 1;                       /* ERROR_INVALID_FUNCTION */
 }
 
-void config_services(void (*creg)(u32, const void *), void (*reg)(u32, void (*)(struct sregs *)))
+INIT void config_services(void (*creg)(u32, const void *), void (*reg)(u32, void (*)(struct sregs *)))
 {
     reg(0xAB, s_decimal);           /* Get_Profile_Decimal_Int */
     reg(0xAD, s_fixed);             /* Get_Profile_Fixed_Point */

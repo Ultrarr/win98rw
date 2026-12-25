@@ -23,10 +23,10 @@
 static char drv[64], mini[64], mark[256], sts[160];
 static int live;                    /* the driver of the key is to be used */
 
-static int same(const char *a, const char *b) { return !cfg_stricmp(a, b); }
+static INIT int same(const char *a, const char *b) { return !cfg_stricmp(a, b); }
 
 /* a file name from an INF, without spaces around it; 0 if it does not fit */
-static int name_of(char *o, u32 cap, const char *s)
+static INIT int name_of(char *o, u32 cap, const char *s)
 {
     u32 n = 0;
     while (s && *s == ' ')
@@ -43,7 +43,7 @@ static int name_of(char *o, u32 cap, const char *s)
 }
 
 /* the marker names this device and driver */
-static int marked(void)
+static INIT int marked(void)
 {
     u32 len, phys = vmm_read_file(sts, &len);
     if (!phys)
@@ -57,7 +57,7 @@ static int marked(void)
     return ours;
 }
 
-static void done(void)
+static INIT void done(void)
 {
     vmm_delete_file(sts);
     bc_flush(-1);
@@ -65,7 +65,7 @@ static void done(void)
 
 /* After the registry and the PCI devices: the mini-VDD to load with the
  * static VxDs, or NULL. */
-const char *dispdrv_begin(void)
+INIT const char *dispdrv_begin(void)
 {
     char id[128];
     struct rkey *k = configmg_display_key(id, sizeof id);
@@ -108,7 +108,7 @@ const char *dispdrv_begin(void)
 
 /* The VxDs have started, and the mini-VDD had its display node. loaded:
  * the mini-VDD is among them. */
-void dispdrv_end(const char *const *files, u32 n)
+INIT void dispdrv_end(const char *const *files, u32 n)
 {
     if (!live)
         return;

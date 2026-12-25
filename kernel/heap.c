@@ -118,4 +118,4 @@ void *heap_realloc(void *p, u32 n, int zero)
     return q;
 }
 
-u32 heap_used(void) { return used_bytes; }
+INIT u32 heap_used(void) { return used_bytes; }

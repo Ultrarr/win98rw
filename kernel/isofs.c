@@ -1102,7 +1102,7 @@ u32 iso_serial(struct vrp *vr)
     return sum[0];
 }
 
-void isofs_init(void)
+INIT void isofs_init(void)
 {
     ifs_add_fsd((u32)iso_mount, 0x20);
 }

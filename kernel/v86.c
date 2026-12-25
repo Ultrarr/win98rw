@@ -199,7 +199,7 @@ static u32 ncallbacks;
 
 static uptr stub_base(void) { return lin(boot.stub_seg, boot.stub_off); }
 
-void v86_callback_alloc(v86_callback fn, u16 *seg, u16 *off)
+INIT void v86_callback_alloc(v86_callback fn, u16 *seg, u16 *off)
 {
     if (!v86_callback_try(fn, seg, off))
         panic("out of V86 callback stubs");
@@ -227,7 +227,7 @@ int v86_callback_try(v86_callback fn, u16 *seg, u16 *off)
  * fn takes when the interrupt's handler returns there with IRET. A V86
  * program that jumps to seg:off with an IRET frame of its own on the
  * stack makes the call and reaches fn once it is done. */
-int v86_int_stub(u8 vec, v86_callback fn, u16 *seg, u16 *off)
+INIT int v86_int_stub(u8 vec, v86_callback fn, u16 *seg, u16 *off)
 {
     if (ncallbacks + 2 > MAX_CALLBACKS || (ncallbacks + 2) * 4 > boot.stub_len)
         return 0;
@@ -414,7 +414,15 @@ static int string_io(struct regs *r, uptr ip)
     return 1;
 }
 
-NORETURN void v86_enter_dos(void)
+/* Not INIT: it frees what is. The stack is the kernel's own. */
+static NORETURN __attribute__((noinline)) void start_vm1(struct regs *init)
+{
+    mm_init_free();
+    kprintf("v86: entering VM 1 at %x:%x\n", init->cs, init->eip);
+    enter_v86_frame(&init->eip);
+}
+
+INIT NORETURN void v86_enter_dos(void)
 {
     static struct regs init;        /* VM 1's first client registers */
     init.eip = boot.rm_ip;
@@ -449,6 +457,5 @@ NORETURN void v86_enter_dos(void)
     vmm_gv86_close();               /* then the loader keeps what was used */
     registry_hives();               /* SYSTEM.DAT, USER.DAT from the loader */
     kfs_codepage();                 /* upper case of file names by the code page set there */
-    kprintf("v86: entering VM 1 at %x:%x\n", init.cs, init.eip);
-    enter_v86_frame(&init.eip);
+    start_vm1(&init);
 }

@@ -143,7 +143,7 @@ static void s_flat_sel(struct sregs *f)
 
 struct ddb v86mmgr_ddb = { .req_device = 6, .name = "V86MMGR " };
 
-void v86mmgr_services(void)
+INIT void v86mmgr_services(void)
 {
     static u32 tab[0x19];
     static const struct builtin_svc s[] = {

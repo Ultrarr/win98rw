@@ -204,7 +204,7 @@ static void s_cancel_to(struct sregs *f) { cancel(f->esi, 1); }
  * what is due runs and the call returns (our choice) */
 static void s_sleep(struct sregs *f) { (void)f; vmmev_run(); }
 
-void vmmev_services(void (*reg)(u32, void (*)(struct sregs *)))
+INIT void vmmev_services(void (*reg)(u32, void (*)(struct sregs *)))
 {
     reg(0x0E, s_global_event);      /* Schedule_Global_Event */
     reg(0x10, s_global_event);      /* Call_Global_Event */

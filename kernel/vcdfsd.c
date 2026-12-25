@@ -192,7 +192,7 @@ static u32 c_vcdfsd_deregister(struct cdfuncs *t)
     return 0;
 }
 
-void vcdfsd_services(void)
+INIT void vcdfsd_services(void)
 {
     static const struct builtin_svc s[] = { { 0, s_vcdfsd_version }, { 1, s_vcdfsd_info } };
     vmm_builtin(&vcdfsd_ddb, vcdfsd_tab, 4, s, 2);

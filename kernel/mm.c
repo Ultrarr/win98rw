@@ -20,9 +20,9 @@ static u32 nreserved;
 static u32 *pd;
 static u32 lin2phys(uptr lin, int pin);
 
-u32 boot_pd[1024] __attribute__((aligned(4096), section(".bss.pagealigned")));
-u32 boot_pt0[1024] __attribute__((aligned(4096), section(".bss.pagealigned")));
-extern char _kernel_end[];
+u32 boot_pd[1024] __attribute__((aligned(4096), section(".bss.init.page")));
+u32 boot_pt0[1024] __attribute__((aligned(4096), section(".bss.init.page")));
+extern char _init_end[], _text_end[], _bss_start[], _init_bss_end[], _kernel_end[];
 
 static void mark(u32 f, int used)
 {
@@ -147,7 +147,7 @@ u32 frame_alloc_raw(void)
 }
 
 /* The same for boot code that cannot go on without it. */
-u32 frame_must(void)
+INIT u32 frame_must(void)
 {
     u32 f = frame_alloc();
     if (!f)
@@ -1075,7 +1075,7 @@ void mm_free_pdes(u32 *pdes, u32 n)
 }
 
 /* The page table for 0-4 MiB belongs to the running VM (see vm.c). */
-COLD u32 mm_vm_pt(void) { return pd[0] & ~0xFFFu; }
+INIT u32 mm_vm_pt(void) { return pd[0] & ~0xFFFu; }
 
 void mm_set_vm_pt(u32 pt)
 {
@@ -1083,7 +1083,7 @@ void mm_set_vm_pt(u32 pt)
     write_cr3(V2P(pd));
 }
 
-COLD void mm_init(void)
+INIT void mm_init(void)
 {
     u32 total = 0x100000 + boot.ext_kb * 1024;
     if (total > 512u * 1024 * 1024)
@@ -1131,7 +1131,30 @@ COLD void mm_init(void)
         kprintf("mm: no memory from %p to 16 MiB\n", hole * 4096);
 }
 
-COLD int mm_selftest(void)
+/* The kernel's own code: until mm_init_free with what only the start
+ * runs, after it without (a VxD's image may be there) */
+static u32 text_start = KBASE + 0x100000;
+int in_kernel_text(u32 eip) { return eip >= text_start && eip < (u32)_text_end; }
+
+/* whole pages of [from, to), kernel addresses, become free memory */
+static u32 give_back(u32 from, u32 to)
+{
+    u32 n = 0;
+    for (u32 p = (from + 4095) & ~4095u; p + 4096 <= to; p += 4096, n++)
+        frame_free(V2P(p));
+    return n;
+}
+
+/* VM 1 is about to start: the code and the data of the start are not
+ * needed any more (common/init.h) */
+void mm_init_free(void)
+{
+    text_start = (u32)_init_end;
+    u32 n = give_back(KBASE + 0x100000, (u32)_init_end) + give_back((u32)_bss_start, (u32)_init_bss_end);
+    kprintf("mm: %u KiB of the kernel's start freed, %u KiB free\n", n * 4, nfree * 4);
+}
+
+INIT int mm_selftest(void)
 {
     volatile u8 *low = (volatile u8 *)P2V(0x500);
     u8 save = *low;

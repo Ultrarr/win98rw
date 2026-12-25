@@ -3,6 +3,7 @@
 #define KERNEL_H
 #include "types.h"
 #include "settings.h"
+#include "../common/init.h"
 #include <stdarg.h>
 
 /* regapi.c: registry hives and the registry for Win32 programs */
@@ -701,6 +702,8 @@ void dpmi_vif_watch(struct regs *r);        /* the timer: a vif left off too lon
 int v86_port_in(u16 port, int size, u32 *v);
 int v86_port_out(u16 port, int size, u32 v);
 int mm_selftest(void);
+void mm_init_free(void);                    /* the start is over: its code and data are freed */
+int in_kernel_text(u32 eip);                /* the kernel's own code, not a VxD's */
 
 /* cpu.c: I/O permission bitmap */
 void io_trap(u16 port, int trap);

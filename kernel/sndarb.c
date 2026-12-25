@@ -187,7 +187,7 @@ void sndarb_vendor_call(struct regs *r)
 
 /* A Sound Blaster named by BLASTER is the card from the start, so two DOS
  * VMs share it too before any Windows program asks for it. */
-void sndarb_init(void)
+INIT void sndarb_init(void)
 {
     if (setting_is_off(vmm_getenv("W98RW_SNDARB"))) {
         off = 1;

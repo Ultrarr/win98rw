@@ -151,7 +151,7 @@ static struct devnode *dn_new(const char *id, struct devnode *parent)
     return d;
 }
 
-struct devnode *cm_node_new(const char *id) { return dn_new(id, root); }
+INIT struct devnode *cm_node_new(const char *id) { return dn_new(id, root); }
 
 static struct logconf *lc_of(u32 h)
 {
@@ -264,26 +264,26 @@ static void to_cmconfig(struct logconf *l, struct cmconfig *c)
     }
 }
 
-static void add_io(struct logconf *l, u16 base, u16 n)
+static INIT void add_io(struct logconf *l, u16 base, u16 n)
 {
     struct io_res io = { 1, 12, base, (u16)(base + n - 1), 0, 4, 3,
              0xFFFF, n, base, (u16)(base + n - 1), 0, 4, 3 };
     cm_rd_add(l, ResType_IO, &io, sizeof io);
 }
 
-static void add_mem(struct logconf *l, u32 base, u32 n)
+static INIT void add_mem(struct logconf *l, u32 base, u32 n)
 {
     struct mem_res m = { { 1, 32, base, base + n - 1, 0, 0 }, ~(n - 1), n, base, base + n - 1, 0, 0 };
     cm_rd_add(l, ResType_Mem, &m, sizeof m);
 }
 
-static void add_irq(struct logconf *l, u8 irq)
+static INIT void add_irq(struct logconf *l, u8 irq)
 {
     u16 d[4] = { 0, irq, (u16)(1u << irq), 0 };
     cm_rd_add(l, ResType_IRQ, d, sizeof d);
 }
 
-static void add_dma(struct logconf *l, u8 ch)
+static INIT void add_dma(struct logconf *l, u8 ch)
 {
     u8 d[4] = { (u8)(ch >= 4 ? 1 : 0), ch, (u8)(1u << ch), 0 };
     cm_rd_add(l, ResType_DMA, d, sizeof d);
@@ -866,7 +866,7 @@ static u32 mm_true(void) { return 1; }
 struct ddb configmg_ddb = { .req_device = 0x33, .name = "CONFIGMG" };
 struct ddb mmdevldr_ddb = { .req_device = 0x44A, .name = "MMDEVLDR" };
 
-void configmg_services(void)
+INIT void configmg_services(void)
 {
     static u32 cm_tab[0x68], mm_tab[7];
     static const struct builtin_svc cms[] = { { 0, svc_version_4 } };
@@ -935,7 +935,7 @@ static struct devnode *display_dn, *monitor_dn;
  * a device DRVINST installed for its hardware id PCI\VEN_v&DEV_d, or for
  * the same chip at another place (PCI\VEN_v&DEV_d&SUBSYS_...: DRVINST /F
  * given the device by /H, or a card that moved to another slot). */
-static int ven_dev_of(const char *name, const char *vd)
+static INIT int ven_dev_of(const char *name, const char *vd)
 {
     for (; *vd; vd++, name++)
         if ((*name & ~0x20) != (*vd & ~0x20))
@@ -943,7 +943,7 @@ static int ven_dev_of(const char *name, const char *vd)
     return *name == 0 || *name == '&';
 }
 
-static void pnp_match(const char *node, u32 id)
+static INIT void pnp_match(const char *node, u32 id)
 {
     struct rkey *e = reg_open(reg_predef(HKEY_LOCAL_MACHINE), "Enum", 0);
     /* the standard adapter (stdvga.h) gives way to an installed driver */
@@ -993,7 +993,7 @@ int cm_pci_bus(u32 i)
  * the AGP card at 01:00.0 behind the 440BX bridge 00:01.0 is 000800,
  * cards behind a hub-to-PCI bridge at 00:1E.0 are 00F000, 08F000 ...
  * (configmg.md). */
-static void pci_node_id(u32 bus, u32 dev, u32 fn, char *n, u32 cap)
+static INIT void pci_node_id(u32 bus, u32 dev, u32 fn, char *n, u32 cap)
 {
     u32 id = pci_read(bus, dev, fn, 0), sub = pci_read(bus, dev, fn, 0x2C);
     u32 rev = pci_read(bus, dev, fn, 8) & 0xFF;
@@ -1017,7 +1017,7 @@ static void pci_node_id(u32 bus, u32 dev, u32 fn, char *n, u32 cap)
 
 /* The function's address ranges, I/O ranges and IRQ as a boot
  * configuration of d (and, if r, for NTKERN). */
-static void pci_boot_conf(struct devnode *d, u32 bus, u32 dev, u32 fn, struct ntk_dev *r)
+static INIT void pci_boot_conf(struct devnode *d, u32 bus, u32 dev, u32 fn, struct ntk_dev *r)
 {
     d->pci = 1;
     d->bus = bus;
@@ -1065,7 +1065,7 @@ static void pci_boot_conf(struct devnode *d, u32 bus, u32 dev, u32 fn, struct nt
 }
 
 /* PCI: what the function has is what it gets, in the same order. */
-static void pci_alloc_conf(struct devnode *d)
+static INIT void pci_alloc_conf(struct devnode *d)
 {
     struct logconf *a = cm_lc_add(d, ALLOC_LOG_CONF, 1), *b = d->lc;
     while (b && b->flags != BOOT_LOG_CONF)
@@ -1091,7 +1091,7 @@ static int key_says(struct rkey *sk, const char *name, const char *value);
 static const char *driver_list(struct rkey *sk);
 static int is_vxd_file(const char *s);
 
-static void pci_display_node(u32 bus, u32 dev, u32 fn)
+static INIT void pci_display_node(u32 bus, u32 dev, u32 fn)
 {
     u32 id = pci_read(bus, dev, fn, 0), irq = pci_read(bus, dev, fn, 0x3C) & 0xFF;
     char n[96];
@@ -1124,7 +1124,7 @@ static void pci_display_node(u32 bus, u32 dev, u32 fn)
 static struct devnode *pcivxd[MAX_PCIVXD];
 static u32 npcivxd;
 
-static void pci_vxd_node(u32 bus, u32 dev, u32 fn, const char *n, struct rkey *sk)
+static INIT void pci_vxd_node(u32 bus, u32 dev, u32 fn, const char *n, struct rkey *sk)
 {
     const char *drv = driver_list(sk);
     if ((drv ? !is_vxd_file(drv) : !key_says(sk, "Enumerator", "*CONFIGMG")) || npcivxd >= MAX_PCIVXD)
@@ -1146,7 +1146,7 @@ static void pci_vxd_node(u32 bus, u32 dev, u32 fn, const char *n, struct rkey *s
  * driver (DevLoader=*NTKERN in its driver key, as Windows 98's INFs for
  * WDM drivers write), which NTKERN.VXD starts at the end of the boot
  * (ntk.c). Other functions are left alone, as before. */
-static void pci_wdm_node(u32 bus, u32 dev, u32 fn)
+static INIT void pci_wdm_node(u32 bus, u32 dev, u32 fn)
 {
     u32 id = pci_read(bus, dev, fn, 0);
     char n[96];
@@ -1191,7 +1191,7 @@ static void pci_wdm_node(u32 bus, u32 dev, u32 fn)
  * DeviceDesc, CurrentDriveLetterAssignment) and a dynamic key pointing at
  * them. The first disk holds C:; the letters of the others are not known
  * here and are left out. */
-static void disk_nodes(void)
+static INIT void disk_nodes(void)
 {
     u32 n = peek8(0x475);
     struct rkey *e = reg_open(reg_predef(HKEY_LOCAL_MACHINE), "Enum", 1);
@@ -1219,7 +1219,7 @@ static void disk_nodes(void)
 }
 
 /* After the registry is loaded: the fixed disks and the PCI display adapters. */
-void configmg_pci(void)
+INIT void configmg_pci(void)
 {
     disk_nodes();
     if (!pci_present())
@@ -1261,7 +1261,7 @@ void configmg_pci(void)
  * configuration; its driver key says what Windows 98's INF says for one:
  * the device loader is IOS and the port driver ESDI_506.PDR (ios.c loads
  * it and hands it this node). The node's handle, 0 if none. */
-u32 configmg_ide_node(u32 ch)
+INIT u32 configmg_ide_node(u32 ch)
 {
     if (!root || ch > 1)
         return 0;
@@ -1314,7 +1314,7 @@ u32 configmg_display_node(char *driver, u32 cap)
 
 /* The DEFAULT key of the enabled display node's Windows 98 driver
  * (DevLoader=*vdd), for dispdrv.c; id gets the device id. */
-struct rkey *configmg_display_key(char *id, u32 cap)
+INIT struct rkey *configmg_display_key(char *id, u32 cap)
 {
     if (!display_dn || cm_disabled(display_dn->id))
         return NULL;
@@ -1328,7 +1328,7 @@ struct rkey *configmg_display_key(char *id, u32 cap)
 /* The monitor: a child of the display adapter's node, found once the
  * mini-VDD runs, as on Windows 98 SE (configmg.md, "The monitor's
  * devnode"). */
-static void monitor_boot(void)
+static INIT void monitor_boot(void)
 {
     u8 edid[EDID_SIZE];
     char id[sizeof display_dn->id];
@@ -1355,7 +1355,7 @@ u32 configmg_monitor(struct monitor_info *m, u32 w, u32 h, int any_rate)
 }
 
 /* The Device Manager shows the code; the desktop runs on VBE. */
-void configmg_display_failed(void)
+INIT void configmg_display_failed(void)
 {
     if (!display_dn)
         return;
@@ -1372,7 +1372,7 @@ static int same_file(const char *a, const char *b)
 }
 
 /* CONFIG_START through the config handler the driver registered. */
-static void config_start(struct devnode *d, struct ddb *dd, const char *file)
+static INIT void config_start(struct devnode *d, struct ddb *dd, const char *file)
 {
     d->driver = dd;
     u32 cr = vmm_ccall5(d->handler, CONFIG_START, CONFIG_START_FIRST_START, (u32)d, d->refdata, 0);
@@ -1388,7 +1388,7 @@ static void config_start(struct devnode *d, struct ddb *dd, const char *file)
 
 /* Offers a node to a driver: PNP_NEW_DEVNODE, then CONFIG_START through
  * the config handler it registers. */
-static void start_node(struct devnode *d, struct ddb *dd, const char *file)
+static INIT void start_node(struct devnode *d, struct ddb *dd, const char *file)
 {
     u32 eax = CR_SUCCESS;
     int ok = vmm_control(dd, PNP_NEW_DEVNODE, (u32)d, DLVXD_LOAD_DRIVER, 0, 0, &eax);
@@ -1412,7 +1412,7 @@ static void start_node(struct devnode *d, struct ddb *dd, const char *file)
  * driver valid selectors only after it. W98RW_VDD_PNP=0 turns this
  * off; a file name limits it to that mini-VDD. Never pick a VxD by load
  * order, or use the display setting to load a new one. */
-static void display_boot(struct ddb *const *devs, const char *const *files, u32 n)
+static INIT void display_boot(struct ddb *const *devs, const char *const *files, u32 n)
 {
     const char *name = vmm_getenv("W98RW_VDD_PNP");
     if ((name && name[0] == '0' && !name[1]) || !display_dn || cm_disabled(display_dn->id))
@@ -1438,7 +1438,7 @@ static void blaster_boot(struct ddb *const *devs, const char *const *files, u32 
 static void driver_of(struct devnode *d, struct ddb *const *devs, const char *const *files, u32 n);
 struct isares { u16 io[4], iolen[4]; u8 nio, irq, dma[2], ndma; };
 
-static void isa_node(const char *pnp, const struct isares *rs, struct ddb *const *devs, const char *const *files,
+static INIT void isa_node(const char *pnp, const struct isares *rs, struct ddb *const *devs, const char *const *files,
                      u32 n)
 {
     char id[80];
@@ -1559,7 +1559,7 @@ static struct ddb *load_driver(struct devnode *d, const char *name, struct ddb *
 
 /* The registry's drivers for the node: all are loaded and offered the
  * node, then the one that registered for it starts it. */
-static void driver_of(struct devnode *d, struct ddb *const *devs, const char *const *files, u32 n)
+static INIT void driver_of(struct devnode *d, struct ddb *const *devs, const char *const *files, u32 n)
 {
     char name[DRV_NAME];
     u32 problem = 0;
@@ -1625,7 +1625,7 @@ u32 cm_offer_driver(struct devnode *d)
     return d->driver || joystick ? 0 : CM_PROB_DEVLOADER_FAILED;
 }
 
-void configmg_boot(struct ddb *const *devs, const char *const *files, u32 n)
+INIT void configmg_boot(struct ddb *const *devs, const char *const *files, u32 n)
 {
     boot_devs = devs;
     boot_files = files;
@@ -1641,7 +1641,7 @@ void configmg_boot(struct ddb *const *devs, const char *const *files, u32 n)
 }
 
 /* Device nodes require explicit, valid ISA resources. */
-static int sound_resources(const struct isa_sound *cfg, struct isares *rs, u16 ports)
+static INIT int sound_resources(const struct isa_sound *cfg, struct isares *rs, u16 ports)
 {
     u32 base = sound_get(cfg, SOUND_BASE, ~0u);
     u32 irq = sound_get(cfg, SOUND_IRQ, ~0u);
@@ -1658,7 +1658,7 @@ static int sound_resources(const struct isa_sound *cfg, struct isares *rs, u16 p
  * node with those resources, unless the id has one already (BLASTER,
  * W98RW_WSS). docs/cleanroom/configmg.md, "Legacy devices from the
  * registry". display: only the first display adapter, as display_dn. */
-static void root_devices(struct ddb *const *devs, const char *const *files, u32 n, int display)
+static INIT void root_devices(struct ddb *const *devs, const char *const *files, u32 n, int display)
 {
     struct rkey *rk = reg_open(reg_predef(HKEY_LOCAL_MACHINE), "Enum\\ROOT", 0);
     for (u32 i = 0; rk; i++) {
@@ -1703,7 +1703,7 @@ static void root_devices(struct ddb *const *devs, const char *const *files, u32 
 
 /* After configmg_pci: a display adapter on the VL or ISA bus, which only
  * the registry knows. A PCI one comes first. */
-void configmg_root_display(void)
+INIT void configmg_root_display(void)
 {
     if (!display_dn)
         root_devices(NULL, NULL, 0, 1);
@@ -1714,7 +1714,7 @@ void configmg_root_display(void)
  * from W98RW_WSS=A I D (*PNPB007: the codec's 8 ports with the AdLib
  * ports, IRQ, DMA; QEMU's cs4231a is A530 I9 D3), as Windows 98's
  * detection would have found them. */
-static void blaster_boot(struct ddb *const *devs, const char *const *files, u32 n)
+static INIT void blaster_boot(struct ddb *const *devs, const char *const *files, u32 n)
 {
     for (u32 i = 0; i < npcivxd; i++)
         driver_of(pcivxd[i], devs, files, n);

@@ -10,7 +10,7 @@ static u32 panic_restart_s;         /* W98RW_PANICREBOOT: restart this long afte
 static char ring[32768];            /* the boot's log until klog.c opens its file */
 static u32 ring_pos;
 
-void con_init(int debugcon)
+INIT void con_init(int debugcon)
 {
     use_e9 = debugcon;
 }
@@ -51,7 +51,7 @@ void kprintf(const char *fmt, ...)
 }
 
 /* the settings (after the registry is read, v86.c) */
-void con_settings(void)
+INIT void con_settings(void)
 {
     const char *v = vmm_getenv("W98RW_PANICREBOOT");
     u32 s = 0;

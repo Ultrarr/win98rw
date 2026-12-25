@@ -33,7 +33,7 @@ struct vol *kfs_vol(u32 drive)
 
 /* ------------------------------------------------------------------ boot */
 
-static u32 sector0_sum(u32 dev, u32 *ok)
+static INIT u32 sector0_sum(u32 dev, u32 *ok)
 {
     struct bcb *b = bc_get(dev, 0, 0);
     *ok = b != NULL;
@@ -141,7 +141,7 @@ static COLD void scan_partitions(u32 dev)
         add_volume(dev, 0, (u32)(disk_sectors(dev) > 0xFFFFFFFFu ? 0xFFFFFFFFu : disk_sectors(dev)));  /* no partition table */
 }
 
-static void upcase_init(void)
+static INIT void upcase_init(void)
 {
     for (u32 i = 0; i < 128; i++)
         kfs_upcase[i] = (u8)(0x80 + i);
@@ -154,7 +154,7 @@ static void upcase_init(void)
  * the file system drivers have it. FreeDOS's own table is for code page
  * 437 only and made Latin letters of Cyrillic ones in a file's name; DOS
  * gets the right one too. */
-void kfs_codepage(void)
+INIT void kfs_codepage(void)
 {
     u32 cp = ifs_oemcp();
     for (u32 i = 0; i < 128; i++) {
@@ -544,7 +544,7 @@ static int fsd_leave(const struct vol *v, u32 letter)
 }
 
 /* the letter of USB disk dev's volume left to a driver, else -1 */
-int kfs_fsd_usb(u32 dev)
+INIT int kfs_fsd_usb(u32 dev)
 {
     for (u32 i = 0; i < nfsd; i++)
         if (fsd_left[i].dev == dev && dev >= DISK_USB0)
@@ -591,7 +591,7 @@ COLD u32 kfs_fsd_medium(u32 letter)
     return fsd_left[i].start;
 }
 
-int kfs_fsd_part(u32 dev, u32 start)
+INIT int kfs_fsd_part(u32 dev, u32 start)
 {
     for (u32 i = 0; i < nfsd; i++)
         if (fsd_left[i].dev == dev && fsd_left[i].start == start)
@@ -631,7 +631,7 @@ u32 kfs_fsd_serial(u32 drive)
     return i < nfsd ? fsd_left[i].serial : 0;
 }
 
-static u32 letters_of(const char *s)
+static INIT u32 letters_of(const char *s)
 {
     u32 m = 0;
     for (; s && *s; s++) {
@@ -642,7 +642,7 @@ static u32 letters_of(const char *s)
     return m;
 }
 
-COLD void kfs_init(void)
+INIT void kfs_init(void)
 {
     fsd_letters = letters_of(vmm_getenv("W98RW_FATFSD"));
     const char *sw = vmm_getenv("W98RW_DISK");

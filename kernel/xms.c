@@ -343,7 +343,7 @@ static void int2f_hook(struct regs *r)
     }
 }
 
-void xms_init(void)
+INIT void xms_init(void)
 {
     u16 s, o;
     for (u32 i = 0; i < 16; i++)

@@ -34,7 +34,7 @@
 static u16 stub_seg, stub_off;          /* INT 21h, then lfn_back */
 static void lfn_back(struct regs *r);
 
-void lfn_init(void)
+INIT void lfn_init(void)
 {
     if (!v86_int_stub(0x21, lfn_back, &stub_seg, &stub_off))
         kprintf("lfn: no V86 stub left: long file name opens go to DOS\n");

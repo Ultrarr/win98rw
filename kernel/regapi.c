@@ -35,7 +35,7 @@ static u32 dirty;                   /* bit 0 HKLM, bit 1 HKU */
 
 /* The kernel's own path, from the loader; returns the length of its
  * directory part, with the backslash. */
-u32 boot_path(char *path, u32 cap)
+INIT u32 boot_path(char *path, u32 cap)
 {
     uptr p = ((uptr)boot.kpath_seg << 4) + boot.kpath_off;
     u32 n = 0, dir = 0;
@@ -49,7 +49,7 @@ u32 boot_path(char *path, u32 cap)
     return dir;
 }
 
-void registry_boot(void) { reg_dir[boot_path(reg_dir, sizeof reg_dir)] = 0; }
+INIT void registry_boot(void) { reg_dir[boot_path(reg_dir, sizeof reg_dir)] = 0; }
 
 /* The hives go over whatever is in the tree (SYSTEM.REG, which config_load
  * reads as an import), so their values win. registry_hives_early (before
@@ -57,7 +57,7 @@ void registry_boot(void) { reg_dir[boot_path(reg_dir, sizeof reg_dir)] = 0; }
  * the loader's copies; registry_hives, called by config_load and once more
  * after vmm_init (without VxDs config_load does not run), reads them again
  * over SYSTEM.REG and frees them. */
-static void hives(int keep)
+static INIT void hives(int keep)
 {
     static const char *const names[2] = { "SYSTEM.DAT", "USER.DAT" };
     static const u32 roots[2] = { HKEY_LOCAL_MACHINE, HKEY_USERS };
@@ -77,8 +77,8 @@ static void hives(int keep)
     }
 }
 
-void registry_hives_early(void) { hives(1); }
-void registry_hives(void) { hives(0); }
+INIT void registry_hives_early(void) { hives(1); }
+INIT void registry_hives(void) { hives(0); }
 
 /* A win98rw setting (docs/SETTINGS.md): W98RW_name in the DOS environment
  * wins; otherwise the value name of HKLM\Software\win98rw\Settings, a

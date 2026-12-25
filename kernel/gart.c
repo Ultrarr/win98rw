@@ -133,7 +133,7 @@ void gart_pages_free(u32 lin)
 /* ------------------------------------------------------------- boot */
 
 /* The offset of a function's AGP capability (ID 2), 0 if it has none. */
-static u32 agp_cap(u32 bus, u32 dev)
+static INIT u32 agp_cap(u32 bus, u32 dev)
 {
     if (!(pci_read(bus, dev, 0, 4) >> 16 & 0x10))               /* no capability list */
         return 0;
@@ -149,7 +149,7 @@ static u32 agp_cap(u32 bus, u32 dev)
 
 /* An AGP display adapter: a display controller with the AGP capability.
  * *where gets bus << 16 | dev << 8 | capability offset. */
-static int agp_display(u32 *where)
+static INIT int agp_display(u32 *where)
 {
     for (u32 bus = 0; bus < 8; bus++)
         for (u32 dev = 0; dev < 32; dev++) {
@@ -171,7 +171,7 @@ static int agp_display(u32 *where)
  * the fastest rate both report and sideband addressing if both have it;
  * the master's request depth is the smaller of the two queue sizes.
  * Status bits: 0-2 rates, 9 SBA, 31-24 RQ. Command: 8 AGP_ENABLE. */
-static void agp_enable(void)
+static INIT void agp_enable(void)
 {
     u32 m, t = agp_cap(0, 0);
     if (!t || !agp_display(&m))
@@ -188,7 +188,7 @@ static void agp_enable(void)
     kprintf("gart: AGP command %x (bridge), %x (adapter %u:%u)\n", cmd, rq << 24 | cmd, mb, md);
 }
 
-void gart_boot(void)
+INIT void gart_boot(void)
 {
     const char *opt = vmm_getenv("W98RW_GART");     /* AUTO (default), ON, OFF */
     int force = opt && ((setting_is_on(opt) && !opt[2]) || (opt[0] == '1' && !opt[1]));

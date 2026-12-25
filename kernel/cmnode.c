@@ -138,7 +138,7 @@ static int taken(u32 type, const struct devnode *self, struct taken *t)
     return 1;
 }
 
-int cm_io_in_use(u32 port)
+INIT int cm_io_in_use(u32 port)
 {
     struct taken t;
     u32 a;
@@ -403,7 +403,7 @@ void cm_later(struct devnode *d, u8 what)
         process_event = vmmev_global_event(process_proc, 0);
 }
 
-void cm_booted(void)
+INIT void cm_booted(void)
 {
     cm_process();
     booted = 1;

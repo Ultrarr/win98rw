@@ -523,7 +523,7 @@ static void abs_io(struct regs *r, int write)
 static void int25_hook(struct regs *r) { abs_io(r, 0); }
 static void int26_hook(struct regs *r) { abs_io(r, 1); }
 
-static void hook(u32 n, void (*fn)(struct regs *), struct hook *old)
+static INIT void hook(u32 n, void (*fn)(struct regs *), struct hook *old)
 {
     u16 s, o;
     v86_callback_alloc(fn, &s, &o);
@@ -533,7 +533,7 @@ static void hook(u32 n, void (*fn)(struct regs *), struct hook *old)
     poke16(V(n * 4 + 2), s);
 }
 
-void kfs_disk_hooks(void)
+INIT void kfs_disk_hooks(void)
 {
     hook(0x13, int13_hook, &old13);
     hook(0x25, int25_hook, &old25);

@@ -34,7 +34,7 @@ static void (*vcall_hook)(struct ntk_vcall *c);
 u32 ntk_period;                     /* PIT counts NTKERN asks for (vtd.c), 0: none */
 
 /* CONFIGMG: a device for NTKERN, found while the PCI bus is scanned. */
-void ntk_add(const struct ntk_dev *d)
+INIT void ntk_add(const struct ntk_dev *d)
 {
     if (devs.n < NTK_MAX_DEVS)
         devs.dev[devs.n++] = *d;
@@ -221,7 +221,7 @@ void ntk_services(void)
 
 /* gart.c, while the system starts: NTKERN loads the GART miniport g->path
  * and fills in its entry points. 1 if it did. */
-int ntk_gart(struct ntk_gart *g)
+INIT int ntk_gart(struct ntk_gart *g)
 {
     if (!vmm_boot_io())
         return 0;
@@ -242,7 +242,7 @@ int ntk_gart(struct ntk_gart *g)
 }
 
 /* configmg_boot: load NTKERN.VXD and hand it the devices */
-void ntk_boot(void)
+INIT void ntk_boot(void)
 {
     if (!devs.n)
         return;

@@ -171,7 +171,7 @@ static void write_now(u32 most)
     last_ms = vtd_ms();
 }
 
-void klog_init(void)
+INIT void klog_init(void)
 {
     if (setting_off_or_zero(vmm_getenv("W98RW_LOGFILE"))) {
         kprintf("klog: no log file (W98RW_LOGFILE)\n");

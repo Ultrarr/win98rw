@@ -659,7 +659,7 @@ static void scan(void)
             ivol[d].claimed = (u8)kfs_cds_claim(d);     /* an empty CD drive: mounted when asked */
 }
 
-void ifs_boot(void)
+INIT void ifs_boot(void)
 {
     booted = 1;
     scan();
@@ -2727,7 +2727,7 @@ static void s_ring0_fileio(struct sregs *f)
 static void s_nc(struct sregs *f) { f->eflags &= ~EFL_CF; }
 static void s_cf(struct sregs *f) { f->eflags |= EFL_CF; }
 
-void ifs_services(void)
+INIT void ifs_services(void)
 {
     static const struct builtin_svc s[] = {
         { 0x00, s_version },
@@ -2814,7 +2814,7 @@ void ifs_services(void)
 
 u32 ifs_add_fsd(u32 mount_fn, u32 prio) { return add_prov(mount_fn, prio, 0); }
 u16 ifs_oem_to_uni(u8 b) { return to_uni(b, 1); }
-u32 ifs_oemcp(void) { cp_init(); return oemcp; }
+INIT u32 ifs_oemcp(void) { cp_init(); return oemcp; }
 u8 ifs_uni_to_oem(u16 c) { return from_uni(c, 1); }
 u16 ifs_upcase(u16 c) { return upc(c); }
 u32 ifs_meta_match(const u16 *pat, const u16 *name, u32 sem) { return c_meta_match(pat, name, sem); }

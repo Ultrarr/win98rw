@@ -106,7 +106,7 @@ void vm_add_instance(uptr a, u32 len)
         kprintf("vm: instance data at %x asked for with %u VMs, shared\n", a, vm_count);
 }
 
-static COLD void inst_init(void)
+static INIT void inst_init(void)
 {
     inst_add(0x000, 0x400);         /* interrupt vectors */
     inst_add(0x417, 0x27);          /* keyboard flags and buffer */
@@ -441,7 +441,7 @@ static void apply_traps(void)
 static uptr ebda_lin;
 static u32 ebda_len;
 
-static void ebda_init(void)
+static INIT void ebda_init(void)
 {
     uptr a = (uptr)peek16(0x40E) << 4;
     u32 kb = a ? peek8(a) : 0;
@@ -1012,7 +1012,7 @@ static void fpu_get(const struct vm *v)
         fpu_fresh();
 }
 
-static COLD void fpu_init(void)
+static INIT void fpu_init(void)
 {
     u16 sw = 0xFFFF;
     write_cr0(read_cr0() & ~0xCu);
@@ -2675,7 +2675,7 @@ int vga_mode_int10(struct regs *r)
     return 1;
 }
 
-static COLD void vbe_init(void)
+static INIT void vbe_init(void)
 {
     u16 s1, s2, s3;
     if (!v86_int_stub(0x10, mode_back, &mode_seg, &mode_off))
@@ -3037,7 +3037,7 @@ void vm_api_pm(struct regs *r, uptr es_base, uptr ds_base)
 
 /* --------------------------------------------------------------- init */
 
-COLD void vm_init(void)
+INIT void vm_init(void)
 {
     for (u32 i = 0; i < MAX_VMS; i++)
         vms[i].id = i + 1;

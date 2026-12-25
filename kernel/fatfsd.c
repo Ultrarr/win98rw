@@ -851,7 +851,7 @@ static int fat_mount_fsd(struct ioreq *ir)
 /* Below an FSD's own priority (IFSMgr_RegisterMount: 40h), so that
  * Windows 98's VFAT takes the volume when it is loaded; above the
  * kernel's ISO 9660 driver (our choice) */
-void fatfsd_init(void)
+INIT void fatfsd_init(void)
 {
     ifs_add_fsd((u32)fat_mount_fsd, 0x30);
 }

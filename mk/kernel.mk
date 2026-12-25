@@ -45,10 +45,11 @@ $(B)/kernel/%.o: kernel/%.asm
 	@mkdir -p $(B)/kernel
 	$(NASM) -f elf32 -w+all -o $@ $<
 
-$(B)/kernel.elf: $(KOBJS) kernel/kernel.ld
+$(B)/kernel.elf: $(KOBJS) kernel/kernel.ld tools/kerninit.py
 	$(CC) $(KERNEL_CFLAGS) -flto-partition=one -fuse-linker-plugin -nostdlib -static -no-pie \
-		-Wl,-z,noexecstack -Wl,--no-warn-rwx-segments -Wl,--build-id=none \
+		-Wl,-z,noexecstack -Wl,--no-warn-rwx-segments -Wl,--build-id=none -Wl,--emit-relocs \
 		-Wl,-T,kernel/kernel.ld -Wl,-Map,$(B)/kernel.map -o $@ $(KOBJS)
+	python3 tools/kerninit.py $@ || { rm -f $@; exit 1; }
 
 $(B)/W98RW.SYS: $(B)/kernel.elf
 	$(OBJCOPY) -O binary $< $@

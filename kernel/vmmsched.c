@@ -194,7 +194,7 @@ static u32 c_term_status(u32 thread)
     return v ? v->must_pend : 0;
 }
 
-void vmmsched_services(void (*creg)(u32, const void *), void (*reg)(u32, void (*)(struct sregs *)))
+INIT void vmmsched_services(void (*creg)(u32, const void *), void (*reg)(u32, void (*)(struct sregs *)))
 {
     reg(0x32, s_get_prio);          /* Get_Time_Slice_Priority */
     reg(0x33, s_set_prio);          /* Set_Time_Slice_Priority */

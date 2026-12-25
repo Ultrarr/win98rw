@@ -8,13 +8,22 @@ SECTIONS
     . = 0x100000;
     .boot : { *(.boot) }
     . += KBASE;
-    .text ALIGN(16) : AT(ADDR(.text) - KBASE) { *(.text*) }
+    /* what runs until VM 1 starts (common/init.h): together with .boot
+     * the first pages of the image, freed then */
+    .init.text ALIGN(16) : AT(ADDR(.init.text) - KBASE) { *(.init.text*) }
+    _init_end = .;
+    .text ALIGN(16) : AT(ADDR(.text) - KBASE) { *(.text.hot*) *(.text .text.*) *(.text.unlikely*) }
+    _text_end = .;
     .rodata ALIGN(16) : AT(ADDR(.rodata) - KBASE) { *(.rodata*) }
     .data ALIGN(16) : AT(ADDR(.data) - KBASE) { *(.data*) }
     _image_end = .;
     .bss ALIGN(4096) (NOLOAD) : AT(ADDR(.bss) - KBASE)
     {
         _bss_start = .;
+        *(.bss.init.page)
+        *(.bss.init)
+        . = ALIGN(4096);
+        _init_bss_end = .;
         *(.bss.pagealigned)
         *(.bss*)
         *(COMMON)

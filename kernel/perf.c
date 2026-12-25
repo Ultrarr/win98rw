@@ -196,7 +196,7 @@ void perf_query(struct rkey *k, const char *name)
 
 struct ddb perf_ddb = { .req_device = 0x48, .name = "PERF    " };
 
-void perf_services(void)
+INIT void perf_services(void)
 {
     static u32 perf_tab[5];
     static const struct builtin_svc perf[] = { { 0, svc_version_4 } };

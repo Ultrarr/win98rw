@@ -240,7 +240,7 @@ static int capacity(struct msd *m, u8 lun, u64 *sectors, u32 *bs)
 }
 
 int usbmsd_removable(u32 i) { return i < USBD_MAX && udisks[i].used && udisks[i].rmb; }
-const char *usbmsd_name(u32 i) { return i < USBD_MAX ? udisks[i].name : ""; }
+INIT const char *usbmsd_name(u32 i) { return i < USBD_MAX ? udisks[i].name : ""; }
 u32 usbmsd_seen(u32 i) { return i < USBD_MAX ? udisks[i].seen : 0; }
 int usbmsd_changed(u32 i) { return i >= USBD_MAX || !udisks[i].used || udisks[i].changed; }
 

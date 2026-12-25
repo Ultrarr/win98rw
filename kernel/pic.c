@@ -33,7 +33,7 @@ u16 pic_pending(void)
     return irr & ~imr & ~4u;
 }
 
-void pic_init(void)
+INIT void pic_init(void)
 {
     pic_bases(IRQ_BASE, IRQ_BASE + 8);
 }

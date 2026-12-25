@@ -219,7 +219,7 @@ static u32 w32_set_state(u32 suspend, u32 force)
 
 struct ddb vpowerd_ddb = { .req_device = 0x26, .name = "VPOWERD " };
 
-void vpowerd_services(void)
+INIT void vpowerd_services(void)
 {
     static u32 pow_tab[34];
     static const struct builtin_svc s[] = { { 0x00, version } };
