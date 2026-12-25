@@ -24,7 +24,7 @@
 | `dsound.c` | [DirectSound VxD primary](../cleanroom/vxd-services.md#20-the-directsound-devices-services-for-sound-vxds) for WINMM (vendor API 41Dh), DMA mapping, position, playback and cleanup |
 | `kdrv.c` | services for ring-3 drivers (vendor API 400h–405h, 40Ch–40Eh): clock, linear to physical address, IRQs with an acknowledge program (ports or memory-mapped registers) and a counter, device memory mapped uncached or write combining (PAT, else the variable MTRRs), the caching of physical ranges for VxDs, physically contiguous memory for bus masters |
 | `pcspk.c` | the PC speaker (vendor API 406h–40Bh): samples by pulse width from IRQ 0's fast path in `isr.asm` (the PIT at the carrier, the kernel's timer every k-th tick, `vtd.c`), the clock checked against the RTC while they play, tones |
-| `input.c` | the input queue for DirectInput and USER32 (vendor API 410h–415h): keys with their time from port 60h, the kernel's PS/2 mouse driver on IRQ 12, the game port read (port 201h) |
+| `input.c` | the input queue for DirectInput and USER32 (vendor API 410h–415h): keys with their time from port 60h, the kernel's PS/2 mouse driver on IRQ 12, the game port read (port 201h); keys that a program or a USB keyboard types, through the 8042 |
 | `vvga.c` | graphics in DOS windows: the virtual VGA, planar memory through an instruction emulator, the video BIOS in graphics modes, the picture for the window, full screen and back ([DOSGFX.md](../DOSGFX.md)) |
 | `vmouse.c` | INT 33h for the programs in DOS windows: the text cursor, the event handler, positions from the window or the PS/2 driver ([MOUSE.md](../MOUSE.md)) |
 | `ntk.c`, `ntkapi.h` | the kernel's side of the WDM layer ([WDM.md](../WDM.md)): devices with `DevLoader=*NTKERN`, loading `NTKERN.VXD` only for them, its IRQs and timer tick, vendor API 430h–438h for Win32 |
@@ -57,13 +57,41 @@
 | `dispdrv.c` | the installed display driver: its mini-VDD from the driver key, the `.DRV` for GDI32 and the marker of a start that did not finish ([cleanroom/vdd.md](../cleanroom/vdd.md#loading-the-installed-driver)) |
 | `config.c`, `regapi.c` | SYSTEM.INI and the registry for VxDs; the SYSTEM.DAT/USER.DAT hives and the registry for Win32 |
 | `com.c` | the serial port ([SERIAL.md](../SERIAL.md)): a 16550 UART on COM1-COM4 by IRQ, the kernel log and panics out of it, given up to a DOS program that touches it; vendor API 458h–45Dh |
-| `usb.c`, `usb.h`, `uhci.c`, `ohci.c`, `usbhid.c`, `usbmsd.c`, `usbser.c` | the USB stack ([USB.md](../USB.md)): UHCI and OHCI controllers (EHCI handed to its companions), polled from the timer, hubs, HID mice (into `input.c`) and keyboards (scan codes through the 8042), mass storage as disks of `kfsvol.c` (`DISK_USB0` and up), CDC-ACM, FTDI and CH340 serial adapters with the kernel log on the first one; vendor API 450h–455h |
+| `usb.c`, `usb.h`, `uhci.c`, `ohci.c`, `usbhid.c`, `usbmsd.c`, `usbser.c`, `usbgate.c` | the USB stack ([USB.md](../USB.md)): UHCI and OHCI controllers (EHCI handed to its companions), polled from the timer, hubs, HID mice (into `input.c`) and keyboards (scan codes through the 8042), mass storage as disks of `kfsvol.c` (`DISK_USB0` and up), CDC-ACM, FTDI and CH340 serial adapters with the kernel log on the first one; vendor API 450h–455h; without a controller all but `usbgate.c`, which answers for it, is freed |
 | `ata.c`, `bcache.c`, `fat.c`, `kfs.h`, `kio.c`, `kfs.c`, `kfsint.h`, `kfsvol.c`, `kfsdos.c`, `kfslock.c`, `kfsw32.c`, `kfsrange.c`, `mscdex.c` | the kernel's own disks ([cleanroom/disk.md](../cleanroom/disk.md)): the IDE/ATA driver (PIO, DMA, LBA28/48, CHS, by IRQ 14/15) and ATAPI CD-ROM drives ([cleanroom/isofs.md](../cleanroom/isofs.md)), the shared disk cache with lazy writes, FAT12/16/32, reads and flushes that give their caller up while the drive works (`kio.c`), and the glue: open files and the operations on them (`kfs.c`; `kfsint.h` is what its parts share), the volumes, their drive letters, changed media and the start (`kfsvol.c`), DOS's redirector calls (INT 2Fh AH=11h) for the served drives in every VM (`kfsdos.c`), INT 13h/25h/26h from the cache and volume locks that hand a drive back to DOS (`kfslock.c`), MSCDEX's INT 2Fh calls for the CD-ROM drives (`mscdex.c`), and the Win32 file calls (`kfsw32.c`, vendor API 420h–42Fh) and locked byte ranges (`kfsrange.c`, 481h) |
 | `pcivxd.c` (43h) | the PCI bus device's configuration space services for VxDs |
 | `pci.c` | PCI configuration space (`pci_read`, `pci_write`, and `pci_next`, the functions of a bus one after the other) for the kernel's drivers: disks, USB, CONFIGMG, the WDM layer |
-| `console.c`, `lib.c` | kernel log (port E9h in `/T` mode, a ring in memory, `panic`), a small libc and the text helpers the other files share (`str_add`, `file_base`, `hex_digit`, `snprintf`) |
-| `byteq.h` | the ring of bytes that `com.c`, `usbser.c` and `usbhid.c` keep |
+| `console.c`, `lib.c` | kernel log (port E9h in `/T` mode, a ring in memory: 32 KiB for the boot, 16 KiB once `klog.c` has its file; `panic`), a small libc and the text helpers the other files share (`str_add`, `file_base`, `hex_digit`, `snprintf`) |
+| `byteq.h` | the ring of bytes that `com.c`, `usbser.c` and `input.c` keep |
 | `apm.c`, `apmcall.asm` | the APM BIOS ([cleanroom/apm.md](../cleanroom/apm.md)): its 32-bit interface the loader connected, its events once a second from the timer, standby and suspend with the PICs, the PIT and the clocks set again on waking; vendor API 460h–463h |
 | `gart.c` | AGP's GART ([cleanroom/gart.md](../cleanroom/gart.md)): the host bridge's GART miniport from the registry (`GARTMiniports`), loaded by NTKERN at boot when there is an AGP display adapter; the VMM's GART services on it; vendor API 464h–467h for DirectDraw's nonlocal heaps |
 | `klog.c` | the kernel log in `C:\W98RW.LOG` on a kernel-managed IDE disk, made at start, written through the cache every 2 s and when the desktop ends, by polling on a panic ([Kernel log](../testing/boot.md#the-kernel-log)); vendor API 456h flushes it and the disk cache, 457h adds a program's trace line (`W98RW_TRACE=2`) |
 | `dpmivideo.c` | a read-only page directory of the desktop for display drivers that ask their mini-VDD for it: only the shared buffers the mini-VDD locked are translated ([cleanroom/ati-base.md](../cleanroom/ati-base.md)) |
+
+## Memory
+
+The kernel is never paged out, so what it does not need costs every machine.
+[`kernel.ld`](../../kernel/kernel.ld) lays it out in parts that live
+differently long:
+
+| Marked | What it is | Its memory |
+|---|---|---|
+| `INIT`, `INITBSS` ([`common/init.h`](../../common/init.h)) | code and zeroed data that only run until VM 1 starts | freed then (`mm_init_free` in `mm.c`) |
+| the objects in `KERNEL_USB` ([`mk/kernel.mk`](../../mk/kernel.mk)) | the USB stack | freed too when no controller was found; the rest of the kernel gets at it through `usbgate.c` |
+| `LAZY(group)` ([`types.h`](../../kernel/types.h)) | tables and buffers that many machines do not use, or not all of | each page at its first touch (`mm_lazy_fault`), at FF780000h. A frame is promised to it from the start, so the touch cannot fail. `V2P` does not work there; `mm_lin_to_phys` does |
+| `COLD` | rarely called functions | stays, compiled for size and away from the busy code |
+
+`tools/kerninit.py` checks each linked kernel: nothing that stays may call,
+or keep the address of, something that is freed. The build stops otherwise and names
+both sides. `tests/host/test_kerninit.py` tests the check.
+
+All files are optimized together at the link (`-flto`): for size, and for
+speed those in `KERNEL_HOT`. Assembly may call a C function
+only if it is not `static`; one that the compiler alone calls is marked `USED`.
+Interrupts, ports and CR0 are compiler barriers, as a caller in another file is no
+longer one. For a kernel with all its functions in the symbols, build with
+`make KERNEL_LTO=`.
+
+`fat_lookup` remembers where the last 64 names are, or that they are not
+there. Whatever adds or removes a name, or changes a FAT, calls
+`names_forget` or `fat_walk_forget`.

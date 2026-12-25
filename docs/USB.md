@@ -12,6 +12,7 @@ and a serial link for debugging.
 | `kernel/ohci.c` | OHCI host controllers (ALi, SiS, NEC, Apple, many laptops of 1998–2004) |
 | `kernel/usbhid.c` | HID mice and keyboards |
 | `kernel/usbmsd.c` | mass storage: flash drives and card readers as disks of the kernel's disk layer ([cleanroom/disk.md](cleanroom/disk.md)) |
+| `kernel/usbgate.c` | what the rest of the kernel calls: it answers without a controller, when the memory of the other files is freed ([the kernel's memory](structure/kernel.md#memory)) |
 | `kernel/usbser.c` | serial adapters: CDC-ACM, FTDI and CH340; the kernel log out of the first one; vendor API 452h–455h |
 | `tests/usbtest.c` | `USBTEST.EXE`, the automatic test (below) |
 

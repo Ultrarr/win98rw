@@ -19,6 +19,9 @@ typedef uint64_t u64;
 typedef int16_t s16;
 typedef int32_t s32;
 #define PACKED __attribute__((packed))
+#define COLD
+#define INIT
+#define LAZY(group)
 #include "../../kernel/kfs.h"
 
 #ifndef SECTORS

@@ -44,10 +44,17 @@ at 4 MiB.
 ## Where the memory goes
 
 At 4 MiB the kernel counts 3968 KiB (the emulator's BIOS keeps 128) and has
-1632 KiB free once it is loaded:
+2024 KiB free once it is loaded (1632 KiB when the runs above were made):
 
-- the kernel's image and static data take 1280 KiB from 1 MiB up: 673 KiB of
-  code and initialised data, 604 KiB of zeroed tables and buffers;
+- the kernel's image and static data take 884 KiB from 1 MiB up: 608 KiB of
+  code and initialised data, 276 KiB of zeroed tables and buffers. When the
+  first virtual machine starts, 152 KiB of that are freed: code and data that
+  only the start needs, the USB stack without a controller, most of the
+  log's ring. It was 1280 KiB, all of it for good, before the
+  [kernel was made smaller](structure/kernel.md#memory);
+- up to 252 KiB more of the kernel's tables and buffers get memory when they are
+  first used. Below 12 MiB the disk's two transfer buffers stay at 16 KiB
+  each;
 - the first megabyte belongs to DOS and the BIOS;
 - the disk cache is already at its floor of 128 KiB.
 
@@ -61,8 +68,7 @@ At 3 MiB 608 KiB are free after the kernel, too little for the
 [swap file's](SWAP.md) slot table, so there is nothing to page to.
 
 Left to do for 4 MiB, not planned yet: find why FM's start reads so much
-again and again, let a DOS window start with less free memory, and make the
-kernel's static data smaller.
+again and again, and let a DOS window start with less free memory.
 
 ## How it was measured
 

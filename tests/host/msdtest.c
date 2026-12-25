@@ -21,6 +21,16 @@ typedef int32_t s32;
 #define V2P(p) ((u32)(uintptr_t)(p))
 #include "../../kernel/kfs.h"
 #include "../../kernel/usb.h"
+/* without kernel/usbgate.c in front of them */
+#define usbmsd_changed_ usbmsd_changed
+#define usbmsd_flush_ usbmsd_flush
+#define usbmsd_name_ usbmsd_name
+#define usbmsd_quiet_ usbmsd_quiet
+#define usbmsd_ready_ usbmsd_ready
+#define usbmsd_removable_ usbmsd_removable
+#define usbmsd_rw_ usbmsd_rw
+#define usbmsd_sectors_ usbmsd_sectors
+#define usbmsd_seen_ usbmsd_seen
 
 static u32 now = 5000;
 static u32 vtd_ms(void) { return now; }

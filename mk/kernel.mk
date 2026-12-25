@@ -13,7 +13,6 @@ DEPFILES += $(KOBJS:.o=.d)
 # for speed (-O2) only the files whose code runs all the time: file calls,
 # memory, scheduling, interrupts and what a DOS program does to the machine.
 # Rare parts of those files are marked COLD (types.h) and are small as well.
-# tools/kernsize.py shows what takes the room.
 KERNEL_HOT := ata bcache clock cpu dpmi fat fmap heap kfs kfsdos kfsvol kfsw32 kio lib mm subst v86 vdd vm vmmsched vpic vpicd vtd vvga
 $(KERNEL_HOT:%=$(B)/kernel/%.o): KERNEL_OPT := -O2
 
@@ -24,6 +23,8 @@ $(KERNEL_HOT:%=$(B)/kernel/%.o): KERNEL_OPT := -O2
 # frame pointer: the crash log prints the stack and does not follow EBP.
 # The kernel reads and writes structures of DOS, VxDs and disks through
 # pointers of other types, hence -fno-strict-aliasing.
+# `make KERNEL_LTO=` builds it file by file, with every static function in
+# kernel.elf's symbols.
 KERNEL_OPT = -Os
 KERNEL_LTO := -flto -fomit-frame-pointer -fno-strict-aliasing
 # The USB stack is linked as it is, so that kernel.ld can keep it together

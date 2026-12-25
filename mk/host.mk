@@ -128,4 +128,4 @@ check-ci:
 check-settings:
 	$(call unittest,test_settings)
 check-survey:
-	$(call unittest,test_drvsurvey)
+	$(call unittest,test_drvsurvey test_kerninit)

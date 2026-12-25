@@ -160,7 +160,7 @@ on an IDE disk managed by the kernel. With a USB drive as C: or with
 file can then be from an older boot. On a supported drive the kernel
 saves the log as follows (`kernel/klog.c`):
 
-- every 2 seconds when there is something new (a long piece in parts of
+- every 2 seconds when there is something new, sooner when it is more than 2 KiB (a long piece in parts of
   0.5 KiB or more, one a timer tick, as interrupts are off meanwhile),
   when the desktop ends (`Shut Down`) and before a restart;
 - on a kernel panic, at once: the red `win98rw PANIC` line is the
@@ -168,7 +168,7 @@ saves the log as follows (`kernel/klog.c`):
   whatever it was doing (only on IDE disks addressed by LBA, which every
   CF/SD adapter is);
 - what the log said before the file could be made (the boot up to the
-  disk driver) comes first: the kernel keeps 32 KiB of it in memory.
+  disk driver) comes first: the kernel keeps 32 KiB of it in memory until then, 16 KiB afterwards.
 
 The file is 256 KiB, read-only, made again at each start; the log of the
 previous start becomes `C:\W98RW.OLD`. So after a crash the log is in

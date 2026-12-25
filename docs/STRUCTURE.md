@@ -190,8 +190,9 @@ and disk dependencies are in `mk/tests.mk`, `mk/host.mk` and `mk/images.mk`.
 
 How the parts are built:
 
-- kernel: C and NASM objects, linked with `kernel/kernel.ld`,
-  `kernel.map` next to it;
+- kernel: C and NASM objects, optimized together at the link with
+  `kernel/kernel.ld`, `kernel.map` next to it, checked by
+  `tools/kerninit.py` ([its memory](structure/kernel.md#memory));
 - our own VxDs (`TESTVXD.VXD`): an ELF object, linked with
   `tools/vxd.ld`; `tools/mkvxd.py` turns it into LE;
 - Win32: MinGW with `-nostdlib`; the system DLLs import only each other,
