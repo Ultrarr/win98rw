@@ -4,7 +4,7 @@ import re
 
 
 def prepare(vmm, driver):
-    service = "static void s_cur_vm(struct sregs *f) { f->ebx = handle(vm_cur); }"
+    service = "static void s_cur_vm(struct sregs *f) { f->ebx = handle(for_vm()); }"
     reverse = ".reverse:\n        mov     ecx, [esi + DP_cbInBuffer]"
     if vmm.count(service) != 1 or driver.count(reverse) != 1:
         raise ValueError("expected one Get_Cur_VM_Handle and one DIOCTEST reverse entry")
@@ -13,7 +13,7 @@ def prepare(vmm, driver):
     extern void v14_nested_service(struct sregs *);
     if (f->eax == 0x4E343156u)
         v14_nested_service(f);
-    f->ebx = handle(vm_cur);
+    f->ebx = handle(for_vm());
 }""")
     # The same call site is reached twice, once per live driver invocation.
     # Preserve even the flags and expose the saved register frame via EDX.

@@ -289,7 +289,9 @@ static void run(DWORD round)
     if (round == READ || round == MAPPED || round == OTHER) {
         open_device();
         launch(&a, round, 0, 77);
-        Sleep(250);
+        /* One disk request takes 250 ms now (KIO_SLOT_BYTES at tail_run.py's
+         * RATE), and the child begins one as it gets ready: ask in the middle. */
+        Sleep(125);
         terminate(&a);
         if (round == OTHER) {
             DWORD tid, code;

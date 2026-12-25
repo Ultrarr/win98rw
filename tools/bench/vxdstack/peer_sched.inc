@@ -20,7 +20,7 @@ static void v15_pm(const struct ct *t, const struct regs *r)
     u16 ss = (u16)r->ss;
     if (t->as != H->cur_as || (r->eflags & (EFL_VM | EFL_IF | EFL_TF)) != EFL_IF ||
         (r->cs & 3) != 3 || (ss & 3) != 3 || !sel_desc(ss) || sel_base(ss) ||
-        !dpmi_ss_big(ss) || !user_range(r->esp, 8) ||
+        !dpmi_ss_big(ss) || !prog_ok(r->esp, 8, 0) ||
         t->fs != (u16)r->fs || !sel_desc(t->fs) || !sel_base(t->fs))
         panic("V15 invalid thread context");
 }

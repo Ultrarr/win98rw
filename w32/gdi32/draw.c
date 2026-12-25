@@ -961,6 +961,16 @@ static struct look {
     struct brush_lines lines;
 } looks[LOOKS];
 
+static inline int same_look(const struct look_key *a, const struct look_key *b)
+{
+    const u32 *p = (const u32 *)a, *q = (const u32 *)b;
+    u32 v = 0;
+#pragma GCC unroll 16
+    for (unsigned i = 0; i < sizeof *a / 4; i++)
+        v |= p[i] ^ q[i];
+    return !v;
+}
+
 static struct look *brush_look(const struct dc *d, const struct gobj *o, int x, int y)
 {
     static u32 newest;
@@ -994,7 +1004,7 @@ static struct look *brush_look(const struct dc *d, const struct gobj *o, int x, 
     k.gen = screen_pal_gen;
     for (int i = 0; i < LOOKS; i++) {
         struct look *l = &looks[(newest - (u32)i) % LOOKS];
-        if (l->key.what == k.what && l->number && !memcmp(&l->key, &k, sizeof k))
+        if (l->key.what == k.what && l->number && same_look(&l->key, &k))
             return l;
     }
     if (!++newest)

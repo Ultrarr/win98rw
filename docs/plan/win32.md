@@ -617,6 +617,7 @@ does for pictures. Not started:
   Done ([#715](https://github.com/Ultrarr/win98rw/pull/715)): [16×16 in 0.06 to 0.08 ms](../BENCH.md#small-pictures-and-raster-operations-of-8-bit-pictures), the operations 28 to 54 (SE 48 to 64).
   Left: 16×16 with a raster operation and a pattern brush takes up to twice SE's time (0.21 to 0.34 ms, SE 0.13 to 0.27).
   Done ([#767](https://github.com/Ultrarr/win98rw/pull/767)): [0.12 to 0.17 ms](../BENCH.md#small-pictures-under-pattern-brushes) with a one-bit pattern (SE 0.13 to 0.18); hatches and patterns of colours, up to six times SE's time before, take up to 17% longer than on SE.
+  Done ([#829](https://github.com/Ultrarr/win98rw/pull/829)): [up to 5% longer](../BENCH.md#hatches-and-patterns-of-colours-at-16-and-24-bits).
 - **Hatched brushes** (`CreateHatchBrush`) filled with their plain colour, without the hatch.
   Done ([#591](https://github.com/Ultrarr/win98rw/pull/591)): [patterns, background mode and brush origin](../cleanroom/hatches.md)
   as on SE in all bitmap formats and on the screen. The same probe found the chord line of `Pie` and

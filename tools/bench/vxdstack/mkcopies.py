@@ -25,7 +25,7 @@ lab.mkdir(parents=True, exist_ok=True)
 dc = source("kernel/dioc.c")
 anchor = "static struct dioc *slot(void)"
 dc = splice(dc, anchor, '#include "roundtrip.inc"\n\n' + anchor)
-anchor = "        d->hwin32 = a[5];\n        u32 got = 0;"
+anchor = "        d->hwin32 = a[5];"
 dc = splice(dc, anchor, """        if (v14_route(d, r, a, in, out, &e))
             break;
 """ + anchor)
@@ -50,12 +50,12 @@ if mode in ("nested", "stress", "warm"):
     vmm, driver = prepare(vmm, driver)
 
 if mode in ("irq", "stress", "warm"):
-    anchor = "        vm_irq_kernel(irq);\n        return;"
-    cpu = splice(cpu, anchor, """        extern void v14_irq_observe(struct regs *, int);
-        v14_irq_observe(r, 0);
-        vm_irq_kernel(irq);
-        v14_irq_observe(r, 1);
-        return;""")
+    anchor = "    vm_irq_kernel(irq, in_vxd(r->eip));\n}"
+    cpu = splice(cpu, anchor, """    extern void v14_irq_observe(struct regs *, int);
+    v14_irq_observe(r, 0);
+    vm_irq_kernel(irq, in_vxd(r->eip));
+    v14_irq_observe(r, 1);
+}""")
     asm += "\n" + (src / "irq.asm").read_text(encoding="utf-8")
 
 guest = source("tests/dioctest.c")
