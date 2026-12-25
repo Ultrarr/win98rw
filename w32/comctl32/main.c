@@ -55,6 +55,14 @@ BOOL cc_notifyformat(HWND h)
     return p && SendMessageA(p, WM_NOTIFYFORMAT, (WPARAM)h, NF_QUERY) == NFR_UNICODE;
 }
 
+HGDIOBJ cc_share(HGDIOBJ h)
+{
+    static HGDIOBJ (WINAPI *share)(HGDIOBJ);
+    if (!share)
+        share = (void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_GdiShare");
+    return share && h ? share(h) : h;
+}
+
 HFONT cc_font(void)
 {
     static HFONT f;
@@ -62,7 +70,7 @@ HFONT cc_font(void)
         NONCLIENTMETRICSA nm;
         nm.cbSize = 340;              /* the structure as Windows 98 has it */
         if (SystemParametersInfoA(SPI_GETNONCLIENTMETRICS, 340, &nm, 0))
-            f = CreateFontIndirectA(&nm.lfMessageFont);
+            f = cc_share(CreateFontIndirectA(&nm.lfMessageFont));
         if (!f)
             f = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
         if (!f)

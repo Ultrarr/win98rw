@@ -36,6 +36,7 @@ COMPONENTS = {
     "DBGTEST": ("KERNEL32", "tests/dbgtest.c", "kernel32"),
     "EXITPROB": ("KERNEL32 / USER32", "tools/exitprobe/exitprobe.c", "exit"),
     "STKPROBE": ("KERNEL32", "tools/stkprobe/stkprobe.c", "exit"),
+    "GDIEND": ("GDI32 / USER32", "tests/gdiend.c", "exit"),
     "STRTPROB": ("KERNEL32 / USER32", "tools/startprob/startprob.c", "start"),
     "CONTEST": ("KERNEL32", "tests/contest.c", "kernel32"),
     "W16TEST": ("Win16", "tests/w16test.c", "w16"),

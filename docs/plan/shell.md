@@ -87,6 +87,7 @@ Done:
 | H37 | Done ([#782](https://github.com/Ultrarr/win98rw/pull/782)) | [Flush before a replaced file goes](../testing/shell.md#one-flush-for-many-files), in FM and `SHFileOperation`: one for 64 files. If the disk fails, the old files come back. Checked with a disk that fails every write. Many marked files moved to another drive share one flush too. |
 | H38 | Done ([#782](https://github.com/Ultrarr/win98rw/pull/782), [#814](https://github.com/Ultrarr/win98rw/pull/814)) | [Files sent over the serial link](../W98LINK.md#replacing-a-file) with `put` and `sync` arrive under another name and take their place whole, by the new REPLACE request of W98AGENT and W98SYNC. Checked on QEMU's COM1 and, for broken links, against an agent in memory; not over a cable. |
 | H39 | Done ([#826](https://github.com/Ultrarr/win98rw/pull/826)) | [A DOS window ended from outside](../testing/dos.md#a-dos-window-ended-from-outside) (`TerminateProcess`, Close Program) takes its DOS machine along: the memory, XMS blocks and open files come back and `DOSRUN` gets the machine to itself. |
+| H41 | Done ([#831](https://github.com/Ultrarr/win98rw/pull/831)) | [GDI objects a program did not delete](../testing/win32.md#gdi-objects-a-program-leaves) go when it ends. Found with DOS windows ended in graphics mode, it held for every program. |
 
 See [H01–H05](win32.md#h-stability-and-compatibility) for kernel, Win32
 and Win16 diagnostics.

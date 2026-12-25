@@ -51,6 +51,9 @@ static HIMAGELIST system_list(int small)
     HIMAGELIST l = ImageList_Create(s, s, ILC_COLORDDB | ILC_MASK, SI_N, 8);
     for (int i = 0; l && i < SI_N; i++)
         ImageList_ReplaceIcon(l, -1, shell_icon(i, small));
+    void (WINAPI *share)(HIMAGELIST) = (void *)GetProcAddress(GetModuleHandleA("COMCTL32.DLL"), "W98RW_ImageListShare");
+    if (share)
+        share(l);
     sys_list[small] = l;
     return l;
 }

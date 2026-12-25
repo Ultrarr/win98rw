@@ -122,10 +122,6 @@ static long kills(void)
     DWORD vms = machines(), warm = 0, last = 0;
     DeleteFileA(HANG_FILE);
     for (int i = 0; i < 3 * N; i++) {
-        /* graphics once, before the reference: GDI32 keeps the palette of a
-         * program that ends without deleting it, about 36 KiB */
-        if (i >= N && i % N == 0)
-            continue;
         kill_once(i, line[i % N], vms);
         Sleep(700);                     /* the kernel's read-ahead buffers go (see DRUNTEST) */
         last = free_kb();

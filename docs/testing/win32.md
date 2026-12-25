@@ -730,6 +730,38 @@ How it works now:
 
 Still different from SE: the exit code is the exception's.
 
+### GDI objects a program leaves
+
+When a process ends, however it ends, GDI32 deletes every object it made
+and did not delete: DCs first, then pens, brushes, fonts, bitmaps,
+palettes, regions, metafiles and colour spaces (`W98RW_ProcessEnd` in
+`w32/gdi32/obj.c`). Before #831 they all stayed until the next start of
+the system. What the system keeps for every program belongs to no process
+(`W98RW_GdiShare`): the brushes of the system colours, the fonts of titles,
+menus and dialogs, the DC of a window or class with its own, the picture
+under a window, a window's region, the images of icons and cursors, the
+clipboard's bitmaps and metafiles, and the system image lists of SHELL32.
+**New code in a DLL of the shared arena that keeps an object from one call
+to the next has to share it, too.**
+
+`GDIEND.EXE` (`tests/gdiend.c`, in `make test-exit` and the main run)
+starts a program that makes one of each, selects them into DCs, and exits
+or is ended with `TerminateProcess`. Then none of its handles names an
+object, the shared ones still work, and twelve more such programs keep
+4 KiB (5988 KiB without the clean-up; QEMU, P-MMX build, 32 MiB).
+
+The same program passes on Windows 98 SE (25 December, QuickInstall, QEMU,
+Pentium MMX, 64 MiB; `run=C:\WINDOWS\GDIEND.EXE` in `WIN.INI`, the result in
+`GDIEND.LOG`). SE deletes the same objects, and the file of an enhanced
+metafile that was never closed. What differs:
+
+- A Windows metafile stays on SE. Ours goes.
+- `GetDC`'s handles still name DCs there after the program's end.
+- A program ended from outside leaves the file of its unfinished enhanced
+  metafile here, closed. When it exits, the file goes as on SE.
+
+[Icons made with `CreateIcon`](#less-common-exports) stay on both.
+
 ## A program's own stack overflow
 
 `STKPROBE.EXE` (`tools/stkprobe/stkprobe.c`) starts itself once for each

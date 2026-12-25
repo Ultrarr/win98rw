@@ -274,6 +274,8 @@ $(B)/ttf/LSANS.TTF: scripts/ttfonts.sh
 # a DOS window opened and closed eleven times, with free memory after each
 # close (make test-dosloop: the 486 with 8 MiB)
 $(eval $(call window,DOSCYCLE,tests/doscycle.c))
+# the GDI objects of a program that ended without deleting them
+$(eval $(call window,GDIEND,tests/gdiend.c,,comctl32 shell32))
 # paging to the swap file (kernel/swap.c, docs/SWAP.md)
 $(eval $(call console,SWAPTEST,tests/swaptest.c))
 # an image too big for any memory (the shell's no-memory box)
