@@ -362,7 +362,7 @@ and 4 KiB copied by its DMA engine into the device and back).
 
 - Video overlays on the Cirrus chips.
 - Cursors other than the arrow (USER32's `SetCursor` shapes).
-- Text through the blitter's colour expansion for GDI.
+- [Text by the chip](#text) on chips other than the Cirrus ones.
 
 Check these capabilities through installed Windows 98 drivers.
 [Hardware 3D](plan.md#dx-7-hardware-3d) works in part, through the
