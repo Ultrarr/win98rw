@@ -181,15 +181,35 @@ EXPORT HINSTANCE WINAPI ShellExecuteA(HWND h, LPCSTR verb, LPCSTR file, LPCSTR p
     return (HINSTANCE)(INT_PTR)shell_exec(h, verb, file, params, dir, show, NULL);
 }
 
+/* SEE_MASK_IDLIST: what list l names, instead of a file */
+static int idlist_exec(LPSHELLEXECUTEINFOA e, HANDLE *proc)
+{
+    char path[MAX_PATH], line[MAX_PATH];
+    LPCITEMIDLIST l = e->lpIDList;
+    if (SHGetPathFromIDListA(l, path))
+        return shell_exec(e->hwnd, e->lpVerb, path, e->lpParameters, e->lpDirectory, e->nShow, proc);
+    if (!l)
+        return SE_ERR_FNF;
+    pidl_path(l, "", path);
+    int item = cpanel_item(path);
+    if (!path[0])
+        return run("FM.EXE", NULL, e->nShow, proc);     /* My Computer */
+    if (item < 0)
+        return SE_ERR_FNF;
+    snprintf_(line, sizeof line, "CONTROL.EXE %s", item ? cpanel_page[item - 1] : "");
+    return run(line, NULL, e->nShow, proc);
+}
+
 EXPORT BOOL WINAPI ShellExecuteExA(LPSHELLEXECUTEINFOA e)
 {
     if (!e || e->cbSize < sizeof *e) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    HANDLE p = NULL;
-    int r = shell_exec(e->hwnd, e->lpVerb, e->lpFile, e->lpParameters, e->lpDirectory, e->nShow,
-                       (e->fMask & SEE_MASK_NOCLOSEPROCESS) ? &p : NULL);
+    HANDLE p = NULL, *proc = (e->fMask & SEE_MASK_NOCLOSEPROCESS) ? &p : NULL;
+    int r = (e->fMask & SEE_MASK_INVOKEIDLIST) == SEE_MASK_IDLIST
+                ? idlist_exec(e, proc)
+                : shell_exec(e->hwnd, e->lpVerb, e->lpFile, e->lpParameters, e->lpDirectory, e->nShow, proc);
     e->hInstApp = (HINSTANCE)(INT_PTR)r;
     e->hProcess = p;
     if (r <= 32) {
@@ -387,6 +407,27 @@ LPITEMIDLIST pidl_of_path(const char *path)
     return (LPITEMIDLIST)p;
 }
 
+/* the items of a, then those of b */
+static LPITEMIDLIST pidl_join(LPCITEMIDLIST a, LPCITEMIDLIST b)
+{
+    UINT na = ILGetSize(a) - 2, nb = ILGetSize(b);
+    u8 *p = SHAlloc(na + nb);
+    if (p) {
+        memcpy(p, a, na);
+        memcpy(p + na, b, nb);
+    }
+    return (LPITEMIDLIST)p;
+}
+
+LPITEMIDLIST pidl_of_cpanel(void)
+{
+    LPITEMIDLIST a = pidl_of_path(MYCOMP_ITEM), b = pidl_of_path(CPANEL_ITEM);
+    LPITEMIDLIST r = a && b ? pidl_join(a, b) : NULL;
+    SHFree(a);
+    SHFree(b);
+    return r;
+}
+
 /* The path the items of list l name together, starting in base: each is
  * a drive or a whole path, or a name in the folder before it (programs
  * also join lists themselves, item after item). "" is My Computer. The
@@ -408,6 +449,28 @@ int pidl_path(LPCITEMIDLIST l, const char *base, char *out)
             path_add(out, name);
     }
     return n;
+}
+
+const char *const cpanel_page[CPANEL_PAGES] = { "display", "sound", "mouse", "drivers", "language", "joystick",
+                                                "settings", "devices" };
+
+int cpanel_item(const char *path)
+{
+    unsigned l = sizeof CPANEL_ITEM - 1;
+    if (strncmp_i(path, CPANEL_ITEM, l))
+        return -1;
+    if (!path[l])
+        return 0;
+    for (int i = 0; path[l] == '\\' && i < CPANEL_PAGES; i++)
+        if (!strcmp_(path + l + 1, cpanel_page[i]))
+            return i + 1;
+    return -1;
+}
+
+void cpanel_name(int item, char *out, unsigned n)
+{
+    if (!LoadStringA(shell_inst, (UINT)(IDS_CPANEL + item), out, (int)n))
+        strncpy_(out, item ? cpanel_page[item - 1] : "Control Panel", n);
 }
 
 void mycomp_name(char *out, unsigned n)
@@ -483,7 +546,11 @@ EXPORT LPITEMIDLIST WINAPI ILCombine(LPCITEMIDLIST a, LPCITEMIDLIST b)
         return ILClone(b);
     if (!b || *(const u16 *)b == 0)
         return ILClone(a);
-    if (pidl_path(a, "", pa) && !pa[0])
+    pidl_path(a, "", pa);
+    pidl_path(b, "", pb);
+    if (cpanel_item(pa) == 0 || cpanel_item(pb) == 0)
+        return pidl_join(a, b);
+    if (!pa[0])
         return ILClone(b);          /* in My Computer: a drive */
     if (!SHGetPathFromIDListA(a, pa) || !SHGetPathFromIDListA(b, pb))
         return NULL;
@@ -532,6 +599,8 @@ EXPORT BOOL WINAPI ILIsEqual(LPCITEMIDLIST a, LPCITEMIDLIST b)
         return FALSE;
     if (pidl_path(a, "", pa) && pidl_path(b, "", pb) && !pa[0] && !pb[0])
         return TRUE;                /* My Computer */
+    if (cpanel_item(pa) >= 0)
+        return cpanel_item(pa) == cpanel_item(pb);
     return SHGetPathFromIDListA(a, pa) && SHGetPathFromIDListA(b, pb) && ieq(pa, pb);
 }
 EXPORT LPITEMIDLIST WINAPI ILCreateFromPathA(LPCSTR p) { return pidl_of_path(p); }
@@ -545,7 +614,9 @@ EXPORT BOOL WINAPI SHGetPathFromIDListA(LPCITEMIDLIST l, LPSTR out)
         return FALSE;
     if (!pidl_path(l, "", out))     /* the empty list is the desktop */
         return folder_path(CSIDL_DESKTOPDIRECTORY, out, MAX_PATH, 0);
-    return out[0] != 0;             /* My Computer has no path */
+    if (cpanel_item(out) >= 0)
+        out[0] = 0;
+    return out[0] != 0;             /* My Computer and Control Panel have no path */
 }
 
 EXPORT HRESULT WINAPI SHGetSpecialFolderLocation(HWND h, int csidl, LPITEMIDLIST *out)
@@ -556,6 +627,8 @@ EXPORT HRESULT WINAPI SHGetSpecialFolderLocation(HWND h, int csidl, LPITEMIDLIST
         *out = SHAlloc(2);
     } else if ((csidl & 0xFF) == CSIDL_DRIVES) {
         *out = pidl_of_path(MYCOMP_ITEM);
+    } else if ((csidl & 0xFF) == CSIDL_CONTROLS) {
+        *out = pidl_of_cpanel();
     } else {
         if (!folder_path(csidl, p, sizeof p, 0))
             return E_INVALIDARG;

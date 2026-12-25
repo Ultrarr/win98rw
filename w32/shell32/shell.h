@@ -51,6 +51,16 @@ static inline const char *path_leaf(const char *p)
 
 /* My Computer's item: the name IShellFolder gives it for parsing */
 #define MYCOMP_ITEM "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"
+/* and Control Panel's, in My Computer; an applet is CPANEL_ITEM\page, the
+ * page by the word CONTROL.EXE takes */
+#define CPANEL_ITEM "::{21EC2020-3AEA-1069-A2DD-08002B30309D}"
+#define CPANEL_PAGES 8
+extern const char *const cpanel_page[CPANEL_PAGES];
+int cpanel_item(const char *path);              /* 0 Control Panel, 1 + page an applet, -1 neither */
+void cpanel_name(int item, char *out, unsigned n);
+LPITEMIDLIST pidl_of_cpanel(void);              /* from the desktop: My Computer, Control Panel */
+#define CPANEL_ATTRS (SFGAO_FOLDER | SFGAO_CANLINK)
+#define APPLET_ATTRS SFGAO_CANLINK
 LPITEMIDLIST pidl_of_path(const char *path);
 int pidl_path(LPCITEMIDLIST l, const char *base, char *out);
 void mycomp_name(char *out, unsigned n);
@@ -75,7 +85,7 @@ int lnk_put(const char *file, const struct lnk_info *in);
 enum { SI_DOC, SI_FOLDER, SI_PROGRAM, SI_DRIVE, SI_FLOPPY, SI_FOLDER_OPEN, SI_CDROM, SI_REMOVABLE,
        SI_RAMDISK, SI_FLOPPY525, SI_MYCOMPUTER, SI_DESKTOP, SI_DOS, SI_BATCH, SI_TEXT, SI_SETTINGS,
        SI_SYSTEM, SI_LIBRARY, SI_REGISTRY, SI_IMAGE, SI_WAVE, SI_MUSIC, SI_MIDI, SI_VIDEO,
-       SI_ARCHIVE, SI_FONT, SI_HELP, SI_CDAUDIO, SI_N };
+       SI_ARCHIVE, SI_FONT, SI_HELP, SI_CDAUDIO, SI_CONTROL, SI_N };
 #define SI_ICON_BASE 200
 HICON shell_icon(int which, int small);
 /* SHGetFileInfo, for SHELL.EXE's Start menu: a link's icon without the arrow */
@@ -91,5 +101,6 @@ HICON shell_icon(int which, int small);
 #define IDS_RESTART     111
 #define IDS_RESTARTCAP  112
 #define IDS_FLOPPY      113
+#define IDS_CPANEL      120     /* + 1 + page: the names of its applets */
 #define IDI_LINK        30      /* the arrow of a shortcut (SHGFI_LINKOVERLAY), by Windows' number */
 #endif

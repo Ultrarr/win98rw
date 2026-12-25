@@ -8,6 +8,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "shell.h"
+#include "../../tools/control/cplres.h"      /* its applets' icons */
 #include "../lib/ahead.h"
 #include <commctrl.h>
 
@@ -238,24 +239,44 @@ static HICON with_arrow(HICON h, int small)
     return r;
 }
 
+/* the icon CONTROL.EXE has for a page; NULL without it */
+static HICON applet_icon(int page, int small, int wait)
+{
+    static const BYTE id[CPANEL_PAGES] = { IDI_CPL_DISPLAY, IDI_CPL_SOUND, IDI_CPL_MOUSE, IDI_CPL_DRIVERS,
+                                           IDI_CPL_LANGUAGE, IDI_CPL_JOY, IDI_CONTROL, IDI_CPL_DEVICES };
+    char exe[MAX_PATH];
+    GetWindowsDirectoryA(exe, sizeof exe);
+    path_add(exe, "CONTROL.EXE");
+    return file_icon(exe, -id[page], small ? 16 : 32, NULL, wait);
+}
+
 EXPORT DWORD_PTR WINAPI SHGetFileInfoA(LPCSTR p, DWORD attr, SHFILEINFOA *fi, UINT cb, UINT f)
 {
     int wait = DLL_WAITS();
     char path[MAX_PATH];
     if (f & SHGFI_PIDL) {
-        if (p && pidl_path((LPCITEMIDLIST)p, "", path) && !path[0]) {   /* My Computer */
-            int s = (f & SHGFI_SMALLICON) != 0;
+        if (p && pidl_path((LPCITEMIDLIST)p, "", path) && (!path[0] || cpanel_item(path) >= 0)) {
+            /* My Computer, Control Panel and its applets */
+            int s = (f & SHGFI_SMALLICON) != 0, c = path[0] ? cpanel_item(path) : -1;
+            int si = c < 0 ? SI_MYCOMPUTER : SI_CONTROL;
             if (fi && cb >= sizeof *fi) {
                 if (f & SHGFI_ICON)
-                    fi->hIcon = CopyIcon(shell_icon(SI_MYCOMPUTER, s));
+                    fi->hIcon = (c > 0 ? applet_icon(c - 1, s, wait) : NULL);
+                if ((f & SHGFI_ICON) && !fi->hIcon)
+                    fi->hIcon = CopyIcon(shell_icon(si, s));
                 if (f & (SHGFI_ICON | SHGFI_SYSICONINDEX))
-                    fi->iIcon = SI_MYCOMPUTER;
+                    fi->iIcon = si;
                 if (f & SHGFI_ATTRIBUTES)
-                    fi->dwAttributes = SFGAO_FOLDER | SFGAO_HASSUBFOLDER | SFGAO_FILESYSANCESTOR;
-                if (f & SHGFI_DISPLAYNAME)
-                    mycomp_name(fi->szDisplayName, sizeof fi->szDisplayName);
+                    fi->dwAttributes = c < 0 ? SFGAO_FOLDER | SFGAO_HASSUBFOLDER | SFGAO_FILESYSANCESTOR
+                                         : c ? APPLET_ATTRS : CPANEL_ATTRS;
+                if (f & SHGFI_DISPLAYNAME) {
+                    if (c < 0)
+                        mycomp_name(fi->szDisplayName, sizeof fi->szDisplayName);
+                    else
+                        cpanel_name(c, fi->szDisplayName, sizeof fi->szDisplayName);
+                }
                 if (f & SHGFI_TYPENAME)
-                    fi->szTypeName[0] = 0;
+                    strncpy_(fi->szTypeName, c ? "" : "File Folder", sizeof fi->szTypeName);
             }
             return f & SHGFI_SYSICONINDEX ? (DWORD_PTR)system_list(s) : 1;
         }

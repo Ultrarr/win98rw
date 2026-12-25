@@ -968,8 +968,12 @@ static int start_device(const struct ntk_dev *nd, int index)
     p.Parameters.StartDevice.AllocatedResourcesTranslated = tr;
     s = pnp_call(pdo, IRP_MJ_PNP, IRP_MN_START_DEVICE, &p, NULL);
     ntk_log("ntoskrnl: %s START_DEVICE: %x\n", nd->id, s);
-    if (!NT_SUCCESS(s))
+    if (!NT_SUCCESS(s)) {
+        /* as Windows 98 SE: the driver is told to stop, and stays loaded */
+        memset(&p, 0, sizeof p);
+        pnp_call(pdo, IRP_MJ_PNP, IRP_MN_STOP_DEVICE, &p, NULL);
         return 0;
+    }
     ULONG_PTR info = 0;
     memset(&p, 0, sizeof p);
     pnp_call(pdo, IRP_MJ_PNP, IRP_MN_QUERY_PNP_DEVICE_STATE, &p, &info);
