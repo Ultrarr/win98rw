@@ -94,6 +94,7 @@ static inline void set_acc(u32 *eax, int size, u32 v)
 #define EFL_NT 0x4000
 #define EFL_VM 0x20000
 #define EFL_AC 0x40000
+#define EFL_ID 0x200000
 void gdt_init(void);
 u64 seg_desc(u32 base, u32 limit, u8 access, u8 flags);
 void gdt_set(int idx, u64 desc);
@@ -351,6 +352,7 @@ struct vm {
     u32 commit;                 /* its DOS program's commit goes on: the state (kfsw32.c), else 0 */
     u32 room;                   /* its DOS program's write waits for the cache: likewise */
     u8 vbase[2], icw1[2], step[2], vimr;    /* vpic.c */
+    u8 rd_isr;                  /* bit per PIC: reads of port 20h/A0h give the ISR (OCW3) */
     u8 tick_pending, kbd_pending, kbd_isr;
     u8 tick_isr;                /* a timer IRQ in service: 1 virtual, 2 also at the PIC */
     u8 tick_last;               /* the last IRQ delivered was the timer's */
@@ -447,6 +449,8 @@ int vm_peer_computes(void);             /* another VM does not wait for anything
 void vm_raise(struct regs *r, u32 irq);
 void vm_deliver_pending(struct regs *r);
 int vm_busy_above(struct vm *v, u32 irq);  /* a more urgent virtual line in service */
+u16 vm_in_service(const struct vm *v);  /* its lines in service, bit per IRQ, bit 2 the cascade */
+u16 vm_requested(const struct vm *v);   /* its lines requested and not yet delivered */
 void vm_irq0(struct regs *r);
 void vm_tick_waits(void);           /* before a wait in ring 0: an IRQ 0 being handled ends at the PIC */
 void vm_irq1(struct regs *r);
@@ -824,10 +828,12 @@ int dpmi_peer_computes(void);               /* kfs.c: another thread would go on
 int dpmi_host0_ready(void);                 /* vm.c: a Win32 thread can run */
 int dpmi_io_wake(struct regs *r);           /* a thread whose read ended runs now: 1; 0 none waits, -1 r may not be preempted */
 void vm_io_wake(struct regs *r);            /* ... a VM */
+int dpmi_host0_io_done(void);
 void kio_irq_wake(struct regs *r);          /* cpu.c: after the drive's interrupt and at ticks */
 void dpmi_null_exit(const struct regs *r);      /* cpu.c: the null-pointer page (dpmi.c) */
 int dpmi_null_fault(struct regs *r, u32 cr2);
 int dpmi_null_step(struct regs *r);
+int dpmi_if_step(struct regs *r);
 int dpmi_open_step(struct regs *r);         /* cpu.c, OPEN_STEP builds: a single step in open code */
 void dpmi_cold_fault(const struct regs *r, uptr at);
 /* cold.c: the pages that a window's message had to read */

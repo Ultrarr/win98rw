@@ -1232,6 +1232,12 @@ PCI interrupt.
    VxD-requested IRQ, while every owed tick is still delivered.
 5. A request for a masked line stays pending (IRR set) and is delivered
    when the VM unmasks it; a request cleared before delivery is dropped.
+6. A read of 20h or A0h (OCW3 0Ah/0Bh, kept per VM) shows the VM's virtual
+   lines together with the real chip's, so a handler that looks at the ISR
+   before its EOI sees its own line (PICTEST check 3). The keyboard line,
+   which we raise outside the chip for a VM, is ended by the first
+   non-specific or IRQ 1 EOI while it is in service: it is above IRQ 3-15,
+   and a nested keyboard handler must not end the sound card's line.
 
 ---
 

@@ -194,6 +194,7 @@ struct dpmi_host {
     u32 *pdes;                      /* its client range, out of the directory while another VM runs */
     u8 vif;                         /* the client's virtual interrupt flag */
     u32 vif_off_ms;                 /* when it was cleared (vtd_ms) */
+    u32 if_steps;                   /* > 0: single steps left to the POPF that sets vif again (if_step) */
     u16 up_sel;                     /* the locked stack for interrupts and callbacks from real mode */
     u16 exc_sel;                    /* the locked stack for exception handlers: a 16-bit or a DOS VM's client */
     /* a 16-bit client's DTA (1Ah, sel 0: DOS's own) and its INT 21h call */
@@ -264,6 +265,16 @@ static inline void vif_set(int on)
     if (H->vif && !on)
         H->vif_off_ms = vtd_ms_seen();
     H->vif = (u8)(on != 0);
+}
+
+/* The client leaves its way to a POPF (if_step in callbacks.inc) for the
+ * kernel or a handler: no single steps there. */
+static inline void if_steps_end(struct regs *r)
+{
+    if (H->if_steps) {
+        H->if_steps = 0;
+        r->eflags &= ~EFL_TF;
+    }
 }
 
 #define LDT_SEL(i) ((u16)(((i) << 3) | 7))

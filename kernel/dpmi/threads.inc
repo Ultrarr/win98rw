@@ -582,6 +582,16 @@ int dpmi_io_wake(struct regs *r)
     return 1;
 }
 
+/* vm.c: the disk wait of a Win32 thread ended while another VM ran */
+int dpmi_host0_io_done(void)
+{
+    struct dpmi_host *h = &host0;
+    for (u32 i = 0; h->active && i < h->ct_top; i++)
+        if (h->cts[i].state == CT_IOWAIT && h->cts[i].io_gen != kio_gen)
+            return 1;
+    return 0;
+}
+
 /* vm.c: a thread of the Win32 programs other than the current one can
  * run (VM 1 given up for the disk runs again then) */
 int dpmi_host0_ready(void)

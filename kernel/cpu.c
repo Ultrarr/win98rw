@@ -296,7 +296,7 @@ static void dispatch(struct regs *r)
     if (r->vec == 14 && page_fault(r, from_v86, from_client))
         return;
     if (r->vec == 1) {
-        if (from_client && (vbank_trap(r) || dpmi_null_step(r)))
+        if (from_client && (vbank_trap(r) || dpmi_null_step(r) || dpmi_if_step(r)))
             return;
 #ifdef OPEN_STEP
         if (from_client && dpmi_open_step(r))
