@@ -146,7 +146,8 @@ GetDriveType and INT 21h 4408h; other USB disks are fixed ones:
   disk that was only taken out and put back goes on with its open files.
 - What a closed file, a new directory, a delete or a rename changed is in
   the drive when the call returns. An open file's changes wait about a
-  second, as on the other disks.
+  second, as on the other disks. The write goes [in parts](cleanroom/disk.md#10-waiting-for-the-disk-without-stopping-the-others), with
+  other programs in between.
 
 A drive may keep what it was sent in a cache of its own. SYNCHRONIZE
 CACHE(10) for the whole medium makes it write that down (`usbmsd_flush`):
@@ -235,7 +236,7 @@ The same switches are on the Control Panel's win98rw Settings page
 
 `msdtest` (`make check-kernel`) runs `usbmsd.c` against models of devices
 that refuse SYNCHRONIZE CACHE, break off, say nothing or fail.
-[diskfault.sh](testing/win32.md#disk-faults) with `PARTS="usb usbfsd"` lets
+[diskfault.sh](testing/win32.md#disk-faults) with `PARTS="usb usbfsd usbbusy"` lets
 writes and flushes of an emulated stick fail. No real stick was tried.
 
 `usb.img` (`make images`), group `usb` of `scripts/test-qemu.sh`. QEMU

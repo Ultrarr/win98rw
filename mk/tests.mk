@@ -160,6 +160,7 @@ $(foreach p,$(DISKBG),$(eval $(call diskbg,$(word 1,$(subst :, ,$p)),$(word 2,$(
 $(eval $(call diskbg,LVTIME,lvtime,,comctl32))
 
 $(eval $(call dosbin,FAULTDOS.COM,tools/diskbg/faultdos.asm))
+$(eval $(call dosbin,FLUSHDOS.COM,tools/diskbg/flushdos.asm))
 $(eval $(call dll,LDGATE.DLL,tools/diskbg/ldowner.c,-DH03_GATE_DLL -e _entry@12))
 $(eval $(call dll,WAITDLL.DLL,tools/diskbg/waitdll.c,-e _entry@12))
 $(eval $(call vxd,WAITVXD.VXD,WAITVXD,tools/diskbg/waitvxd.asm,,,--dynamic))

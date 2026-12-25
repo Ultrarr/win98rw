@@ -424,6 +424,12 @@ LOCALCALL u32 k32_vcall1(u32 fn, u32 ebx);  /* one that takes only EBX and gives
 int pe_file_pages(void);                    /* pe.c: W98RW_FILEPAGES is not OFF */
 u32 k32_kio_handle(HANDLE h);               /* file.c: the kernel's handle behind a file handle, 0 if DOS has it */
 int k32_have_vendor(void);
+/* The close of a file that was written to on a removable disk writes it out.
+ * An API that the program itself calls (wait: K32_WAITS()) has that done
+ * first, while h is still open and others can run (file.c). */
+extern const volatile u32 *k32_removable;
+LOCALCALL void close_ahead(HANDLE h, u32 wait);
+#define CLOSE_AHEAD(h, wait) (*k32_removable && (wait) ? close_ahead(h, wait) : (void)0)
 extern const volatile u32 *k32_lent;        /* bit 0: the kernel's disk cache has borrowed memory */
 #define LENT_SHORT 2u                       /* bit 1: its swap file is needed soon, and not made, or has to grow */
 /* Before a call commits size bytes: the disk cache gives back what it

@@ -78,6 +78,11 @@ void node_used(struct fnode *f);
 void node_put(struct fnode *f);
 u32 sync_all(void);
 u32 flush_all(void);
+struct regs;
+int close_writes(const struct fnode *f);
+int commit(struct regs *r, u32 *keep, u32 devices, int *k);    /* kfsw32.c */
+int room_wait(struct regs *r, u32 *keep, u32 dev, u32 n);
+int commit_parts(struct regs *r, u32 *keep, u32 dev, int drive, int *k);
 int node_read(struct fnode *f, u32 pos, u8 *buf, u32 n, u32 *done);
 #define OPEN_SHARED 0x10000
 #define OPEN_W32 0x20000
