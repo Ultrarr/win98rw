@@ -45,7 +45,7 @@ extern char _kernel_end[];
  * it (docs/cleanroom/vxd-services.md, section 19). */
 #define CB_OFS 0x74u
 #define CB_ROOM (CB_SIZE - CB_OFS)
-static u8 cb_pages[MAX_VMS][CB_SIZE] __attribute__((aligned(4096)));
+static u32 cb_page[MAX_VMS];        /* a VM's page: its own from the first time the VM exists on */
 static u8 thcbs[MAX_VMS][256] __attribute__((aligned(16)));    /* thread handles */
 static u32 cb_next = 0x100;         /* first free byte for device CB areas */
 static struct regs *cur_frame;      /* the running VM's client registers */
@@ -62,7 +62,7 @@ static int boot_io;                 /* the loader's buffer is there: DOS file I/
 static int in_dyn_init;             /* Sys_Dynamic_Device_Init is being sent */
 static int ios_init;                /* IOS initialises its drivers (in Device_Init's time) */
 
-static u32 handle(struct vm *v) { return (u32)cb_pages[v->id - 1] + CB_OFS; }
+static u32 handle(struct vm *v) { return cb_page[v->id - 1] + CB_OFS; }
 static struct vmcb *cb(struct vm *v) { return (struct vmcb *)handle(v); }
 
 
@@ -1713,6 +1713,19 @@ int vmm_int2f(struct regs *r)
 }
 
 /* -------------------------------------------------------------- VMs */
+
+/* the page for a new VM's control block; 0: no memory for one */
+int vmm_vm_room(struct vm *v)
+{
+    u32 *at = &cb_page[v->id - 1];
+    if (!*at) {
+        u32 f = frame_alloc();
+        if (!f)
+            return 0;
+        *at = (u32)P2V(f);
+    }
+    return 1;
+}
 
 static void vm_cb_init(struct vm *v)
 {
@@ -3856,7 +3869,6 @@ static u32 reg_vxds(struct vxdsrc *src, u32 n)
 
 void vmm_init(struct regs *init)
 {
-    static struct le_image img[MAX_VXDS];
     static char files[MAX_VXDS][13];
     static struct vxdsrc src[MAX_VXDS];
     u32 n = boot.vxd_count;
@@ -3883,6 +3895,8 @@ void vmm_init(struct regs *init)
         gv86_base = gv86_next = ((uptr)boot.gv86_seg << 4) + boot.gv86_off;
         gv86_end = gv86_next + boot.gv86_len;
     }
+    if (!vmm_vm_room(&vms[0]))
+        panic("not enough memory to start");
     vm_cb_init(&vms[0]);
     vmm_active = 1;
     config_load(config_dir);
@@ -3907,27 +3921,32 @@ void vmm_init(struct regs *init)
     int want_ntkern = 0;            /* a VxD links to NTKERN's services (ntk.c) */
     for (u32 i = 0; i < n && ndevs < MAX_VXDS; i++) {
         struct vxdsrc b = src[i];
-        if (!le_load(P2V(b.phys), b.size, b.name, &img[ndevs]))
+        struct le_image *img = heap_alloc(sizeof *img, 1);
+        if (!img || !le_load(P2V(b.phys), b.size, b.name, img)) {
+            heap_free(img);
             continue;
-        struct ddb *d = (struct ddb *)img[ndevs].ddb;
+        }
+        struct ddb *d = (struct ddb *)img->ddb;
         u32 id = d->req_device;
         if (builtin_id(id)) {
             kprintf("vmm: %.8s is built into the kernel, not loaded\n", d->name);
-            le_unload(&img[ndevs]);
+            le_unload(img);
+            heap_free(img);
             continue;
         }
-        int dynamic = !b.is_static && (img[ndevs].mflags & 0x38000u) == 0x38000u;
+        int dynamic = !b.is_static && (img->mflags & 0x38000u) == 0x38000u;
         kprintf("vmm: %.8s version %u.%u, id %x, init order %x, sdk %x%s\n", d->name,
                 d->major, d->minor, d->req_device, d->init_order, d->sdk_version,
                 dynamic ? ", dynamic" : "");
-        if (!dynamic && !vmm_real_init(&img[ndevs], d)) {
-            le_unload(&img[ndevs]);
+        if (!dynamic && !vmm_real_init(img, d)) {
+            le_unload(img);
+            heap_free(img);
             continue;
         }
         if (minivdd && !cfg_stricmp(b.name, file_base(minivdd)))
-            mini_img = &img[ndevs];
-        want_ntkern |= ntk_links(&img[ndevs]);
-        st_img[nst_img++] = &img[ndevs];
+            mini_img = img;
+        want_ntkern |= ntk_links(img);
+        st_img[nst_img++] = img;
         u32 k = ndevs++;
         while (k && devs[k - 1]->init_order > d->init_order) {
             dev_move(k, k - 1);

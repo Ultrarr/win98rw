@@ -70,7 +70,7 @@ u32 vcpi_kstack;                    /* vcpisw.asm */
 static u32 tramp_phys[TRAMP_PAGES];
 static struct vcpi_tdata *td;
 static u32 *pool;                   /* count, then frames */
-static u32 owned[MAX_FRAMES / 32];  /* frames the client has (or the pool) */
+static u32 *owned;                  /* MAX_FRAMES bits: frames the client has (or the pool) */
 static u32 nowned;
 static u16 pic_client[2];           /* DE0Bh: where the client says the PIC is */
 u32 vcpi_switches;
@@ -90,7 +90,7 @@ static void own(u32 phys, int on)
 static int is_owned(u32 phys)
 {
     u32 f = phys >> 12;
-    return f < MAX_FRAMES && (owned[f / 32] >> (f % 32) & 1);
+    return owned && f < MAX_FRAMES && (owned[f / 32] >> (f % 32) & 1);
 }
 
 /* the trampoline pages, in VM 1's page table at VCPI_TRAMP */
@@ -104,6 +104,8 @@ static int tramp_init(void)
             kprintf("vcpi: %p is in use in VM 1\n", VCPI_TRAMP + i * 4096);
             return 0;
         }
+    if (!owned && !(owned = heap_alloc(MAX_FRAMES / 8, 1)))
+        return 0;
     for (u32 i = 0; i < TRAMP_PAGES; i++)
         if (!(tramp_phys[i] = frame_alloc())) {
             while (i)
@@ -153,7 +155,7 @@ static void vcpi_reset(void)
 
 static u32 take(void)
 {
-    if (mm_free_frames() <= RESERVE)
+    if (!owned || mm_free_frames() <= RESERVE)
         return 0;
     u32 f = frame_alloc();
     if (f)

@@ -88,7 +88,7 @@ void *memmove(void *d, const void *s, u32 n);
 int memcmp(const void *a, const void *b, u32 n);
 u32 strlen(const char *s);
 int stricmp_(const char *a, const char *b);
-static inline int is_sep(char c) { return c == '\\' || c == '/'; }     /* in a path */
+static inline __attribute__((always_inline)) int is_sep(char c) { return c == '\\' || c == '/'; }     /* in a path */
 static inline int upper(int c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
 int env_is(const char *name, const char *v);    /* api.c: the environment variable name is v, in any case */
 /* the headers of the image at base */

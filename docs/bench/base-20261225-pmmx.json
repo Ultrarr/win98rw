@@ -1,0 +1,35 @@
+{
+ "commit": "3b4f612",
+ "cpu": "pmmx",
+ "dlls": [
+  "GDI32.DLL",
+  "KERNEL32.DLL",
+  "USER32.DLL"
+ ],
+ "profiles": {
+  "pentium-32m": {
+   "boot_ms": 2239.613,
+   "dll_kb": 1652,
+   "file_find_us": 712.9,
+   "file_open_us": 87.4,
+   "file_read_ms": 2.098,
+   "file_small_us": 231.9,
+   "file_write_ms": 2.542,
+   "free_kb": 27352,
+   "icount_shift": 3,
+   "idle_cpu_pct": 0.326,
+   "kernel_kb": 741,
+   "launch_exit_ms": 1.333,
+   "launch_fm_ready_ms": 11.993,
+   "launch_window_ms": 2.649,
+   "ram_mb": 32,
+   "ui_post_us": 7.9,
+   "ui_send_us": 21.5,
+   "ui_window_ms": 0.8,
+   "used_kb": 5416
+  }
+ },
+ "qemu": "QEMU emulator version 11.1.0",
+ "source": "3b4f612 (#827 on main up to #823, 2026-12-25), full CI run 51789720006",
+ "system": "win98rw"
+}

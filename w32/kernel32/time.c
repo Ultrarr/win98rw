@@ -102,6 +102,18 @@ EXPORT BOOL WINAPI DosDateTimeToFileTime(WORD date, WORD time, LPFILETIME ft)
 
 LOCALCALL void dos_to_ft(u16 date, u16 time, LPFILETIME ft)
 {
+    /* a folder's files, three times each: without the general way's divisions */
+    static const u16 before[12] = { 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334 };
+    u32 h = time >> 11, min = time >> 5 & 63, sec = (time & 31u) * 2;
+    u32 y = date >> 9, m = (date >> 5 & 15u) - 1, d = (date & 31u) - 1;    /* from 1980, 0, 0 */
+    if (d < 28 && m < 12 && y < 120 && h < 24 && min < 60 && sec < 60) {
+        /* 138426 days from 1601 to 1980; every fourth year is a leap year until 2100 */
+        u32 days = 138426 + y * 365 + (y + 3) / 4 + before[m] + (m > 1 && !(y & 3)) + d;
+        u64 t = days * 864000000000ull + ((h * 60 + min) * 60 + sec) * 10000000ull;
+        ft->dwLowDateTime = (DWORD)t;
+        ft->dwHighDateTime = (DWORD)(t >> 32);
+        return;
+    }
     SYSTEMTIME st = dos_fields(date, time);
     if (!st.wDay || !SystemTimeToFileTime(&st, ft))
         ft->dwLowDateTime = ft->dwHighDateTime = 0;

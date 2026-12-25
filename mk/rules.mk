@@ -46,6 +46,17 @@ endef
 # Without what nothing uses, except in the DLLs that keep some of their
 # functions together (PROCESS_END in w32/lib/mini.h).
 dll_gc = $(if $(filter GDI32.DLL USER32.DLL WINMM.DLL,$1),,$(GC))
+
+# $(call code_order,DLL,list): the functions of the list first in the code
+# of $(B)/DLL (tools/codeorder.py): what the desktop runs is on fewer pages.
+# The DLL's compiler and linker need $(call code_order_flags,DLL).
+define code_order
+$(B)/$1.ld: $2 tools/codeorder.py mk/toolchain.mk
+	@mkdir -p $$(@D)
+	$(MINGW) -shared -nostdlib -Wl,--verbose 2>/dev/null | python3 tools/codeorder.py script $2 > $$@
+$(B)/$1: $(B)/$1.ld
+endef
+code_order_flags = -ffunction-sections -Wl,-T,$(B)/$1.ld
 define system_dll
 $(call pe_objects,$(basename $1),$3,$(GUIFLAGS) -Os $(dll_gc) $6)
 $(B)/$1: $$($(basename $1)_OBJS) $5

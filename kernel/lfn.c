@@ -679,7 +679,7 @@ static struct find {
     struct ifs_found f;
     u16 pat[256];
     u32 patn;
-} finds[NFIND];
+} *finds[NFIND];                        /* made when first needed, then kept */
 static u32 find_seq;
 
 static void find_free(struct find *s)
@@ -692,37 +692,41 @@ static void find_free(struct find *s)
 
 static struct find *find_new(void)
 {
-    struct find *o = &finds[0];
+    struct find *o = NULL;
     for (u32 i = 0; i < NFIND; i++) {
-        if (!finds[i].used)
-            return &finds[i];
-        if (finds[i].seq < o->seq)
-            o = &finds[i];
+        if (!finds[i] && !(finds[i] = heap_alloc(sizeof **finds, 1)))
+            break;
+        if (!finds[i]->used)
+            return finds[i];
+        if (!o || finds[i]->seq < o->seq)
+            o = finds[i];
     }
+    if (!o)
+        return NULL;
     find_free(o);                       /* all taken: the oldest gives way */
     return o;
 }
 
 static struct find *find_get(u32 h)
 {
-    if (h < FIND_H0 || h >= FIND_H0 + NFIND || !finds[h - FIND_H0].used)
+    if (h < FIND_H0 || h >= FIND_H0 + NFIND || !finds[h - FIND_H0] || !finds[h - FIND_H0]->used)
         return NULL;
-    return &finds[h - FIND_H0];
+    return finds[h - FIND_H0];
 }
 
 /* a program ended: its searches go */
 void lfn_exit(u16 psp)
 {
     for (u32 i = 0; i < NFIND; i++)
-        if (finds[i].used && finds[i].vm == vm_cur && finds[i].psp == psp)
-            find_free(&finds[i]);
+        if (finds[i] && finds[i]->used && finds[i]->vm == vm_cur && finds[i]->psp == psp)
+            find_free(finds[i]);
 }
 
 void lfn_vm_gone(struct vm *v)
 {
     for (u32 i = 0; i < NFIND; i++)
-        if (finds[i].used && finds[i].vm == v)
-            find_free(&finds[i]);
+        if (finds[i] && finds[i]->used && finds[i]->vm == v)
+            find_free(finds[i]);
 }
 
 static int name_match(const struct find *s, const struct ent *x)
@@ -866,6 +870,8 @@ static int find_first(struct regs *r, const char *full)
     if ((r->ecx & 0xFFFF) == A_VOL * 0x101 && subst_dir((u32)(full[0] - 'A')))
         return fail(r, E_NOMORE);
     struct find *s = find_new();
+    if (!s)
+        return fail(r, E_MEM);
     if ((k = find_begin(s, &w, r->ecx & 0xFF, r->ecx >> 8 & 0xFF)) != 0)
         return fail(r, k);
     s->vm = vm_cur;
@@ -876,8 +882,10 @@ static int find_first(struct regs *r, const char *full)
         find_free(s);
         return fail(r, E_FNF);
     }
-    u32 fl = find_fill(LIN(r->v86_es, r->edi), &x, r->esi & 0xFFFF);
-    SET16(r->eax, FIND_H0 + (u32)(s - finds));
+    u32 fl = find_fill(LIN(r->v86_es, r->edi), &x, r->esi & 0xFFFF), n = 0;
+    while (finds[n] != s)
+        n++;
+    SET16(r->eax, FIND_H0 + n);
     SET16(r->ecx, fl);
     return ok(r);
 }

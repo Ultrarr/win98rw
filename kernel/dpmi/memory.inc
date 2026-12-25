@@ -47,10 +47,12 @@ static int block_new(void)
  * blocks of other address spaces do not count. */
 static int block_at(u32 lin, u32 npages)
 {
-    for (int b = 0; b < H->blocks_top; b++)
-        if (H->blocks[b].used && (H->blocks[b].as == AS_SHARED || H->blocks[b].as == H->cur_as) &&
-            lin < H->blocks[b].lin + (H->blocks[b].npages + 1) * 4096 &&
-            H->blocks[b].lin < (u64)lin + (u64)npages * 4096)
+    const struct blk *k = H->blocks;
+    u64 end = (u64)lin + (u64)npages * 4096;
+    u32 last = end > 0xFFFFFFFFu ? 0xFFFFFFFFu : (u32)end - 1;     /* the last byte (npages is not 0) */
+    for (int b = 0; b < H->blocks_top; b++, k++)
+        if (k->lin <= last && lin < k->lin + (k->npages + 1) * 4096 && k->used &&
+            (k->as == AS_SHARED || k->as == H->cur_as))
             return b;
     return -1;
 }
@@ -256,14 +258,22 @@ int dpmi_unmap_shared(u32 lin)
 static int block_here(const struct blk *k) { return k->used && (k->as == AS_SHARED || k->as == H->cur_as); }
 
 /* [lin, lin + npages pages) lies in one block of memory the caller owns */
+static int holds(const struct blk *k, u32 lin, u32 npages)
+{
+    return lin >= k->lin && npages <= k->npages && (lin - k->lin) / 4096 <= k->npages - npages &&
+           block_here(k) && !k->phys_map;
+}
+
 static int block_holds(u32 lin, u32 npages)
 {
-    for (int b = 0; b < H->blocks_top; b++) {
-        const struct blk *k = &H->blocks[b];
-        if (block_here(k) && !k->phys_map && lin >= k->lin && npages <= k->npages &&
-            (lin - k->lin) / 4096 <= k->npages - npages)
+    static int last;                /* a loader asks about one image many times in a row */
+    if (last < H->blocks_top && holds(&H->blocks[last], lin, npages))
+        return 1;
+    for (int b = 0; b < H->blocks_top; b++)
+        if (holds(&H->blocks[b], lin, npages)) {
+            last = b;
             return 1;
-    }
+        }
     return 0;
 }
 

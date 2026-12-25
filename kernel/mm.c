@@ -55,10 +55,10 @@ static u32 free_in(u32 f, u32 end)
     return ~0u;
 }
 
-/* The lowest free frame, zeroed; the caller has checked that one may be
+/* The lowest free frame (frame_take: zeroed); the caller has checked that one may be
  * taken. A page that stays for long then lies among others, not in the
  * middle of the free memory that contiguous blocks come from. */
-static u32 frame_take(void)
+static u32 frame_take_raw(void)
 {
     u32 f = ~0u;
     if (nframes <= DMA_TOP + 2048) {
@@ -80,10 +80,16 @@ static u32 frame_take(void)
     if (f != ~0u) {
         mark(f, 1);
         nfree--;
-        memset(P2V(f * 4096), 0, 4096);
         return f * 4096;
     }
     panic("mm: frame accounting is broken (%u free, %u promised)", nfree, nreserved);
+}
+
+static u32 frame_take(void)
+{
+    u32 phys = frame_take_raw();
+    memset(P2V(phys), 0, 4096);
+    return phys;
 }
 
 /* A zeroed frame, or 0 when all free frames are promised: the caller
@@ -399,16 +405,22 @@ u32 mm_map_demand_n(uptr lin, u32 n, int writable, int committed)
         u32 i = (lin >> 12) & 1023, m = 1024 - i;
         if (m > n - done)
             m = n - done;
-        for (u32 k = 0; k < m; k++) {
-            if (committed && !mm_commit_frames() && !(bc_borrowed() && bc_reclaim(n - done) && mm_commit_frames()))
+        if (committed) {
+            u32 left = mm_commit_frames();
+            if (left < m && bc_borrowed() && bc_reclaim(n - done))
+                left = mm_commit_frames();
+            if (left < m)
+                m = left;
+            if (!m)
                 return done;
+            nreserved += m;
+        }
+        for (u32 k = 0; k < m; k++) {
             if (pt[i + k] & 1)
                 invlpg(lin + k * 4096);
             pt[i + k] = v;
-            if (committed)
-                nreserved++;
-            done++;
         }
+        done += m;
         lin += m * 4096;
     }
     return done;
@@ -498,7 +510,7 @@ int mm_fault(uptr lin, int user)
     if (!nfree)
         return 0;
     if (v & PTE_SWAP) {
-        u32 f = frame_take();
+        u32 f = frame_take_raw();
         if (swap_read(v >> 12, f)) {
             frame_free(f);
             return 0;
@@ -506,10 +518,9 @@ int mm_fault(uptr lin, int user)
         swap_slot_free(v >> 12);
         *pte = f | (v & 0x1Eu) | dirty_back(v) | 1;
     } else if (v & PTE_FILE) {
-        /* the promised frame, filled from the file (the rest of a page
-         * past the data stays zero); on failure the promise stays and the
-         * fault is the program's */
-        u32 f = frame_take();
+        /* the promised frame, all of it filled by fmap_read; on failure the
+         * promise stays and the fault is the program's */
+        u32 f = frame_take_raw();
         nreserved--;
         if (fmap_read(v >> 12, lin, P2V(f))) {
             frame_free(f);
@@ -552,16 +563,27 @@ int mm_file_pages_init(void)
     return frame_seg != NULL;
 }
 
-/* fmap.c: a committed page not touched yet (pte) becomes page of file
- * segment id; it keeps its promise. 0 if it is anything else (touched
- * already: it keeps what it has). */
-int mm_pte_to_file(u32 *pte, u32 id)
+/* fmap.c: the committed pages not touched yet of n from lin on become pages
+ * of file segment id; they keep their promise. Anything else keeps what it
+ * has (touched already). How many became the file's. */
+u32 mm_pages_to_file(uptr lin, u32 n, u32 id)
 {
-    u32 v = *pte;
-    if ((v & 1) || !(v & PTE_DEMAND) || (v & (PTE_SWAP | PTE_FILE | PTE_OUT)))
-        return 0;
-    *pte = id << 12 | (v & 0x1Eu) | PTE_FILE;
-    return 1;
+    u32 got = 0;
+    while (n) {
+        u32 *pte = pte_of(lin), m = 1024 - ((lin >> 12) & 1023);
+        if (m > n)
+            m = n;
+        for (u32 k = 0; pte && k < m; k++) {
+            u32 v = pte[k];
+            if ((v & (1 | PTE_DEMAND | PTE_SWAP | PTE_FILE | PTE_OUT)) != PTE_DEMAND)
+                continue;
+            pte[k] = id << 12 | (v & 0x1Eu) | PTE_FILE;
+            got++;
+        }
+        lin += m * 4096;
+        n -= m;
+    }
+    return got;
 }
 
 int mm_pte_swapped(u32 pte) { return !(pte & 1) && (pte & PTE_SWAP); }
@@ -726,6 +748,7 @@ u32 mm_unmap(uptr lin)
 void mm_unmap_n(uptr lin, u32 n, int free_frames)
 {
     int dropped = 0;
+    u32 promised = 0;
     while (n) {
         u32 pde = pd[lin >> 22], i = (lin >> 12) & 1023, m = 1024 - i;
         if (m > n)
@@ -734,8 +757,11 @@ void mm_unmap_n(uptr lin, u32 n, int free_frames)
             u32 *pt = (u32 *)P2V(pde & ~0xFFFu) + i;
             for (u32 k = 0; k < m; k++) {
                 u32 e = pt[k];
-                if (!e)
+                if (!(e & (1 | PTE_SWAP | PTE_FILE))) {     /* most of them: never touched */
+                    promised += (e & PTE_DEMAND) != 0;
+                    pt[k] = 0;
                     continue;
+                }
                 if (e & 1) {
                     if (free_frames)
                         frame_free(e & ~0xFFFu);
@@ -754,6 +780,7 @@ void mm_unmap_n(uptr lin, u32 n, int free_frames)
         lin += m * 4096;
         n -= m;
     }
+    nreserved -= promised;
     if (dropped)
         write_cr3(V2P(pd));     /* the CPU may keep the table's entries */
 }
@@ -1028,9 +1055,18 @@ void mm_swap_pdes(u32 *save, const u32 *load, u32 first, u32 n)
     write_cr3(V2P(pd));
 }
 
-/* Frees the page tables a saved set of entries points to. */
+/* Frees the page tables a set that mm_swap_pdes saved points to. */
 void mm_free_pdes(u32 *pdes, u32 n)
 {
+    u32 *l = pdes + PDSET_LIST;
+    if (l[0] != PDSET_ALL) {
+        for (u32 k = 1; k <= l[0]; k++)
+            if (pdes[l[k]] & 1) {
+                frame_free(pdes[l[k]] & ~0xFFFu);
+                pdes[l[k]] = 0;
+            }
+        return;
+    }
     for (u32 i = 0; i < n; i++)
         if (pdes[i] & 1) {
             frame_free(pdes[i] & ~0xFFFu);
