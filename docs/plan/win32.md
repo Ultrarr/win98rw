@@ -747,7 +747,7 @@ does for pictures. Not started:
   - KERNEL32's other ordinals (1 to 92, 99 to 122) and GDI32's 100 to
     104: no driver of the pack imports them
 - [ ] Colour matching itself (ICM can be turned on nowhere)
-- [x] Done (#PRNO): the [miter limit in metafiles](../cleanroom/pens.md#pens-and-the-miter-limit-in-metafiles):
+- [x] Done (#803): the [miter limit in metafiles](../cleanroom/pens.md#pens-and-the-miter-limit-in-metafiles):
   recorded, played and refused as on SE
 - [ ] Wide pens in a mapping mode whose two axes have different scales, and in
   a metafile played into a rectangle of other proportions: on SE the line is

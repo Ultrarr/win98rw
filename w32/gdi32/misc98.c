@@ -129,9 +129,9 @@ EXPORT DWORD WINAPI GetGlyphOutline(HDC h, UINT c, UINT f, LPGLYPHMETRICS gm, DW
 }
 
 /* How much longer than the pen's width the point of a mitred corner may be
- * (WidenPath and StrokePath, widen.c). Below 1: refused, without an error. */
-/* An enhanced metafile gets a record of a refused one too, a Windows
- * metafile knows no limit. */
+ * (WidenPath and StrokePath, widen.c). Below 1: refused, without an error;
+ * an enhanced metafile gets a record all the same. A Windows metafile
+ * knows no limit. */
 EXPORT BOOL WINAPI SetMiterLimit(HDC h, FLOAT limit, PFLOAT old)
 {
     struct dc *d = dc_get(h);
