@@ -6,7 +6,8 @@
  * Our model (a choice): an event or time-out is a slot; the timer
  * interrupt (vm_irq0), the end of a hardware interrupt a VxD took while
  * a VM ran (cpu.c) and Time_Slice_Sleep run what is due, oldest first,
- * with interrupts off, as IOS's time-outs run (ios.c). Events never run
+ * with interrupts off, as IOS's time-outs run (ios.c). A tick inside a
+ * VxD's own code runs the asynchronous time-outs only (vmmev_run_async). Events never run
  * inside the service that schedules them, so the Call_* services always
  * return a handle, and the conditions of priority events (PEF_WAIT_*)
  * hold trivially: one CPU, no critical section is ever owned across a
@@ -77,15 +78,12 @@ int vmmev_next(u32 *due)
 
 /* Run what is due. Each runs once, in the order it was made; a callback
  * may make new ones (they wait for the next run). */
-void vmmev_run(void)
+static void run(int async)
 {
-    if (running)
-        return;
     if (!nev) {
         waiting = 0;                /* cancelled */
         return;
     }
-    running = 1;
     u32 now = vtd_ms(), limit = seq;
     for (;;) {
         struct ev *e = 0;
@@ -98,7 +96,7 @@ void vmmev_run(void)
                 waiting = 1;
                 first_due = x->due;
             }
-            if ((int)(x->seq - limit) >= 0)
+            if ((int)(x->seq - limit) >= 0 || (async && x->kind != EV_TO_ASYNC))
                 continue;
             if (is_to(x->kind) && (int)(now - x->due) < 0)
                 continue;
@@ -124,9 +122,22 @@ void vmmev_run(void)
             r.ecx = now - c.due;    /* how late */
         vmm_call(c.proc, &r);
     }
-    running = 0;
     vtd_arm();
 }
+
+void vmmev_run(void)
+{
+    if (running)
+        return;
+    running = 1;
+    run(0);
+    running = 0;
+}
+
+/* The timer came while a VxD's own code ran with interrupts on: only
+ * asynchronous time-outs may interrupt that. The others would enter the
+ * VxD again in the middle of its work (VFAT's lists were damaged so). */
+void vmmev_run_async(void) { run(1); }
 
 /* From code that blocks in ring 0 waiting for a driver (IOS's synchronous
  * requests): what is due runs even inside another event's callback, as

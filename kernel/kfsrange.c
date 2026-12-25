@@ -232,7 +232,7 @@ static u32 c_conflict(u32 hard, const struct fmode *want, int (*next)(struct fmo
         int a = !(want->mode & 0x70), b = !(has.mode & 0x70);
         clash = a && b ? 0 : (hard && a != b) || share_clash(fsd_mode(want->mode), fsd_mode(has.mode));
     }
-    __asm__ volatile("cld");
+    __asm__ volatile("cli; cld");
     return clash ? E_SHARE : 0;
 }
 

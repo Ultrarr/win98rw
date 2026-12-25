@@ -286,6 +286,12 @@ u32 kio_range(u32 kh, u32 op, u32 at, u32 n);
  * done. Use it at the API's entry: K32_WAITS() */
 #define KIO_MAYWAIT 0x10000u
 #define K32_WAITS() ((u32)__builtin_return_address(0) < SHARED_ARENA ? KIO_MAYWAIT : 0u)
+/* Code the timer may interrupt though it is a system DLL's (nls.c has the
+ * rules): entered only when K32_WAITS() says that the program itself calls */
+#define OPEN_CODE __attribute__((noinline, section(".text$open_m")))
+#define ALWAYS_INLINE inline __attribute__((always_inline))
+void mem_fill_open(void *d, u32 v, u32 n);          /* mem.c */
+void mem_move_open(void *d, const void *s, u32 n);
 LOCALCALL u32 kio_call(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, const void *esi, void *edi);
 #define KIO_PATH 260            /* bytes of out: a file system driver takes long names */
 LOCALCALL int kio_path(const char *name, char *out);

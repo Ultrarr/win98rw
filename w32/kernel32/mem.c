@@ -758,18 +758,65 @@ static int blk_before(const struct heap *hp, const struct arena *a, const struct
     return 1;                           /* a place in no arena is stale */
 }
 
+/* What can take longer than a thread's turn, 1 MiB and more, for the
+ * program's own calls (open): in the code the timer may interrupt (k32.h) */
+OPEN_CODE void mem_fill_open(void *d, u32 v, u32 n)
+{
+    u32 a, c;
+    __asm__ volatile("rep stosl\n\tmovl %4, %%ecx\n\trep stosb"
+                     : "=&D"(a), "=&c"(c) : "0"(d), "1"(n >> 2), "r"(n & 3), "a"(v * 0x01010101u) : "memory");
+}
+
+/* A block that moves up over itself is moved in parts as long as the way it
+ * goes, the last one first: forwards each, as the direction flag must not be
+ * set where a fault may call the program's handler. */
+#define MOVE_PART 64                /* our choice: below it, dword by dword */
+OPEN_CODE void mem_move_open(void *d, const void *s, u32 n)
+{
+    typedef u32 __attribute__((may_alias, aligned(1))) dw;
+    u8 *dp = d;
+    const u8 *sp = s;
+    u32 way = (u32)(dp - sp), a, b, c;
+    if (way < n && way) {
+        if (way >= MOVE_PART) {
+            for (way &= ~3u; n > way; ) {
+                n -= way;
+                __asm__ volatile("rep movsl" : "=D"(a), "=S"(b), "=c"(c)
+                                 : "0"(dp + n), "1"(sp + n), "2"(way >> 2) : "memory");
+            }
+        } else {
+            for (; n >= 4; n -= 4)
+                *(dw *)(dp + n - 4) = *(const dw *)(sp + n - 4);
+            while (n--)
+                dp[n] = sp[n];
+            return;
+        }
+    }
+    __asm__ volatile("rep movsl\n\tmovl %5, %%ecx\n\trep movsb"
+                     : "=&D"(a), "=&S"(b), "=&c"(c) : "0"(dp), "1"(sp), "r"(n & 3), "2"(n >> 2) : "memory");
+}
+#define FILL(open, d, v, n) ((open) ? mem_fill_open(d, v, n) : (void)memset(d, v, n))
+#define MOVE(open, d, s, n) ((open) ? mem_move_open(d, s, n) : (void)memmove(d, s, n))
+
+/* A block of n bytes. HEAP_ZERO_MEMORY clears it from byte `keep` on, as
+ * the last step: the block is the caller's by then and the heap whole. */
+static void *heap_get(struct heap *hp, DWORD flags, SIZE_T n, u32 keep, int open);
+
 EXPORT LPVOID WINAPI HeapAlloc(HANDLE h, DWORD flags, SIZE_T n)
 {
     MAKE_ROOM(n);
+    struct heap *hp = heap_of(h);
+    return hp ? heap_get(hp, flags, n, 0, K32_WAITS() != 0) : NULL;
+}
+
 #ifdef K32_HEAPCHECK
-    struct heap *hcp = heap_of(h);
-    if (!hcp)
-        return NULL;
+static void *heap_alloc(struct heap *hp, DWORD flags, SIZE_T n, u32 keep, int open);
+static __attribute__((noinline)) void *heap_get(struct heap *hp, DWORD flags, SIZE_T n, u32 keep, int open)
+{
     if (n >= BLK_FREE - 20)
         return fail_null(ERROR_NOT_ENOUGH_MEMORY);
-    hc_check(hcp, (u32)__builtin_return_address(0));
-    void *heap_alloc(struct heap *hp, DWORD flags, SIZE_T n, SIZE_T ask);
-    u8 *r = heap_alloc(hcp, flags, n + 20, n);
+    hc_check(hp, (u32)__builtin_return_address(0));
+    u8 *r = heap_alloc(hp, flags, n + 20, keep, open);
     if (r) {
         struct blk *b = blk_of(r);
         b->used = n ? n : 1;
@@ -777,19 +824,17 @@ EXPORT LPVOID WINAPI HeapAlloc(HANDLE h, DWORD flags, SIZE_T n)
     }
     return r;
 }
-void *heap_alloc(struct heap *hp, DWORD flags, SIZE_T n, SIZE_T ask)
-{
-    (void)ask;
+static void *heap_alloc(struct heap *hp, DWORD flags, SIZE_T n, u32 keep, int open)
 #else
-    struct heap *hp = heap_of(h);
-    if (!hp)
-        return NULL;
+static void *heap_get(struct heap *hp, DWORD flags, SIZE_T n, u32 keep, int open)
 #endif
+{
     if (n > BLK_FREE - 16 - HEAP_PAD)
         return fail_null(ERROR_NOT_ENOUGH_MEMORY);
     u32 need = (n + HEAP_PAD + 15) & ~15u;
     u32 steps = 0;
     int fit = fit_of(need);
+    const struct blk *made = NULL;      /* the block of an arena made for this call */
     for (int pass = 0; pass < 2; pass++) {
         int seen_free = 0;
         for (struct blk *b = fit_start(hp, fit); b; b = b->next) {
@@ -813,6 +858,9 @@ void *heap_alloc(struct heap *hp, DWORD flags, SIZE_T n, SIZE_T ask)
             /* what must be committed: the body, or the part handed out
              * and the header of the rest */
             u32 have = blk_have(b), want = split ? need + sizeof *b : b->size;
+            /* pages never handed out read as zero: clearing them would only
+             * take memory for them before the program needs it */
+            u32 clear = b == made ? 0 : have;
             if (want > have) {
                 struct arena *a = arena_of(hp, b);
                 if (!a || (u32)(b + 1) + have != (u32)a + a->have ||
@@ -841,11 +889,13 @@ void *heap_alloc(struct heap *hp, DWORD flags, SIZE_T n, SIZE_T ask)
                 b->size = need;
             }
             heap_used(b, n);
-            if (flags & HEAP_ZERO_MEMORY)
-                memset(b + 1, 0, b->size);
+            if (clear > b->size)
+                clear = b->size;
+            if (flags & HEAP_ZERO_MEMORY && clear > keep)
+                FILL(open, (u8 *)(b + 1) + keep, 0, clear - keep);
             return b + 1;
         }
-        if (pass || steps >= 2000000 || !arena_new(hp, need))
+        if (pass || steps >= 2000000 || !(made = arena_new(hp, need)))
             break;
     }
     {
@@ -956,7 +1006,7 @@ EXPORT SIZE_T WINAPI HeapSize(HANDLE h, DWORD flags, LPCVOID p)
     return b && heap_of(h) && heap_block(h, b) ? b->used : (SIZE_T)-1;
 }
 
-EXPORT LPVOID WINAPI HeapReAlloc(HANDLE h, DWORD flags, LPVOID p, SIZE_T n)
+static void *heap_resize(HANDLE h, DWORD flags, void *p, SIZE_T n, int open)
 {
     struct blk *b = blk_of(p);
     if (!b || !heap_of(h) || !heap_block(h, b))
@@ -966,7 +1016,7 @@ EXPORT LPVOID WINAPI HeapReAlloc(HANDLE h, DWORD flags, LPVOID p, SIZE_T n)
     hc_check(heap_of(h), (u32)__builtin_return_address(0));
     if (n < BLK_FREE - 20 && n + 20 <= b->size) {
         if ((flags & HEAP_ZERO_MEMORY) && n > old)
-            memset((u8 *)p + old, 0, n - old);
+            FILL(open, (u8 *)p + old, 0, n - old);
         b->used = n ? n : 1;
         hc_fill(b, (u32)__builtin_return_address(0));
         return p;
@@ -976,19 +1026,20 @@ EXPORT LPVOID WINAPI HeapReAlloc(HANDLE h, DWORD flags, LPVOID p, SIZE_T n)
     if (n <= b->size - HEAP_PAD) {
 #endif
         if ((flags & HEAP_ZERO_MEMORY) && n > old)
-            memset((u8 *)p + old, 0, n - old);
+            FILL(open, (u8 *)p + old, 0, n - old);
         heap_used(b, n);
         return p;
     }
     if (flags & HEAP_REALLOC_IN_PLACE_ONLY)
         return fail_null(ERROR_NOT_ENOUGH_MEMORY);
-    void *q = HeapAlloc(h, flags, n);
+    void *q = heap_get((struct heap *)h, flags, n, old, open);
     if (!q)
         return NULL;
-    memcpy(q, p, old);
+    MOVE(open, q, p, old);
     HeapFree(h, 0, p);
     return q;
 }
+EXPORT LPVOID WINAPI HeapReAlloc(HANDLE h, DWORD flags, LPVOID p, SIZE_T n) { return heap_resize(h, flags, p, n, K32_WAITS() != 0); }
 
 /* Derive every block address from the arena bounds and sizes. Check
  * both links against that order without following a damaged link.
@@ -1040,19 +1091,22 @@ EXPORT BOOL WINAPI HeapValidate(HANDLE h, DWORD f, LPCVOID p)
 }
 EXPORT SIZE_T WINAPI HeapCompact(HANDLE h, DWORD f) { (void)h; (void)f; return 0x100000; }
 
-EXPORT HGLOBAL WINAPI GlobalAlloc(UINT f, SIZE_T n) { MAKE_ROOM(n); return HeapAlloc(GetProcessHeap(), (f & GMEM_ZEROINIT) ? HEAP_ZERO_MEMORY : 0, n); }
+/* the process heap for the Global and Local calls, whose ZEROINIT and MODIFY are the same bits */
+static struct heap *own_heap(void) { return (struct heap *)GetProcessHeap(); }
+#define ZEROINIT(f) ((f) & GMEM_ZEROINIT ? HEAP_ZERO_MEMORY : 0)
+EXPORT HGLOBAL WINAPI GlobalAlloc(UINT f, SIZE_T n) { MAKE_ROOM(n); return heap_get(own_heap(), ZEROINIT(f), n, 0, K32_WAITS() != 0); }
 EXPORT HGLOBAL WINAPI GlobalFree(HGLOBAL p) { return HeapFree(GetProcessHeap(), 0, p) ? NULL : p; }
 EXPORT LPVOID WINAPI GlobalLock(HGLOBAL p) { return p; }
 EXPORT BOOL WINAPI GlobalUnlock(HGLOBAL p) { (void)p; return TRUE; }
 EXPORT SIZE_T WINAPI GlobalSize(HGLOBAL p) { return HeapSize(GetProcessHeap(), 0, p); }
 /* GMEM_MODIFY / LMEM_MODIFY change the flags only: the block stays */
-EXPORT HGLOBAL WINAPI GlobalReAlloc(HGLOBAL p, SIZE_T n, UINT f) { if (f & GMEM_MODIFY) return p; return HeapReAlloc(GetProcessHeap(), (f & GMEM_ZEROINIT) ? HEAP_ZERO_MEMORY : 0, p, n); }
-EXPORT HLOCAL WINAPI LocalAlloc(UINT f, SIZE_T n) { MAKE_ROOM(n); return HeapAlloc(GetProcessHeap(), (f & LMEM_ZEROINIT) ? HEAP_ZERO_MEMORY : 0, n); }
+EXPORT HGLOBAL WINAPI GlobalReAlloc(HGLOBAL p, SIZE_T n, UINT f) { if (f & GMEM_MODIFY) return p; return heap_resize(own_heap(), ZEROINIT(f), p, n, K32_WAITS() != 0); }
+EXPORT HLOCAL WINAPI LocalAlloc(UINT f, SIZE_T n) { MAKE_ROOM(n); return heap_get(own_heap(), ZEROINIT(f), n, 0, K32_WAITS() != 0); }
 EXPORT HLOCAL WINAPI LocalFree(HLOCAL p) { return HeapFree(GetProcessHeap(), 0, p) ? NULL : p; }
 EXPORT LPVOID WINAPI LocalLock(HLOCAL p) { return p; }
 EXPORT BOOL WINAPI LocalUnlock(HLOCAL p) { (void)p; return TRUE; }
 EXPORT SIZE_T WINAPI LocalSize(HLOCAL p) { return HeapSize(GetProcessHeap(), 0, p); }
-EXPORT HLOCAL WINAPI LocalReAlloc(HLOCAL p, SIZE_T n, UINT f) { if (f & LMEM_MODIFY) return p; return HeapReAlloc(GetProcessHeap(), (f & LMEM_ZEROINIT) ? HEAP_ZERO_MEMORY : 0, p, n); }
+EXPORT HLOCAL WINAPI LocalReAlloc(HLOCAL p, SIZE_T n, UINT f) { if (f & LMEM_MODIFY) return p; return heap_resize(own_heap(), ZEROINIT(f), p, n, K32_WAITS() != 0); }
 
 #define STATUS_PARTS 1000           /* programs that change the FAT all the time start the count again */
 
@@ -1107,9 +1161,9 @@ EXPORT HGLOBAL WINAPI GlobalHandle(LPCVOID p) { return (HGLOBAL)p; }
 /* Windows 98's KERNEL32 has the Rtl memory functions too (forwarded to
  * NTDLL on NT) */
 /* (exported under their names by kernel32.def) */
-void WINAPI K32RtlZeroMemory(void *d, SIZE_T n) { memset(d, 0, n); }
-void WINAPI K32RtlFillMemory(void *d, SIZE_T n, BYTE v) { memset(d, v, n); }
-void WINAPI K32RtlMoveMemory(void *d, const void *s, SIZE_T n) { memmove(d, s, n); }
+void WINAPI K32RtlZeroMemory(void *d, SIZE_T n) { FILL(K32_WAITS(), d, 0, n); }
+void WINAPI K32RtlFillMemory(void *d, SIZE_T n, BYTE v) { FILL(K32_WAITS(), d, v, n); }
+void WINAPI K32RtlMoveMemory(void *d, const void *s, SIZE_T n) { MOVE(K32_WAITS(), d, s, n); }
 
 EXPORT UINT WINAPI GlobalFlags(HGLOBAL h) { (void)h; return 0; }
 /* Win32 memory does not move: the largest free block is what is free */

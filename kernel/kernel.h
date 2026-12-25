@@ -429,7 +429,7 @@ u32 vmclip_api(u32 fn, struct regs *r, uptr es_base, uptr ds_base, int pm);
 int vm_fault_exit(struct regs *r, u32 vec);   /* a DOS VM's fatal V86 fault: it ends */
 int vm_irq_owed(void);
 u16 pic_pending(void);
-void vm_irq_kernel(u32 irq);              /* vcpi.c: INT 67h AH=DEh */
+void vm_irq_kernel(u32 irq, int in_vxd);  /* vcpi.c: INT 67h AH=DEh */
 void pic_bases(u8 master, u8 slave);      /* pic.c */
 extern u32 ems_stats_calls;
 extern struct vm *vm_cur, *vm_focus;
@@ -446,7 +446,7 @@ int vm_busy_above(struct vm *v, u32 irq);  /* a more urgent virtual line in serv
 void vm_irq0(struct regs *r);
 void vm_tick_waits(void);           /* before a wait in ring 0: an IRQ 0 being handled ends at the PIC */
 void vm_irq1(struct regs *r);
-void vm_irq_kernel(u32 irq);                /* an IRQ while ring-0 code waits */
+void vm_irq_kernel(u32 irq, int in_vxd);    /* an IRQ while ring-0 code waits */
 int vm_nm(struct regs *r);                  /* #NM: lazy FPU switch */
 void vm_fpu_switch(u8 *save, u8 *save_valid, const u8 *load, u8 load_valid);
 void vm_fpu_detach(void);                  /* before threads' images move or are cleared (dpmi.c) */
@@ -870,6 +870,7 @@ int ntk_irq(u32 irq);                       /* 1 if NTKERN has the line */
 void ntk_tick(void);                        /* from IRQ 0 */
 void vmmev_run(void);                       /* vmmev.c: VxD events and time-outs that are due */
 int vmmev_next(u32 *due);                    /* when the first of them is due (vtd_ms), 0: none */
+void vmmev_run_async(void);                 /* inside a VxD: asynchronous time-outs only */
 void vmmev_run_blocked(void);               /* the same while ring 0 blocks inside one */
 void ntk_vendor_call(struct regs *r);       /* vendor API 430h-43Fh */
 void dioc_vendor_call(struct regs *r);      /* vendor API 440h-447h (dioc.c) */

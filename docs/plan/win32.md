@@ -515,7 +515,7 @@ when enabling each new operation.
 | ID | State | Change and acceptance check |
 |---|---|---|
 | H08a | Sampled during H02–H03 | [Shared PCs with another process runnable](../BENCH.md#stage-0-follow-up) include vendor return sites. [Re-entry review](../testing/win32.md#where-to-trace-the-waits) covers the measured paths. Apply it again before each new switch point. |
-| H08b | Done ([#555](https://github.com/Ultrarr/win98rw/pull/555)) | [Text conversions](../BENCH.md#h08b-text-conversions): one call held every other program up for 0.45–3.3 s on the 486, and the timer now switches inside it, with gaps of 11–13 ms as on SE. On in the ordinary build. The other calls measured there keep the exclusion ([left](#left-from-h08b)). Original check: Repeat the H08a measurement. Start with a slow computation on private data. Opt in only the reviewed region. Keep nested calls, exceptions and exits balanced. Check timer, disk wake and watchdog decisions together in [threads.inc](../../kernel/dpmi/threads.inc). Force switches at entry, inside and on exit. The peer must progress and the result must match uninterrupted execution. |
+| H08b | Done ([#555](https://github.com/Ultrarr/win98rw/pull/555)) | [Text conversions](../BENCH.md#h08b-text-conversions): one call held every other program up for 0.45–3.3 s on the 486, and the timer now switches inside it, with gaps of 11–13 ms as on SE. On in the ordinary build. The other calls measured there [followed](#left-from-h08b). Original check: Repeat the H08a measurement. Start with a slow computation on private data. Opt in only the reviewed region. Keep nested calls, exceptions and exits balanced. Check timer, disk wake and watchdog decisions together in [threads.inc](../../kernel/dpmi/threads.inc). Force switches at entry, inside and on exit. The peer must progress and the result must match uninterrupted execution. |
 | H08c | Done ([#572](https://github.com/Ultrarr/win98rw/pull/572)) | [SendMessage](../BENCH.md#h08c-sendmessage): a program that fills a list or an edit control held every other one up until it was done, 1.8 s for 1000 strings on the 486. Others now run when the call returns to the program, with gaps of 23 ms (SE 113). No USER32 state is open there, so no window needs a reference or a lock. The other operations keep the exclusion ([left](#left-from-h08c)). Original check: Protect one USER32 operation at a time. Keep window references valid across callbacks and recheck them on return. Hold no conflicting lock across a synchronous send. In GUITEST force nested and cross-thread `SendMessage`, timeout, window destruction and handle reuse. Compare message order and return values with SE. Preserve the hung-window and Ctrl+Alt+Del checks. |
 | H08d | Done ([#576](https://github.com/Ultrarr/win98rw/pull/576)) | [Drawing](../BENCH.md#h08d-drawing): one picture held every other program up for 0.6–4.6 s on the 486, a loop of 2000 lines for 2.7–5 s. Others now run when a drawing call returns to the program and between the rows of a picture that is converted or scaled, with gaps of 11–16 ms (SE up to 131). A picture call starts again from its handles after each turn and ends if they name other objects. Pixels, handles and windows were checked with forced switches and with `CIRRUSMM.DRV`. The [GD5429 on 86Box](../testing/gd5429.md#drawing-through-the-driver-h08d) followed: pixels, objects, mode changes, full-screen DOS and speed against the version before and SE, with six bugs fixed. [Long lines, polygons, fills and blits onto themselves](../BENCH.md#long-drawing-calls) followed in [#585](https://github.com/Ultrarr/win98rw/pull/585): 1.4–3.5 s became 0.07–0.3 s, with gaps of 11–14 ms. A few calls keep the exclusion ([left](#left-from-h08d)). Original check: Protect GDI object selection, DC lifetime and deletion during paint. Force overlapping paint, resize and close, then repeat with a Win16 display callback. Compare pixels, handle counts and mode restoration. Run `test-gdi32`, `test-user32`, `test-ddraw-hal` and the [GD5429 check](../testing/gd5429.md). Leave unaudited code serialized. |
 | H08e | Done ([#702](https://github.com/Ultrarr/win98rw/pull/702)) | [Sharing the processor](../BENCH.md#sharing-the-processor): next to a program that calls the system in a loop, another one of the same priority got 1 to 48% of the CPU, on SE half. The thread now gives the CPU away where its call returns to the program, and one interrupted by a higher priority keeps the rest of its quantum. Check with [CPUSHARE](../testing/win32.md#sharing-the-processor). |
@@ -531,13 +531,15 @@ be entered only from the program's own code, and pass
 - **Other KERNEL32 calls on the caller's text**, 1 MiB each: `GetStringTypeA`
   (6.3 s), `CompareStringA` (0.8 s), `LCMapStringA` (0.4 s). Done ([#573](https://github.com/Ultrarr/win98rw/pull/573)):
   [0.24, 0.07 and 0.28 s](../BENCH.md#speed-of-text-calls), and the timer switches inside them.
-  UTF-7 and the UTF-16 forms (`GetStringTypeW`, `CompareStringW`, `LCMapStringW`) are not started.
+  UTF-7 and the UTF-16 forms (`GetStringTypeW`, `CompareStringW`, `LCMapStringW`; 0.8 to 9 s). Done ([#787](https://github.com/Ultrarr/win98rw/pull/787)):
+  [0.2 to 1.3 s](../BENCH.md#utf-16-utf-7-and-memory-calls), with the switch inside. On SE the three UTF-16 calls only fail.
 - **Speed of the conversions.** UTF-16 to a code page takes 2.6 s for 1 MiB
   characters against 0.8 s on SE: a binary search for each character from 80h up.
   Done ([#573](https://github.com/Ultrarr/win98rw/pull/573)): [0.7 s](../BENCH.md#speed-of-text-calls) with a table, the same bytes for
   every code page.
-- Not started: **HeapAlloc** with zeroing (22 ms for 1 MiB) and `RtlMoveMemory` (8 ms) stay
-  near the 20 ms quantum. The heap holds shared state.
+- **HeapAlloc** with zeroing (90 ms for 4 MiB) and `RtlMoveMemory` (44 ms for 5 MiB, 263 up over itself). Done ([#787](https://github.com/Ultrarr/win98rw/pull/787)):
+  [fresh memory is not cleared again](../BENCH.md#utf-16-utf-7-and-memory-calls), as on SE, and the timer switches inside the clearing and
+  the moving. The heap's own lists keep the exclusion.
 - A program that only calls such functions in a loop still lets others run
   only when a tick falls into its own code. Done ([#702](https://github.com/Ultrarr/win98rw/pull/702)):
   they run [when the call returns](../BENCH.md#sharing-the-processor).
@@ -780,9 +782,10 @@ does for pictures. Not started:
 - [x] Done (#783). A view of a file that IOS or a file system driver serves
   is [read page by page](../SWAP.md#pages-of-files): with locked bytes in it
   only their page cannot be read, as on SE
-- [ ] Filling a FAT32 disk through SE's own VFAT.VXD (`VFAT=` of
-  [`scripts/fatvol.sh`](../cleanroom/fatfsd.md#fat12-and-fat32)) stops in
-  about half of the runs in QEMU; the built-in FSD and FAT12 pass
+- [x] Done (#788). Filling a FAT32 disk through SE's own VFAT.VXD (`VFAT=` of
+  [`scripts/fatvol.sh`](../cleanroom/fatfsd.md#fat12-and-fat32)) stopped in
+  about half of the runs. VFAT works with interrupts on, and the kernel now
+  [allows for that as SE does](../cleanroom/vxd-services.md#143-events-and-time-outs-register-based)
 - [ ] The Winamp browser window stays empty (it hosts Internet Explorer)
 - [x] Done (#790). 16-bit code gets [long file names](../cleanroom/win16-thunks.md#41-long-file-names)
   from INT 21h AX=71xxh, compared with SE call by call (LFNPROBE). Win16 has
