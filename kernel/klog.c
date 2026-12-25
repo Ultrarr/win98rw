@@ -49,7 +49,7 @@ u32 con_ring_end(void);
 #define WRAP (NSEC / 4)             /* where a full file goes on */
 #define KEEP 32                     /* sectors (16 KiB) that a panic looks for in the cache */
 #define LOG_MS 2000
-#define LOG_MUCH 2048               /* so much new text does not wait for LOG_MS: the ring is small */
+#define LOG_MUCH 8192               /* half the ring (RING_KEPT): so much new text does not wait for LOG_MS */
 #define PART 512                    /* bytes of new text a tick, and a 16th of what waits */
 #define MAX_EXT 64
 
