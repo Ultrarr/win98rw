@@ -1212,6 +1212,8 @@ void WINAPI start(void)
         pipes();
     if (group(cmd, "gdi"))
         small_gdi(mem);
+    if (group(cmd, "mfpen"))
+        mfpens();
     if (group(cmd, "colours")) {
         colours(scr, "screen");
         colours(mem, "memory");

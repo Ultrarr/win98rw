@@ -746,8 +746,13 @@ does for pictures. Not started:
     USER32 for its own GDI32
   - KERNEL32's other ordinals (1 to 92, 99 to 122) and GDI32's 100 to
     104: no driver of the pack imports them
-- [ ] Colour matching itself (ICM can be turned on nowhere) and the miter
-  limit in metafiles
+- [ ] Colour matching itself (ICM can be turned on nowhere)
+- [x] Done (#PRNO): the [miter limit in metafiles](../cleanroom/pens.md#pens-and-the-miter-limit-in-metafiles):
+  recorded, played and refused as on SE
+- [ ] Wide pens in a mapping mode whose two axes have different scales, and in
+  a metafile played into a rectangle of other proportions: on SE the line is
+  wider along the axis with the larger scale, here the horizontal scale counts for both
+  ([measured](../cleanroom/pens.md#limits))
 - [x] Done (#641): the exports of Windows 98's USER32 that no program
   had asked for, as SE answers them: 140 that only fail (most of them
   wide-character calls), WinEvents (`SetWinEventHook`), `DrawCaption` and
