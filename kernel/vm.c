@@ -64,6 +64,10 @@ void vm_set_slice_ms(u32 ms) { slice_ms = ms < 1 ? 1 : ms > 1000 ? 1000 : ms; }
 #define INST_PAGES 2
 #define INST_MAX (INST_PAGES * 4096)
 static s32 slice_used;              /* below 0: a slice made longer */
+static u32 switched_at;             /* vtd_ms() of the last VM switch */
+static u8 tick_before;              /* the tick that waits is of the VM before this one */
+static u8 ticks_skipped;            /* so many in a row were not counted */
+#define LONG_CALL 5                 /* ms */
 int vm_trace;                         /* log every VM switch */
 static u32 scratch;                 /* background VMs' graphics memory */
 static struct vm *fpu_owner;
@@ -491,6 +495,9 @@ static void vm_switch(struct regs *r, struct vm *next)
     int parked = next->state == VM_PARKED;
     next->state = VM_READY;
     slice_used = -next->slice_adj;
+    u32 now = vtd_ms();
+    tick_before = now - switched_at >= LONG_CALL && (pic_pending() & 1);
+    switched_at = now;
     next->slice_adj = 0;
     if (fpu_present)
         write_cr0(read_cr0() | 8);  /* TS: the FPU follows on first use */
@@ -625,7 +632,7 @@ void vm_io_wake(struct regs *r)
         return;
     for (u32 i = 0; i < MAX_VMS; i++) {
         struct vm *w = &vms[i];
-        if (w != vm_cur && (w->io_wait ? w->io_gen != kio_gen : !i && dpmi_host0_io_done()) && eligible(w)) {
+        if (w != vm_cur && (w->io_wait ? kio_due(w->io_gen) : !i && dpmi_host0_io_done()) && eligible(w)) {
             struct vm *v = vm_cur;
             u8 computes = v->computes;
             vm_switch(r, w);
@@ -861,8 +868,19 @@ void vm_irq0(struct regs *r)
         due = 0;                    /* the other lines first (vm_deliver_pending) */
     if (due)
         v->tick_pending--;
-    if (slice_used < (s32)SLICE * 64)
-        slice_used += (s32)vtd_tick_counts;
+    /* A tick that waited for the end of a long call in the kernel, and comes
+     * when the CPU has just gone to another VM, stands for time that the VM
+     * before had. Not after a short stay: VMs that keep yielding to each
+     * other never use up a slice, and only the ticks let a third one in. For
+     * the same reason some ticks count in any case. */
+    if (tick_before && ticks_skipped < 3) {
+        ticks_skipped++;
+    } else {
+        ticks_skipped = 0;
+        if (slice_used < (s32)SLICE * 64)
+            slice_used += (s32)vtd_tick_counts;
+    }
+    tick_before = 0;
     if (vm_count > 1 && slice_used >= (s32)SLICE) {
         struct vm *n = vm_switchable(0) ? pick_next() : NULL;
         if (n) {

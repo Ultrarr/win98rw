@@ -749,6 +749,10 @@ enum { KIO_NONE, KIO_THREAD, KIO_VMK };
 struct kio_ctx { u8 kind, rewind, called; u32 eax; struct regs *r; };   /* r: mm_fault's frame; called: at a function's first instruction */
 extern struct kio_ctx kio_ctx;
 extern volatile u32 kio_gen;
+/* kio_turn's: who gave the others a turn may go on at once, but no wakeup
+ * puts it in front of them, else their turn would be over at the next tick */
+#define KIO_TURN 0xFFFFFFFFu
+static inline int kio_due(u32 gen) { return gen != kio_gen && gen != KIO_TURN; }
 extern u8 kio_probing;
 #define KIO_CD 0x80                         /* kio dev of CD drive i: KIO_CD + i */
 enum { KIO_GO, KIO_AGAIN, KIO_SWITCHED };

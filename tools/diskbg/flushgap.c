@@ -4,7 +4,8 @@
  * LOADGAP. Then what a flush does to its file when others write, close,
  * reopen or end the caller meanwhile. "FLUSHGAP verify" reads the files
  * after a restart. "FLUSHGAP small" only times 100 flushes of 32 KiB,
- * "FLUSHGAP dos" the flushes of FLUSHDOS.COM in a DOS window. With "d:" before
+ * "FLUSHGAP dos" the flushes of FLUSHDOS.COM in a DOS window, "FLUSHGAP dirs"
+ * calls that read directories (the script makes them on the disk). With "d:" before
  * the other word (or alone) the files are on D:. Run through
  * scripts/flushgap.sh on a disposable disk. */
 #include <windows.h>
@@ -345,6 +346,109 @@ static void dos(void)
           "the DOS program's end");
 }
 
+/* ------------------------------------------- directories not read before */
+
+/* file k of the directory \\Tdir */
+static const char *entry(int dir, int k)
+{
+    static char path[MAX_PATH];
+    wsprintfA(path, "%c:\\T%X\\A file with a longer name %02d.txt", on_d ? 'D' : 'C', dir, k);
+    return path;
+}
+
+#define ENTRIES 48                  /* of a directory (scripts/flushgap.sh) */
+
+static int search(void)
+{
+    char all[] = "C:\\T0\\*.txt";
+    WIN32_FIND_DATAA f;
+    for (int d = 0; d < 2; d++) {
+        all[4] = (char)('0' + d);
+        HANDLE h = FindFirstFileA(place(all), &f);
+        int n = 0;
+        if (h == INVALID_HANDLE_VALUE)
+            return 0;
+        do
+            n++;
+        while (FindNextFileA(h, &f));
+        if (GetLastError() != ERROR_NO_MORE_FILES || !FindClose(h) || n != ENTRIES)
+            return 0;
+    }
+    return 1;
+}
+
+static int attributes(void)
+{
+    for (int i = 0; i < 8; i++)
+        if (GetFileAttributesA(entry(2 + i % 2, ENTRIES - 1 - i)) == INVALID_FILE_ATTRIBUTES)
+            return 0;
+    return GetFileAttributesA(entry(2, ENTRIES)) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND;
+}
+
+static int opened(void)
+{
+    for (int i = 0; i < 8; i++) {
+        HANDLE h = CreateFileA(entry(4 + i % 2, ENTRIES - 1 - i), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        if (h == INVALID_HANDLE_VALUE || !CloseHandle(h))
+            return 0;
+    }
+    return 1;
+}
+
+static int created(void)
+{
+    for (int i = 0; i < 8; i++) {
+        HANDLE h = CreateFileA(entry(6, ENTRIES + i), GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+        if (h == INVALID_HANDLE_VALUE || !CloseHandle(h))
+            return 0;
+    }
+    return 1;
+}
+
+static int renamed(void)
+{
+    char from[MAX_PATH];
+    for (int i = 0; i < 4; i++) {
+        lstrcpyA(from, entry(7, ENTRIES - 1 - i));
+        if (!MoveFileA(from, entry(7, ENTRIES + i)) || !DeleteFileA(entry(7, i)))
+            return 0;
+    }
+    return 1;
+}
+
+static void op(const char *name, int (*fn)(void))
+{
+    DWORD t = start_timing();
+    int ok = fn();
+    timed(name, t);
+    check(ok, name);
+}
+
+static void dirs(void)
+{
+    static STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    char cmd[] = "DOSPRMPT.EXE C:\\FLUSHDOS.COM dirs";
+    DWORD t, code = 1;
+    op("search", search);
+    op("search-again", search);
+    op("attributes", attributes);
+    op("open", opened);
+    op("create", created);
+    op("rename-delete", renamed);
+    si.cb = sizeof si;
+    check(CreateProcessA(NULL, cmd, NULL, NULL, FALSE, 0, NULL, place("C:\\"), &si, &pi), "FLUSHDOS.COM");
+    until_mark(0);
+    t = start_timing();
+    until_mark(1);
+    timed("dos-search", t);
+    t = start_timing();
+    until_mark(2);
+    timed("dos-open", t);
+    check(WaitForSingleObject(pi.hProcess, 60000) == WAIT_OBJECT_0 && GetExitCodeProcess(pi.hProcess, &code) && !code,
+          "the DOS program's end");
+}
+
 static void dos_large(const char *name)
 {
     HANDLE h = file(name, OPEN_EXISTING);
@@ -422,12 +526,12 @@ void WINAPI start(void)
     debug_out("FLUSHGAP start\r\n");
     fill(0);
     Sleep(3000);                /* the desktop has settled */
-    if (word("dos")) {
+    if (word("dos") || word("dirs")) {
         gap_start();
         DWORD t0 = start_timing();
         Sleep(250);
         timed("idle", t0);
-        dos();
+        (word("dos") ? dos : dirs)();
         gap_stop();
         debug_out("FLUSHGAP done\r\n");
         ExitProcess(0);

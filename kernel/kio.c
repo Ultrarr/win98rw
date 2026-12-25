@@ -146,7 +146,8 @@ static struct slot *reading(void)
 /* something that callers wait for happened */
 void kio_wake(void)
 {
-    kio_gen++;
+    if (++kio_gen == KIO_TURN)
+        kio_gen = 0;
     woke = 1;
     sched_hint.alone = 0;           /* a thread waiting for it may run: KERNEL32 must not rest */
 }
@@ -322,10 +323,10 @@ int kio_wait_write(struct regs *r, int spin)
 
 /* The caller did a part of its work and what is left is in its state: if
  * somebody else can run, they do (1), and the call is made again at the
- * caller's next turn. It waits for nothing, so its gen is an old one. */
+ * caller's next turn. */
 int kio_turn(struct regs *r)
 {
-    return !kio_off() && kio_ctx.kind && give_up(r, kio_gen - 1);
+    return !kio_off() && kio_ctx.kind && give_up(r, KIO_TURN);
 }
 
 /* What the probe found missing is read in the background: 1, a request goes

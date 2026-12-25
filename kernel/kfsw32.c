@@ -413,19 +413,21 @@ static int seek(struct regs *r, u32 *pos, u32 size)
 /* the vendor API on an FSD's drives and handles: 1 if done */
 static int ifs_vendor_op(struct regs *r, u32 base)
 {
-    char a[260], b[260];            /* long names here (the kernel's own drives take 8.3 paths) */
+    struct fsd_job j;               /* with long names (the kernel's own drives take 8.3 paths) */
     u32 h = r->ebx;
     int k = 0;
     int byh = h >= IFS_HANDLE0 && h < IFS_HANDLE0 + 0x1000;
     switch (r->eax) {
     case W98RW_FS_OPEN: case W98RW_FS_PATH: case W98RW_FS_FIND_FIRST:
-        if (!ustr(base + r->esi, a, sizeof a) || !ifs_full(a))
+        fsd_job_init(&j, 0, IFS_W32);
+        if (!ustr(base + r->esi, j.a, sizeof j.a) || !ifs_full(j.a))
             return 0;
         break;
     case W98RW_FS_RENAME:
-        if (!ustr(base + r->esi, a, sizeof a) || !ifs_full(a))
+        fsd_job_init(&j, JOB_RENAME, IFS_W32);
+        if (!ustr(base + r->esi, j.a, sizeof j.a) || !ifs_full(j.a))
             return 0;
-        if (!ustr(base + r->edi, b, sizeof b)) {
+        if (!ustr(base + r->edi, j.b, sizeof j.b)) {
             r->eax = E_PNF;
             return 1;
         }
@@ -461,19 +463,29 @@ static int ifs_vendor_op(struct regs *r, u32 base)
     default:
         return 0;
     }
-    /* a file system driver at work on another's call comes first; reads,
-     * writes and commits look for themselves */
-    if (r->eax != W98RW_FS_READ && r->eax != W98RW_FS_WRITE && r->eax != W98RW_FS_COMMIT && fsd_gate(r))
-        return 1;
+    /* a file system driver at work on another's call comes first; what may
+     * wait for the driver looks for itself */
+    switch (r->eax) {
+    case W98RW_FS_CLOSE: case W98RW_FS_SEEK: case W98RW_FS_INFO: case W98RW_FS_SET_TIME: case W98RW_FS_ADDREF:
+        if (fsd_gate(r))
+            return 1;
+    }
     switch (r->eax) {
     case W98RW_FS_OPEN:
-        if (path_device(a)) {
+        if (path_device(j.a)) {
             k = KFS_DOS;
             break;
         }
-        k = ifs_open(a, r->ebx, r->ecx, r->edx & 0xFF, IFS_W32, &h, &r->ecx);
-        if (!k)
-            r->ebx = h;
+        j.op = JOB_OPEN;
+        j.arg[0] = r->ebx;
+        j.arg[1] = r->ecx;
+        j.arg[2] = r->edx & 0xFF;
+        if (fsd_job(r, &j))
+            return 1;
+        if (!(k = j.k)) {
+            r->ebx = j.h;
+            r->ecx = j.out[0];
+        }
         break;
     case W98RW_FS_CLOSE:
         k = ifs_close(h);
@@ -551,32 +563,35 @@ static int ifs_vendor_op(struct regs *r, u32 base)
             k = ifs_set_time(h, r->edx & 0xFF, r->ecx, r->esi);
         break;
     case W98RW_FS_PATH:
-        if (r->ebx <= 1 && path_device(a)) {
+        if (r->ebx <= 1 && path_device(j.a)) {
             k = KFS_DOS;
             break;
         }
         switch (r->ebx) {
-        case 0: {
-            u32 at, sz, dt;
-            if (!(k = ifs_getattr(a, &at, &sz, &dt))) {
-                r->ecx = at;
-                r->edx = sz;
-                r->edi = dt;
-            }
+        case 0: case 1: case 2: case 3: case 4: case 5: {
+            static const u8 ops[] = { JOB_GETATTR, JOB_SETATTR, JOB_DELETE, JOB_DIR, JOB_DIR, JOB_DIR };
+            j.op = ops[r->ebx];
+            j.arg[0] = r->ebx == 1 ? r->ecx : r->ebx >= 3 ? r->ebx - 3 : 0;
+            if (fsd_job(r, &j))
+                return 1;
+            k = j.k;
+            if (!r->ebx && !k) {
+                r->ecx = j.f.attr;
+                r->edx = j.f.size;
+                r->edi = j.f.datetime;
+            } else if (r->ebx == 5 && k == E_FNF)
+                k = E_PNF;
             break;
         }
-        case 1: k = ifs_setattr(a, r->ecx); break;
-        case 2: k = ifs_delete(a, 1); break;
-        case 3: k = ifs_dir(a, 0, 1); break;
-        case 4: k = ifs_dir(a, 1, 1); break;
-        case 5: k = ifs_dir(a, 2, 1); if (k == E_FNF) k = E_PNF; break;
         case 6: {
+            if (fsd_gate(r))
+                return 1;
             u32 n = r->ecx, p = r->edi ? base + r->edi : 0, done, miss;
             if (n > (p ? 4096 : 0x10000) || (p && !mm_user_ok(p, n, 1))) {
                 k = E_ACC;
                 break;
             }
-            KIO_TRY(r, (miss = bc_misses, k = ifs_peek(a, r->edx, p ? 4096 : n, (u8 *)p, p ? n : 0, &done)), return 1);
+            KIO_TRY(r, (miss = bc_misses, k = ifs_peek(j.a, r->edx, p ? 4096 : n, (u8 *)p, p ? n : 0, &done)), return 1);
             r->ecx = done;
             r->edx = 2 | (bc_misses != miss);   /* 2: a CD */
             break;
@@ -584,7 +599,11 @@ static int ifs_vendor_op(struct regs *r, u32 base)
         default: k = 1;
         }
         break;
-    case W98RW_FS_RENAME: k = ifs_rename(a, b, 1); break;
+    case W98RW_FS_RENAME:
+        if (fsd_job(r, &j))
+            return 1;
+        k = j.k;
+        break;
     case W98RW_FS_FIND_FIRST: case W98RW_FS_FIND_NEXT: {
         u32 p = base + r->edi;
         if (!mm_user_ok(p, sizeof(struct kfind), 1)) {
@@ -592,55 +611,66 @@ static int ifs_vendor_op(struct regs *r, u32 base)
             break;
         }
         struct kfind *kf = (struct kfind *)p;
-        struct ifs_found f;
         if (r->eax == W98RW_FS_FIND_FIRST) {
+            j.op = JOB_FIRST;
+            j.arg[0] = r->ecx & 0xFF;
+            if (fsd_job(r, &j))
+                return 1;
             memset(kf, 0, sizeof *kf);
             kf->magic = KFIND_IFS;
-            kf->drive = (u32)(a[0] - 'A');
-            k = ifs_find_first(a, r->ecx & 0xFF, &kf->dir, &f);
-            if (k) {
-                kf->dir = 0;
-                if (k == E_NOMORE)
-                    k = E_FNF;
-            } else
-                ifs_owner(kf->dir, IFS_W32);
+            kf->drive = (u32)(j.a[0] - 'A');
+            k = j.k == E_NOMORE ? E_FNF : j.k;
+            kf->dir = k ? 0 : j.h;
         } else if (!kf->dir)
             k = E_NOMORE;
-        else if ((k = ifs_find_next(kf->dir, &f)) != 0) {
-            ifs_close(kf->dir);
-            kf->dir = 0;
-            k = E_NOMORE;
+        else {
+            fsd_job_init(&j, JOB_NEXT, IFS_W32);
+            j.h = kf->dir;
+            if (fsd_job(r, &j))
+                return 1;
+            if (j.k) {
+                ifs_close(kf->dir);
+                kf->dir = 0;
+                k = E_NOMORE;
+            }
         }
         if (!k)
-            ifs_kfind(kf, &f);
+            ifs_kfind(kf, &j.f);
         break;
     }
-    case W98RW_FS_SPACE: {
-        u32 spc, bps, total, fr;
-        if (!(k = ifs_space(r->ebx, &spc, &bps, &total, &fr))) {
-            r->ebx = spc;
-            r->ecx = bps;
-            r->edx = fr;
-            r->esi = total;
+    case W98RW_FS_SPACE:
+        fsd_job_init(&j, JOB_SPACE, IFS_W32);
+        j.arg[0] = r->ebx;
+        if (fsd_job(r, &j))
+            return 1;
+        if (!(k = j.k)) {
+            r->ebx = j.out[0];
+            r->ecx = j.out[1];
+            r->edx = j.out[3];
+            r->esi = j.out[2];
         }
         break;
-    }
     case W98RW_FS_COMMIT:
         if (ifs_commit_parts(r, h, &k))
             return 1;
         break;
     case W98RW_FS_VOLUME: {
-        u32 p = base + r->esi, serial;
+        u32 p = base + r->esi;
         if (!mm_user_ok(p, 11, 1)) {
             k = E_ACC;
             break;
         }
-        if (!(k = ifs_label(r->ebx, (u8 *)p, &serial))) {
-            u32 flags = VOL_FLAGS, len = VOL_NAMES;
-            ifs_volinfo(r->ebx, &flags, &len);
-            r->ecx = serial;
-            r->edx = flags << 16 | kfs_fsd_type(r->ebx);    /* type 0: not FAT */
-            r->esi = len;
+        fsd_job_init(&j, JOB_VOLUME, IFS_W32);
+        j.arg[0] = r->ebx;
+        j.out[1] = VOL_FLAGS;
+        j.out[2] = VOL_NAMES;
+        if (fsd_job(r, &j))
+            return 1;
+        memcpy((void *)p, j.f.name83, 11);
+        if (!(k = j.k)) {
+            r->ecx = j.out[0];
+            r->edx = j.out[1] << 16 | kfs_fsd_type(r->ebx);     /* type 0: not FAT */
+            r->esi = j.out[2];
         }
         break;
     }

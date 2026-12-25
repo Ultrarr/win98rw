@@ -568,7 +568,7 @@ int dpmi_io_wake(struct regs *r)
     int best = -1;
     u32 bp = H->cts[H->ct_cur].prio;
     for (u32 j = 0; j < H->ct_top; j++)
-        if (j != H->ct_cur && H->cts[j].state == CT_IOWAIT && H->cts[j].io_gen != kio_gen &&
+        if (j != H->ct_cur && H->cts[j].state == CT_IOWAIT && kio_due(H->cts[j].io_gen) &&
             H->cts[j].prio >= bp) {
             best = (int)j;
             bp = H->cts[j].prio;
@@ -587,7 +587,7 @@ int dpmi_host0_io_done(void)
 {
     struct dpmi_host *h = &host0;
     for (u32 i = 0; h->active && i < h->ct_top; i++)
-        if (h->cts[i].state == CT_IOWAIT && h->cts[i].io_gen != kio_gen)
+        if (h->cts[i].state == CT_IOWAIT && kio_due(h->cts[i].io_gen))
             return 1;
     return 0;
 }

@@ -1408,8 +1408,8 @@ static int call(struct regs *r)
         return times(r);
     switch (fn) {
     case 0x0D:
-        kfs_flush();
         ifs_flush();
+        kfs_flush();
         return ok(r);
     case 0xA7:
         return timeconv(r);

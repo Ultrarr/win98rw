@@ -174,11 +174,11 @@ static DWORD move_err(u32 e, LPCSTR from, LPCSTR to)
     return dos_err(e);
 }
 
-static BOOL move_file(LPCSTR from, LPCSTR to)
+/* wait: others may run during the call, so nothing of it is shared */
+static BOOL move_file(LPCSTR from, LPCSTR to, u32 wait)
 {
-    char a[KIO_PATH], b[KIO_PATH];
-    static struct k32_lname ln;
-    static char nw[MAX_PATH];
+    char a[KIO_PATH], b[KIO_PATH], nw[MAX_PATH];
+    struct k32_lname ln;
     u32 lp = 0;
     if (!tail_ok(from, 1) || !tail_ok(to, 1))
         return FALSE;
@@ -193,7 +193,7 @@ static BOOL move_file(LPCSTR from, LPCSTR to)
         if (!lp && !stricmp_(a, b) && lfn_last(to, &ln))
             lp = (u32)&ln;          /* the same file, its name in another case */
         u32 si = (u32)a, di = (u32)b;
-        u32 e = k32_vcall(W98RW_FS_RENAME, NULL, NULL, &lp, &si, &di);
+        u32 e = k32_vcall(W98RW_FS_RENAME | wait, NULL, NULL, &lp, &si, &di);
         lfn_changed_at(a, b);
         if (e == 0x0F)
             kio_drives(1);
@@ -219,7 +219,7 @@ static BOOL move_file(LPCSTR from, LPCSTR to)
 __attribute__((noinline)) EXPORT BOOL WINAPI MoveFileA(LPCSTR from, LPCSTR to)
 {
     u32 wait = K32_WAITS();
-    BOOL ok = move_file(from, to);
+    BOOL ok = move_file(from, to, wait);
     FLUSH_BEHIND(wait);
     return ok;
 }

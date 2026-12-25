@@ -1607,7 +1607,8 @@ Compare the sums of write and flush in pairs of runs.
 `DISK=usb` writes to a USB disk of the kernel's, `usbfsd` to a removable one through IFSMgr and `fsd` to an IDE disk through IFSMgr. With
 `VFAT=path/of/VFAT.VXD` Windows 98's driver has the disk of the last two, and `IOSUBSYS="files"` loads disk drivers ([results](../BENCH.md#a-driver-that-waits-vfatvxd)). There
 `1m-close` and `1m-copy` time a close and `CopyFile`, which write a removable disk out. `ARGS=dos` runs [FLUSHDOS.COM](../../tools/diskbg/flushdos.asm)
-in a DOS window: commits of 256 KiB and of 512 bytes, then 1 MiB and a disk reset. `ARGS=small VERIFY=0` only writes one file of 32 KiB and
+in a DOS window: commits of 256 KiB and of 512 bytes, then 1 MiB and a disk reset. `ARGS=dirs` times searches, attributes, opens, creates, renames and deletes
+in directories that nobody has read before, from Win32 and from FLUSHDOS, without the second boot ([results](../BENCH.md#directories-and-dos-programs-behind-vfatvxd)). `ARGS=small VERIFY=0` only writes one file of 32 KiB and
 flushes it, 100 times alone and 100 times next to the peer, and prints the median, the 90th percentile and the longest flush. The probe also runs on
 Windows 98 from the StartUp group, its lines go to port E9h. [Results](../BENCH.md#h02b-flush-in-the-background).
 

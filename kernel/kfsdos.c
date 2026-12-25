@@ -214,22 +214,8 @@ void kfs_vm_gone(struct vm *v)
     ifs_release(-1, (u32)(v - vms) + 1);
 }
 
-static int ifs_dnext(u32 sdb, u32 out, struct ifs_found *f, int first)
+static void ifs_dirent(u32 out, const struct ifs_found *f)
 {
-    u32 slot = peek16(V(sdb + 13)), seq = peek32(V(sdb + 15));
-    if (slot >= IFS_DFIND || dfind[slot].seq != seq || !dfind[slot].h)
-        return E_NOMORE;
-    u8 pat[11], want = peek8(V(sdb + 12));
-    peek11(sdb + 1, pat);
-    for (int n = 0;; n++) {
-        if ((n || !first) && ifs_find_next(dfind[slot].h, f)) {
-            ifs_close(dfind[slot].h);
-            dfind[slot].h = 0;
-            return E_NOMORE;
-        }
-        if (fat_match(pat, f->name83, 11) && fat_attr_ok(f->attr, want))
-            break;
-    }
     struct dirent e;
     memset(&e, 0, sizeof e);
     memcpy(e.name, f->name83, 11);
@@ -238,45 +224,67 @@ static int ifs_dnext(u32 sdb, u32 out, struct ifs_found *f, int first)
     e.date = (u16)(f->datetime >> 16);
     e.size = f->size;
     put_dirent(out, &e);
+}
+
+/* -1, as of ifs_dfirst: r is someone else now, and the call is made again */
+static int ifs_dnext(struct regs *r, struct fsd_job *j, u32 sdb, u32 out)
+{
+    u32 slot = peek16(V(sdb + 13)), seq = peek32(V(sdb + 15));
+    if (slot >= IFS_DFIND || dfind[slot].seq != seq || !dfind[slot].h)
+        return E_NOMORE;
+    fsd_job_init(j, JOB_NEXT, IFS_DOS);
+    j->h = dfind[slot].h;
+    j->match = 1;
+    j->want = peek8(V(sdb + 12));
+    peek11(sdb + 1, j->pat);
+    if (fsd_job(r, j))
+        return -1;
+    if (j->k) {
+        ifs_close(dfind[slot].h);
+        dfind[slot].h = 0;
+        return E_NOMORE;
+    }
+    ifs_dirent(out, &j->f);
     return 0;
 }
 
-static int ifs_dfirst(const char *full, u8 attr, u32 sdb, u32 out)
+static int ifs_dfirst(struct regs *r, struct fsd_job *j, const char *full, u8 attr, u32 sdb, u32 out)
 {
-    char dir[132];
     u32 n = (u32)strlen(full), cut = 3;
     for (u32 i = 0; i < n; i++)
         if (full[i] == '\\')
             cut = i + 1;
-    if (n >= sizeof dir - 2 || cut < 3)
+    if (n >= 130 || cut < 3)
         return E_PNF;
-    memcpy(dir, full, cut);
-    dir[cut] = '*';
-    dir[cut + 1] = 0;
     struct path p;
     if (fat_parse(full[cut] ? full + cut : "????????.???", &p, 1) || p.n != 1)
         return E_PNF;
-    const u8 *pat = p.c[0];
+    fsd_job_init(j, JOB_FIRST, IFS_DOS);
+    memcpy(j->a, full, cut);
+    j->a[cut] = '*';
+    j->a[cut + 1] = 0;
+    j->arg[0] = attr == A_VOL ? A_VOL : 0x37;
+    j->match = 1;
+    j->want = attr;
+    memcpy(j->pat, p.c[0], 11);
+    if (fsd_job(r, j))
+        return -1;
+    if (j->k)
+        return j->k == E_FNF ? E_NOMORE : j->k;
     u32 k = 0;
     for (u32 i = 1; i < IFS_DFIND; i++)
         if (!dfind[i].h || dfind[i].used < dfind[k].used)
             k = i;
-    if (dfind[k].h) {
+    if (dfind[k].h)
         ifs_close(dfind[k].h);
-        dfind[k].h = 0;
-    }
-    struct ifs_found f;
-    int e = ifs_find_first(dir, attr == A_VOL ? A_VOL : 0x37, &dfind[k].h, &f);
-    if (e) {
-        dfind[k].h = 0;
-        return e == E_FNF ? E_NOMORE : e;
-    }
+    dfind[k].h = j->h;
     dfind[k].seq = ++dfind_seq;
     dfind[k].used = dfind_seq;
     dfind[k].vm = vm_cur;
     dfind[k].psp = vm_psp();
-    sdb_fill(sdb, (u32)(full[0] - 'A'), pat, attr, k, dfind[k].seq, SDB_IFS);
-    return ifs_dnext(sdb, out, &f, 1);
+    sdb_fill(sdb, (u32)(full[0] - 'A'), j->pat, attr, k, dfind[k].seq, SDB_IFS);
+    ifs_dirent(out, &j->f);
+    return 0;
 }
 
 /* free space in clusters, by counts of 16 bits */
@@ -377,6 +385,13 @@ static int probed(struct regs *r, u8 fn, const char *full, struct fnode *f, u32 
     return 1;
 }
 
+static void path_job(struct fsd_job *j, u32 op, const char *full, u32 arg)
+{
+    fsd_job_init(j, op, IFS_DOS);
+    memcpy(j->a, full, strlen(full) + 1);
+    j->arg[0] = arg;
+}
+
 /* The redirector's calls (INT 2Fh AH=11h) for the drives of the FAT code
  * and of file system drivers: 1 if answered, 0 for DOS's own */
 static int redirector(struct regs *r)
@@ -388,6 +403,7 @@ static int redirector(struct regs *r)
     struct fnode *f = NULL;                     /* the file of a call with an SFT entry: a FAT drive's */
     u32 h = 0;                                  /* or IFSMgr's handle */
     int on, k = 0;
+    struct fsd_job j;                           /* an FSD's call that reads directories */
     switch (fn) {
     case 0x01: case 0x03: case 0x05: case 0x0E: case 0x0F: case 0x11: case 0x13:
     case 0x16: case 0x17: case 0x1B: case 0x2E:
@@ -411,11 +427,19 @@ static int redirector(struct regs *r)
         break;
     }
     case 0x20:                      /* DOS writes out its buffers (INT 21h AH=0Dh): so do we */
+        /* The other drivers' volumes first: on an IDE disk what they write
+         * goes to the kernel's cache */
+        if (!vm_cur->commit) {
+            fsd_job_init(&j, JOB_FLUSH, IFS_DOS);
+            j.arg[0] = ifs_driver_drives();
+            if (j.arg[0] && fsd_job(r, &j))
+                return 1;
+        }
         /* what waits for the first disk's round is written for all ATA
          * disks; the others run meanwhile, and little is left for the rest */
         if (kfs_on && ata_count && commit(r, &vm_cur->commit, 1, &k))
             return 1;
-        ifs_flush();
+        ifs_flush_own();
         if (kfs_on)
             flush_all();
         return 0;
@@ -425,31 +449,57 @@ static int redirector(struct regs *r)
     if (on == DOS_DRIVE)
         return 0;
     int fsd = on == FSD_DRIVE, own = fsd && h && !ifs_driver(h);
-    if (fsd && (own || !h || (fn != 0x06 && fn != 0x07 && fn != 0x08 && fn != 0x09)) && fsd_gate(r))
+    /* a file system driver at work on another's call comes first; what may
+     * wait for the driver looks for itself */
+    if (h && (own || fn == 0x0A || fn == 0x0B || fn == 0x21) && fsd_gate(r))
         return 1;
     u32 dta = LIN(peek16(V(s + SDA_DTA + 2)), peek16(V(s + SDA_DTA)));
     if (!fsd && !probed(r, fn, full, f, dta))
         return 1;
     switch (fn) {
     case 0x01: case 0x03:           /* remove, make directory */
-        k = fsd ? ifs_dir(full, fn == 0x01, 0) : op_mkdir(full, fn == 0x03, NULL);
+        if (fsd) {
+            path_job(&j, JOB_DIR, full, fn == 0x01);
+            if (fsd_job(r, &j))
+                return 1;
+            k = j.k;
+        } else
+            k = op_mkdir(full, fn == 0x03, NULL);
         break;
     case 0x05:                      /* change directory: does it exist? */
-        k = fsd ? ifs_dir(full, 2, 0) : op_isdir(full);
+        if (fsd) {
+            path_job(&j, JOB_DIR, full, 2);
+            if (fsd_job(r, &j))
+                return 1;
+            k = j.k;
+        } else
+            k = op_isdir(full);
         if (fsd && k == E_FNF)
             k = E_PNF;
         break;
     case 0x0E: {                    /* set attributes (the word on the stack) */
         u8 attr = (u8)peek16(V(argp));
-        k = fsd ? ifs_setattr(full, attr) : op_setattr(full, attr);
+        if (fsd) {
+            path_job(&j, JOB_SETATTR, full, attr);
+            if (fsd_job(r, &j))
+                return 1;
+            k = j.k;
+        } else
+            k = op_setattr(full, attr);
         break;
     }
     case 0x0F: {                    /* get attributes */
         struct dirent e;
-        u32 at, sz, dt;
-        if (fsd)
-            k = ifs_getattr(full, &at, &sz, &dt);
-        else if (!(k = op_getattr(full, &e))) {
+        u32 at = 0, sz = 0, dt = 0;
+        if (fsd) {
+            path_job(&j, JOB_GETATTR, full, 0);
+            if (fsd_job(r, &j))
+                return 1;
+            k = j.k;
+            at = j.f.attr;
+            sz = j.f.size;
+            dt = j.f.datetime;
+        } else if (!(k = op_getattr(full, &e))) {
             at = e.attr;
             sz = e.size;
             dt = (u32)e.date << 16 | e.time;
@@ -465,10 +515,25 @@ static int redirector(struct regs *r)
     }
     case 0x11:                      /* rename FN1 to FN2 */
         get_name(s + SDA_FN2, full2, sizeof full2);
-        k = path_on(s + SDA_FN2) != on ? 0x11 : fsd ? ifs_rename(full, full2, 0) : op_rename(full, full2, NULL, 0);
+        if (path_on(s + SDA_FN2) != on)
+            k = 0x11;
+        else if (fsd) {
+            path_job(&j, JOB_RENAME, full, 0);
+            memcpy(j.b, full2, strlen(full2) + 1);
+            if (fsd_job(r, &j))
+                return 1;
+            k = j.k;
+        } else
+            k = op_rename(full, full2, NULL, 0);
         break;
     case 0x13:
-        k = fsd ? ifs_delete(full, 0) : op_delete(full);
+        if (fsd) {
+            path_job(&j, JOB_DELETE, full, 0);
+            if (fsd_job(r, &j))
+                return 1;
+            k = j.k;
+        } else
+            k = op_delete(full);
         break;
     case 0x16: case 0x17: case 0x2E: {     /* open, create, extended open */
         u32 mode, action, taken = 0;
@@ -477,11 +542,14 @@ static int redirector(struct regs *r)
         if (path_device(full))
             return 0;               /* a device name: DOS's own */
         if (fsd) {
-            k = ifs_open(full, mode & 0x7F, action, attr, IFS_DOS, &h, &taken);
-            /* MSCDEX opens a CD's file for writing too, and writes fail (DOS
-             * installers open their CD files read/write) */
-            if (k == E_ACC && (mode & 3) && action == 0x01 && ios_drive_cd((u32)(full[0] - 'A')))
-                k = ifs_open(full, mode & 0x7C, action, attr, IFS_DOS, &h, &taken);
+            path_job(&j, JOB_OPEN, full, mode & 0x7F);
+            j.arg[1] = action;
+            j.arg[2] = attr;
+            if (fsd_job(r, &j))
+                return 1;
+            k = j.k;
+            h = j.h;
+            taken = j.out[0];
         } else
             k = op_open(full, mode | OPEN_SHARED, action, attr, NULL, &f, &taken);
         if (k)
@@ -500,14 +568,17 @@ static int redirector(struct regs *r)
     }
     case 0x1B: {                    /* find first: SDB and entry in the SDA */
         u8 attr = peek8(V(s + SDA_SATTR));
-        k = (fsd ? ifs_dfirst : find_first)(full, attr, s + SDA_SDB, s + SDA_DIRENT);
+        k = fsd ? ifs_dfirst(r, &j, full, attr, s + SDA_SDB, s + SDA_DIRENT) :
+            find_first(full, attr, s + SDA_SDB, s + SDA_DIRENT);
+        if (k < 0)
+            return 1;
         break;
     }
-    case 0x1C: {                    /* find next */
-        struct ifs_found ff;
-        k = fsd ? ifs_dnext(esdi, s + SDA_DIRENT, &ff, 0) : find_next(esdi, s + SDA_DIRENT);
+    case 0x1C:                      /* find next */
+        k = fsd ? ifs_dnext(r, &j, esdi, s + SDA_DIRENT) : find_next(esdi, s + SDA_DIRENT);
+        if (k < 0)
+            return 1;
         break;
-    }
     case 0x06: {                    /* close */
         u16 n = peek16(V(esdi)), flags = peek16(V(esdi + 5));
         const struct fnode *file = fsd ? ifs_node(h) : f;
@@ -624,9 +695,17 @@ static int redirector(struct regs *r)
     }
     case 0x0C: case 0xA3: {         /* free space (16-bit counts); in sectors (FreeDOS's extension) */
         u32 d = peek8(V(esdi)) - 'A', spc, bps = 512, total, fr;
-        if (fsd)
-            k = ifs_space(d, &spc, &bps, &total, &fr);
-        else {
+        if (fsd) {
+            fsd_job_init(&j, JOB_SPACE, IFS_DOS);
+            j.arg[0] = d;
+            if (fsd_job(r, &j))
+                return 1;
+            k = j.k;
+            spc = j.out[0];
+            bps = j.out[1];
+            total = j.out[2];
+            fr = j.out[3];
+        } else {
             struct vol *v = kfs_vol(d);
             if (v->none)
                 k = kfs_none_err(v);

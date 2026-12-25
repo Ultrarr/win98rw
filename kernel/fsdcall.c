@@ -5,7 +5,8 @@
  * A file system driver written for Windows 98 (VFAT.VXD) waits inside its
  * calls: it sends requests to IOS and blocks until they are done. The
  * kernel has one stack, so such a wait held every thread and every VM. A
- * read, write or commit that a caller makes where it may wait (kio.c)
+ * read, write or commit, or a call that reads directories (open, search,
+ * rename: struct fsd_job), that a caller makes where it may wait (kio.c)
  * therefore runs on a ring-0 stack of its own. Where the driver waits, that
  * stack is left as it is (the call is parked), the caller is given up as
  * for any wait for the disk, and others run. The caller makes its call
@@ -48,6 +49,7 @@ struct req {
     u32 owner;                          /* 0: it ended, nobody takes the result */
     u8 op, done, ran;                   /* ran: others did while it was parked */
     u32 h, open, pos, n, got;
+    u32 flush;                          /* FSD_JOB: drives (bits) it changed, written out before it ends */
     int k;
     u32 buf[];
 };
@@ -57,6 +59,7 @@ static struct {
     u32 *stack, esp, kesp;
     void *guard;                        /* its call into the mini-VDD (vmm_guard_swap) */
     struct vm *vm;                      /* the caller's: what the driver is told is the current one */
+    u32 pid[2];                         /* and its range_dos and range_win32 */
     u8 on;                              /* its stack is the one we run on */
     u8 why;                             /* FSD_*: what it was parked for */
     u8 crowded;                         /* others wanted their last turn */
@@ -64,6 +67,7 @@ static struct {
     u32 at, turn;                       /* vtd_ms when it was left, when the others last had their turn */
     u32 events, nest;                   /* those at work on the stack we came from */
     u32 took;                           /* ms of its last step */
+    u32 held, holder;                   /* ms of the steps for this caller since it last let others in */
     u32 deepest;
 } s;
 
@@ -76,6 +80,7 @@ static u8 later;                        /* the running call has them flushed aft
 static u32 changer;                     /* the caller of that call; 0: it may not wait */
 
 struct vm *fsd_vm(void) { return s.on ? s.vm : NULL; }
+u32 fsd_pid(int win32) { return s.on ? s.pid[win32] : win32 ? range_win32() : range_dos(); }
 int fsd_parked(void) { return cur && !s.on; }
 int fsd_busy(void) { return cur != NULL; }
 
@@ -99,6 +104,79 @@ static void flush_now(u32 drives)
             ifs_vol_flush(d);
 }
 
+/* is what the search found an entry for a DOS program's pattern? */
+static int wanted(const struct fsd_job *j)
+{
+    return !j->match || (fat_match(j->pat, j->f.name83, 11) && fat_attr_ok(j->f.attr, j->want));
+}
+
+static void job(struct fsd_job *j)
+{
+    int lfn = j->who != IFS_DOS;
+    switch (j->op) {
+    case JOB_OPEN:
+        j->k = ifs_open(j->a, j->arg[0], j->arg[1], j->arg[2], (int)j->who, &j->h, &j->out[0]);
+        /* MSCDEX opens a CD's file for writing too, and writes fail (DOS
+         * installers open their CD files read/write) */
+        if (!lfn && j->k == E_ACC && (j->arg[0] & 3) && j->arg[1] == 0x01 && ios_drive_cd((u32)(j->a[0] - 'A')))
+            j->k = ifs_open(j->a, j->arg[0] & ~3u, j->arg[1], j->arg[2], (int)j->who, &j->h, &j->out[0]);
+        break;
+    case JOB_GETATTR: j->k = ifs_getattr(j->a, &j->f.attr, &j->f.size, &j->f.datetime); break;
+    case JOB_SETATTR: j->k = ifs_setattr(j->a, j->arg[0]); break;
+    case JOB_DELETE: j->k = ifs_delete(j->a, lfn); break;
+    case JOB_DIR: j->k = ifs_dir(j->a, (int)j->arg[0], lfn); break;
+    case JOB_RENAME: j->k = ifs_rename(j->a, j->b, lfn); break;
+    case JOB_FIRST:
+        if ((j->k = ifs_find_first(j->a, j->arg[0], &j->h, &j->f)) != 0)
+            break;
+        ifs_owner(j->h, (int)j->who);
+        while (!j->k && !wanted(j))
+            j->k = ifs_find_next(j->h, &j->f);
+        if (j->k)
+            ifs_close(j->h);
+        break;
+    case JOB_NEXT:
+        do
+            j->k = ifs_find_next(j->h, &j->f);
+        while (!j->k && !wanted(j));
+        break;
+    case JOB_SPACE: j->k = ifs_space(j->arg[0], &j->out[0], &j->out[1], &j->out[2], &j->out[3]); break;
+    case JOB_VOLUME:
+        if (!(j->k = ifs_label(j->arg[0], j->f.name83, &j->out[0])))
+            ifs_volinfo(j->arg[0], &j->out[1], &j->out[2]);
+        break;
+    case JOB_FLUSH: flush_now(j->arg[0]); break;
+    }
+}
+
+/* the handle that the call made for its caller, 0: none */
+static u32 job_handle(const struct req *q)
+{
+    const struct fsd_job *j = (const struct fsd_job *)q->buf;
+    return q->op == FSD_JOB && !j->k && (j->op == JOB_OPEN || j->op == JOB_FIRST) ? j->h : 0;
+}
+
+/* What the call left: requests that the driver did not wait for, a
+ * removable disk's changes and the handle of a caller that has ended. Its
+ * end comes in the same turn as the last look. */
+static void rest_of(struct req *q)
+{
+    u32 h = job_handle(q);
+    for (;;) {
+        while (ios_later())
+            ;
+        if (q->flush) {
+            u32 drives = q->flush;
+            q->flush = 0;
+            flush_now(drives);
+        } else if (h && !q->owner) {
+            ifs_close(h);
+            h = 0;
+        } else
+            return;
+    }
+}
+
 static void body(void)
 {
     struct req *q = cur;
@@ -107,10 +185,11 @@ static void body(void)
         q->k = ifs_commit(q->h);
     else if (q->op == FSD_FLUSH)
         flush_now(q->h);
+    else if (q->op == FSD_JOB)
+        job((struct fsd_job *)q->buf);
     else if (q->op != FSD_REST)
         q->k = ifs_rw(q->h, q->pos, q->buf, q->n, q->op == FSD_WRITE, &q->got);
-    while (ios_later())                 /* what the driver did not wait for */
-        ;
+    rest_of(q);
     q->done = 1;
     k_stack_switch(&s.esp, s.kesp);
     panic("ifs: a finished call went on");
@@ -143,6 +222,7 @@ static void step(void)
     client_disarm(armed);
     s.at = vtd_ms();
     s.took = s.at - t0;
+    s.held += s.took;
     if (s.stack[0] != STACK_MARK)
         panic("ifs: a file system driver's call ran out of stack");
     if (!cur->done)
@@ -175,6 +255,8 @@ static int begin(struct req *q)
     s.esp = (u32)sp;
     s.guard = NULL;
     s.vm = vm_cur;
+    s.pid[0] = range_dos();
+    s.pid[1] = range_win32();
     s.why = FSD_TURN;
     cur = q;
     sched_hint.removable = 1;           /* a close waits for its turn too (KERNEL32's CLOSE_AHEAD) */
@@ -362,8 +444,11 @@ static void forget(struct req *q)
     if (q == cur)
         q->owner = 0;                   /* it goes on to its end all the same */
     else {
+        u32 h = job_handle(q);
         unlink_req(q);
         heap_free(q);
+        if (h)
+            ifs_close(h);
     }
 }
 
@@ -371,14 +456,25 @@ static void forget(struct req *q)
  * comes again */
 static int go_on(struct regs *r, struct req *q)
 {
+    if (s.holder != q->owner) {
+        s.holder = q->owner;
+        s.held = 0;
+    }
     while (!q->done) {
         if (s.why == FSD_TURN)
             s.turn = vtd_ms();
         step();
-        if (q->done)
-            break;
+        if (q->done) {
+            /* a program that makes many short calls is due a turn of the others too */
+            if (s.held < TURN_MS || kio_wait(r, kio_gen, FSD_TURN) != KIO_SWITCHED)
+                break;
+            s.held = 0;
+            q->ran = 1;
+            return 1;
+        }
         s.crowded = kio_wait(r, s.gen, s.why) == KIO_SWITCHED;
         if (s.crowded) {
+            s.held = 0;
             q->ran = 1;
             return 1;
         }
@@ -445,6 +541,66 @@ old_way:
     return 0;
 }
 
+/* ---------------------------------------------- calls with directories */
+
+void fsd_job_init(struct fsd_job *j, u32 op, u32 who)
+{
+    memset(j, 0, __builtin_offsetof(struct fsd_job, a));
+    j->a[0] = j->b[0] = j->f.lname[0] = 0;
+    j->op = op;
+    j->who = who;
+}
+
+static int same(const void *a, const void *b, u32 n)
+{
+    const u8 *p = a, *q = b;
+    while (n && *p == *q)
+        n--, p++, q++;
+    return !n;
+}
+
+/* what the callers give: up to the results, and the paths */
+static int same_job(const struct fsd_job *a, const struct fsd_job *b)
+{
+    return (a->op != JOB_NEXT || a->h == b->h) && same(a, b, __builtin_offsetof(struct fsd_job, h)) &&
+           same(a->arg, b->arg, __builtin_offsetof(struct fsd_job, k) - __builtin_offsetof(struct fsd_job, arg)) &&
+           same(a->a, b->a, (u32)strlen(b->a) + 1) && same(a->b, b->b, (u32)strlen(b->b) + 1);
+}
+
+/* j for the caller of r. 1: r is someone else now, and the call is made
+ * again with the same j. Else j has its results. */
+int fsd_job(struct regs *r, struct fsd_job *j)
+{
+    u32 prio, me = caller(&prio);
+    struct req *q = me ? mine(me) : NULL;
+    if (q && (q->op != FSD_JOB || !same_job((struct fsd_job *)q->buf, j))) {
+        forget(q);
+        q = NULL;
+    }
+    if (!q) {
+        if (fsd_gate(r))
+            return 1;
+        /* a new disk is mounted here, with everybody waiting */
+        if (!me || !ifs_job_driver(j) || !(q = heap_alloc(sizeof *q + sizeof *j, 1))) {
+            job(j);
+            return 0;
+        }
+        q->owner = me;
+        q->op = FSD_JOB;
+        memcpy(q->buf, j, sizeof *j);
+        if (!begin(q)) {
+            heap_free(q);
+            job(j);
+            return 0;
+        }
+    }
+    if (go_on(r, q))
+        return 1;
+    memcpy(j, q->buf, sizeof *j);
+    heap_free(q);
+    return 0;
+}
+
 /* ------------------------------------------- flushes of removable disks */
 
 /* What a call changed on a removable disk (a file made, closed, deleted)
@@ -468,6 +624,10 @@ void fsd_flush_begin(int win32)
 /* drive d's volume changed; 0: the caller has to flush it */
 int fsd_flush_soon(u32 d)
 {
+    if (s.on && cur->op == FSD_JOB) {
+        cur->flush |= 1u << d;
+        return 1;
+    }
     if (!later)
         return 0;
     to_flush |= 1u << d;

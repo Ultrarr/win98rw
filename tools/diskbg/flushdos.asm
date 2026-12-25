@@ -4,9 +4,13 @@
 ; a disk reset (AH=0Dh), on the current drive. A file FGDn.MRK tells FLUSHGAP that part n is over and that the
 ; next one begins half a second later. FGDOS.DAT stays for the check after a
 ; restart: the byte at i is low(i) * 7 + low(i >> 8) of each 32 KiB.
+; With "dirs" after the name ("FLUSHGAP dirs"): two directories searched
+; (AH=4Eh, 4Fh), then eight files of two others opened, with the same marks.
     org 0x100
     cpu 486
 
+    cmp byte [0x82], 'd'
+    je dirs
     mov ax, cs                      ; the buffer's segment, past the program
     add ax, 0x1000
     mov es, ax
@@ -66,6 +70,45 @@ fill:
     call mark
     mov ax, 0x4C00
     int 0x21
+
+dirs:
+    call mark
+    mov dx, tree
+    call search
+    inc byte [tree + 2]
+    mov dx, tree
+    call search
+    call mark
+    mov bp, 8
+.open:
+    mov ax, 0x3D00
+    mov dx, first
+    int 0x21
+    jc failed
+    mov bx, ax
+    call close
+    xor byte [first + 2], 'A' ^ 'B' ; the other directory
+    add byte [first + 11], 1        ; and another file
+    dec bp
+    jnz .open
+    call mark
+    mov ax, 0x4C00
+    int 0x21
+
+search:                             ; DS:DX, at least 48 files
+    xor si, si
+    mov ah, 0x4E
+    mov cx, 0x37
+.next:
+    int 0x21
+    jc .over
+    inc si
+    mov ah, 0x4F
+    jmp .next
+.over:
+    cmp si, 48
+    jb failed
+    ret
 
 failed:
     mov ax, 0x4C01
@@ -127,3 +170,5 @@ name db 'FGD0.MRK', 0
 big db 'FGDOS.DAT', 0
 small db 'FGDOSS.DAT', 0
 reset db 'FGDOSR.DAT', 0
+tree db '\T8\*.*', 0
+first db '\TA\AFIL0040.TXT', 0
