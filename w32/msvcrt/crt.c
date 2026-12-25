@@ -37,8 +37,27 @@ static HANDLE heap(void)
     return h;
 }
 
+/* called by the program: KERNEL32 finds memory for n bytes first, others may
+ * run meanwhile (as room_ahead of w32/lib/ahead.h) */
+#define ROOM(n) ((u32)__builtin_return_address(0) < 0xB8000000u ? room(n) : (void)0)
+static void room(size_t n)
+{
+    static const u32 never;
+    static const volatile u32 *lent;
+    static void (__stdcall *more)(u32);
+    if (!lent) {
+        HANDLE k = GetModuleHandleA("KERNEL32.DLL");
+        const volatile u32 *(__stdcall *addr)(void) = (void *)GetProcAddress(k, "W98RW_LentAddr");
+        more = (void *)GetProcAddress(k, "W98RW_RoomAhead");
+        lent = addr && more ? addr() : &never;
+    }
+    if (more && (n >= 0x10000 || *lent))
+        more(n);
+}
+
 EXPORT void *CDECL malloc(size_t n)
 {
+    ROOM(n);
     void *p = HeapAlloc(heap(), 0, n ? n : 1);
     if (!p)
         crt_errno = ENOMEM;
@@ -54,11 +73,13 @@ EXPORT void *CDECL calloc(size_t n, size_t s)
         crt_errno = ENOMEM;
         return NULL;
     }
+    ROOM((size_t)t);
     return HeapAlloc(heap(), 8 /* HEAP_ZERO_MEMORY */, t ? (u32)t : 1);
 }
 
 EXPORT void *CDECL realloc(void *p, size_t n)
 {
+    ROOM(n);
     if (!p)
         return malloc(n);
     if (!n) {

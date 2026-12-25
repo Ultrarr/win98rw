@@ -663,6 +663,9 @@ file rows of BENCH.md. Else:
    of up to 31 blocks). A slot's memory is taken from the kernel heap for
    the run and given back once the slot is free again, so the kernel
    keeps none while no one waits (a 20 MiB machine counts every page).
+   If both slots are full, one goes that its reader has had, else the
+   older one. (It was always the first, and two threads that brought in
+   pages took each other's reads.)
 2. The caller's registers go back to the call (the vendor entry's
    `INT 30h`, the V86 stub of the INT 2Fh hook, the faulting
    instruction), and a thread of the same or another process runs (the
@@ -761,8 +764,8 @@ the cache borrowed memory, and on 8 MiB after that.
 
 **Memory the cache has borrowed** (section 3). A program that wants more
 than is free waits until its changes are on the disk. `VirtualAlloc`,
-`HeapAlloc`, `GlobalAlloc` and `LocalAlloc`, called from the program's own code, ask for it first (vendor API
-32Ah: ECX bytes wanted, on return 1 if there is more to do). In one piece the others stood still for up to 4.4 s.
+the heap calls, mappings and `CreateThread`, called from the program's own code, ask for it first (vendor API
+32Ah: ECX bytes wanted, on return 1 if there is more to do). GDI32, DDRAW and MSVCRT do so for bitmaps, surfaces and `malloc` (`room_ahead`). In one piece the others stood still for up to 4.4 s.
 
 - With KIO_MAYWAIT the caller is given up while the background write-back takes what is in the last
   borrowed pages (`bc_room`). These go before the rest of its round, whose list stays as it is, since only the
@@ -772,8 +775,8 @@ than is free waits until its changes are on the disk. `VirtualAlloc`,
   lets the others run after 40 ms.
 - KERNEL32 asks for blocks of 64 KiB or more. On the kernel's hint page (31Ch) `lent` tells when it has to for smaller ones:
   bit 0, the cache has borrowed memory (then from 4 KiB on), bit 1, the memory is nearly promised and there is no swap
-  file yet (then for any, since a heap may grow).
-- If there is not enough memory even then, the same call [makes the swap file](../SWAP.md#when), a part at a time.
+  file yet, or one that may grow (then for any, since a heap may grow).
+- If there is not enough memory even then, the same call [makes the swap file](../SWAP.md#when) or [grows it](../SWAP.md#growing), a part at a time.
 - A page fault that finds few free frames waits in the same way, if the thread may be given up.
 
 **Reads of the system DLLs** are asked for ahead (`w32/lib/ahead.h`): an exported function that the program's own code

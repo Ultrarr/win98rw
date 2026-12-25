@@ -1392,15 +1392,22 @@ const struct swext *swext_at(const struct swext *e, u32 n, u32 fsec)
 
 /* The file's runs on the disk (file sector, disk sector, count), at most
  * max of them into ext (NULL: only counted); *n how many there are, *dev
- * the disk. 0, or E_GEN for a broken chain. */
-int kfs_node_runs(void *n, struct swext *ext, u32 max, u32 *cnt, u32 *dev)
+ * the disk. known: so many are in ext from before, and the file has only
+ * grown since. 0, or E_GEN for a broken chain. */
+static int runs_on(struct fnode *f, struct swext *ext, u32 known, u32 max, u32 *cnt, u32 *dev)
 {
-    struct fnode *f = n;
     struct vol *v = &vols[f->vol];
-    u32 sh = v->shift, nc = (f->size + (1u << cshift(v)) - 1) >> cshift(v), c = f->first, k = 0, end = 0;
+    u32 sh = v->shift, nc = (f->size + (1u << cshift(v)) - 1) >> cshift(v), c = f->first, k = known, end = 0, i = 0;
     *dev = v->dev;
-    *cnt = 0;
-    for (u32 i = 0; i < nc; i++) {
+    *cnt = known;
+    if (known) {                    /* on from the last cluster of the last one */
+        end = ext[k - 1].lba + ext[k - 1].n;
+        i = (ext[k - 1].fsec + ext[k - 1].n) >> sh;
+        if (i >= nc)
+            return 0;
+        c = fat_get(v, ((end - fat_sector(v, 2)) >> sh) + 1);
+    }
+    for (; i < nc; i++) {
         if (c < 2 || fat_is_eoc(v, c))
             return E_GEN;
         u32 lba = fat_sector(v, c);
@@ -1422,6 +1429,12 @@ int kfs_node_runs(void *n, struct swext *ext, u32 max, u32 *cnt, u32 *dev)
     *cnt = k;
     return 0;
 }
+
+int kfs_node_runs(void *n, struct swext *ext, u32 max, u32 *cnt, u32 *dev)
+{
+    return runs_on(n, ext, 0, max, cnt, dev);
+}
+
 void kfs_r0_close(void *h) { node_put(h); }
 
 /* The swap file (swap.c): opened, made if need be (hidden, system), and
@@ -1482,6 +1495,40 @@ kept:
     return 0;
 }
 
+/* The swap file has grown (kfs_swapfile without n): the runs past the *n in
+ * ext, which stay; *n more than max: the rest has no room there. settled:
+ * the caller has waited until its FAT and what the cache had changed
+ * of its new clusters, for a file that is gone, are on the disk
+ * (kfs_commit_begin). Else that is done here. May be its own probe (KIO_TRY). */
+int kfs_swapfile_runs(const char *full, int settled, struct swext *ext, u32 max, u32 *n)
+{
+    struct fnode *f;
+    u32 taken = 0, dev, had = *n, cnt = had;
+    u8 probing = kio_probing;
+    int k = op_open(full, 2, 1, 0, NULL, &f, &taken);
+    if (k)
+        return k;
+    kio_probing = probing;          /* op_open ended the probe: nothing has changed yet */
+    k = runs_on(f, ext, had, max, &cnt, &dev);
+    if (!kio_point() && !k) {
+        if (!settled)
+            flush_all();
+        for (u32 i = had ? had - 1 : 0; i < cnt && i < max; i++)
+            bc_forget(dev, ext[i].lba, ext[i].n);
+        *n = cnt;
+    }
+    node_put(f);
+    return k;
+}
+
+/* What is changed is on its way to the disk of volume vi: the state for
+ * bc_commit_step, or 0 (the caller has to do it the old way) */
+u32 kfs_commit_begin(u32 vi)
+{
+    u32 dev = vols[vi].dev;
+    return sync_all() & 1u << dev ? 0 : bc_commit_begin(dev);
+}
+
 /* A probe (kio.c) of kfs_swapfile: the directory and the FAT, as far as
  * the clusters the file has and those it gets are in it */
 void kfs_swapfile_ahead(const char *full, u32 bytes)
@@ -1499,7 +1546,7 @@ void kfs_swapfile_ahead(const char *full, u32 bytes)
         return;
     struct fnode *f = there ? node_find(t.vi, &pos) : NULL;
     if (f && f->size < bytes) {
-        write_ahead(f, bytes - 1, 1);
+        write_ahead(f, bytes - 512, 512);
         return;
     }
     u32 c = there ? dent_clus(&e, v) : 0;

@@ -56,4 +56,29 @@ static __attribute__((unused, noinline)) void code_ahead(const void *p, DWORD pa
     if (f)
         f(p, pages);
 }
+
+/* This DLL is about to commit size bytes for the program: the disk cache
+ * gives memory back and the swap file is made or grows before that
+ * (docs/SWAP.md, "Growing") */
+static __attribute__((unused, noinline)) void room_ahead_(DWORD size)
+{
+    static void (WINAPI *f)(DWORD);
+    if (!f)
+        f = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_RoomAhead");
+    if (f)
+        f(size);
+}
+static inline __attribute__((unused)) void room_ahead(int wait, DWORD size)
+{
+    static const DWORD never;
+    static const volatile DWORD *lent;      /* not 0: small requests count, too */
+    if (!wait)
+        return;
+    if (!lent) {
+        const volatile DWORD *(WINAPI *addr)(void) = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_LentAddr");
+        lent = addr ? addr() : &never;
+    }
+    if (size >= 0x10000 || *lent)
+        room_ahead_(size);
+}
 #endif

@@ -5926,8 +5926,8 @@ The same probe on main `a4627b7` and on the change ([#676](https://github.com/Ul
   of the gaps while lines are drawn are 235 and 239 ms. Two runs of the change had 332 and 583, main's worst was 264. The cache has nothing borrowed
   then, so the new waits do not apply. Why these two were longer was not looked for.
 - **What is left.**
-  - A swap file that grows does so in one piece, at least 8 MiB at a time. So does a heap that grows inside a small `HeapAlloc`
-    while the cache has borrowed memory. To wait there, the allocation would have to be undone half way.
+  - A swap file that grew did so in one piece, at least 8 MiB at a time, also for a heap that grew inside a small `HeapAlloc`.
+    Done ([#794](https://github.com/Ultrarr/win98rw/pull/794)): [the others run meanwhile](#a-swap-file-that-grows).
   - With 8 MiB a copy still goes past the cache, 32 KiB at a time. A write over an existing file may read the FAT again after
     the swap file has pushed it out of the cache (29 ms). The cache would have to be larger than this memory allows.
   - When the PC speaker driver ends, the clock may step forward by 0.2 to 0.4 s. Every program sees that as a gap, though none was
@@ -5961,6 +5961,43 @@ disk with 12 ms per seek and 1.5 MiB/s, CD with 120 ms and 1200 KiB/s. [All samp
   has it by chance depends on where the files lie. [Other FSD drives](plan/win32.md#disk-and-loader-waits) are not read ahead.
 - **Checks.** test-qemu.sh on the 486 build: main, sound, video and usb pass. In system `system-tests-pentium3-64m` fails GUITEST check
   282 with the same sum as main `5b0bfa6`, the other 20 runs pass. [cdpage.sh](testing/win32.md#programs-on-a-cd) with changed, missing and unreadable discs passes. Not run: a physical drive.
+
+### A swap file that grows
+
+[swapgap.sh](testing/win32.md#pauses-while-the-swap-file-grows) on main `4cc9859`, the change ([#794](https://github.com/Ultrarr/win98rw/pull/794)) and Windows 98 SE: QEMU 8.2.2, plain 486,
+20 MiB, disk with 12 ms per seek and 1.5 MiB/s, one run each, up to three machines at a time. [All samples](bench/swap-grow.json).
+A program that has half of the memory filled commits more and more, and uses the first page of each block. Longest gap of a busy peer
+for each 8 MiB once the file has to grow, ms.
+
+| | Main | Now | Now, file on a FAT32 volume of 2000 MiB | Windows 98 SE |
+|---|---:|---:|---:|---:|
+| `VirtualAlloc`, 8 MiB | 43–56 | 2–3 | 2–3 | 17–33 |
+| `HeapAlloc`, 16 KiB at a time | 44–48 | 5–6 | 4–6 | 25–26 |
+| `CreateDIBSection`, 4 MiB each | 41–43 | 2 | 1 | 17–18 |
+| `CreateFileMapping` and a view, 4 MiB each | 3053–3113 | 2–17, the first of another run 122 | 3–119 | 18–31 |
+
+The row of the heap has its first two steps, that of the DIB sections all but the first: the other two are below.
+
+- **What held the others.** The clusters for 8 MiB, the write of everything changed that has to come before they are used, and the look
+  for the new runs, all inside one call. Now the file grows by 4 MiB at a time, and the disk takes the changes [in the background](SWAP.md#growing).
+  The whole takes as long as before, 54 to 70 ms for 8 MiB, SE 150 to 251.
+- **Views.** `CreateFileMapping` cleared all of its memory, which pushed as much into the swap file: 6 s for 8 MiB. The kernel
+  clears a page at its first touch anyway, so that is gone: 54 to 185 ms, SE 294 to 470. The first view may still wait up to 122 ms
+  for system pages that are out.
+- **Two threads that bring in swapped pages** hardly got on. The kernel holds two background reads, but always gave up the same one
+  for the next, also when the thread that waited for it had not run yet. It then read again and took the other's. `SWAPGAP race`
+  did not end within three minutes; now it takes half a minute, as with `DISKWAIT=OFF`.
+- **Not from the file.** The first DIB section after the memory was filled brings GDI32's pages back in: 339 ms, main 361. The third step
+  of the heap walks blocks that are out: 96, main 93. With 8 MiB that step has gaps of 8 s, main too, since its 37 s are
+  spent inside KERNEL32.
+- **8 MiB**: `VirtualAlloc` 3 to 4 ms (main 43 to 64), once 90 while pages went out, DIB sections 2 to 3 (43 to 57), views 2 to 108 (2900 to 4500). In
+  this little memory the programs that now run during the growth first bring back their own pages, and one that does so inside a system DLL
+  holds the rest: right after the heap's steps a DIB section had gaps of up to 400 ms that way. The probe therefore waits 5 s there.
+- **What is left.** Memory that a DOS window's DPMI program asks for (0501h), and what a system DLL commits
+  for itself outside the calls above, still grow the file in one piece.
+- **Checks.** test-qemu.sh main and video on the 486 build,
+  [diskfault.sh](testing/win32.md#disk-faults), [flushgap.sh](testing/win32.md#pauses-while-files-are-flushed) and loadgap.sh pass. FM.EXE's first window stops
+  others for 88 to 101 ms here and on main `61be510`, 50 to 57 on `4cc9859`: that came with other changes. Not run: a physical drive.
 
 ### Programs on a CD
 

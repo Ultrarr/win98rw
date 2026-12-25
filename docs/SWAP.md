@@ -63,9 +63,24 @@ makes the file larger before it fails, as Windows 98 grows `WIN386.SWP`:
 - the file does not shrink while win98rw runs; the next start opens it
   again at `SWAPSIZE`.
 
-Growing takes a few FAT sectors, as making the file does: on the 486 the
-8 MiB step takes 6 to 22 ms. The swap line of the kernel's report says
-how many times the file grew.
+A program's own request grows the file while the others run (`grow_part`,
+vendor API 32Ah, [below](#when)), in three steps:
+
+1. The file gets its clusters, 4 MiB at a time. The FAT's sectors for it
+   are read in the background.
+2. Everything changed on the volume goes to the disk, also in the
+   background: the cache may still hold changes of a deleted file whose
+   clusters these were, and written later they would destroy pages.
+3. Only then do the new clusters become slots, and the memory is promised.
+
+A program that is ended between two steps leaves nothing half done: the
+kernel remembers how many clusters the file has, and the next request
+goes on from there. After a refusal (the disk is full) small requests do not try
+again for 2 s. A request that cannot wait grows the file in one piece: the DPMI
+calls 0501h/0503h and a system DLL's own. Then the 8 MiB step
+stops the others for about 45 ms on a 486 with an old disk. [Measurements](BENCH.md#a-swap-file-that-grows).
+
+The kernel's log has a line for each time the file grew.
 
 Free memory that the disk cache has [borrowed](cleanroom/disk.md#3-the-cache-bcachec)
 for changes comes back before the file grows or a page goes out.
@@ -117,9 +132,10 @@ straight into its new frame.
   (`swap_prepare_part`, vendor API 32Ah: 15 ms of counting, 4 MiB of the
   file), and the others run in between. They also run while the disk brings the FAT's sectors for a part and while it takes the
   changes at the end: the caller waits [outside the kernel](cleanroom/disk.md#10-waiting-for-the-disk-without-stopping-the-others).
-  With less than 512 KiB left to promise and no file yet, every request of the program does so, however
-  small (`swap_timer`, a bit on the hint page), since any of them may be the one that needs the file. The system's
-  own requests and a file that grows still do it in one piece.
+  With less than 512 KiB left to promise and no file yet, or one that may grow, every request of the program does so, however
+  small (`swap_timer`, a bit on the hint page), since any of them may be the one that needs the file. So do
+  the calls of GDI32, DDRAW and MSVCRT that make bitmaps, surfaces and heap blocks for the program (`room_ahead`),
+  mappings, threads and programs that start. The system's other requests still do it in one piece.
 - **A page fault** (the first touch of a promised page, a page of the file
   touched) that finds 48 frames or fewer free pages out first, until 64
   are free. The timer cannot switch threads while the kernel does that, so a

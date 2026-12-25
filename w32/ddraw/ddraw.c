@@ -7,6 +7,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "dd.h"
+#include "../lib/ahead.h"
 
 struct ddraw *excl_owner;
 struct ddraw *all_dd;
@@ -338,6 +339,10 @@ static HRESULT WINAPI dd_CreatePalette(void *This, DWORD flags, PALETTEENTRY *e,
 
 static HRESULT WINAPI dd_CreateSurface(void *This, void *desc, void **out, IUnknown *outer)
 {
+    /* it may get system memory: at most about so much */
+    const DWORD *size = desc;           /* dwSize, dwFlags, dwHeight, dwWidth in every version */
+    if (desc && !IsBadReadPtr(desc, 16) && (size[1] & DDSD_HEIGHT) && (size[1] & DDSD_WIDTH) && size[2] <= 4096 && size[3] <= 4096)
+        room_ahead(DLL_WAITS(), size[2] * size[3] * 2);
     DD_METHOD();
     if (outer)
         return CLASS_E_NOAGGREGATION;

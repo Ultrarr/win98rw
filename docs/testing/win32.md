@@ -1530,6 +1530,21 @@ for each start: SE's cache stays small once a program has used the memory. [Resu
 `tight` (`RAM=8 LIMIT=300`, about 2 minutes) keeps ten sixteenths of the memory filled, writes 5 MB and inverts a bitmap that is in the swap file, by lines and
 in one call, alone and next to the busy thread. A minute of the taskbar's clock begins in most runs; start it several times. Results: [memory](../BENCH.md#with-all-memory-taken), [the clock](../BENCH.md#the-taskbars-clock-with-all-memory-taken).
 
+### Pauses while the swap file grows
+
+`make CPU=486 B=build images build/SWAPGAP.EXE`, then `scripts/swapgap.sh`, about a minute. It boots a copy of
+`bench.img` with 512 MiB of free room (`ROOM=`) from a disk served by [faultdisk.py](../../scripts/faultdisk.py) with `SEEK=` ms (12) and `KIBPS=` (1536).
+[SWAPGAP](../../tools/diskbg/swapgap.c) fills half of the memory and commits 144 MiB more, 8 MiB for each line: with `VirtualAlloc`, from a heap,
+as DIB sections and as views of mappings. It prints the time, the longest gap of a busy peer and the lateness of a
+10 ms timer, and compares what it wrote. `FAT32=2000 SET=SWAPSIZE=32` puts the file on a second disk with FAT32, `RAM=8` takes three minutes
+(`LIMIT=280`). `SE=IMAGE` runs it on a copy of a disk with Windows 98 SE (its partition at sector 63).
+
+`ARGS=race`, about a minute, on a quicker disk (3 ms, 8 MiB/s): six programs that commit all the time are ended while the file grows for them, two
+threads commit and fill memory, and a third reads its own back and writes files. All of it is compared.
+
+Require `SWAPGAP done`, `SWAPGAP disks ok` (`fsck.fat`) and no `FAIL`. `B=` picks the build, `EXE=` the probe for an older one.
+[Results](../BENCH.md#a-swap-file-that-grows).
+
 ### Pauses while DLLs load
 
 `make CPU=486 B=build images loadgap-files`, then `scripts/loadgap.sh`,

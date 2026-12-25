@@ -124,6 +124,8 @@ EXPORT HANDLE WINAPI CreateFileMappingA(HANDLE file, LPSECURITY_ATTRIBUTES sa, D
 {
     if (!name_fits(name))
         return NULL;
+    if ((!file || file == INVALID_HANDLE_VALUE) && !hi && !(protect & SEC_RESERVE))
+        MAKE_ROOM(lo);
     if (name && *name) {
         int at = map_find(name);
         if (at >= 0) {
@@ -171,7 +173,10 @@ EXPORT HANDLE WINAPI CreateFileMappingA(HANDLE file, LPSECURITY_ATTRIBUTES sa, D
         m->mem = VirtualAlloc(NULL, lo, (m->reserved ? 0 : MEM_COMMIT) | MEM_RESERVE | MEM_SHARED_, PAGE_READWRITE);
         if (!m->mem)
             return fail_null(ERROR_NOT_ENOUGH_MEMORY);
-        if (!m->reserved)
+        /* the kernel's pages are clear when they are first touched: to
+         * touch them all here held the others up until the swap file had
+         * taken as much */
+        if (!m->reserved && !k32_have_vendor())
             memset(m->mem, 0, lo);
         m->shared = 1;
         m->loaded = 1;
@@ -203,9 +208,14 @@ EXPORT HANDLE WINAPI OpenFileMappingA(DWORD access, BOOL inherit, LPCSTR name)
     return h;
 }
 
-EXPORT LPVOID WINAPI MapViewOfFileEx(HANDLE h, DWORD access, DWORD hi, DWORD lo, SIZE_T n, LPVOID want)
+/* wait: K32_WAITS() of the exported function */
+static LPVOID map_view(u32 wait, HANDLE h, DWORD access, DWORD hi, DWORD lo, SIZE_T n)
 {
     int r = h_ref(h, H_MAP);
+    if (wait && r > 0 && r <= MAX_MAPS && !maps[r - 1].mem && ROOM_WANTED(maps[r - 1].size)) {
+        make_room(maps[r - 1].size);
+        r = h_ref(h, H_MAP);            /* others have run */
+    }
     if (r <= 0 || r > MAX_MAPS || hi)
         return fail_null(ERROR_INVALID_HANDLE);
     struct map *m = &maps[r - 1];
@@ -253,9 +263,14 @@ EXPORT LPVOID WINAPI MapViewOfFileEx(HANDLE h, DWORD access, DWORD hi, DWORD lo,
     return views[v].addr;
 }
 
-EXPORT LPVOID WINAPI MapViewOfFile(HANDLE h, DWORD access, DWORD hi, DWORD lo, SIZE_T n)
+__attribute__((noinline)) EXPORT LPVOID WINAPI MapViewOfFileEx(HANDLE h, DWORD access, DWORD hi, DWORD lo, SIZE_T n, LPVOID want)
 {
-    return MapViewOfFileEx(h, access, hi, lo, n, NULL);
+    return map_view(K32_WAITS(), h, access, hi, lo, n);
+}
+
+__attribute__((noinline)) EXPORT LPVOID WINAPI MapViewOfFile(HANDLE h, DWORD access, DWORD hi, DWORD lo, SIZE_T n)
+{
+    return map_view(K32_WAITS(), h, access, hi, lo, n);
 }
 
 EXPORT BOOL WINAPI UnmapViewOfFile(LPCVOID p)

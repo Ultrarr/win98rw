@@ -176,6 +176,8 @@ static int mem_alloc_at(u32 size, u32 want, int committed, u32 *lin)
                                 .as = want >= CLIENT_LIN_END ? AS_SHARED : (u8)H->cur_as };
     H->dos_pages += H->dos_quota ? npages : 0;
     *lin = want;
+    if (committed)
+        swap_timer();               /* the next request may be the one that needs more */
     return b + 1;
 }
 

@@ -188,7 +188,7 @@ int swap_active(void);                      /* the swap file may be used (made o
 int swap_read(u32 slot, u32 frame);         /* a page of the file into frame: 0 or -1 */
 void swap_probe(u32 slot, u32 pages);       /* what swap_read would read (kio.c), with the slots after it */
 int swap_make_free(u32 want, int may_open); /* pages out until want frames are free; 1 if they are */
-int swap_prepare_part(struct regs *r);     /* a part of making it: 1 if there is more to do, -1 r waits */
+int swap_prepare_part(struct regs *r, u32 need);    /* a part of making it, or growing it for need pages: 1 if there is more, -1 r waits */
 void swap_timer(void);
 int swap_prepare_for(u32 need);             /* and grown so that need pages can be promised; 1 if they can */
 u32 swap_backing(void);                     /* free slots that back promises (mm.c) */
@@ -574,7 +574,7 @@ struct sched_hint {
     u8 rest[4096 - 28 - 64 - 24 - sizeof(struct w98rw_bankwin)];           /* the page holds nothing else */
 };
 #define HINT_LENT 1u                        /* the disk cache has borrowed memory (bcache.c) */
-#define HINT_SHORT 2u                       /* the swap file will soon be needed and is not made (swap.c) */
+#define HINT_SHORT 2u                       /* the swap file will soon be needed and is not made, or grow (swap.c) */
 #define HINT_MSGSRV 1u
 #define HINT_DRIVES 2u                      /* drives came or went and nobody told the programs yet (subst.c) */
 extern struct sched_hint sched_hint;

@@ -325,6 +325,8 @@ void kfs_kdelete(const char *full);
 struct swext { u32 fsec, lba, n; };         /* a run of the swap file: file sector, disk sector, count */
 const struct swext *swext_at(const struct swext *e, u32 n, u32 fsec);  /* the run with file sector fsec (n > 0) */
 int kfs_swapfile(const char *full, u32 bytes, u32 *dev, u32 *vol, struct swext *ext, u32 max, u32 *n);
+int kfs_swapfile_runs(const char *full, int settled, struct swext *ext, u32 max, u32 *n);  /* after it grew */
+u32 kfs_commit_begin(u32 vi);              /* bc_commit_begin for all that is changed on volume vi */
 int kfs_fixedfile(const char *full, u8 attr, u32 bytes, u32 *dev, u32 *vol, struct swext *ext, u32 max, u32 *n);
 int kfs_vol_ours(u32 vi);
 u64 kfs_free_bytes(u32 drive);
