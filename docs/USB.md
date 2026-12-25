@@ -111,6 +111,8 @@ is tried up to three times while the device answers "becoming ready" or
 tells of a reset. A command that meets "medium may have changed" (sense
 6/28h) or "no medium" (2/3Ah) on a disk in use fails at once and is not
 sent again: what was meant for the old disk must not reach the new one.
+On a disk whose medium can be taken out, a reset told instead (6/29h) and
+an answer that got lost do the same, as they may hide a change.
 
 Each LUN becomes a disk of the kernel's disk layer (`DISK_USB0` = 4 and
 up, at most four), behind the same cache as the IDE disks. Its FAT volume
