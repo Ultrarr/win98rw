@@ -233,6 +233,20 @@ monitor always starts with the generic driver, and it writes neither
 as having no driver, finds its INF by `Monitor\MMMPPPP` and replaces the
 generic driver key.
 
+### Registry replies for missing values
+
+Windows 98 SE's `RegQueryValueEx`, seen with a probe there and now checked
+by REGTEST (7 and 48):
+
+- A value that does not exist, or a bad or closed handle: the error code, and
+  the type is set to 0 (`REG_NONE`). The size stays as it was. ATI's BASE driver
+  goes by [the type alone](d3dhal.md#global-state-that-a-driver-reads).
+- A key's default value that was never set: success, type `REG_SZ`, size 1 and
+  an empty string. With a buffer of 0 bytes also success, and nothing is
+  written.
+- A short buffer: 234 (`ERROR_MORE_DATA`) with the type and the full size,
+  except for the dynamic values below.
+
 ### Reading dynamic device values
 
 On Windows 98 SE with BASE on Rage Pro PCI, Win16 KERNEL.225 and

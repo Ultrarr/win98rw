@@ -168,11 +168,11 @@ void geom_update(struct device *d)
         d->vp_scale[2] = d->vp.dvMaxZ - d->vp.dvMinZ;
         d->vp_off[2] = d->vp.dvMinZ;
         float big = hw > hh ? hw : hh;
-        /* The execute-buffer driver gets no viewport command or guard
-         * band contract. Clip to the viewport before projecting. Adding
+        /* A display driver gets no guard band contract from us. Clip
+         * to the viewport before projecting. Adding
          * the viewport centre to an 8000-pixel guard can even overflow
          * the Rage Pro's signed quarter-pixel coordinates. */
-        d->guard = d->legacy || big <= 0 ? 1 : 8000.0f / big;
+        d->guard = d->drv->display || big <= 0 ? 1 : 8000.0f / big;
         if (d->guard > 64)
             d->guard = 64;
         if (d->guard < 1)
@@ -488,9 +488,16 @@ struct cv {
     float u0, v0, u1, v1;
 };
 
+/* the clip codes of a vertex on the screen; depth: with a depth buffer */
+WORD geom_screen_code(const struct tlv *t, float x0, float y0, float x1, float y1, int depth)
+{
+    return (WORD)((t->x < x0 ? C_LEFT : 0) | (t->x > x1 ? C_RIGHT : 0) | (t->y < y0 ? C_TOP : 0) |
+                  (t->y > y1 ? C_BOTTOM : 0) | (depth && t->z < 0 ? C_FRONT : 0) | (depth && t->z >= 1 ? C_BACK : 0));
+}
+
 static void to_cv(struct device *d, const struct tlv *t, WORD code, struct cv *o)
 {
-    if (code) {
+    if (code && !d->tl_screen) {
         o->x = t->x; o->y = t->y; o->z = t->z; o->w = t->rhw;
     } else {
         /* back from the screen to clip space */
@@ -512,12 +519,13 @@ static void from_cv(struct device *d, const struct cv *c, struct tlv *t)
     float iw = c->w > 1e-20f ? 1.0f / c->w : 1e20f;
     t->x = c->x * iw * d->vp_scale[0] + d->vp_off[0];
     t->y = c->y * iw * d->vp_scale[1] + d->vp_off[1];
-    t->z = clampf(c->z * iw, 0, 1) * d->vp_scale[2] + d->vp_off[2];
+    t->z = (d->tl_screen ? c->z * iw : clampf(c->z * iw, 0, 1)) * d->vp_scale[2] + d->vp_off[2];
     t->rhw = iw;
     DWORD a = 0, b = 0;
     for (int i = 0; i < 4; i++) {
-        a |= (DWORD)f2i(clampf(c->col[i], 0, 255)) << (i * 8);
-        b |= (DWORD)f2i(clampf(c->col[4 + i], 0, 255)) << (i * 8);
+        /* cut off, not rounded, as Windows 98 SE does */
+        a |= (DWORD)clampf(c->col[i], 0, 255) << (i * 8);
+        b |= (DWORD)clampf(c->col[4 + i], 0, 255) << (i * 8);
     }
     t->diffuse = a;
     t->specular = b;
@@ -546,35 +554,56 @@ static void lerp(struct cv *o, const struct cv *a, const struct cv *b, float t)
     float *po = (float *)o;
     for (unsigned i = 0; i < sizeof *o / sizeof(float); i++)
         po[i] = pa[i] + (pb[i] - pa[i]) * t;
+    /* Windows 98 SE cuts the colour to whole steps at every plane */
+    for (int i = 0; i < 8; i++)
+        o->col[i] = (float)(int)o->col[i];
 }
 
+/* The order of the planes and of the vertices, and the cut colours, are
+ * those of Windows 98 SE: a fan of other triangles, or other roundings,
+ * give other pixels (D3DPROBE, "outside", "clipped" and "far slope").
+ * Each plane takes the edges from the first one on and emits the point on
+ * the plane and the end of the edge; the next plane, and the result,
+ * begin with the last two of these vertices. */
 int geom_clip_tri(struct device *d, struct tlv *in[3], const WORD codes[3], struct tlv *out, int max)
 {
+    static const BYTE order[6] = { 4, 5, 0, 1, 3, 2 };  /* front, back, left, right, bottom, top */
     struct cv buf[2][20];                /* 3 vertices, one more per plane */
-    int n = 3, cur = 0;
+    int n = 3, cur = 0, first = 0;
     for (int i = 0; i < 3; i++)
         to_cv(d, in[i], codes[i], &buf[0][i]);
     WORD all = codes[0] | codes[1] | codes[2];
-    for (int p = 0; p < 6 + d->nuplanes && n >= 3; p++) {
+    for (int k = 0; k < 6 + d->nuplanes && n >= 3; k++) {
+        int p = k < 6 ? order[k] : k;
         if (!(all & (1 << p)))
             continue;
         struct cv *src = buf[cur], *dst = buf[cur ^ 1];
         int m = 0;
         for (int i = 0; i < n && m < 19; i++) {
-            struct cv *a = &src[i], *b = &src[(i + 1) % n];
+            struct cv *a = &src[(first + i) % n], *b = &src[(first + i + 1) % n];
             float da = plane_dist(d, a, p, d->guard), db = plane_dist(d, b, p, d->guard);
-            if (da >= 0)
-                dst[m++] = *a;
-            if ((da >= 0) != (db >= 0))
-                lerp(&dst[m++], a, b, da / (da - db));
+            if ((da >= 0) != (db >= 0)) {
+                struct cv *c = &dst[m++];
+                lerp(c, a, b, da / (da - db));
+                /* on the plane, not a rounding beside it */
+                switch (p) {
+                case 0: c->x = -d->guard * c->w; break;
+                case 1: c->x = d->guard * c->w; break;
+                case 2: c->y = d->guard * c->w; break;
+                case 3: c->y = -d->guard * c->w; break;
+                }
+            }
+            if (db >= 0)
+                dst[m++] = *b;
         }
         n = m;
+        first = n > 2 ? n - 2 : 0;
         cur ^= 1;
     }
     if (n > max)
         n = max;
     for (int i = 0; i < n; i++)
-        from_cv(d, &buf[cur][i], &out[i]);
+        from_cv(d, &buf[cur][(first + i) % n], &out[i]);
     return n;
 }
 
@@ -585,6 +614,8 @@ void geom_clip_line(struct device *d, struct tlv *ta, struct tlv *tb, WORD ca, W
     to_cv(d, tb, cb, &b);
     float t0 = 0, t1 = 1;
     for (int p = 0; p < 6 + d->nuplanes; p++) {
+        if (!((ca | cb) & (1 << p)))
+            continue;
         float da = plane_dist(d, &a, p, d->guard), db = plane_dist(d, &b, p, d->guard);
         if (da < 0 && db < 0) {
             *n = 0;

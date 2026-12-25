@@ -275,6 +275,7 @@ static void h_surface_gone(void *slot, LPDDRAWI_DDRAWSURFACE_LCL lcl)
 static void h_ddraw_gone(void *slot)
 {
     struct d3d *d = slot;
+    hal_ddraw_gone(d);
     if (d->ref <= 0) {
         mem_free(d);
         return;
@@ -323,5 +324,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
         sw_init();
         TRACE("loaded, CPU level %d%s\n", cpu_level, cpu_mmx ? " MMX" : "");
     }
+    if (why == DLL_PROCESS_DETACH)
+        dev_all_contexts_gone();
     return TRUE;
 }

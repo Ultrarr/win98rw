@@ -49,21 +49,6 @@ void tex_drop(struct swtex *t)
     t->nlev = 0;
 }
 
-/* the next mipmap level attached to l (DDSCAPS_MIPMAP, smaller), or NULL */
-static LPDDRAWI_DDRAWSURFACE_LCL next_level(LPDDRAWI_DDRAWSURFACE_LCL l)
-{
-    if (!(l->ddsCaps.dwCaps & DDSCAPS_MIPMAP))
-        return NULL;
-    for (LPATTACHLIST a = l->lpAttachList; a; a = a->lpLink) {
-        LPDDRAWI_DDRAWSURFACE_LCL m = a->lpAttached;
-        if (m && (m->ddsCaps.dwCaps & DDSCAPS_MIPMAP) && m->lpGbl->wWidth <= l->lpGbl->wWidth &&
-            m->lpGbl->wHeight <= l->lpGbl->wHeight &&
-            (m->lpGbl->wWidth < l->lpGbl->wWidth || m->lpGbl->wHeight < l->lpGbl->wHeight))
-            return m;
-    }
-    return NULL;
-}
-
 static void level_geometry(struct swlevel *v, int w, int h)
 {
     v->w = w;
@@ -165,7 +150,7 @@ struct swtex *tex_get(struct swsurf *s, int usekey)
     /* the chain as it is now */
     LPDDRAWI_DDRAWSURFACE_LCL chain[MAXLEV];
     int n = 0;
-    for (LPDDRAWI_DDRAWSURFACE_LCL m = l; m && n < MAXLEV; m = next_level(m))
+    for (LPDDRAWI_DDRAWSURFACE_LCL m = l; m && n < MAXLEV; m = tex_next_level(m))
         chain[n++] = m;
     /* a managed texture's level of detail: the levels above it are not
        used, and not converted either */

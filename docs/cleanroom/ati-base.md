@@ -311,7 +311,8 @@ eBMMode 01, NLPROBE):
    options) and opens `DDHAL\AGPEmulate` four times; on win98rw the key is
    absent (not yet checked on SE).
 2. `ATI3DRAE.DLL` loads, reads `3DHAL` (D3DPixelCentre, PBFlag,
-   GuardBand, PalTex, eBMMode, noagpwc; only PBFlag and eBMMode exist),
+   GuardBand, PalTex, eBMMode, noagpwc; only PBFlag and eBMMode exist; the
+   [reply for the others](d3dhal.md#global-state-that-a-driver-reads) matters),
    writes `OpMode` 0 and asks the mini-VDD for the GART through VDD 83h
    `ECX=1Eh` (reserve, reply EAX = linear address, ECX = aperture
    address) and `1Fh` (commit, EAX = 1).

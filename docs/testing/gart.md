@@ -88,5 +88,11 @@ for every kind of surface with every kind of memory, and repeats that with local
 Before, the heap took the lowest of equal blocks and rounded to 8 bytes, nonlocal surfaces were never lost, mipmap levels were placed
 one by one, and ATIR3's textures went to nonlocal memory first. The [rules](../cleanroom/gart.md#7-directdraw-nonlocal-heaps) are in the specification.
 
-`HALTEST /T` passes with BASE. `D3DTEST` ends with FAIL 1168 there ("DirectDraw caps disagree with the HAL device
-list"), before this change too. It has not been looked into.
+`HALTEST /T` passes with BASE.
+
+## Direct3D through BASE and ATIR3
+
+`D3DTEST` used to end with FAIL 1168 with BASE ("DirectDraw caps disagree with the HAL device list"): BASE draws only through
+`DrawPrimitives2`, and win98rw listed a HAL device for execute-buffer drivers alone. The test was right. With the
+[DrawPrimitives2 path](../directx/d3d.md#display-driver-hal) `D3DTEST /T` and `D3DTEST /T /H` pass with BASE and ATIR3 on Rage Pro PCI and AGP
+(86Box, 25 December 2026), and `D3DPROBE /T` and `/T /3` give SE's lines but for the [known differences](../cleanroom/d3dhal.md#what-still-differs).

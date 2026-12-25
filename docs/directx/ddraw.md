@@ -649,6 +649,10 @@ BASE and with ATIR3 on Rage Pro PCI (86Box) and with CIRRUSMM (QEMU). SE's rules
 - `AddAttachedSurface` holds a reference on the interface it was given.
 - A `ZBUFFER` request without a depth is `DDERR_INVALIDPARAMS` from `IDirectDraw` and `IDirectDraw2`.
 
+Drivers also read the runtime's own structures: the flags of the global object and
+the attach lists of surfaces. win98rw keeps them [as SE does](../cleanroom/d3dhal.md#attached-surfaces)
+(`dd_tell_driver` in `ddraw.c`, `att_sync` in `surface.c`).
+
 `VMPROBE /C` differs only in YUY2 requests with a wrong bit count, whose short pitches are
 [not copied](../cleanroom/ati-base.md#fourcc-codes-that-the-driver-does-not-list).
 

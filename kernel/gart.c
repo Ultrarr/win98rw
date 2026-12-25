@@ -305,7 +305,7 @@ static void unmap(struct gres *r, u32 off, u32 n)
             r->on[k++] = 0;
         const u32 a[5] = { (u32)&bridge, ref, k - i, r->map, i * 4096 };
         mcall(mp.unmap, 5, a);
-        dpmi_video_gart(r->lin + i * 4096, k - i, 0);
+        dpmi_video_publish(r->lin + i * 4096, k - i, 0);
         vmmpage_decommit(r->lin + i * 4096, k - i);
         i = k;
     }
@@ -346,7 +346,7 @@ static u32 commit(u32 lin, u32 off, u32 n, u32 *pdev, u32 flags)
         mcall(mp.map, 6, m);
         if (mp.flush)
             mcall(mp.flush, 6, m);
-        dpmi_video_gart(a0, k - i, r->dev + i * 4096);
+        dpmi_video_publish(a0, k - i, r->dev + i * 4096);
         i = k - 1;
     }
     if (pdev)
@@ -384,7 +384,7 @@ void gart_view_replay(void)
     for (u32 j = 0; j < nres; j++)
         for (u32 i = 0; i < res[j].n; i++)
             if (res[j].on[i])
-                dpmi_video_gart(res[j].lin + i * 4096, 1, res[j].dev + i * 4096);
+                dpmi_video_publish(res[j].lin + i * 4096, 1, res[j].dev + i * 4096);
 }
 
 /* VMM services 1ADh-1B2h (vmmpage.c registers them) */

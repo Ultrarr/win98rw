@@ -384,6 +384,8 @@ static struct surface *surf_new(struct ddraw *dd, int ver)
     s->display_w = disp.w;
     s->display_h = disp.h;
     s->lcl.lpGbl = &s->gbl;
+    s->att_int.lpLcl = &s->lcl;
+    s->att_int.dwIntRefCnt = 1;
     s->lcl.lpSurfMore = &s->more;
     s->more.dwSize = sizeof s->more;
     dd_lcl(dd);
@@ -511,7 +513,8 @@ static int format_ok(DDPIXELFORMAT *f, DWORD caps)
 }
 
 /* lcl.lpAttachList from att[]: drivers (the 3D ones walk mipmap chains)
- * read attachments the DDK's way */
+ * read attachments the DDK's way. ATIR3.DRV follows lpIAttached, others may
+ * follow lpAttached; the flags are those of Windows 98 SE. */
 static void att_sync(struct surface *s)
 {
     LPATTACHLIST next = NULL;
@@ -520,10 +523,24 @@ static void att_sync(struct surface *s)
         n->dwFlags = s->att_explicit[i] ? 0 : DDAL_IMPLICIT;
         n->lpLink = next;
         n->lpAttached = &s->att[i]->lcl;
-        n->lpIAttached = NULL;
+        n->lpIAttached = &s->att[i]->att_int;
         next = n;
     }
     s->lcl.lpAttachList = next;
+    if (next)
+        s->lcl.dwFlags |= DDRAWISURF_ATTACHED;
+    else
+        s->lcl.dwFlags &= ~DDRAWISURF_ATTACHED;
+}
+
+/* a is no longer attached to s */
+static void detached(struct surface *a, struct surface *s)
+{
+    if (a->att_from.lpAttached == &s->lcl) {
+        a->att_from.lpAttached = NULL;
+        a->lcl.lpAttachListFrom = NULL;
+        a->lcl.dwFlags &= ~DDRAWISURF_ATTACHED_FROM;
+    }
 }
 
 static void attach(struct surface *to, struct surface *s, int expl)
@@ -532,6 +549,12 @@ static void attach(struct surface *to, struct surface *s, int expl)
         to->att_explicit[to->natt] = expl;
         to->att[to->natt++] = s;
         att_sync(to);
+        s->att_from = (ATTACHLIST){ .dwFlags = expl ? 0 : DDAL_IMPLICIT, .lpAttached = &to->lcl,
+                                    .lpIAttached = &to->att_int };
+        s->lcl.lpAttachListFrom = &s->att_from;
+        s->lcl.dwFlags |= DDRAWISURF_ATTACHED_FROM;
+        if (!expl && !to->root)
+            to->lcl.dwFlags |= DDRAWISURF_IMPLICITROOT;
     }
 }
 
@@ -1189,6 +1212,7 @@ static void surf_free_parts(struct surface *s)
             struct surface *a = s->att[i];
             LONG *ref = &a->ref[s->att_explicit[i] - 1];
             s->att_explicit[i] = 0;
+            detached(a, s);
             release_any(a, ref);
         }
     s->natt = 0;
@@ -2108,6 +2132,7 @@ static HRESULT WINAPI s_DeleteAttachedSurface(void *This, DWORD flags, void *oth
         att_sync(s);
         i--;
         found = 1;
+        detached(x, s);
         release_any(x, ref);
         if (a)
             break;

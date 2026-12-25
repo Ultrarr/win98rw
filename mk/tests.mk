@@ -32,6 +32,8 @@ $(eval $(call probe,SMRTPROB,smartprobe/smartprobe))
 $(eval $(call probe,DEVPROBE,devprobe/devprobe,,advapi32))
 # DirectDraw video memory management (docs/TESTING.md).
 $(eval $(call probe,VMPROBE,vmprobe/vmprobe,,ddraw))
+# Direct3D through the display driver's HAL (docs/directx/d3d.md).
+$(eval $(call probe,D3DPROBE,d3dprobe/d3dprobe,,ddraw))
 # DirectDraw's answers with a display driver that has no HAL.
 $(eval $(call probe,NOHAL,nohal/nohal,,ddraw))
 # DirectDraw HAL start (DriverInit) from Win32 on the active screen.

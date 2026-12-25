@@ -33,6 +33,21 @@ HRESULT tex_notify(LPDDRAWI_DDRAWSURFACE_LCL lcl)
     return cs.ddRVal;
 }
 
+/* the next mipmap level attached to l (DDSCAPS_MIPMAP, smaller), or NULL */
+LPDDRAWI_DDRAWSURFACE_LCL tex_next_level(LPDDRAWI_DDRAWSURFACE_LCL l)
+{
+    if (!(l->ddsCaps.dwCaps & DDSCAPS_MIPMAP))
+        return NULL;
+    for (LPATTACHLIST a = l->lpAttachList; a; a = a->lpLink) {
+        LPDDRAWI_DDRAWSURFACE_LCL m = a->lpAttached;
+        if (m && (m->ddsCaps.dwCaps & DDSCAPS_MIPMAP) && m->lpGbl->wWidth <= l->lpGbl->wWidth &&
+            m->lpGbl->wHeight <= l->lpGbl->wHeight &&
+            (m->lpGbl->wWidth < l->lpGbl->wWidth || m->lpGbl->wHeight < l->lpGbl->wHeight))
+            return m;
+    }
+    return NULL;
+}
+
 static void release_handle(LPDDRAWI_DDRAWSURFACE_LCL lcl, DWORD h)
 {
     lcl->lpSurfMore->dwSurfaceHandle = 0;
@@ -94,6 +109,7 @@ void tex_surface_gone(LPDDRAWI_DDRAWSURFACE_LCL lcl)
     if (tex_lcl(h) != lcl)
         return;
     legacy_surface_gone(lcl);
+    hal_surface_gone(lcl, h);
     dev_surface_gone(lcl);
     DDHAL_DESTROYSURFACEDATA d = { NULL, lcl, DD_OK, NULL };
     sw_rgb.DestroySurface(&d);

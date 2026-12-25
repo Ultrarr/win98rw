@@ -985,6 +985,16 @@ void vmm_open_to_ring3(void)
     for (struct page_block *b = page_blocks; b; b = b->next)
         mm_user_range(b->lin, b->pages * 4096);
     vmmpage_open_to_ring3();
+    vmm_view_replay();
+}
+
+/* A display driver may write to such a block and give its physical
+ * address to the card: BASE for the Rage Pro builds its bus master's
+ * descriptors in one (dpmivideo.c). */
+void vmm_view_replay(void)
+{
+    for (struct page_block *b = page_blocks; sys_open && b; b = b->next)
+        dpmi_video_publish(b->lin, b->pages, V2P(b->lin));
 }
 
 static u64 c_page_alloc1(u32 n, u32 type, u32 vm, u32 align, u32 minp, u32 maxp, u32 *phys_out, u32 flags)
@@ -1031,8 +1041,10 @@ static u64 c_page_alloc1(u32 n, u32 type, u32 vm, u32 align, u32 minp, u32 maxp,
     b->pages = n;
     b->next = page_blocks;
     page_blocks = b;
-    if (sys_open)
+    if (sys_open) {
         mm_user_range(b->lin, n * 4096);
+        dpmi_video_publish(b->lin, n, phys);
+    }
     return (u64)b->lin << 32 | b->lin;
 }
 
@@ -1047,6 +1059,7 @@ static u32 c_page_free(u32 hmem, u32 flags)
         return 0;
     *p = b->next;
     mm_kernel_range(b->lin, b->pages * 4096);
+    dpmi_video_publish(b->lin, b->pages, 0);
     frame_free_contig(V2P(b->lin), b->pages);
     heap_free(b);
     return 1;

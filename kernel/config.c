@@ -310,16 +310,30 @@ static u32 c_enum_value(u32 h, u32 i, char *name, u32 *namelen, u32 *res, u32 *t
     return put_data(v, type, data, len);
 }
 
+/* As on Windows 98 SE, a failure other than a short buffer clears the type
+ * (ATI's Direct3D driver goes by it alone), and a default value that was
+ * never set is an empty string, whatever the size of the buffer. */
 static u32 c_query_value_ex(u32 h, const char *name, u32 *res, u32 *type, void *data, u32 *len)
 {
     (void)res;
+    if (type)
+        *type = 0;                      /* REG_NONE */
     struct rkey *k = key_of(h);
     if (!k)
         return ERROR_BADKEY;
     perf_query(k, name);                /* a performance counter is read now */
     struct rval *v = reg_value(k, name);
-    if (!v)
+    if (!v && name && name[0])
         return ERROR_FILE_NOT_FOUND;
+    if (!v) {
+        if (type)
+            *type = REG_SZ;
+        if (data && len && *len)
+            *(char *)data = 0;
+        if (len)
+            *len = 1;
+        return ERROR_SUCCESS;
+    }
     /* Config Manager's dynamic device keys leave the capacity alone
      * on a short read. A size query still returns the full length. */
     if (data && len && *len < v->len && k->parent &&

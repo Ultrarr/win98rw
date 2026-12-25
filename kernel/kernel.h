@@ -663,7 +663,7 @@ u32 dpmi_video_ldt(u32 base, u32 limit);
 int dpmi_video_client(void);
 void dpmi_video_reply(struct regs *r, u32 arg);
 int dpmi_video_lock(u32 pg, u32 n);
-void dpmi_video_gart(u32 lin, u32 n, u32 dev);
+void dpmi_video_publish(u32 lin, u32 n, u32 dev);
 void dpmi_video_unlock(u32 pg, u32 n);
 int vmm_pm_api(struct regs *r, u32 i);          /* vmm.c: PM API stub i */
 int vmm_pm_api_slot(u32 dev, const char *name); /* name: for id 0; -1 if the device has no PM API */
@@ -862,6 +862,7 @@ u32 kdrv_wc_bits(void);                     /* PTE bits for write-combined RAM (
 /* gart.c: AGP's GART through the chipset's miniport (docs/cleanroom/gart.md) */
 void gart_boot(void);                       /* CONFIGMG, before ntk_boot */
 void gart_view_replay(void);                 /* dpmivideo.c's directory view */
+void vmm_view_replay(void);
 int gart_handle(const void *h, u32 *bus, u32 *devfn);
 u32 gart_pages(u32 n, u32 align, u32 flags);
 void gart_pages_free(u32 lin);

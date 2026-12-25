@@ -8,7 +8,7 @@
  *     |       the program sees it, old interfaces mapped onto the DX7 model
  *   core (pipe.c, geom.c): the DrawPrimitives2 command builder and the
  *     |       geometry pipeline (transform, lighting, fog, clipping)
- *     | DrawPrimitives2 (rast/) or execute-buffer callbacks (legacy.c)
+ *     | DrawPrimitives2 (rast/, hal.c) or execute-buffer callbacks (legacy.c)
  *   driver (struct d3d_driver): software rasterizer or display driver
  *
  * See docs/directx/d3d.md. Written from the DirectX SDK documentation
@@ -112,6 +112,8 @@ struct d3d_driver {
     /* ours, may be NULL: drop the driver's copies of managed textures
        (IDirect3D7::EvictManagedTextures) */
     void (*EvictManaged)(void);
+    BYTE display;                       /* the display driver: draws in video memory only */
+    BYTE native;                        /* the display driver, by DrawPrimitives2 */
 };
 extern struct d3d_driver sw_rgb, sw_mmx, sw_ramp;
 void sw_init(void);                     /* rast/sw.c: before the first use */
@@ -119,6 +121,7 @@ const struct d3d_driver *drv_find(REFCLSID guid, int ver);  /* NULL: no such dev
 
 /* the render states the core and the drivers keep (D3DRENDERSTATE_* < this) */
 #define RS_MAX 256
+#define RS_SCENECAPTURE 62               /* 1 and 0 around a scene, to a DirectX 7 display driver */
 #define TSS_MAX 32                      /* per stage (D3DTSS_* < this) */
 #define STAGES 8
 
@@ -129,19 +132,38 @@ LPDDRAWI_DDRAWSURFACE_LCL tex_lcl(DWORD handle);
 HRESULT tex_notify(LPDDRAWI_DDRAWSURFACE_LCL lcl);
 HRESULT tex_swap_handles(LPDDRAWI_DDRAWSURFACE_LCL a, LPDDRAWI_DDRAWSURFACE_LCL b);
 void tex_surface_gone(LPDDRAWI_DDRAWSURFACE_LCL lcl);
+LPDDRAWI_DDRAWSURFACE_LCL tex_next_level(LPDDRAWI_DDRAWSURFACE_LCL l);  /* the next mipmap level or NULL */
 
 /* ------------------------------------------------------------- objects */
 
 struct device;
-const struct d3d_driver *legacy_driver(void);
+struct d3d;
+
+/* hal.c: the display driver */
+const struct d3d_driver *hal_driver(void);                  /* NULL: it has no Direct3D */
+int hal_tables(LPDDRAWI_DIRECTDRAW_GBL *dd, D3DHAL_GLOBALDRIVERDATA *g, D3DHAL_CALLBACKS *cb);
+HRESULT hal_result(DWORD rc, HRESULT hr);                   /* of a driver's callback */
+HRESULT hal_formats(LPD3DENUMPIXELFORMATSCALLBACK cb, LPD3DENUMTEXTUREFORMATSCALLBACK old, void *ctx);
+HRESULT hal_target_ok(const struct d3d_driver *drv, LPDDRAWI_DDRAWSURFACE_LCL rt, LPDDRAWI_DDRAWSURFACE_LCL zb);
+HRESULT hal_scene(struct device *d, DWORD flag);
+HRESULT hal_clear(struct device *d, RECT *r, DWORD flags, DWORD color, float z, DWORD stencil);
+void hal_next_draw(void);
+HRESULT hal_texture(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL l, DWORD memory, LPDDRAWI_DDRAWSURFACE_LCL *out);
+void hal_evict_managed(void);
+void hal_ddraw_gone(struct d3d *d3d);
+void hal_surface_gone(LPDDRAWI_DDRAWSURFACE_LCL l, DWORD handle);
+/* a DrawPrimitives2 driver's */
+HRESULT hal_context(struct device *d);                      /* tell it of the targets before ContextCreate */
+HRESULT hal_target_now(struct device *d);
+HRESULT hal_before_draw(struct device *d);
+HRESULT hal_validate(struct device *d, DWORD *passes);
+
+/* legacy.c: execute buffers */
 HRESULT legacy_create(struct device *d);
 void legacy_surface_gone(LPDDRAWI_DDRAWSURFACE_LCL s);
 void legacy_destroy(struct device *d);
-HRESULT legacy_scene(struct device *d, DWORD flag);
+HRESULT legacy_validate(struct device *d);
 HRESULT legacy_draw(struct device *d, D3DPRIMITIVETYPE pt, const WORD *ix, DWORD np, DWORD nv);
-HRESULT legacy_clear(struct device *d, RECT *r, DWORD flags, DWORD color, float z);
-HRESULT legacy_formats(struct device *d, LPD3DENUMPIXELFORMATSCALLBACK cb,
-                       LPD3DENUMTEXTUREFORMATSCALLBACK old, void *ctx);
 struct viewport;
 
 struct d3d {
@@ -384,12 +406,14 @@ struct device {
     /* what the driver has (pipe.c) */
     DWORD drs[RS_MAX];                  /* lpdwRStates */
     DWORD dtss[STAGES][TSS_MAX];
+    DWORD texmap[STAGES];               /* the program's texture handles; a HAL may get a copy's instead */
     BYTE *cmd;
     DWORD cmd_len, cmd_max, last_cmd;     /* last_cmd: offset of the last command */
     DDRAWI_DDRAWSURFACE_LCL cmd_lcl;    /* the command buffer as the DDK passes it */
     DDRAWI_DDRAWSURFACE_GBL cmd_gbl;
     int dirty;                          /* DIRTY_* */
     float winfo[2];                     /* the W range the driver has (D3DDP2OP_WINFO) */
+    float zrange[2];                    /* the depths last sent */
     D3DMATRIX m_clip;                   /* world * view * projection * viewport fix-up */
     D3DMATRIX m_wv;                     /* world * view */
     float m_nrm[3][3];                  /* normals to camera space */
@@ -411,6 +435,7 @@ struct device {
         float cos_theta, cos_phi, falloff;
     } *alights;
     struct tlv *tl;                     /* transformed vertices */
+    int tl_screen;                      /* clipped vertices are on the screen, not in clip space */
     WORD *clipc;                        /* their clip codes (geom.c: C_*) */
     DWORD tl_max;
     WORD *idx;
@@ -428,6 +453,8 @@ void dev_set_rs(struct device *d, DWORD rs, DWORD v);
 void dev_set_tss(struct device *d, DWORD stage, DWORD t, DWORD v);
 HRESULT dev_set_texture(struct device *d, DWORD stage, IUnknown *tex);
 void dev_surface_gone(LPDDRAWI_DDRAWSURFACE_LCL lcl);
+void dev_forget_handle(DWORD h);        /* no context of the display driver keeps the texture */
+void dev_all_contexts_gone(void);       /* the process ends */
 void dev_lights_from_viewport(struct device *d);
 void dev_make_current(struct device *d, struct viewport *v);    /* v becomes the current viewport */
 HRESULT dev_clear(struct device *d, DWORD n, const D3DRECT *r, DWORD flags, DWORD color, float z, DWORD stencil);
@@ -439,6 +466,7 @@ void pipe_init(struct device *d);
 void pipe_free(struct device *d);
 void pipe_rs(struct device *d, DWORD rs, DWORD v);          /* queue a render state for the driver */
 void pipe_tss(struct device *d, DWORD stage, DWORD t, DWORD v);
+void pipe_texmap(struct device *d, DWORD stage, DWORD h);    /* the texture a DrawPrimitives2 driver uses */
 HRESULT pipe_clear(struct device *d, DWORD n, const D3DRECT *r, DWORD flags, DWORD color, float z, DWORD stencil);
 void pipe_cmd(struct device *d, BYTE op, WORD count, const void *data, DWORD len);
 HRESULT pipe_flush(struct device *d, const void *verts, DWORD fvf, DWORD nverts);
@@ -462,6 +490,7 @@ void geom_update(struct device *d);
  * of the clip codes (non-zero: all outside one plane) */
 DWORD geom_process(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *out, WORD *codes,
                    int light);
+WORD geom_screen_code(const struct tlv *t, float x0, float y0, float x1, float y1, int depth);
 int geom_clip_tri(struct device *d, struct tlv *in[3], const WORD codes[3], struct tlv *out, int max);
 void geom_clip_line(struct device *d, struct tlv *a, struct tlv *b, WORD ca, WORD cb, struct tlv *out, int *n);
 

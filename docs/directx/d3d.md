@@ -15,7 +15,8 @@ DrawPrimitives2, and observed behaviour. No Microsoft code was looked at
   `IDirect3DTexture`/`2` (handles, `Load`, `PaletteChanged`), vertex
   buffers 1/7 (`ProcessVertices`, strided too), DX7 state blocks, DX5/6
   `Begin`/`Vertex`/`End`.
-- Enumeration: `EnumDevices` (DX3–6: Ramp, RGB, MMX; DX7: RGB),
+- Enumeration: `EnumDevices` (DX3: Ramp, RGB; DX5: Ramp, RGB, MMX; DX6 and DX7:
+  RGB; with a driver its HAL after RGB),
   `FindDevice`, `EnumZBufferFormats` (16, 24+8, 32 bits),
   `EnumTextureFormats` (565, 1555, 555, 4444, 8888, X888, PAL8).
 - Geometry for devices without T&L: matrices, lighting (directional,
@@ -67,8 +68,9 @@ DrawPrimitives2, and observed behaviour. No Microsoft code was looked at
 ```
 
 The diagram shows the software path shared by RGB, MMX and Ramp.
-The display driver's execute-buffer interface branches at pipe.c
-after geometry processing. Both paths use the DDK structures.
+A display driver's HAL branches off at pipe.c after geometry
+processing: `hal.c` for DrawPrimitives2 drivers, `legacy.c` for
+execute-buffer drivers. All paths use the DDK structures.
 
 ## Display driver HAL
 
@@ -78,26 +80,36 @@ current DDHALINFO and DirectDraw global object through the private
 registry value off. The explicit software option changes where DirectDraw
 allocates textures, so it excludes the native path.
 
-`legacy.c` checks the driver's global data, caps and callback tables
-before offering IID_IDirect3DHALDevice. It uses the execute-buffer
+`hal.c` takes a driver that answers the DirectX 6 and 7 callback tables
+and draws through `DrawPrimitives2`, such as ATI's BASE package. It
+keeps the driver's context, announces textures and render targets, and
+repeats a call that answers `DDERR_WASSTILLDRAWING` for up to 5 seconds.
+
+`legacy.c` takes the others. It checks the driver's global data, caps
+and callback tables before offering IID_IDirect3DHALDevice, and uses the execute-buffer
 interface in the [DDK callback table](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dhal/ns-d3dhal-_d3dhal_callbacks)
 and [public d3dhal.h declarations](https://github.com/tpn/winsdk-10/blob/master/Include/10.0.14393.0/um/d3dhal.h).
-The tested ATI driver supplies RenderState and RenderPrimitive and
+The tested driver, ATIR3, supplies RenderState and RenderPrimitive and
 returns 36 bytes for GUID_D3DExtendedCaps. It declines the two newer
 callback tables. COM and the CPU geometry pipeline stay in D3DIM.
 The driver receives DDRAWI surface interfaces for the target, optional
 depth surface, instruction data and packed D3DTLVERTEX stream. Texture
 handles belong to the context. DDRAW publishes the attached palette
-and colour table for indexed surfaces. DD blits clear the target and
+and colour table for indexed surfaces. On this path DD blits clear the target and
 depth buffer. Driver errors propagate to the caller.
 
+The rules of Windows 98 SE that both follow are in
+[A display driver's Direct3D HAL](../cleanroom/d3dhal.md).
+
 This is a subset of the [hardware stage](plan.md#dx-7-hardware-3d).
-Use a local video memory target at a supported 16 or 32 bit depth,
-an optional 16-bit Z buffer, and one local texture stage. Stage
-operations cover select and modulate. Switching to another render
-target requires a new device. Managed texture upload, general stage
-combinations and newer native DP2 providers remain open. A successful
-HAL enumeration alone says nothing about the pixels.
+It was compared on a Rage Pro only, with targets of 16 and 32 bits, a
+16-bit Z buffer and local textures. On an execute-buffer driver, switching
+to another render target requires a new device. Managed texture upload
+remains open. A successful HAL enumeration alone says nothing about the
+pixels. `D3DPROBE.EXE` lists the devices with all their caps and draws
+small scenes; its log is compared with Windows 98 SE line by line. BASE and
+ATIR3 on Rage Pro AGP and PCI give SE's lines except for
+[known differences](../cleanroom/d3dhal.md#what-still-differs).
 
 Run `D3DTEST /H` on a 16-bit desktop. It requests the HAL by GUID,
 checks a triangle crossing the right viewport edge on a 512x128 target,
@@ -109,9 +121,10 @@ On win98rw this mode rejects the software HAL.
 
 On the PMMX Rage Pro, with LESSEQUAL, a panel at Z=1 hid another at
 Z=0.9. The green pixel at (64,64) and the red pixel at (240,64) both
-read 83E0. The execute-buffer path caps the driver's copy of valid
+read 83E0. Both driver paths cap the driver's copy of valid
 vertex depths at 65535/65536 when a Z buffer is attached. The same
-readback now gives 83E0 and FC00. Clipping, depth clears and software
+readback now gives 83E0 and FC00. With clipping on, a panel of transformed
+vertices at Z=1 is not drawn at all, as on Windows 98. Depth clipping, depth clears and software
 rasterisation are unchanged.
 See [the Pentium MMX comparison](../GAMES.md#rage-pro-direct3d-on-pentium-mmx)
 for driver traces and the limitations seen in games.
@@ -215,6 +228,8 @@ there):
   band: a triangle is clipped only if it goes far outside the viewport
   (the rasterizer accepts coordinates up to ±8192); the rasterizer cuts
   the rest by scanlines. Sutherland–Hodgman algorithm.
+  Transformed vertices are clipped at the viewport, and in z while the depth
+  test is on, in [Windows 98's order](../cleanroom/d3dhal.md#clipping-vertices-that-are-already-transformed).
 - Vertex order for flat shading: the first vertex of the triangle; in a
   strip the odd triangles are (i, i+2, i+1); in a fan (i+1, i+2, 0).
 - User clip planes (`SetClipPlane`, `CLIPPLANEENABLE`, DirectX 7) are
@@ -376,8 +391,6 @@ dropped at any time and is rebuilt on the next use.
 Where Windows 98 (DirectX 8.1 runtime, its software RGB device) was
 seen to behave otherwise:
 
-- It lists no Ramp device; we keep ours for DX3/5 programs that ask for
-  it.
 - Its RGB device draws to an 8-bit target without looking at the
   surface's palette; ours takes the nearest palette entry.
 - Its software device refuses to draw with a managed texture

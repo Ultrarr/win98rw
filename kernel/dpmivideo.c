@@ -2,15 +2,15 @@
  * A display driver can ask its mini-VDD for the page directory, then
  * translate individual table addresses through the same VDD call. Give
  * the desktop a separate read-only directory. Its only translations
- * are shared buffers locked by the display mini-VDD and committed GART
- * pages, which translate to their address in the AGP aperture. See
- * docs/cleanroom/ati-base.md. */
+ * are shared buffers locked by the display mini-VDD, what VxDs got from
+ * _PageAllocate in one piece, and committed GART pages, which translate
+ * to their address in the AGP aperture. See docs/cleanroom/ati-base.md. */
 #include "dpmi.h"
 
 #define FIRST (SHARED_DYN_BASE >> 22)
 #define GROUPS ((SHARED_DYN_END - SHARED_DYN_BASE) >> 22)
 #define PRESENT_RO 5u
-#define XG 16                       /* tables for GART ranges: 64 MiB */
+#define XG 20                       /* tables for GART pages and VxDs' memory: 80 MiB */
 #define SLOTS (2 + GROUPS + XG)
 
 /* Slot 0 is the directory, slot 1 an empty table for every other
@@ -21,7 +21,7 @@
 static struct {
     u32 base, frame[SLOTS];
     u32 *refs[GROUPS];
-    u32 xpde[XG];                   /* directory index of GART slot 2 + GROUPS + i */
+    u32 xpde[XG];                   /* directory index of slot 2 + GROUPS + i */
 } view;
 
 static u32 *data(u32 slot) { return P2V(view.frame[slot]); }
@@ -57,12 +57,13 @@ static int directory(void)
     for (u32 i = 0; i < 1024; i++)
         data(0)[i] = view.frame[1] | PRESENT_RO;
     gart_view_replay();
+    vmm_view_replay();
     return 1;
 }
 
-/* The table for a GART directory index, allocated on demand (0: none
- * free). Shared buffers have their own tables. */
-static u32 *gart_table(u32 pde, int alloc)
+/* The table for a published range's directory index, allocated on
+ * demand (0: none free). Shared buffers have their own tables. */
+static u32 *range_table(u32 pde, int alloc)
 {
     if (pde >= FIRST && pde < FIRST + GROUPS)
         return 0;
@@ -82,15 +83,15 @@ static u32 *gart_table(u32 pde, int alloc)
     return 0;
 }
 
-/* gart.c: n pages at lin are mapped through the GART from aperture
- * address dev, or no longer mapped (dev 0). */
-void dpmi_video_gart(u32 lin, u32 n, u32 dev)
+/* n pages at lin are at bus address dev: in the GART's aperture (gart.c)
+ * or in RAM (vmm.c); dev 0: no longer. */
+void dpmi_video_publish(u32 lin, u32 n, u32 dev)
 {
     if (!view.base)
         return;
     for (u32 i = 0; i < n; i++) {
         u32 a = lin + i * 4096;
-        u32 *t = gart_table(a >> 22, dev != 0);
+        u32 *t = range_table(a >> 22, dev != 0);
         if (t)
             t[(a >> 12) & 1023] = dev ? (dev + i * 4096) | PRESENT_RO : 0;
     }
@@ -234,15 +235,15 @@ int dpmi_video_selftest(u32 lin)
     /* GART pages across a directory boundary translate to the aperture;
      * the shared range keeps its own tables. */
     u32 g = SLOTS - XG;
-    dpmi_video_gart(0xE03FF000u, 2, 0xE6000000u);
-    dpmi_video_gart(SHARED_DYN_BASE, 1, 0xE6000000u);
+    dpmi_video_publish(0xE03FF000u, 2, 0xE6000000u);
+    dpmi_video_publish(SHARED_DYN_BASE, 1, 0xE6000000u);
     r.edi = (u32)data(g + 1);
     dpmi_video_reply(&r, view.frame[g + 1]);
     if (data(0)[0x380] != (view.frame[g] | PRESENT_RO) || data(g)[1023] != (0xE6000000u | PRESENT_RO) ||
         data(g + 1)[0] != (0xE6001000u | PRESENT_RO) || r.edi != view.base + (g + 1) * 4096 ||
         data(2)[0])
         return 0;
-    dpmi_video_gart(0xE03FF000u, 2, 0);
+    dpmi_video_publish(0xE03FF000u, 2, 0);
     if (data(g)[1023] || data(g + 1)[0] || data(0)[0x381] != (view.frame[g + 1] | PRESENT_RO))
         return 0;
     dpmi_video_unlock(pg, 2);

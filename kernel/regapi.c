@@ -304,6 +304,8 @@ void registry_vendor_call(struct regs *r)
     if (!ok)
         goto out;
     if (!known(a[0])) {
+        if (fn == VMM_REG_QUERY_VALUE_EX && a[3])
+            *(u32 *)a[3] = 0;           /* REG_NONE, as c_query_value_ex */
         e = E_BADKEY;
         goto out;
     }
