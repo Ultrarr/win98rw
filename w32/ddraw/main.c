@@ -250,11 +250,13 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
         InitializeCriticalSection(&dd_cs);
         char trace = env_switch("W98RW_DDTRACE");
         dd_trace = trace && trace != '0';
+        fps_init();
         blt_init();
     } else if (why == DLL_PROCESS_DETACH) {
         /* a program that ends without releasing gets the desktop back */
         DD_LOCK();
         dd_detaching = 1;
+        fc_end();
         ovl_hide_all();                 /* and no overlay of its left on the screen */
         for (struct ddraw *d = all_dd; d; d = d->next)
             dd_restore_mode(d);

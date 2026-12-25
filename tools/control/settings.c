@@ -317,6 +317,7 @@ const struct cpl_opt cpl_opts[] = {
     CH(HWCURSOR, GEN, 0, "1|0", 0),
     CH(OVERLAY, GEN, 0, "1|0", 0),
     CH(DDHAL, GEN, 0, "1|0", 0),
+    CH(FPS, GEN, 0, "0|1|2|3", 0),
     CH(MODEX, GEN, 0, "0|1", 0),
     CH(D3DHAL, GEN, 0, "0|1", 0),
     NUM(D3DTEXMEM, GEN, 0, 0, 0, 262144),
