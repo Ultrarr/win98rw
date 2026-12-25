@@ -51,12 +51,16 @@ done
 # plays only square waves, so it records Beep and the MIDI notes; the
 # samples come back from the counts the kernel wrote to channel 2, which
 # sound.img's W98RW_PCSPKTAP puts in the log (scripts/pcspk2wav.py): the
-# first half second of each sound.
+# first half second of each sound. Every sample is an interrupt here, 18643
+# a second. At the host's speed QEMU merges those that it is late for, so
+# on a busy host the sound falls behind the clock, which follows the RTC,
+# and DSTEST's checks of the two fail. Under -icount the timer keeps step
+# with the instructions, and only what the kernel holds up is lost.
 group sound && for m in $(machines 486:20 pentium3:64); do
     use "$m"
     tap=$logs/pcspk-$id.tap log=$logs/pcspk-$id.log wav=$logs/pcspk-$id.wav ok=1
     rm -f "$wav" "${wav%.wav}-pwm.wav"
-    boot 120 "$cpu" "$ram" "$tap" -audiodev "wav,id=spk,path=$wav" -machine pcspk-audiodev=spk -drive "$snap,file=$b/sound.img"
+    boot 240 "$cpu" "$ram" "$tap" -icount shift=5 -rtc base=2026-01-15T12:00:00,clock=vm -audiodev "wav,id=spk,path=$wav" -machine pcspk-audiodev=spk -drive "$snap,file=$b/sound.img"
     rc=$?
     # the counts would hide the rest of the log
     grep -av 'pcspk tap: [0-9a-f]*$' "$tap" > "$log"

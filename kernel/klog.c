@@ -22,7 +22,9 @@
  *  - every LOG_MS (2 s) when there is something new, through the disk
  *    cache, by the timer (vm_irq0, where the file system may be used); the
  *    cache writes it out a second later (kfs_timer), so a program that
- *    reads the file sees the same text;
+ *    reads the file sees the same text. Interrupts are off there, so a long
+ *    piece of new text goes in parts, one a tick: 6 KiB at once took 5 ms
+ *    of a 486, 90 samples of the PC speaker;
  *  - when the desktop ends (dpmi.c, before the file system's last flush)
  *    and before a restart (the vendor API's 456h, from ExitWindowsEx);
  *  - on a panic: the sectors written last (KEEP of them, which the cache
@@ -47,6 +49,7 @@ u32 con_ring_end(void);
 #define WRAP (NSEC / 4)             /* where a full file goes on */
 #define KEEP 32                     /* sectors kept for a panic (16 KiB) */
 #define LOG_MS 2000
+#define PART 512                    /* bytes of new text a tick, and a 16th of what waits */
 #define MAX_EXT 64
 
 static const char end_mark[] = "\r\n----- end of log -----\r\n";
@@ -62,6 +65,7 @@ static u32 fill;
 static u8 keep[KEEP][512];          /* the last full sectors, by file sector % KEEP */
 static u32 keep_sec[KEEP];          /* + 1; 0: none */
 static u32 last_ms;
+static u8 more;                     /* the timer has not written all of it yet */
 
 static u32 lba_of(u32 fsec)
 {
@@ -110,12 +114,12 @@ static void put_num(u32 v, int panic)
         put(d[--i], panic);
 }
 
-/* the ring's new text into the file's sectors (full ones written, or
- * kept for the panic's write) */
-static void take(int panic)
+/* the ring's new text, about `most` bytes of it, into the file's sectors
+ * (full ones written, or kept for the panic's write) */
+static void take(int panic, u32 most)
 {
     char buf[256];
-    for (;;) {
+    for (u32 end = rpos + most; (int)(end - rpos) > 0;) {
         u32 was = rpos, n = con_ring_copy(&rpos, buf, sizeof buf);
         if (rpos - n != was) {
             puts_("\r\n[", panic);
@@ -157,10 +161,13 @@ static void write_tail(int panic)
         put_sector(sec + 1, out + 512, panic);   /* may be in another extent */
 }
 
-static void write_now(void)
+#define ALL 0x40000000u             /* more than the ring holds */
+
+static void write_now(u32 most)
 {
-    take(0);
+    take(0, most);
     write_tail(0);
+    more = rpos != con_ring_end();
     last_ms = vtd_ms();
 }
 
@@ -198,17 +205,17 @@ void klog_init(void)
         }
     on = 1;
     puts_("----- win98rw kernel log -----\r\n", 0);
-    write_now();
+    write_now(ALL);
     kprintf("klog: %s, %u KiB in %u pieces, %u ms\n", LOG_PATH, LOG_BYTES / 1024, next, vtd_ms() - t0);
 }
 
-/* vm_irq0: what is new, every LOG_MS */
+/* vm_irq0: what is new, every LOG_MS, in parts */
 void klog_timer(void)
 {
-    if (!on || vtd_ms_seen() - last_ms < LOG_MS || rpos == con_ring_end() ||
+    if (!on || (!more && vtd_ms_seen() - last_ms < LOG_MS) || rpos == con_ring_end() ||
         !kfs_vol_ours(vol) || bc_busy())
         return;
-    write_now();
+    write_now(PART + (con_ring_end() - rpos) / 16);
 }
 
 /* the desktop ends, or the machine restarts: all of it now (the caller
@@ -216,7 +223,7 @@ void klog_timer(void)
 void klog_sync(void)
 {
     if (on && kfs_vol_ours(vol) && !bc_busy())
-        write_now();
+        write_now(ALL);
 }
 
 /* panic(): interrupts are off, the disk may be in the middle of anything */
@@ -225,7 +232,7 @@ void klog_panic(void)
     if (!on || in_panic || !kfs_vol_ours(vol))
         return;
     in_panic = 1;
-    take(1);
+    take(1, ALL);
     for (u32 i = 1; i <= KEEP; i++) {       /* oldest first */
         u32 k = (sec + i) % KEEP;
         if (keep_sec[k])

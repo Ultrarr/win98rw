@@ -160,8 +160,9 @@ on an IDE disk managed by the kernel. With a USB drive as C: or with
 file can then be from an older boot. On a supported drive the kernel
 saves the log as follows (`kernel/klog.c`):
 
-- every 2 seconds when there is something new, when the desktop ends
-  (`Shut Down`) and before a restart;
+- every 2 seconds when there is something new (a long piece in parts of
+  0.5 KiB or more, one a timer tick, as interrupts are off meanwhile),
+  when the desktop ends (`Shut Down`) and before a restart;
 - on a kernel panic, at once: the red `win98rw PANIC` line is the
   file's last line. The disk is written by polling with interrupts off,
   whatever it was doing (only on IDE disks addressed by LBA, which every

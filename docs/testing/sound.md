@@ -164,8 +164,20 @@ against the RTC, then a 1500 Hz Beep (0.3 s), A4, C6 over it and A4
 again on the MIDI device, and the MIDI stream and sequencer tunes.
 
 QEMU's speaker plays only square waves, so the samples cannot be heard
-there (the automatic tests read them back from the kernel's log). In
-86Box they can: it emulates the speaker's output as it is.
+there (the automatic tests read them back from the kernel's log, which
+gets them when each sound stops). In 86Box they can: it emulates the
+speaker's output as it is.
+
+Run QEMU with `-icount shift=5 -rtc base=2026-01-15T12:00:00,clock=vm`
+for the speaker, as `scripts/runs/sound.sh` does. Each sample is a timer
+interrupt, and at the host's speed QEMU merges the ones it is late for:
+the sound then falls behind the clock, which the kernel sets by the RTC,
+and DSTEST fails at a check that compares them (16, 36, 42 or 99),
+SNDTEST at 1, 12 or 111. With four of these machines at once on four
+host CPUs 7 of 8 runs failed. With `-icount` 24 of 24 runs on the 486 and 8 of
+8 on the Pentium III passed, up to 16 machines at once. Leave out `sleep=off`: it
+lets the clock run on while the host reads the disk, and a `Sleep(100)`
+during such a read took up to 2 s.
 
 ## Native Windows 98 sound drivers
 
