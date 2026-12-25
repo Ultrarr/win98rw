@@ -8199,7 +8199,9 @@ system disk both are in `C:\TESTS`.
 
 1. Copy the programs to a folder on the hard disk (the drive test needs up
    to 42 MB there; with less room it takes a smaller file and says so).
-   Connect the power supply, close other programs, start `W98BENCH.EXE` and
+   Set the same size and number of colours of the screen on both systems
+   (the comparison says when they differ). Connect the power supply, close
+   other programs, start `W98BENCH.EXE` and
    press Start.
 2. At the end the numbers fill a 640x480 screen, to be photographed. They
    are also in `WIN95.TXT`, `WIN98.TXT` or `WIN98RW.TXT` next to the

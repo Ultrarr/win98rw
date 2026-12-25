@@ -47,6 +47,7 @@ static HANDLE out = INVALID_HANDLE_VALUE;
 static char dir[MAX_PATH], self[MAX_PATH], result_name[MAX_PATH];
 static const char *system_name;
 static char machine_line[60];           /* the processor and the screen */
+static char screen_line[60];            /* as in the file */
 static int auto_run, quick, running;
 static u64 freq;
 
@@ -1089,6 +1090,7 @@ static void machine(void)
     wsprintfA(l, "Screen      %dx%d, %d bits", GetDeviceCaps(s, HORZRES), GetDeviceCaps(s, VERTRES),
               GetDeviceCaps(s, BITSPIXEL) * GetDeviceCaps(s, PLANES));
     line(l);
+    lstrcpynA(screen_line, l, sizeof screen_line);
     ReleaseDC(NULL, s);
     wsprintfA(root, "%.3s", dir);
     GetDiskFreeSpaceA(root, &spc, &bps, &free, &total);
@@ -1114,6 +1116,20 @@ static int same_word(const char *l, const char *id)
 {
     while (*id && *l == *id) l++, id++;
     return !*id && (*l == ' ');
+}
+
+static int has_line(const char *t, const char *l)
+{
+    int i;
+    for (; *t; t++) {
+        for (i = 0; l[i] && t[i] == l[i]; i++) {}
+        if (!l[i] && t[i] == '\r')
+            return 1;
+        while (*t && *t != '\n') t++;
+        if (!*t)
+            break;
+    }
+    return 0;
 }
 
 /* the value of id in the text of a result file */
@@ -1307,6 +1323,10 @@ static void compare(void)
         put(g, l); show(l); page_add(l);
         wsprintfA(l, "%-10s %10s %10s %-5s %-14s", "", names[i], system_name, "", "better");
         put(g, l); show(l); page_add(l);
+        if (!has_line(text, screen_line)) {
+            lstrcpyA(l, "The screens had other modes: the gdi lines do not compare.");
+            put(g, l); show(l); page_add(l);
+        }
         compare_part(g, text, names[i], 0);
         lstrcpyA(l, "The drive (compare only when both ran from the same one):");
         put(g, l); show(l); page_add(l);
