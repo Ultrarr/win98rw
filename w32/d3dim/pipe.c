@@ -27,6 +27,9 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #pragma GCC optimize("O2")      /* as geom.c: the copies of vertices for the driver */
 #include "d3di.h"
+#ifdef __MMX__
+#include <mmintrin.h>
+#endif
 
 #define CMD_MAX 65536
 #define BATCH_MAX 65536         /* bytes of vertices that wait, as with Windows 98 SE */
@@ -44,6 +47,8 @@ void pipe_init(struct device *d)
     d->last_cmd = ~0u;
     memset(d->drs, 0xFF, sizeof d->drs);        /* nothing known: everything is sent once */
     memset(d->dtss, 0xFF, sizeof d->dtss);
+    memset(d->settled, 0xFF, sizeof d->settled);
+    d->short_stages = ~0u;
     d->winfo[0] = d->winfo[1] = -1;
 }
 
@@ -474,14 +479,64 @@ static HRESULT draw_done(struct device *d, const void *base, DWORD fvf, DWORD nv
 }
 
 typedef DWORD __attribute__((may_alias, aligned(2))) two;      /* indices */
+#ifdef __MMX__
+typedef __m64 __attribute__((may_alias, aligned(2))) four;
+#endif
 
 static __attribute__((noinline)) void renumber(WORD *to, const WORD *from, DWORD n, DWORD first)
 {
-    const WORD *end = from + (n & ~1u);
-    for (DWORD both = first * 0x10001; from < end; from += 2, to += 2)
+    const WORD *end = from + n;
+#ifdef __MMX__
+    if (n >= 12) {
+        const __m64 all = _mm_set1_pi16((short)first);
+        for (const WORD *e = end - 3; from < e; from += 4, to += 4)
+            *(four *)to = _mm_sub_pi16(*(const four *)from, all);
+        _mm_empty();
+    }
+#endif
+    for (DWORD both = first * 0x10001; from + 1 < end; from += 2, to += 2)
         *(two *)to = *(const two *)from - both;         /* none is less than first: nothing is borrowed */
-    if (n & 1)
+    if (from < end)
         *to = (WORD)(*from - first);
+}
+
+/* the lowest and the highest of the indices */
+static __attribute__((noinline)) void index_range(const WORD *p, DWORD n, DWORD *low, DWORD *high)
+{
+    DWORD lo = 65535, hi = 0;
+    const WORD *end = p + n;
+#ifdef __MMX__
+    if (n >= 12) {
+        /* without pminuw and pmaxuw: what a - b leaves, or 0 */
+        __m64 l = *(const four *)p, h = l;
+        p += 4;
+        for (const WORD *e = end - 3; p < e; p += 4) {
+            __m64 v = *(const four *)p;
+            l = _mm_sub_pi16(l, _mm_subs_pu16(l, v));
+            h = _mm_add_pi16(v, _mm_subs_pu16(h, v));
+        }
+        union { __m64 m; WORD w[4]; } a = { l }, b = { h };
+        _mm_empty();
+        for (int i = 0; i < 4; i++) {
+            if (a.w[i] < lo) lo = a.w[i];
+            if (b.w[i] > hi) hi = b.w[i];
+        }
+    }
+#endif
+    for (; p + 1 < end; p += 2) {
+        DWORD v = *(const two *)p, w = v >> 16;
+        v &= 0xFFFF;
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+        if (w < lo) lo = w;
+        if (w > hi) hi = w;
+    }
+    if (p < end) {
+        if (*p < lo) lo = *p;
+        if (*p > hi) hi = *p;
+    }
+    *low = lo;
+    *high = hi;
 }
 
 /* Every part of a draw call must carry the same vertices. The implicit
@@ -615,6 +670,8 @@ static HRESULT before_draw(struct device *d)
  * vertices and where we only pass its sets on; for ours, stage n's coordinates are set n (geom.c made them) */
 static void route_tci(struct device *d, int ours)
 {
+    if (ours)
+        d->short_stages = ~0u;
     for (DWORD st = 0; st < 2; st++)
         pipe_tss(d, st, D3DTSS_TEXCOORDINDEX, ours && !d->sets_given ? st : d->tss[st][D3DTSS_TEXCOORDINDEX]);
 }
@@ -1120,20 +1177,8 @@ static int clip_tl(struct device *d, const struct vsrc *s, DWORD nv, const WORD 
  * is no memory; then nothing changes. */
 static int vertices_in_use(struct device *d, struct vsrc *s, DWORD *nv, const WORD **idx, DWORD ni)
 {
-    DWORD lo = 65535, hi = 0;
-    const WORD *p = *idx, *end = p + (ni & ~1u);
-    for (; p < end; p += 2) {
-        DWORD v = *(const two *)p, w = v >> 16;
-        v &= 0xFFFF;
-        if (v < lo) lo = v;
-        if (v > hi) hi = v;
-        if (w < lo) lo = w;
-        if (w > hi) hi = w;
-    }
-    if (ni & 1) {
-        if (*p < lo) lo = *p;
-        if (*p > hi) hi = *p;
-    }
+    DWORD lo, hi;
+    index_range(*idx, ni, &lo, &hi);
     if (!ni || hi >= *nv)
         return 0;
     if (lo) {
@@ -1176,6 +1221,70 @@ static int copy_coded(struct device *d, const struct vsrc *s, DWORD nv, const WO
             t->y = 2 * t->y - t->rhw;
         }
     }
+    return 1;
+}
+
+/* Many small draw calls from vertex buffers, with little or nothing
+ * between them but another texture: the vertices in use and the primitive
+ * go behind those that wait. 0: nothing drawn, pipe_draw has to. */
+int pipe_draw_short(struct device *d, D3DPRIMITIVETYPE pt, DWORD fvf, const BYTE *v, DWORD n, const WORD *idx, DWORD ni)
+{
+    BYTE op = pt == D3DPT_TRIANGLELIST ? D3DDP2OP_INDEXEDTRIANGLELIST2 :
+              pt == D3DPT_TRIANGLESTRIP ? D3DDP2OP_INDEXEDTRIANGLESTRIP :
+              pt == D3DPT_TRIANGLEFAN ? D3DDP2OP_INDEXEDTRIANGLEFAN : 0;
+    if (!op || ni < 3 || ni > 16384 || (batching && batching != d) || !d->batch || !d->in_scene || d->by_handle ||
+        d->rs[D3DRENDERSTATE_ZENABLE] == D3DZB_USEW)
+        return 0;
+    if (fvf != d->short_fvf) {
+        if ((fvf & D3DFVF_POSITION_MASK) != D3DFVF_XYZRHW || !d->drv->native || !fvf_for_driver(d, fvf))
+            return 0;
+        d->short_fvf = fvf;
+        d->short_size = fvf_size(fvf);
+    }
+    DWORD np = ni - 2;
+    if (pt == D3DPT_TRIANGLELIST) {
+        np = ni / 3;
+        ni = np * 3;
+    }
+    if (d->short_stages == ~0u) {
+        route_tci(d, 0);
+        DWORD on = 0, all = d->drv->caps.wMaxTextureBlendStages;
+        if (all > STAGES)
+            all = STAGES;
+        while (on < all && d->tss[on][D3DTSS_COLOROP] != D3DTOP_DISABLE)
+            on++;
+        for (DWORD i = on; i < all; i++)
+            pipe_texmap(d, i, 0);
+        d->short_stages = on;
+    }
+    DWORD lo, hi, size = d->short_size;
+    index_range(idx, ni, &lo, &hi);
+    DWORD nv = hi - lo + 1;
+    if (hi >= n || nv > BATCH_DRAW || !hal_short_draw(d))
+        return 0;
+    DWORD len = sizeof(D3DHAL_DP2COMMAND) + sizeof(D3DHAL_DP2STARTVERTEX) + ni * sizeof(WORD);
+    if (d->batch_drawn && (d->batch_fvf != fvf || (d->batch_n + nv) * size > BATCH_MAX || d->cmd_len + len > d->cmd_max))
+        pipe_flush(d, NULL, 0, 0);
+    if (d->cmd_len + len > d->cmd_max)
+        return 0;
+    DWORD at = d->batch_drawn ? d->batch_n : 0;
+    d->batch_fvf = fvf;
+    d->batch_drawn = 1;
+    d->stats.dwVerticesProcessed += n;
+    if (batching == d)
+        hal_short_mark(d);
+    else
+        hal_mark(d);
+    struct { D3DHAL_DP2COMMAND c; D3DHAL_DP2STARTVERTEX s; } __attribute__((packed)) *c = (void *)(d->cmd + d->cmd_len);
+    c->c.bCommand = op;
+    c->c.bReserved = 0;
+    c->c.wPrimitiveCount = (WORD)np;
+    c->s.wVStart = (WORD)at;
+    d->last_cmd = d->cmd_len;
+    d->cmd_len += len;
+    d->batch_n = at + nv;
+    renumber((WORD *)(c + 1), idx, ni, lo);
+    copy_near(d->batch + at * size, v + lo * size, nv, size, near_far(d));
     return 1;
 }
 

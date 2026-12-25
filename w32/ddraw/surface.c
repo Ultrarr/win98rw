@@ -1322,10 +1322,15 @@ static HRESULT WINAPI s_QueryInterface(void *This, REFIID riid, void **out)
     return S_OK;
 }
 
+/* Direct3D holds the texture that is set: it counts up and down before
+ * most draw calls. There is one processor, so one instruction needs no lock. */
 static ULONG WINAPI s_AddRef(void *This)
 {
-    S_METHOD();
-    return (ULONG)++s->ref[slot];
+    int slot = SF7;
+    struct surface *s = surf_from(This, &slot);
+    LONG n = 1;
+    __asm__ volatile("xaddl %0, %1" : "+r"(n), "+m"(s->ref[slot]) :: "memory", "cc");
+    return (ULONG)n + 1;
 }
 
 static int all_zero(struct surface *s)
@@ -1354,6 +1359,15 @@ static ULONG release_any(struct surface *s, LONG *ref)
 
 static ULONG WINAPI s_Release(void *This)
 {
+    int slot0 = SF7;
+    LONG *ref = &surf_from(This, &slot0)->ref[slot0], old = *ref, now;
+    while (old > 1) {                       /* not the last one: nothing goes */
+        now = old;
+        __asm__ volatile("cmpxchgl %2, %1" : "+a"(now), "+m"(*ref) : "r"(old - 1) : "memory", "cc");
+        if (now == old)
+            return (ULONG)old - 1;
+        old = now;
+    }
     S_METHOD();
     return release_any(s, &s->ref[slot]);
 }

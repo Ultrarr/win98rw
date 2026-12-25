@@ -774,6 +774,7 @@ static void mark(DWORD h)
 
 void hal_mark(struct device *d)
 {
+    d->marked = batch;
     mark(d->rt->lpSurfMore->dwSurfaceHandle);
     if (d->zb)
         mark(d->zb->lpSurfMore->dwSurfaceHandle);
@@ -876,6 +877,38 @@ static void keep(DWORD map, DWORD h, struct mirror *copy)
         nfound = n;
     }
     found[map - 1] = (struct found){ dd_changes->textures, round, h, copy };
+}
+
+/* The same for most draw calls of a scene: the target is what it was,
+ * and the textures were drawn before. 0: hal_before_draw must look. */
+int hal_short_draw(struct device *d)
+{
+    if (d->told.rt != d->rt || d->told.zb != d->zb || d->told.changes != dd_changes->all + round || orphans)
+        return 0;
+    tick++;
+    for (DWORD i = 0; i < d->short_stages; i++) {
+        DWORD map = d->texmap[i], h = 0;
+        if (map) {
+            struct found *f = found + map - 1;
+            if (map > nfound || !f->h || f->changes != dd_changes->textures || f->round != round)
+                return 0;
+            h = f->h;
+            if (f->copy)
+                f->copy->used = tick;
+        }
+        if (h != d->dtss[i][D3DTSS_TEXTUREMAP])
+            pipe_texmap(d, i, h);
+    }
+    return 1;
+}
+
+/* hal_mark after it */
+void hal_short_mark(struct device *d)
+{
+    if (d->marked != batch)
+        hal_mark(d);
+    for (DWORD i = 0; i < d->short_stages; i++)
+        mark(d->dtss[i][D3DTSS_TEXTUREMAP]);
 }
 
 /* Before a draw call: the target, and the textures of the stages in use. */

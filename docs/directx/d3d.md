@@ -202,6 +202,14 @@ primitives become DrawPrimitives2 commands.
   [gather in one batch](../cleanroom/d3dhal.md#batches), and DDRAW tells D3DIM before it
   touches a surface that the batch uses (`surface_use` in
   `w32/lib/w98d3d.h`).
+- Many small indexed draws from a vertex buffer of transformed vertices, as in
+  3DMark99, take a short way (`pipe_draw_short`): while target and textures are
+  ones the driver knows, only the vertices in use and the indices go behind
+  those that wait. Everything else goes through `pipe_draw`. `t_buffers` in D3DTEST
+  draws one scene both ways and compares the pixels.
+- `SetTextureStageState` with a value that is already set returns after one
+  comparison with `settled`: 3DMark99 calls it 17,000 times a frame, about 100
+  of them with something new.
 
 ## State blocks (DirectX 7)
 

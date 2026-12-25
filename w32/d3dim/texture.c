@@ -11,6 +11,7 @@
  * their reference counts are the surface's.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
+#pragma GCC optimize("O2")      /* as device.c: a program changes the texture before most draw calls */
 #include "d3di.h"
 
 /* A vacant slot has a NULL surface and links to the next vacant handle.
@@ -124,7 +125,7 @@ void tex_surface_gone(LPDDRAWI_DDRAWSURFACE_LCL lcl)
 const IDirect3DTextureVtbl tex1_vt;
 const IDirect3DTexture2Vtbl tex2_vt;
 
-static struct texture *tex_from(void *iface)
+static inline __attribute__((always_inline)) struct texture *tex_from(void *iface)
 {
     if (!iface)
         return NULL;

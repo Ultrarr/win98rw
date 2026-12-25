@@ -349,19 +349,19 @@ version, all its tests, 800x600x16.
 
 | 3DMark2000 | Windows 98 SE | win98rw | of SE |
 |---|---|---|---|
-| Score | 674 | 738 | 109% |
-| CPU speed | 32 | 34 | 106% |
-| Game 1, low / medium / high detail, fps | 14.3 / 8.1 / 2.5 | 16.4 / 9.4 / 2.9 | 115 to 116% |
-| Game 2, low / medium / high detail, fps | 19.1 / 8.1 / 4.2 | 19.6 / 8.6 / 4.5 | 103 to 107% |
-| High polygon count, 1 / 4 / 8 lights, KTriangles/s | 355 / 218 / 149 | 309 / 235 / 188 | 87, 108 and 126% |
+| Score | 674 | 749 | 111% |
+| CPU speed | 32 | 35 | 109% |
+| Game 1, low / medium / high detail, fps | 14.3 / 8.1 / 2.5 | 16.8 / 9.6 / 3.0 | 117 to 120% |
+| Game 2, low / medium / high detail, fps | 19.1 / 8.1 / 4.2 | 19.8 / 8.7 / 4.5 | 104 to 107% |
+| High polygon count, 1 / 4 / 8 lights, KTriangles/s | 355 / 218 / 149 | 321 / 241 / 193 | 90, 111 and 130% |
 
 | 3DMark99 Max | Windows 98 SE | win98rw | of SE |
 |---|---|---|---|
-| Score | 1671 | 1551 | 93% |
+| Score | 1671 | 1649 | 99% |
 | Synthetic CPU 3D speed | 1785 | 1777 | 100% |
-| Race, fps | 17.1 | 16.2 | 95% |
-| First Person, fps | 16.3 | 14.9 | 91% |
-| 2 MB / 4 MB / 8 MB of textures, fps | 1333 / 763 / 2.4 | 1073 / 606 / 2.4 | 80, 79 and 100% |
+| Race, fps | 17.1 | 16.7 | 98% |
+| First Person, fps | 16.3 | 16.3 | 100% |
+| 2 MB / 4 MB / 8 MB of textures, fps | 1333 / 763 / 2.4 | 1312 / 764 / 2.4 | 98, 100 and 100% |
 
 Before this comparison win98rw had 526 in 3DMark99. In 3DMark2000 it had 422 with
 the batches below already in; without them its games ran at half of SE's rate or less.
@@ -378,9 +378,13 @@ What was slow, all of it in our Direct3D:
 - While the card was busy, every question to the driver came with a read of
   the timer chip. The clock is now read at every 64th question.
 
-What is left: the high polygon count with one light, First Person and the 2 and
-4 MB texture tests of 3DMark99 are behind SE. In First Person the time goes to
-many small draw calls. The scores count the guest's time; an
+- 3DMark99's First Person draws 500 to 800 pieces a frame from vertex buffers and sets
+  texture stage states 17,000 times, about 100 of them to something new. Such a draw
+  has [a short way](directx/d3d.md) now, the indices are searched and renumbered four
+  at a time with MMX, and `AddRef` and `Release` of a texture need no lock.
+
+What is left: the high polygon count with one light and Race are behind SE. 3DMark99's
+score is about 50 times the sum of the frame rates of its two games. The scores count the guest's time; an
 emulator that makes the guest wait for the card gave the same ones.
 
 3DMark99's Result Browser refused its file: a program that starts another one with an

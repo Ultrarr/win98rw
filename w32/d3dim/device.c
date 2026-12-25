@@ -264,7 +264,11 @@ void dev_set_tss(struct device *d, DWORD stage, DWORD t, DWORD v)
         return;
     }
     d->tss[stage][t] = v;
+    d->settled[stage][t] = ~0u;
+    if (t == D3DTSS_COLOROP || t == D3DTSS_TEXCOORDINDEX)
+        d->short_stages = ~0u;
     if (t == D3DTSS_ADDRESS) {
+        d->settled[stage][D3DTSS_ADDRESSU] = d->settled[stage][D3DTSS_ADDRESSV] = ~0u;
         d->tss[stage][D3DTSS_ADDRESSU] = d->tss[stage][D3DTSS_ADDRESSV] = v;
         pipe_tss(d, stage, D3DTSS_ADDRESSU, v);
         pipe_tss(d, stage, D3DTSS_ADDRESSV, v);
@@ -291,6 +295,8 @@ HRESULT dev_set_texture(struct device *d, DWORD stage, IUnknown *tex)
         d->recording->tex_mask |= 1u << stage;
         return D3D_OK;
     }
+    if (tex == d->tex[stage] && h == d->texmap[stage] && !d->by_handle)
+        return D3D_OK;
     if (tex)
         IUnknown_AddRef(tex);
     if (d->tex[stage])
@@ -920,9 +926,8 @@ static HRESULT WINAPI d_GetRenderTarget(void *This, IUnknown **out)
 
 /* -------------------------------------------------------------- states */
 
-static HRESULT WINAPI d_GetRenderState(void *This, D3DRENDERSTATETYPE s, DWORD *v)
+static inline __attribute__((always_inline)) HRESULT get_rs(struct device *d, D3DRENDERSTATETYPE s, DWORD *v)
 {
-    struct device *d = device_of(This);
     if (!v || (DWORD)s >= RS_MAX)
         return DDERR_INVALIDPARAMS;
     if (s == D3DRENDERSTATE_TEXTUREHANDLE)
@@ -931,6 +936,15 @@ static HRESULT WINAPI d_GetRenderState(void *This, D3DRENDERSTATETYPE s, DWORD *
         *v = d->rs[s];
     return D3D_OK;
 }
+/* programs ask very often: a method for each interface */
+#define GET_RENDER_STATE(name, i)                                                       \
+static HRESULT WINAPI name(void *This, D3DRENDERSTATETYPE s, DWORD *v)                  \
+{                                                                                       \
+    return get_rs(CONTAINING_RECORD(This, struct device, i), s, v);                     \
+}
+GET_RENDER_STATE(d2_GetRenderState, i2)
+GET_RENDER_STATE(d3_GetRenderState, i3)
+GET_RENDER_STATE(d7_GetRenderState, i7)
 
 static HRESULT WINAPI d_SetRenderState(void *This, D3DRENDERSTATETYPE s, DWORD v)
 {
@@ -1098,6 +1112,8 @@ static HRESULT draw_vb(struct device *d, D3DPRIMITIVETYPE pt, void *vbi, DWORD s
         return DDERR_INVALIDPARAMS;
     if (b->locked)
         return D3DERR_VERTEXBUFFERLOCKED;
+    if (idx && !b->codes && pipe_draw_short(d, pt, b->desc.dwFVF, b->data + start * b->stride, nv, idx, ni))
+        return D3D_OK;
     struct vsrc s;
     vsrc_from_fvf(&s, b->desc.dwFVF, b->data + start * b->stride, b->stride);
     s.buffer = 1;
@@ -1187,7 +1203,10 @@ static __attribute__((noinline)) HRESULT WINAPI set_stage_state(void *This, DWOR
 {
     if (stage >= STAGES || (DWORD)t >= TSS_MAX || !t)
         return DDERR_INVALIDPARAMS;
-    dev_set_tss(DEV(This), stage, t, v);
+    struct device *d = DEV(This);
+    dev_set_tss(d, stage, t, v);
+    if (!d->recording && t != D3DTSS_ADDRESS && t != D3DTSS_TEXTUREMAP && d->dtss[stage][t] == v)
+        d->settled[stage][t] = v;
     return D3D_OK;
 }
 
@@ -1199,15 +1218,11 @@ static __attribute__((naked)) HRESULT WINAPI name(void *This, DWORD stage, D3DTE
 {                                                                                                                  \
     __asm__("movl 8(%%esp), %%eax\n\tmovl 12(%%esp), %%ecx\n\t"                                                   \
             "cmpl %0, %%eax\n\tjae 1f\n\tcmpl %1, %%ecx\n\tjae 1f\n\t"                                             \
-            "shll %2, %%eax\n\tmovl 4(%%esp), %%edx\n\taddl %%ecx, %%eax\n\t"                                    \
-            "leal (%%edx,%%eax,4), %%edx\n\tmovl 16(%%esp), %%eax\n\t"                                            \
-            "cmpl %%eax, %c3(%%edx)\n\tjne 1f\n\tcmpl %%eax, %c4(%%edx)\n\tjne 1f\n\t"                           \
-            "cmpl %5, %%ecx\n\tje 1f\n\tcmpl %6, %%ecx\n\tje 1f\n\t"                                             \
-            "movl 4(%%esp), %%edx\n\tcmpl $0, %c7(%%edx)\n\tjne 1f\n\txorl %%eax, %%eax\n\tret $16\n"          \
-            "1:\n\tjmp %c8"                                                                                        \
-            :: "i"(STAGES), "i"(TSS_MAX), "i"(5), "i"(offsetof(struct device, tss) - offsetof(struct device, i)), \
-               "i"(offsetof(struct device, dtss) - offsetof(struct device, i)), "i"(D3DTSS_ADDRESS), "i"(D3DTSS_TEXTUREMAP), \
-               "i"(offsetof(struct device, recording) - offsetof(struct device, i)), "i"(set_stage_state));         \
+            "shll %2, %%eax\n\tmovl 16(%%esp), %%edx\n\taddl %%ecx, %%eax\n\tmovl 4(%%esp), %%ecx\n\t"           \
+            "cmpl $-1, %%edx\n\tje 1f\n\tcmpl %%edx, %c3(%%ecx,%%eax,4)\n\tjne 1f\n\txorl %%eax, %%eax\n\tret $16\n" \
+            "1:\n\tjmp %c4"                                                                                        \
+            :: "i"(STAGES), "i"(TSS_MAX), "i"(5), "i"(offsetof(struct device, settled) - offsetof(struct device, i)), \
+               "i"(set_stage_state));                                                                              \
 }
 _Static_assert(TSS_MAX == 1 << 5, "the shift in SET_STAGE_STATE");
 SET_STAGE_STATE(d3_SetTextureStageState, i3)
@@ -1783,6 +1798,7 @@ static HRESULT WINAPI d7_BeginStateBlock(IDirect3DDevice7 *This)
     if (d->recording)
         return D3DERR_INBEGINSTATEBLOCK;
     d->recording = mem_alloc(sizeof *d->recording);
+    memset(d->settled, 0xFF, sizeof d->settled);        /* the block gets every state */
     return d->recording ? D3D_OK : DDERR_OUTOFMEMORY;
 }
 
@@ -1962,7 +1978,7 @@ static HRESULT WINAPI d7_CreateStateBlock(IDirect3DDevice7 *This, D3DSTATEBLOCKT
     .Vertex = (void *)d_Vertex, .Index = (void *)d_Index, .End = (void *)d_End, \
     .GetLightState = (void *)d_GetLightState, .SetLightState = (void *)d_SetLightState
 #define IN_2_3_7 .SetRenderTarget = (void *)d_SetRenderTarget, .GetRenderTarget = (void *)d_GetRenderTarget, \
-    .GetRenderState = (void *)d_GetRenderState, .SetRenderState = (void *)d_SetRenderState, \
+    .SetRenderState = (void *)d_SetRenderState, \
     .SetTransform = (void *)d_SetTransform, .GetTransform = (void *)d_GetTransform, \
     .MultiplyTransform = (void *)d_MultiplyTransform, .SetClipStatus = (void *)d_SetClipStatus, \
     .GetClipStatus = (void *)d_GetClipStatus
@@ -1982,13 +1998,13 @@ const IDirect3DDeviceVtbl dev1_vt = {
 
 const IDirect3DDevice2Vtbl dev2_vt = {
     COMMON, IN_1_2_3, IN_1_2, IN_2_3, IN_2_3_7,
-    .Begin = d2_Begin, .BeginIndexed = d2_BeginIndexed, .DrawPrimitive = d2_DrawPrimitive,
+    .GetRenderState = (void *)d2_GetRenderState, .Begin = d2_Begin, .BeginIndexed = d2_BeginIndexed, .DrawPrimitive = d2_DrawPrimitive,
     .DrawIndexedPrimitive = d2_DrawIndexedPrimitive,
 };
 
 const IDirect3DDevice3Vtbl dev3_vt = {
     COMMON, IN_1_2_3, IN_2_3, IN_2_3_7, IN_3_7,
-    .Begin = d3_Begin, .BeginIndexed = d3_BeginIndexed, .DrawIndexedPrimitiveVB = d3_DrawIndexedPrimitiveVB,
+    .GetRenderState = (void *)d3_GetRenderState, .Begin = d3_Begin, .BeginIndexed = d3_BeginIndexed, .DrawIndexedPrimitiveVB = d3_DrawIndexedPrimitiveVB,
     .SetTextureStageState = (void *)d3_SetTextureStageState,
 };
 
@@ -2001,5 +2017,5 @@ const IDirect3DDevice7Vtbl dev7_vt = {
     .CaptureStateBlock = d7_CaptureStateBlock, .DeleteStateBlock = d7_DeleteStateBlock,
     .CreateStateBlock = d7_CreateStateBlock, .Load = d7_Load, .LightEnable = d7_LightEnable,
     .GetLightEnable = d7_GetLightEnable, .SetClipPlane = d7_SetClipPlane, .GetClipPlane = d7_GetClipPlane,
-    .GetInfo = d7_GetInfo, .SetTextureStageState = (void *)d7_SetTextureStageState,
+    .GetRenderState = (void *)d7_GetRenderState, .GetInfo = d7_GetInfo, .SetTextureStageState = (void *)d7_SetTextureStageState,
 };
