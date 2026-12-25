@@ -18,56 +18,63 @@ struct text_rows { u32 before; u8 row[ROWS_MOST][ROWS_PITCH]; };
  * and GCC has too few registers for it. row0 + top * ROWS_PITCH + x / 8
  * gets the first row with ink; the word rotated by x % 8 has in its second
  * byte what does not fit in the first. A row is 14 bytes of code, the last
- * one comes first, and the jump goes to the one of row bot - top - 1. */
-static __attribute__((noinline)) const u8 *glyphs_narrow(u8 *row0, const struct gtab *gt, const u8 *s, const u8 *end, int *px)
-{
-    struct { u32 at, jump; u8 *row0; const u8 *end; } m = { 0, 0, row0, end };
-    int x = *px;                        /* EBP is left for it */
-    u32 t;
-    __asm__ volatile(
-        "1:\tmovzbl (%%ebx),%%eax\n\t"
-        "cmpb $8,%c[w](%%esi,%%eax)\n\t"
-        "ja 3f\n\t"
-        "movzbl %c[adv](%%esi,%%eax),%%ecx\n\t"
-        "movl %[x],%[at]\n\t"
-        "addl %%ecx,%[x]\n\t"
-        "movzbl %c[bot](%%esi,%%eax),%%ecx\n\t"
-        "movzbl %c[top](%%esi,%%eax),%%edi\n\t"
-        "subl %%edi,%%ecx\n\t"
-        "movl %c[bits](%%esi,%%eax,4),%%edx\n\t"
-        "addl %%edi,%%edx\n\t"
-        "shll $7,%%edi\n\t"
-        "leal 0(,%%ecx,8),%%eax\n\t"
-        "subl %%eax,%%ecx\n\t"
-        "leal 2f(%%ecx,%%ecx),%%eax\n\t"
-        "movl %%eax,%[jump]\n\t"
-        "movl %[at],%%ecx\n\t"
-        "movl %%ecx,%%eax\n\t"
-        "sarl $3,%%eax\n\t"
-        "addl %[row0],%%edi\n\t"
-        "addl %%eax,%%edi\n\t"
-        "andl $7,%%ecx\n\t"
-        "jmp *%[jump]\n\t"
-        ".set k_, 31\n\t"
-        ".rept 32\n\t"
-        ".byte 0x0F, 0xB6, 0x42, k_\n\t"             /* movzbl k_(%edx),%eax */
-        "rorw %%cl,%%ax\n\t"
-        ".byte 0x66, 0x09, 0x87\n\t"                 /* orw %ax,k_ * ROWS_PITCH(%edi) */
-        ".long k_ * 128\n\t"
-        ".set k_, k_ - 1\n\t"
-        ".endr\n"
-        "2:\tincl %%ebx\n\t"
-        "cmpl %%ebx,%[end]\n\t"
-        "jne 1b\n"
-        "3:"
-        : "=&a"(t), [x]"+r"(x), "+b"(s), [at]"+m"(m.at), [jump]"+m"(m.jump)
-        : "S"(gt), [row0]"m"(m.row0), [end]"m"(m.end), [w]"i"(__builtin_offsetof(struct gtab, w)),
-          [adv]"i"(__builtin_offsetof(struct gtab, adv)), [top]"i"(__builtin_offsetof(struct gtab, top)),
-          [bot]"i"(__builtin_offsetof(struct gtab, bot)), [bits]"i"(__builtin_offsetof(struct gtab, bits))
-        : "ecx", "edx", "edi", "cc", "memory");
-    *px = x;
-    return s;
+ * one comes first (movzbl k_(%edx),%eax; rorw %cl,%ax; the orw), and the
+ * jump goes to the one of row bot - top - 1. */
+#define GLYPHS_NARROW(name, shift, jump_, or_) \
+static __attribute__((noinline)) const u8 *name(u8 *row0, const struct gtab *gt, const u8 *s, const u8 *end, int *px) \
+{ \
+    struct { u32 at, jump; u8 *row0; const u8 *end; } m = { 0, 0, row0, end }; \
+    int x = *px;                        /* EBP is left for it */ \
+    u32 t; \
+    __asm__ volatile( \
+        "1:\tmovzbl (%%ebx),%%eax\n\t" \
+        "cmpb $8,%c[w](%%esi,%%eax)\n\t" \
+        "ja 3f\n\t" \
+        "movzbl %c[adv](%%esi,%%eax),%%ecx\n\t" \
+        "movl %[x],%[at]\n\t" \
+        "addl %%ecx,%[x]\n\t" \
+        "movzbl %c[bot](%%esi,%%eax),%%ecx\n\t" \
+        "movzbl %c[top](%%esi,%%eax),%%edi\n\t" \
+        "subl %%edi,%%ecx\n\t" \
+        "movl %c[bits](%%esi,%%eax,4),%%edx\n\t" \
+        "addl %%edi,%%edx\n\t" \
+        "shll $" shift ",%%edi\n\t" \
+        jump_ \
+        "movl %%eax,%[jump]\n\t" \
+        "movl %[at],%%ecx\n\t" \
+        "movl %%ecx,%%eax\n\t" \
+        "sarl $3,%%eax\n\t" \
+        "addl %[row0],%%edi\n\t" \
+        "addl %%eax,%%edi\n\t" \
+        "andl $7,%%ecx\n\t" \
+        "jmp *%[jump]\n\t" \
+        ".set k_, 31\n\t" \
+        ".rept 32\n\t" \
+        ".byte 0x0F, 0xB6, 0x42, k_\n\t" \
+        "rorw %%cl,%%ax\n\t" \
+        or_ \
+        ".set k_, k_ - 1\n\t" \
+        ".endr\n" \
+        "2:\tincl %%ebx\n\t" \
+        "cmpl %%ebx,%[end]\n\t" \
+        "jne 1b\n" \
+        "3:" \
+        : "=&a"(t), [x]"+r"(x), "+b"(s), [at]"+m"(m.at), [jump]"+m"(m.jump) \
+        : "S"(gt), [row0]"m"(m.row0), [end]"m"(m.end), [w]"i"(__builtin_offsetof(struct gtab, w)), \
+          [adv]"i"(__builtin_offsetof(struct gtab, adv)), [top]"i"(__builtin_offsetof(struct gtab, top)), \
+          [bot]"i"(__builtin_offsetof(struct gtab, bot)), [bits]"i"(__builtin_offsetof(struct gtab, bits)) \
+        : "ecx", "edx", "edi", "cc", "memory"); \
+    *px = x; \
+    return s; \
 }
+GLYPHS_NARROW(glyphs_narrow, "7",
+    "leal 0(,%%ecx,8),%%eax\n\t" "subl %%eax,%%ecx\n\t" "leal 2f(%%ecx,%%ecx),%%eax\n\t",
+    ".byte 0x66, 0x09, 0x87\n\t" ".long k_ * 128\n\t")        /* orw %ax,k_ * ROWS_PITCH(%edi) */
+/* the same for rows of four bytes and of two, 11 bytes of code each: what is
+ * next to a row's last byte is the next row's first */
+#define SHORT_JUMP "leal (%%ecx,%%ecx,4),%%eax\n\t" "leal (%%ecx,%%eax,2),%%eax\n\t" "negl %%eax\n\t" "addl $2f,%%eax\n\t"
+GLYPHS_NARROW(glyphs_by4, "2", SHORT_JUMP, ".byte 0x66, 0x09, 0x47, k_ * 4\n\t")
+GLYPHS_NARROW(glyphs_by2, "1", SHORT_JUMP, ".byte 0x66, 0x09, 0x47, k_ * 2\n\t")
 _Static_assert(ROWS_PITCH == 128 && ROWS_MOST == 32, "glyphs_narrow");
 
 struct row_text {
@@ -239,14 +246,14 @@ static void rows_plain(struct surf *sf, int x, int y, int w, int h, u32 v)
 }
 
 /* a character of any width, all of it, from the column at on */
-static __attribute__((noinline)) void glyph_wide(u8 *row0, const struct gtab *gt, u8 c, int at, int fh)
+static __attribute__((noinline)) void glyph_wide(u8 *row0, int pitch, const struct gtab *gt, u8 c, int at, int fh)
 {
     const int a = gt->top[c], n = gt->bot[c] - a;
     const u8 *col = gt->bits[c] + a;
     if (n > 0)
         for (int cols = gt->w[c]; cols > 0; cols -= 8, at += 8, col += fh) {
-            u8 *o = row0 + a * ROWS_PITCH + (at >> 3);
-            for (int r = 0; r < n; r++, o += ROWS_PITCH) {
+            u8 *o = row0 + a * pitch + (at >> 3);
+            for (int r = 0; r < n; r++, o += pitch) {
                 const u32 v = (u32)col[r] << 8 >> (at & 7);
                 o[0] |= (u8)(v >> 8);
                 o[1] |= (u8)v;
@@ -254,12 +261,74 @@ static __attribute__((noinline)) void glyph_wide(u8 *row0, const struct gtab *gt
         }
 }
 
+#define PLAIN_ROWS 30                   /* plain_long's stack is then less than a page */
+
+/* dc_color of a text's two colours: mostly the last text's. On the 8-bit
+ * screen a plain RGB colour depends on nothing but the palette (static_index). */
+static inline __attribute__((always_inline)) u32 plain_color(struct dc *d, COLORREF c, int back)
+{
+    static struct { u32 gen; COLORREF c; u32 v; } last[2];
+    if (c & 0x03000000 || !static_screen(d->s))
+        return dc_color(d, c);
+    if (last[back].c != c || last[back].gen != screen_pal_gen + 1) {
+        last[back].v = dc_color(d, c);
+        last[back].c = c;
+        last[back].gen = screen_pal_gen + 1;
+    }
+    return last[back].v;
+}
+
+static inline __attribute__((always_inline)) int plain_draw(struct dc *d, const RECT *box, const u8 *rows, int pitch, u32 fg, u32 bg)
+{
+    gdi_over(d, box);
+    gdi_chip(d->s);
+    return accel_expand(box->left, box->top, box->right - box->left, box->bottom - box->top, rows, pitch, fg, bg, d->bkmode != OPAQUE);
+}
+
+/* the text from s to end in box, for text_plain: up to 32 pixels wide. Up
+ * to 16 or more than 24 the rows are as the chip wants them. */
+static __attribute__((noinline)) int plain_short(struct dc *d, const RECT *box, const struct gtab *gt, const u8 *s, const u8 *end, u32 fg, u32 bg)
+{
+    u32 row[PLAIN_ROWS + 1];            /* one more: a character writes a byte past its last one */
+    const int h = box->bottom - box->top, pitch = box->right - box->left <= 16 ? 2 : 4;
+    u32 *p = (u32 *)((u8 *)row + h * pitch);
+    int at = 0;
+    *p = 0;
+    do
+        *--p = 0;
+    while (p > row);
+    while ((s = (pitch == 2 ? glyphs_by2 : glyphs_by4)((u8 *)row, gt, s, end, &at)) != end) {
+        if (gt->w[*s] == W_ASK)         /* it starts left of its place */
+            return 0;
+        glyph_wide((u8 *)row, pitch, gt, *s, at, h);
+        at += gt->adv[*s];
+        if (++s == end)
+            break;
+    }
+    return plain_draw(d, box, (const u8 *)row, pitch, fg, bg);
+}
+
+static __attribute__((noinline)) int plain_long(struct dc *d, const RECT *box, const struct gtab *gt, const u8 *s, const u8 *end, u32 fg, u32 bg)
+{
+    u8 row[PLAIN_ROWS][ROWS_PITCH] __attribute__((aligned(4)));
+    int at = 0;
+    rows_clear(row, box->right - box->left, box->bottom - box->top);
+    while ((s = glyphs_narrow(row[0], gt, s, end, &at)) != end) {
+        if (gt->w[*s] == W_ASK)
+            return 0;
+        glyph_wide(row[0], ROWS_PITCH, gt, *s, at, box->bottom - box->top);
+        at += gt->adv[*s];
+        if (++s == end)
+            break;
+    }
+    return plain_draw(d, box, row[0], ROWS_PITCH, fg, bg);
+}
+
 /* Most of what programs write: text whose glyphs are all there and end where
  * they should, at the place given, all of it visible on the screen, with the chip.
  * text_out and text_rows would ask for everything else that text can have,
  * which takes longer than the chip and the glyphs of a short one. 0: nothing
  * is drawn, they do it. */
-#define PLAIN_ROWS 30                   /* its stack is then less than a page */
 static __attribute__((noinline)) int text_plain(struct dc *d, int x, int y, const u8 *s, int n)
 {
     struct surf *sf = d->s;
@@ -293,30 +362,8 @@ static __attribute__((noinline)) int text_plain(struct dc *d, int x, int y, cons
     const RECT *e = &d->eff.r[0];
     if (right <= 0 || box.left < e->left || box.top < e->top || box.right > e->right || box.bottom > e->bottom)
         return 0;
-    const int clear = d->bkmode != OPAQUE;
-    const u32 fg = dc_color(d, d->text), bg = clear ? 0 : dc_color(d, d->bk);
-    u8 row[PLAIN_ROWS][ROWS_PITCH] __attribute__((aligned(4)));
-    if (right <= 64 - 15) {             /* 15: what a character writes past them */
-        int r = fc->h;
-        u32 *p = (u32 *)row[0];
-        do {
-            p[0] = p[1] = 0;
-            p += ROWS_PITCH / 4;
-        } while (--r);
-    } else
-        rows_clear(row, right, fc->h);
-    at = 0;
-    for (c = s; (c = glyphs_narrow(row[0], gt, c, end, &at)) != end; ) {
-        if (gt->w[*c] == W_ASK)         /* it starts left of its place */
-            return 0;
-        glyph_wide(row[0], gt, *c, at, fc->h);
-        at += gt->adv[*c];
-        if (++c == end)
-            break;
-    }
-    gdi_over(d, &box);
-    gdi_chip(sf);
-    return accel_expand(x, y, right, fc->h, row[0], ROWS_PITCH, fg, bg, clear);
+    const u32 fg = plain_color(d, d->text, 0), bg = d->bkmode != OPAQUE ? 0 : plain_color(d, d->bk, 1);
+    return (right <= 32 ? plain_short : plain_long)(d, &box, gt, s, end, fg, bg);
 }
 
 /* The text of text_out, all or (0) nothing: upright characters of a face

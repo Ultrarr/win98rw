@@ -124,7 +124,10 @@ LOCALCALL void dos_to_ft(u16 date, u16 time, LPFILETIME ft)
 void file_times(u32 wdt, u32 cdt, u32 cms, u32 adate, LPFILETIME made, LPFILETIME used, LPFILETIME written)
 {
     dos_to_ft((u16)(wdt >> 16), (u16)wdt, written);
-    dos_to_ft((u16)(cdt >> 16), (u16)cdt, made);
+    if (cdt == wdt)                 /* not written to since */
+        *made = *written;
+    else
+        dos_to_ft((u16)(cdt >> 16), (u16)cdt, made);
     dos_to_ft((u16)adate, 0, used);
     if (cms < 200 && (made->dwLowDateTime || made->dwHighDateTime)) {
         u32 lo = made->dwLowDateTime + cms * 100000u;

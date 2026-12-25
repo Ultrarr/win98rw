@@ -59,6 +59,21 @@
 
 
 static void gr(u8 idx, u32 v) { outw(0x3CE, (u16)(idx | (v & 0xFF) << 8)); }
+/* bits 0-7 and bits 8-15 of v, in as few instructions as it takes: a short
+ * text spends most of its time on these registers */
+#ifdef CHIP_HOST
+#define gr_lo(idx, v) gr(idx, v)
+#define gr_hi(idx, v) gr(idx, (v) >> 8)
+#else
+static inline __attribute__((always_inline)) void gr_lo(u8 idx, u32 v)
+{
+    __asm__ volatile("movb %b0,%h0\n\tmovb %1,%b0\n\toutw %w0,%%dx" : "+a"(v) : "i"(idx), "d"((u16)0x3CE));
+}
+static inline __attribute__((always_inline)) void gr_hi(u8 idx, u32 v)
+{
+    __asm__ volatile("movb %1,%b0\n\toutw %w0,%%dx" : "+a"(v) : "i"(idx), "d"((u16)0x3CE));
+}
+#endif
 static u8 gr_get(u8 idx) { outb(0x3CE, idx); return inb(0x3CF); }
 
 static void sr(u8 idx, u8 v) { outw(0x3C4, (u16)(idx | v << 8)); }
@@ -80,12 +95,12 @@ static void wait_idle(void)
 
 static void geometry(int wbytes, int h, DWORD dpitch, DWORD spitch, DWORD dst, DWORD src)
 {
-    gr(0x20, (u32)(wbytes - 1)); gr(0x21, (u32)(wbytes - 1) >> 8);
-    gr(0x22, (u32)(h - 1)); gr(0x23, (u32)(h - 1) >> 8);
-    gr(0x24, dpitch); gr(0x25, dpitch >> 8);
-    gr(0x26, spitch); gr(0x27, spitch >> 8);
-    gr(0x2C, src); gr(0x2D, src >> 8); gr(0x2E, src >> 16);
-    gr(0x28, dst); gr(0x29, dst >> 8); gr(0x2A, dst >> 16);
+    gr_lo(0x20, (u32)(wbytes - 1)); gr_hi(0x21, (u32)(wbytes - 1));
+    gr_lo(0x22, (u32)(h - 1)); gr_hi(0x23, (u32)(h - 1));
+    gr_lo(0x24, dpitch); gr_hi(0x25, dpitch);
+    gr_lo(0x26, spitch); gr_hi(0x27, spitch);
+    gr_lo(0x2C, src); gr_hi(0x2D, src); gr_lo(0x2E, src >> 16);
+    gr_lo(0x28, dst); gr_hi(0x29, dst); gr_lo(0x2A, dst >> 16);
 }
 
 static void c_ready(u8 *vram);
@@ -144,9 +159,8 @@ static BOOL c_copy(DWORD doff, DWORD dpitch, DWORD soff, DWORD spitch, int bypp,
 static BOOL c_expand(DWORD off, DWORD pitch, int bypp, int w, int h, DWORD src, DWORD fg, DWORD bg, int clear)
 {
     if (clear)
-        bg = ~fg;
-    wait_idle();
-    gr(0x00, bg); gr(0x01, fg);
+        bg = ~fg;                       /* the engine is idle: accel.c has just waited to write the bits */
+    gr_lo(0x00, bg); gr_lo(0x01, fg);
     if (bypp > 1) {
         gr(0x10, bg >> 8); gr(0x11, fg >> 8);
     }

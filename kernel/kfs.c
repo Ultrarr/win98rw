@@ -420,7 +420,7 @@ static u32 known_before(const struct fnode *f, u32 k, u32 *at)
         c = f->cc;
         i = f->ck;
     }
-    for (u32 j = 0; j < f->nrun; j++) {
+    for (u32 j = 0; j < f->nrun && i + 1 < k; j++) {    /* the one before k: read in order */
         u32 e = f->run[j].k + f->run[j].n - 1;
         if (e <= k && e > i) {
             i = e;
