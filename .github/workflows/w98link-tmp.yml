@@ -1,0 +1,33 @@
+name: w98link tmp
+on:
+  push:
+    branches: [claude/project-thread-e3a334]
+jobs:
+  cable:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          curl.exe -sSfL -o c0c.zip https://sourceforge.net/projects/com0com/files/com0com/3.0.0.0/com0com-3.0.0.0-i386-and-x64-signed.zip/download
+          Expand-Archive c0c.zip c0c
+          Get-ChildItem -Recurse c0c | Select FullName
+          $s = (Get-ChildItem -Recurse c0c -Filter *x64*.exe).FullName
+          $env:CNC_INSTALL_CNCA0_CNCB0_PORTS = "NO"
+          Start-Process -Wait $s "/S"
+          cd "C:\Program Files (x86)\com0com"
+          .\setupc.exe --silent install PortName=COM21 PortName=COM22
+          .\setupc.exe --silent install PortName=COM23,cts=!on PortName=COM24
+          .\setupc.exe list
+          pip install pyserial
+      - shell: cmd
+        run: |
+          tools\w98link\build.cmd
+          copy tools\w98link\w98link.exe new.exe
+          git fetch -q --depth 1 origin f8c608a913d5604d5a0b142ab3735e4ecf153201
+          git show f8c608a913:tools/w98link/w98link.cs > tools\w98link\w98link.cs
+          tools\w98link\build.cmd
+          copy tools\w98link\w98link.exe old.exe
+      - shell: pwsh
+        run: python .github/w98link-tmp.py
