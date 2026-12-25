@@ -10,7 +10,8 @@
  * asks, the agent answers each request with one frame of the same
  * sequence number; a request that comes again (the answer was lost) gets
  * the same answer again without being carried out twice. Damaged bytes
- * are skipped until the next frame that checks. The kernel log stops
+ * are skipped until the next frame that checks, and so is a frame whose
+ * rest does not come. The kernel log stops
  * going out raw while the agent runs (vendor 45Bh); the other computer
  * reads it with requests instead.
  *
@@ -618,6 +619,8 @@ static int handle(u8 type, u8 seq, const u8 *p, u32 n)
     return 0;
 }
 
+#define HALF_MS 300                 /* a frame's bytes do not come further apart */
+
 static u8 rx[2 * (6 + MAXP + 4)];
 static u32 rx_n;
 
@@ -650,7 +653,7 @@ void __stdcall start(void)
             watchdog(s);
     }
     note("on the serial port at %x, %u baud", st.b, st.s);
-    u32 crc_bad = 0, idle = 0;
+    u32 crc_bad = 0, idle = 0, got_at = 0;
     for (;;) {
         struct vr r = { W98RW_COM_READ, 0, sizeof rx - rx_n, 0, (u32)(rx + rx_n), 0 };
         if (vcall(&r)) {
@@ -660,6 +663,10 @@ void __stdcall start(void)
         rx_n += r.c;
         int quit = 0;
         u32 at = 0;
+        if (r.c)
+            got_at = GetTickCount();
+        else if (rx_n && GetTickCount() - got_at > HALF_MS)
+            at = 1;                 /* its rest was lost: the next frame may be behind it */
         while (!quit && rx_n - at >= 6) {
             if (rx[at] != 0xA5 || rx[at + 1] != 0x5A) {
                 at++;               /* not a frame: skipped */

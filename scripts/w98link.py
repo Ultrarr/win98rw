@@ -20,7 +20,7 @@ Commands:
   shot OUT.bmp [--bpp 24]    a screenshot
   keys TEXT                  type (letters, digits, space, \\n)
   mouse DX DY [BUTTONS]
-  log [--follow]             the kernel log
+  log [--follow]             the kernel log; --follow goes on through restarts
   reboot [--hard] / quit
   watchdog SECONDS           the kernel restarts the machine when the agent
                              stops for that long (0: off)
@@ -58,13 +58,35 @@ class Differs(AgentError):
     pass
 
 
+class Text:
+    """text between frames to stderr, without the bytes of damaged frames:
+    those seldom have 16 printable ones in a row"""
+    def __init__(self):
+        self.run = b''                  # printable, too few so far
+        self.on = False                 # in a text
+
+    def __call__(self, data):
+        out = b''
+        for c in data:
+            if c not in b'\t\r\n' and not 32 <= c < 127:
+                self.run, self.on = b'', False
+                continue
+            self.run += bytes([c])
+            if self.on or len(self.run) >= 16:
+                out += self.run
+                self.run, self.on = b'', True
+        sys.stderr.write(out.decode('ascii'))
+        sys.stderr.flush()
+
+
 class Link:
     def __init__(self, port, raw=None, sock=None):
-        self.raw = raw or (lambda b: (sys.stderr.write(b.decode('latin-1')), sys.stderr.flush()))
+        self.raw = raw or Text()
         self.seq = random.randrange(256)
         self.buf = b''
         self.baud = 115200
         self.proto = None               # the agent's, once it said HELLO
+        self.tries = 8
         if sock:
             self.sock = sock
             self._read = lambda t: self._sock_read(t)
@@ -94,9 +116,24 @@ class Link:
             self._write = s.sendall
         else:
             import serial  # pyserial
-            self.ser = serial.Serial(port, self.baud, timeout=0.05, rtscts=True)
-            self._read = lambda t: self.ser.read(4096)
-            self._write = self.ser.write
+            self.ser = serial.Serial(port, self.baud, timeout=0.05, write_timeout=2)
+            self._read = lambda t: self.ser.read(max(1, self.ser.in_waiting))
+            self._write = self._ser_write
+
+    def _ser_write(self, data):
+        """RTS/CTS only while the far end holds CTS up: with a cable that has
+        no such wires, or a machine that is off, a write would wait forever"""
+        import serial
+        try:
+            cts = self.ser.cts
+        except OSError:
+            cts = False                 # no modem lines (a pty)
+        if self.ser.rtscts != cts:
+            self.ser.rtscts = cts
+        try:
+            self.ser.write(data)
+        except serial.SerialTimeoutException:
+            self.ser.reset_output_buffer()      # lost: the request is repeated
 
     def _sock_read(self, t):
         self.sock.settimeout(t)
@@ -147,12 +184,16 @@ class Link:
             self.buf = b[10 + n:]
             return b[2], b[3], b[6:6 + n]
 
-    def call(self, typ, payload=b'', timeout=None, tries=8):
+    def call(self, typ, payload=b'', timeout=None, tries=0):
         self.seq = (self.seq + 1) & 255
         f = struct.pack('<BBH', typ, self.seq, len(payload)) + payload
         f = b'\xa5\x5a' + f + struct.pack('<I', zlib.crc32(f))
         wait = timeout or (1.0 + len(f) * 10 / self.baud * 2)
-        for _ in range(tries):
+        for n in range(tries or self.tries):
+            if n and self.buf:
+                # the start of an answer whose rest was lost, or a false one
+                self.raw(self.buf)
+                self.buf = b''
             self._write(f)
             end = time.time() + wait
             while time.time() < end:
@@ -174,7 +215,7 @@ class Link:
 
     # ---------------------------------------------------------------- commands
     def hello(self, timeout=None):
-        p = self.call(T['HELLO'], timeout=timeout, tries=1 if timeout else 8)
+        p = self.call(T['HELLO'], timeout=timeout, tries=1 if timeout else 0)
         self.proto = struct.unpack_from('<I', p)[0]
         return p[12:].split(b'\0')[0].decode('latin-1')
 
@@ -284,7 +325,7 @@ class Link:
         return out
 
     def shot(self, bpp=16):
-        w, h, bpp, n = struct.unpack('<IIII', self.call(T['SHOT'], struct.pack('<I', bpp), timeout=30))
+        w, h, bpp, n = struct.unpack('<IIII', self.call(T['SHOT'], struct.pack('<I', bpp), tries=120))
         s = b''
         while len(s) < n:
             s += self.call(T['SHOTREAD'], struct.pack('<II', len(s), CHUNK))
@@ -297,7 +338,7 @@ class Link:
         return w, h, bpp, bits
 
     def keys(self, codes):
-        self.call(T['KEYS'], bytes(codes), timeout=30)
+        self.call(T['KEYS'], bytes(codes), tries=60)
 
     def mouse(self, dx, dy, buttons=0, wheel=0):
         self.call(T['MOUSE'], struct.pack('<iiIi', dx, dy, buttons, wheel))
@@ -305,6 +346,30 @@ class Link:
     def log(self, pos=0):
         p = self.call(T['LOG'], struct.pack('<I', pos))
         return struct.unpack_from('<I', p)[0], p[4:]
+
+    def follow(self, out):
+        """the kernel log as it grows, through broken links and restarts"""
+        pos, tail, lost = 0, b'', False
+        while True:
+            try:
+                if lost:
+                    # the same log goes on only if the text before pos is
+                    # what came last; else the machine has restarted
+                    _, text = self.log(pos - len(tail))
+                    if not tail or not text.startswith(tail):
+                        pos, tail = 0, b''
+                    sys.stderr.write('w98link: the agent answers again\n')
+                    lost = False
+                pos, text = self.log(pos)
+            except AgentError:
+                if not lost:
+                    sys.stderr.write('w98link: no answer from the agent, waiting for it\n')
+                lost = True
+                continue
+            out(text)
+            tail = (tail + text)[-64:]
+            if not text:
+                time.sleep(1)
 
 
 def save(path, data):
@@ -437,6 +502,7 @@ def write_bmp(path, w, h, bpp, bits):
 
 
 # ----------------------------------------------------------------- the sync
+SYNC_TRIES = 40                 # the loader waits a minute for a broken link
 SKIP = {'W98SYNC.LST', 'W98RW.LOG', 'W98RW.OLD', 'PAGEFILE.SWAP', 'WINDOWS\\SYSTEM.DAT', 'WINDOWS\\USER.DAT'}
 
 
@@ -484,6 +550,7 @@ def sync(link, files, wait=600, say=print):
         if time.time() > end:
             raise AgentError('the loader did not call (W98SYNC in FDCONFIG.SYS?)')
     say('w98link: ' + line)
+    link.tries = SYNC_TRIES
     have = {}
     for ln in link.get('?LIST').decode('latin-1').splitlines():
         p = ln.split()
@@ -537,6 +604,9 @@ def selftest(link, out):
     back = link.fetch('C:\\LINK.DAT')
     assert back == data, 'the file came back different'
     say('file of %d bytes there and back, CRC ok, %.1f s' % (len(data), time.time() - t0))
+    link._write(b'\xa5\x5a\x05\x01\x4c\x04' + bytes(500))    # and a client stopped in a frame
+    time.sleep(0.5)
+    link.call(T['HELLO'], tries=2)
     link.put(b'cut off', 'C:\\' + PART)     # a transfer that breaks off
     assert link.fetch('C:\\LINK.DAT') == data, 'the old file changed'
     for new in b'', data[::-1]:
@@ -623,16 +693,15 @@ def main():
         elif cmd == 'mouse':
             link.mouse(int(a[0]), int(a[1]), int(a[2]) if len(a) > 2 else 0)
         elif cmd == 'log':
-            pos = 0
-            while True:
-                pos, text = link.log(pos)
+            def out(text):
                 sys.stdout.write(text.decode('latin-1'))
                 sys.stdout.flush()
-                if '--follow' not in a:
-                    if not text:
-                        break
-                elif not text:
-                    time.sleep(1)
+            if '--follow' in a:
+                link.follow(out)
+            pos, text = link.log()
+            while text:
+                out(text)
+                pos, text = link.log(pos)
         elif cmd == 'reboot':
             link.call(T['REBOOT'], struct.pack('<I', 1 if '--hard' in a else 0))
         elif cmd == 'quit':
@@ -642,6 +711,7 @@ def main():
         elif cmd == 'watchdog':
             link.call(T['WATCHDOG'], struct.pack('<I', int(a[0])))
         elif cmd == 'reset':
+            time.sleep(0.3)             # a break counts only after a silence
             for _ in range(3):
                 if hasattr(link, 'ser'):
                     link.ser.send_break(0.3)
