@@ -32,12 +32,9 @@
 #include "../common/vendor/process.h"
 #include "../common/vendor/serial.h"
 
-/* The system LDT occupies the first two pages, with no other data on them. */
-struct dpmi_host host0 __attribute__((aligned(4096)));
-_Static_assert(__builtin_offsetof(struct dpmi_host, ldt) == 0 && sizeof host0.ldt % 4096 == 0,
-               "the display LDT view must cover only whole descriptor pages");
+struct dpmi_host host0;
 struct dpmi_host *H = &host0;
-static u32 video_ldt;
+static u32 video_ldt;               /* the display driver's view of host0's LDT (dpmi_video_ldt), 0 none */
 
 struct vm *dpmi_vm;
 int dpmi_trace = -1;            /* -1: not read from the settings yet */
@@ -109,7 +106,7 @@ static int d_big(u64 d) { return (d >> 54) & 1; }
 
 u64 *sel_desc(u16 sel)
 {
-    if ((sel & 4) && LDT_IDX(sel) < LDT_ENTRIES && H->ldt_used[LDT_IDX(sel)])
+    if ((sel & 4) && LDT_IDX(sel) < H->ldt_n && H->ldt_used[LDT_IDX(sel)])
         return &H->ldt[LDT_IDX(sel)];
     return NULL;
 }
@@ -209,7 +206,7 @@ int dpmi_debug_trap(struct regs *r)
 
 static int sel_owned(u32 sel, u8 own)
 {
-    return (sel & 4) && LDT_IDX(sel & 0xFFFF) < LDT_ENTRIES && H->ldt_used[LDT_IDX(sel & 0xFFFF)] == own;
+    return (sel & 4) && LDT_IDX(sel & 0xFFFF) < H->ldt_n && H->ldt_used[LDT_IDX(sel & 0xFFFF)] == own;
 }
 
 /* What the client code at r allocates next is its own: the innermost
@@ -217,16 +214,17 @@ static int sel_owned(u32 sel, u8 own)
 static void own_by(const struct regs *r)
 {
     u32 i = LDT_IDX(r->cs & 0xFFFF);
-    u8 o = (r->cs & 4) && i < LDT_ENTRIES ? H->ldt_used[i] : 0;
+    u8 o = (r->cs & 4) && i < H->ldt_n ? H->ldt_used[i] : 0;
     H->own = o && o != LDT_VXD ? o : NEST_OWNER(H->nest);
 }
 
 /* The first 16 descriptors are kept for INT 31h AX=000Dh (as DPMI 0.9
  * has it), unless all others are taken. */
-#define LDT_SPECIFIC 16
+#include "dpmi/ldt.inc"
+
 static int ldt_alloc_from(u32 n, u32 first)
 {
-    for (u32 i = first; i + n <= LDT_ENTRIES; i++) {
+    for (u32 i = first; i < H->ldt_n && n <= H->ldt_n - i; i++) {
         u32 k = 0;
         while (k < n && !H->ldt_used[i + k])
             k++;
@@ -235,6 +233,8 @@ static int ldt_alloc_from(u32 n, u32 first)
                 H->ldt_used[i + k] = H->own;
                 H->ldt[i + k] = seg_desc(0, 0, 0xF2, 0x4);
             }
+            if (i == H->ldt_low)
+                H->ldt_low += n;
             return (int)i;
         }
         i += k;
@@ -244,7 +244,14 @@ static int ldt_alloc_from(u32 n, u32 first)
 
 static int ldt_alloc(u32 n)
 {
-    int i = ldt_alloc_from(n, LDT_SPECIFIC);
+    int i = ldt_alloc_from(n, H->ldt_low);
+    if (i < 0) {                    /* a longer table, from the free ones at its end on */
+        u32 end = H->ldt_n;
+        while (end > H->ldt_low && !H->ldt_used[end - 1])
+            end--;
+        if (n <= LDT_MAX - end && ldt_grow(H, end + n))
+            i = ldt_alloc_from(n, end);
+    }
     return i >= 0 ? i : ldt_alloc_from(n, 1);
 }
 
@@ -255,7 +262,7 @@ u16 dpmi_vxd_ldt_alloc(u64 desc, u32 count, int specific)
     u16 rpl = (u16)((desc >> 45) & 3);
     if (specific) {
         u32 i = LDT_IDX(count);
-        if (!(count & 4) || !i || i >= LDT_ENTRIES || H->ldt_used[i])
+        if (!(count & 4) || !i || !ldt_grow(H, i + 1) || H->ldt_used[i])
             return 0;
         H->ldt_used[i] = LDT_VXD;
         H->ldt[i] = desc;
@@ -277,10 +284,14 @@ u16 dpmi_vxd_ldt_alloc(u64 desc, u32 count, int specific)
 int dpmi_ldt_free(u16 sel)
 {
     u32 i = LDT_IDX(sel);
-    if (!(sel & 4) || !i || i >= LDT_ENTRIES || !H->ldt_used[i])
+    if (!(sel & 4) || !i || i >= H->ldt_n || !H->ldt_used[i])
         return 0;
     H->ldt_used[i] = 0;
     H->ldt[i] = 0;
+    if (i >= LDT_SPECIFIC && i < H->ldt_low)
+        H->ldt_low = i;
+    if (H->ldt_sel && LDT_IDX(H->ldt_sel) == i)
+        H->ldt_sel = 0;
     return 1;
 }
 
@@ -308,7 +319,7 @@ int dpmi_vxd_desc(u16 sel, u64 *d, int set)
 {
     if (sel & 4) {
         u32 i = LDT_IDX(sel);
-        if (!i || i >= LDT_ENTRIES || !H->ldt_used[i])
+        if (!i || i >= H->ldt_n || !H->ldt_used[i])
             return 0;
         if (set) {
             H->ldt[i] = *d;
@@ -339,12 +350,11 @@ int dpmi_vxd_desc(u16 sel, u64 *d, int set)
  * returns from _Allocate_LDT_Selector) */
 u16 dpmi_ldt_alias(u32 *entries)
 {
-    static u16 alias;
-    if (!alias)
-        alias = gdt_alloc(seg_desc((u32)H->ldt, sizeof H->ldt - 1, 0x92, 0x4));
+    if (!ldt_alias)
+        ldt_alias = gdt_alloc(seg_desc((u32)H->ldt, H->ldt_n * 8 - 1, 0x92, 0x4));
     if (entries)
-        *entries = LDT_ENTRIES;
-    return alias;
+        *entries = H->ldt_n;
+    return ldt_alias;
 }
 
 static u16 new_sel(u32 base, u32 limit, u8 access, u8 flags)
@@ -912,6 +922,8 @@ void dpmi_init(void)
         int h = mem_alloc_at(3 * 4096, SHARED_DYN_BASE + 0x400000 - 4096, 1, &lin);
         if (!h || !dpmi_video_selftest(lin))
             panic("dpmi: display page selftest failed");
+        if (!video_ldt_selftest())
+            panic("dpmi: display LDT selftest failed");
         mem_free(h - 1);
     }
     u32 f = frame_must();
@@ -958,8 +970,7 @@ void dpmi_init(void)
     mm_map_user(HOST_STUB_LIN, f, 0);
     sel_host16 = gdt_alloc(seg_desc(HOST_STUB_LIN, 0xFFF, 0xFA, 0));
     gdt_set(SEL_HOSTCODE >> 3, seg_desc(HOST_STUB_LIN, 0xFFF, 0xFA, 0x4));
-    gdt_set(SEL_LDT >> 3, seg_desc((u32)H->ldt, sizeof H->ldt - 1, 0x82, 0));
-    __asm__ volatile("lldt %w0" :: "r"(SEL_LDT));
+    ldt_load();
     v86_callback_alloc(enter_pm, &enter_seg, &enter_off);
     v86_callback_alloc(rm_return, &ret_seg, &ret_off);
     v86_callback_alloc(raw_to_pm, &raw_seg, &raw_off);

@@ -83,6 +83,7 @@
 | Test | Source | What it checks |
 |---|---|---|
 | `NESTPROB` | `tests/nestprob.asm` | which interrupts and exceptions an outer DPMI client gets while a nested one runs, [compared with Windows 98 SE](../testing/dos.md#a-dpmi-program-started-by-another) |
+| `LDTPROB` | `tests/ldtprob.asm` | how many LDT descriptors a DOS (`LDTPROB.COM`) and a Win16 program (`LDTPROBW.EXE`) can have, [compared with Windows 98 SE](../testing/dos.md#descriptors-a-program-can-have) |
 | `CDSWAP`, `CDSWAPD.COM` | `tools/cdswap/` | what Win32 and DOS programs see when the CD-ROM drive's disc is changed, taken out or has audio tracks, [compared with Windows 98 SE](../cleanroom/isofs.md#disc-change-and-audio-disc-comparison-g05) |
 | `CDPAGE` | `tools/cdpage/`, `scripts/cdpage.sh` | a program of 8 MiB started from a CD: time and memory, its disc taken out or changed, an unreadable sector, a file mapping, [compared with Windows 98 SE](../testing/win32.md#programs-on-a-cd) |
 | `EXITPROB` | `tools/exitprobe/exitprobe.c` (`make test-exit`) | a program with windows that exits, faults or runs out of stack ends alone, and its window procedures hear nothing of it, [compared with Windows 98 SE](../testing/win32.md#the-end-of-a-program) |

@@ -4,6 +4,7 @@
 
         cpu     386
         bits    16
+DESCS   equ     3000                    ; more than either system's LDT begins with
 
         section hdr start=0
         db      'MZ'
@@ -88,7 +89,60 @@ start:  push    ss
         lea     dx,[si+5]
         call    check
         jc      release
+        ; More descriptors than the LDT had: they show through the address
+        ; the driver got before, up to the limit the next call gives.
+        mov     dx,0ffffh
+        call    limit
+        jc      release
+        mov     [view],edi
+        xor     ax,ax
+        mov     cx,DESCS
+        int     31h
+        jc      release
+        mov     [run],ax
+        add     ax,(DESCS-1)*8
+        mov     [last],ax
+        mov     bx,ax
+        mov     dx,1234h
+        call    limit
+        jc      free
+        and     bx,0fff8h
+        push    es
+        mov     es,[sel]
+        cmp     word [es:bx],1234h
+        pop     es
+        jne     free
+        mov     eax,83h
+        mov     ebx,1
+        mov     ecx,5
+        xor     edx,edx
+        mov     dx,cs
+        xor     esi,esi
+        xor     edi,edi
+        push    ds
+        pop     es
+        push    bp
+        push    ds
+        call    far [api]
+        pop     ds
+        pop     bp
+        jc      free
+        cmp     edi,[view]
+        jne     free
+        movzx   eax,word [last]
+        or      al,7
+        cmp     eax,edx
+        ja      free
         mov     byte [status],0
+free:   mov     bx,[run]
+        mov     cx,DESCS
+.next:  mov     ax,1
+        push    cx
+        int     31h
+        pop     cx
+        jc      fail
+        add     bx,8
+        loop    .next
 release:
         mov     bx,[sel]
         mov     ax,1
@@ -114,9 +168,7 @@ error:  mov     ax,4c01h
 
 ; Compare the low limit word in our descriptor with the new DPMI limit.
 ; Reload ES after each change. The test only reads the returned view.
-check:  mov     ax,8
-        xor     cx,cx
-        int     31h
+check:  call    limit
         jc      .done
         push    es
         mov     es,bx
@@ -126,6 +178,10 @@ check:  mov     ax,8
         stc
 .done:  ret
 .ok:    clc
+        ret
+limit:  mov     ax,8                    ; selector BX: limit DX
+        xor     cx,cx
+        int     31h
         ret
 code_end:
 
@@ -138,6 +194,9 @@ status: db      1
 file:   dw      0
 sel:    dw      0
 api:    dd      0
+view:   dd      0
+run:    dw      0
+last:   dw      0
 data_end:
         section names start=1000h
 nr:     db      6,'VDDLDT'
