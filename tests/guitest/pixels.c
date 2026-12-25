@@ -1238,6 +1238,77 @@ void test_copy_around(void)
     pump();
 }
 
+/* Rectangles of a window in the screen's corner copied to other places, also
+ * from beyond the screen's edges, and between them 8-bit pictures with a colour
+ * table of their own, at all places in a dword: against the same on an array */
+void test_screen_copies(void)
+{
+    enum { WIDE = 160, HIGH = 40, PW = 90, PH = 6 };
+    static struct { BITMAPINFOHEADER h; RGBQUAD c[256]; } bi, see;
+    static BYTE is[HIGH][WIDE], was[HIGH][WIDE], from[PH][(PW + 3) & ~3];
+    HWND w = CreateWindowExA(WS_EX_TOPMOST, "STATIC", "", WS_POPUP | WS_VISIBLE, 0, 0, WIDE, HIGH, NULL, NULL, GetModuleHandleA(NULL), NULL);
+    pump();
+    HDC dc = GetDC(w), m = CreateCompatibleDC(dc);
+    BYTE *now;
+    see.h = (BITMAPINFOHEADER){ sizeof see.h, WIDE, -HIGH, 1, 32, BI_RGB, 0, 0, 0, 0, 0 };
+    HBITMAP b = CreateDIBSection(m, (BITMAPINFO *)&see, DIB_RGB_COLORS, (void **)&now, NULL, 0);
+    if (!w || !dc || !m || !b)
+        fail(299, "copies on the screen: setup");
+    HGDIOBJ old = SelectObject(m, b);
+    bi.h = (BITMAPINFOHEADER){ sizeof bi.h, PW, -PH, 1, 8, BI_RGB, 0, 0, 0, 0, 0 };
+#define COLOUR_OF(i) (((i) * 5 + ((i) >> 4) + 3) & 7)     /* the eight bright colours, a bit for a channel */
+    for (int i = 0; i < 256; i++) {
+        const int c = COLOUR_OF(i);
+        bi.c[i] = (RGBQUAD){ (BYTE)(c & 1 ? 255 : 0), (BYTE)(c & 2 ? 255 : 0), (BYTE)(c & 4 ? 255 : 0), 0 };
+    }
+    PatBlt(dc, 0, 0, WIDE, HIGH, BLACKNESS);
+    DWORD seed = 5;
+#define BELOW(n) (int)((seed = seed * 1103515245 + 12345, seed >> 16 & 0x7FFF) % (DWORD)(n))
+    for (int k = 0; k < 500; k++) {
+        const int picture = k < 40 || k % 3 == 0;
+        const int cw = 1 + BELOW(picture ? PW : WIDE), ch = 1 + BELOW(picture ? PH : HIGH);
+        const int x = BELOW(WIDE + 20) - 20, y = BELOW(HIGH + 5) - 5;
+        const int sx = picture ? BELOW(PW - cw + 1) : BELOW(WIDE - cw + 11) - 10, sy = picture ? 0 : BELOW(HIGH - ch + 6) - 5;
+        if (picture) {
+            bi.h.biHeight = -ch;
+            for (int r = 0; r < ch; r++)
+                for (int i = 0; i < (int)sizeof from[0]; i++)
+                    from[r][i] = (BYTE)BELOW(256);
+            SetDIBitsToDevice(dc, x, y, (DWORD)cw, (DWORD)ch, sx, 0, 0, (UINT)ch, from, (BITMAPINFO *)&bi, DIB_RGB_COLORS);
+        } else
+            BitBlt(dc, x, y, cw, ch, dc, sx, sy, SRCCOPY);
+        memcpy(was, is, sizeof was);
+        for (int r = 0; r < ch; r++)
+            for (int i = 0; i < cw; i++)
+                if (x + i >= 0 && x + i < WIDE && y + r >= 0 && y + r < HIGH) {
+                    if (picture)
+                        is[y + r][x + i] = COLOUR_OF(from[r][sx + i]);
+                    else if (sx + i >= 0 && sy + r >= 0)
+                        is[y + r][x + i] = was[sy + r][sx + i];
+                }
+        BitBlt(m, 0, 0, WIDE, HIGH, dc, 0, 0, SRCCOPY);
+        GdiFlush();
+        for (int i = 0; i < WIDE * HIGH; i++) {
+            const int c = (now[i * 4] ? 1 : 0) | (now[i * 4 + 1] ? 2 : 0) | (now[i * 4 + 2] ? 4 : 0);
+            const int want = is[i / WIDE][i % WIDE];
+            if (c != want) {
+                char t[120];
+                wsprintfA(t, "%s %d, %dx%d from %d,%d to %d,%d: pixel %d,%d is %d, not %d", picture ? "picture" : "copy", k, cw, ch, sx, sy, x, y,
+                          i % WIDE, i / WIDE, c, want);
+                fail(299, t);
+            }
+        }
+    }
+#undef BELOW
+#undef COLOUR_OF
+    SelectObject(m, old);
+    DeleteObject(b);
+    DeleteDC(m);
+    ReleaseDC(w, dc);
+    DestroyWindow(w);
+    pump();
+}
+
 /* Stretches of many rows, whose rows are made by code that is put together
  * for them, against the same ones drawn a row at a time through a clip region,
  * where loops do it: they come first, as the code is kept. */

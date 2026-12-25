@@ -99,8 +99,9 @@ static int fits(DWORD off, DWORD pitch, int wbytes, int h)
     if (wbytes <= 0 || h <= 0 || (DWORD)wbytes > acc.max_wbytes || (DWORD)h > acc.max_h ||
         pitch > acc.max_pitch || pitch < (DWORD)wbytes)
         return 0;
-    u64 end = (u64)off + (u64)(h - 1) * pitch + (u64)wbytes;
-    return end <= acc.vram_size;
+    /* no chip takes more than 65535 of either: this fits 32 bits */
+    const DWORD span = (DWORD)(h - 1) * pitch + (DWORD)wbytes;
+    return off <= acc.vram_size && span <= acc.vram_size - off;
 }
 
 static int vlb_active, pci_video;
@@ -567,12 +568,13 @@ EXPORT void WINAPI W98RW_GdiScreenAway(void)
 
 /* where screen pixel (x, y) is in the card's memory; 0 if the screen is
  * not there (DirectDraw has the display: GDI draws into a shadow) */
+static inline int screen_bypp(void) { return (screen.bpp + 7) >> 3; }
 static int screen_off(int x, int y, DWORD *off)
 {
     if (!accel_on || drv_on || dd_owned || screen_away || !screen.is_screen || screen.bits < acc.vram ||
         screen.bits >= acc.vram + acc.vram_size)
         return 0;
-    *off = (DWORD)(screen.bits - acc.vram) + (DWORD)y * (DWORD)screen.pitch + (DWORD)x * (DWORD)((screen.bpp + 7) / 8);
+    *off = (DWORD)(screen.bits - acc.vram) + (DWORD)y * (DWORD)screen.pitch + (DWORD)x * (DWORD)screen_bypp();
     return 1;
 }
 
@@ -581,15 +583,27 @@ int accel_fill(const RECT *r, u32 v)
     DWORD off;
     if (!screen_off(r->left, r->top, &off))
         return 0;
-    return a_fill(off, (DWORD)screen.pitch, (screen.bpp + 7) / 8, r->right - r->left, r->bottom - r->top, v);
+    return a_fill(off, (DWORD)screen.pitch, screen_bypp(), r->right - r->left, r->bottom - r->top, v);
 }
 
 int accel_copy(int dx, int dy, int sx, int sy, int w, int h)
 {
-    DWORD d, s;
-    if (!screen_off(dx, dy, &d) || !screen_off(sx, sy, &s))
+    const int bypp = screen_bypp();
+    const DWORD pitch = (DWORD)screen.pitch;
+    DWORD d;
+    if (!screen_off(dx, dy, &d))
         return 0;
-    return a_copy(d, (DWORD)screen.pitch, s, (DWORD)screen.pitch, (screen.bpp + 7) / 8, w, h, 0, 0);
+    if (!tested)
+        selftest_locked();
+    const DWORD s = d + (DWORD)((sy - dy) * screen.pitch + (sx - dx) * bypp);
+    lock();
+    /* both have the same size and pitch: if the later one fits, so does the other */
+    const int ok = accel_on && acc.copy_bpp >> bypp & 1 && fits(d > s ? d : s, pitch, w * bypp, h) &&
+                   ops.copy(d, pitch, s, pitch, bypp, w, h, 0, 0);
+    if (ok)
+        pending = 1;
+    unlock();
+    return ok;
 }
 
 int accel_expands(int bypp)
@@ -604,19 +618,25 @@ int accel_expands(int bypp)
 
 int accel_expand(int x, int y, int w, int h, const u8 *rows, int pitch, u32 fg, u32 bg, int clear)
 {
-    const int bypp = (screen.bpp + 7) / 8, bytes = (w + 7) >> 3;
+    const int bypp = screen_bypp(), bytes = (w + 7) >> 3;
     DWORD off;
     if (!screen_off(x, y, &off) || !fits(off, (DWORD)screen.pitch, w * bypp, h) || bytes * h > ACCEL_ROWS_BYTES)
         return 0;
     lock();
-    const int ok = accel_on && scratch && ops.expand_bpp >> bypp & 1;
+    const int ok = accel_on && tested && scratch && ops.expand_bpp >> bypp & 1;
     if (ok) {
         sync_locked();                  /* the last text's bits have been read */
         u8 *to = acc.vram + acc.vram_size;
-        for (int r = 0; r < h; r++, to += bytes, rows += pitch) {
+        /* what is written past a row's end is the next one's */
+        if (bytes <= 4)
+            for (int r = h; ; to += bytes, rows += pitch) {
+                *(volatile u32 *)to = *(const u32 *)rows;
+                if (!--r)
+                    break;
+            }
+        else for (int r = 0; r < h; r++, to += bytes, rows += pitch) {
             void *a, *b;
             unsigned c;
-            /* what is written past the row's end is the next one's */
             __asm__ volatile("rep movsl" : "=&D"(a), "=&S"(b), "=&c"(c) : "0"(to), "1"(rows), "2"((unsigned)(bytes + 3) >> 2) : "memory");
         }
         ops.expand(off, (DWORD)screen.pitch, bypp, w, h, acc.vram_size, fg, bg, clear);

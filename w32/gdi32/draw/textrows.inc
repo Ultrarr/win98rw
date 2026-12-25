@@ -78,19 +78,30 @@ struct row_text {
     int n, extra, x, y, left, right;    /* the bits are between the columns left and right */
 };
 
+/* h rows without ink, w pixels and what a character writes past them */
+static inline __attribute__((always_inline)) void rows_clear(u8 (*row)[ROWS_PITCH], int w, int h)
+{
+    const unsigned dwords = (unsigned)(w + 7 + 8 + 31) / 32;
+    for (int r = 0; r < h; r++) {
+        u32 *p = (u32 *)row[r];
+        p[0] = 0;
+        p[ROWS_PITCH / 4 - 1] = 0;
+        if (dwords > 1) {
+            unsigned a, c;
+            p++;
+            __asm__ volatile("rep stosl" : "=&D"(a), "=&c"(c) : "0"(p), "1"(dwords - 1), "a"(0) : "memory");
+        }
+    }
+}
+
 /* the pixels w wide and h high of the text from (left, top) on */
 static __attribute__((noinline)) void rows_make(struct text_rows *t, const struct row_text *q, int left, int top, int w, int h)
 {
     const struct gtab *gt = q->gt;
     const int r0 = top - q->y, r1 = r0 + h, stop = w + q->fc->under;
-    const unsigned dwords = (unsigned)(w + 7 + 8 + 31) / 32;
     int x = q->x - left;
     t->before = 0;
-    for (int r = 0; r < h; r++) {
-        unsigned a, c;
-        __asm__ volatile("rep stosl" : "=&D"(a), "=&c"(c) : "0"(t->row[r]), "1"(dwords), "a"(0) : "memory");
-        *(u32 *)(t->row[r] + ROWS_PITCH - 4) = 0;
-    }
+    rows_clear(t->row, w, h);
     const int whole = gt->clean && q->left >= left && q->right <= left + w && !q->dx && !q->extra && !r0 && r1 >= q->fc->h && q->fc->h <= ROWS_MOST;
     for (int i = 0; i < q->n && x < stop; i++) {
         if (whole) {
@@ -225,6 +236,87 @@ static void rows_plain(struct surf *sf, int x, int y, int w, int h, u32 v)
         fill8(row(sf, y) + x, sf->pitch, w, h, v);
     else
         fill_wide(sf, x, y, w, h, v);
+}
+
+/* a character of any width, all of it, from the column at on */
+static __attribute__((noinline)) void glyph_wide(u8 *row0, const struct gtab *gt, u8 c, int at, int fh)
+{
+    const int a = gt->top[c], n = gt->bot[c] - a;
+    const u8 *col = gt->bits[c] + a;
+    if (n > 0)
+        for (int cols = gt->w[c]; cols > 0; cols -= 8, at += 8, col += fh) {
+            u8 *o = row0 + a * ROWS_PITCH + (at >> 3);
+            for (int r = 0; r < n; r++, o += ROWS_PITCH) {
+                const u32 v = (u32)col[r] << 8 >> (at & 7);
+                o[0] |= (u8)(v >> 8);
+                o[1] |= (u8)v;
+            }
+        }
+}
+
+/* Most of what programs write: text whose glyphs are all there and end where
+ * they should, at the place given, all of it visible on the screen, with the chip.
+ * text_out and text_rows would ask for everything else that text can have,
+ * which takes longer than the chip and the glyphs of a short one. 0: nothing
+ * is drawn, they do it. */
+#define PLAIN_ROWS 30                   /* its stack is then less than a page */
+static __attribute__((noinline)) int text_plain(struct dc *d, int x, int y, const u8 *s, int n)
+{
+    struct surf *sf = d->s;
+    if (!sf->is_screen || !accel_on || drv_on || n <= 0 || !s || d->eff.n != 1 ||
+        (d->mf != NULL) | d->path_open | (int)d->align | d->extra | d->jbreaks | d->jextra || sf->bpp > 16 || sf->bpp < 8 || scaled(d))
+        return 0;
+    const struct gobj *o = obj_get(d->font, O_FONT);
+    if (!o)
+        return 0;
+    const struct face *fc = o->u.font.face;
+    const struct gtab *gt = fc->gt;
+    if (!gt || !gt->clean || lined(&o->u.font) || turned(fc) || fc->large || fc->big || fc->hang || fc->h > PLAIN_ROWS ||
+        (fc->tt ? !tt_made(fc, s, n) : fc->over))
+        return 0;
+    const u8 *const end = s + n, *c = s;
+    int at = 0;                         /* from the text's left edge on */
+    for (; end - c >= 4; c += 4)
+        at += gt->adv[c[0]] + gt->adv[c[1]] + gt->adv[c[2]] + gt->adv[c[3]];
+    for (; c < end; c++)
+        at += gt->adv[*c];
+    int right = at;                     /* only the last ones' bits can reach further */
+    while (c > s && at + fc->over > right) {
+        at -= gt->adv[*--c];
+        right = imax(right, at + gt->w[*c]);
+    }
+    if (right > ROWS_COLS)
+        return 0;
+    RECT box;
+    x += d->vp_x - d->win_x + d->org_x, y += d->vp_y - d->win_y + d->org_y;     /* lx, ly where nothing is scaled */
+    rc_set(&box, x, y, x + right, y + fc->h);
+    const RECT *e = &d->eff.r[0];
+    if (right <= 0 || box.left < e->left || box.top < e->top || box.right > e->right || box.bottom > e->bottom)
+        return 0;
+    const int clear = d->bkmode != OPAQUE;
+    const u32 fg = dc_color(d, d->text), bg = clear ? 0 : dc_color(d, d->bk);
+    u8 row[PLAIN_ROWS][ROWS_PITCH] __attribute__((aligned(4)));
+    if (right <= 64 - 15) {             /* 15: what a character writes past them */
+        int r = fc->h;
+        u32 *p = (u32 *)row[0];
+        do {
+            p[0] = p[1] = 0;
+            p += ROWS_PITCH / 4;
+        } while (--r);
+    } else
+        rows_clear(row, right, fc->h);
+    at = 0;
+    for (c = s; (c = glyphs_narrow(row[0], gt, c, end, &at)) != end; ) {
+        if (gt->w[*c] == W_ASK)         /* it starts left of its place */
+            return 0;
+        glyph_wide(row[0], gt, *c, at, fc->h);
+        at += gt->adv[*c];
+        if (++c == end)
+            break;
+    }
+    gdi_over(d, &box);
+    gdi_chip(sf);
+    return accel_expand(x, y, right, fc->h, row[0], ROWS_PITCH, fg, bg, clear);
 }
 
 /* The text of text_out, all or (0) nothing: upright characters of a face

@@ -1136,13 +1136,15 @@ moved:
 EXPORT_TURN BOOL WINAPI ExtTextOutA(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UINT n, const INT *dx)
 {
     GDI_TURN;
-    return text_out(h, x, y, opt, rc, s, n, dx, turn_);
+    struct dc *d = opt || dx ? NULL : dc_get(h);
+    return (d && text_plain(d, x, y, (const u8 *)s, (int)n)) || text_out(h, x, y, opt, rc, s, n, dx, turn_);
 }
 
 EXPORT_TURN BOOL WINAPI TextOutA(HDC h, int x, int y, LPCSTR s, int n)
 {
     GDI_TURN;
-    return text_out(h, x, y, 0, NULL, s, (UINT)n, NULL, turn_);
+    struct dc *d = dc_get(h);
+    return (d && text_plain(d, x, y, (const u8 *)s, n)) || text_out(h, x, y, 0, NULL, s, (UINT)n, NULL, turn_);
 }
 
 /* For the metafile recorder (mf_text): the box in device units of text at
