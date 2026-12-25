@@ -1080,6 +1080,22 @@ static void shared_dll_test(void)
         fail(151, "ResumeThread of a suspended process");
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
+
+    /* for a 16-bit DLL that has loaded it, the image stays with its data */
+    void (WINAPI *keep)(HMODULE) = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_KeepImage");
+    if (!keep)
+        return;
+    if (!CopyFileA("W32TSHR.DLL", "W32TKEP.DLL", FALSE) || !(h = LoadLibraryA("W32TKEP.DLL")))
+        fail(134, "a copy of W32TSHR.DLL");
+    count = (count_t)GetProcAddress(h, "TdllCount");
+    int n = count();
+    keep(h);
+    keep(h);
+    if (!FreeLibrary(h) || GetModuleHandleA("W32TKEP.DLL"))
+        fail(134, "FreeLibrary of a kept image");
+    if (LoadLibraryA("W32TKEP.DLL") != h || count() != n + 1 || !FreeLibrary(h))
+        fail(134, "a kept image lost its data");
+    DeleteFileA("W32TKEP.DLL");
 }
 
 /* A load that fails leaves nothing behind (the next one fails the same
@@ -2418,6 +2434,12 @@ void __stdcall start(void)
     __asm__ volatile("movl %%fs:0x18, %0\n movl %%fs:0, %1" : "=r"(self), "=r"(seh));
     if (!self || seh != 0xFFFFFFFF)
         fail(22, "TIB at FS");
+    /* the slots lie in the TIB from 88h, 80 of them: 3dfx's Glide 3 reads its own there */
+    if (*(LPVOID *)(self + 0x88 + ti * 4) != (LPVOID)0x1234)
+        fail(21, "a TLS slot in the TIB");
+    SetLastError(0);
+    if (TlsSetValue(80, NULL) || GetLastError() != ERROR_INVALID_PARAMETER || !TlsSetValue(79, NULL))
+        fail(21, "80 TLS slots");
 
     /* processes: two children of this program run beside each other */
     marker = 77;

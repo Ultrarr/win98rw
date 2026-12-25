@@ -207,7 +207,8 @@ INT 21h pointers, so W16HOST does:
 | 36h | free space (`GetDiskFreeSpace`) |
 | 39h, 3Ah, 41h, 43h, 56h | directories, delete, attributes, rename |
 | 3Ch, 3Dh, 5Bh, 6Ch | create / open with DOS's access and sharing modes: a Win32 file; DOS handles 5-19 name them (a 16-bit C runtime keeps handles under 20) |
-| 3Eh, 3Fh, 40h, 42h, 45h, 57h | close, read, write (0 bytes: truncate), seek, duplicate, date and time |
+| 3Eh, 3Fh, 40h, 42h, 45h, 68h, 6Ah | close, read, write (0 bytes: truncate), seek, duplicate, commit |
+| 57h | the [times of an open file](lfn.md#the-times-of-an-open-file) |
 | 44h | IOCTL: device information (handles 0-4 are character devices, files are on the current drive), status, "not removable" |
 | 4Eh, 4Fh | find first / next: `FindFirstFile`, the search kept in the DTA's reserved bytes (our choice); 8.3 names |
 | 51h, 62h | a PSP selector (256 bytes, `INT 20h` at 0) |
@@ -284,9 +285,9 @@ Where win98rw answers otherwise (26 lines):
   the real drive.
 - 71A2h-71A5h and 71ABh, which are not documented: AX=7100h.
 
-Limits: 71A6h gives the last write time for all three times (KERNEL32's
-`GetFileTime`); on drives of file system drivers only files that can be
-written to get new times.
+71A6h gives the three times of [`GetFileTime`](../testing/win32.md#the-times-of-a-file).
+Limit: on drives of file system drivers only files that can be written to
+get new times.
 
 ## 5. WinDirect on this
 
@@ -470,7 +471,13 @@ target table = `thunkData16Name + offsetTargetTable`;
 `td32->data = fpData`; 1. `DLL_PROCESS_DETACH`: when no other process
 is connected, the connection's table
 becomes 0 again (calls from 16-bit code fail from then on, our choice);
-1.
+1. The connection remembers the last four addresses of the table. `CSVERITE.DLL`'s own stubs keep the
+address they were made with, so a call that brings an old one is looked up there and goes to the table of now, or fails with the
+API database's value. Before #796 it jumped into freed memory when the last program ended on a V2200.
+
+A 32-bit DLL that 16-bit code loads this way, with [shared writable sections](win16-display.md#dlls-with-shared-writable-sections),
+stays in memory after its last process (`W98RW_KeepImage`), and the next one finds its data. The 16-bit DLL stays too and
+does not set the 32-bit one up again. On SE the process that loaded the display driver never ends. W32TEST check 134.
 
 **`C16ThkSL01`** (register based):
 
@@ -498,7 +505,7 @@ becomes 0 again (calls from 16-bit code fail from then on, our choice);
 W16TEST checks 47-49 run a hand-made pair: `ThunkConnect16`, a call
 before the 32-bit half is connected (the API database's error value),
 `ThunkConnect32`, then calls through the rewritten stub. Check 48 also wants the
-connection in shared memory. A return may pop any even number of bytes up to 510.
+connection in shared memory, and 49 a stub with the table's address in it, before and after `DLL_PROCESS_DETACH`. A return may pop any even number of bytes up to 510.
 
 ## 7. What W16HOST's built-in modules give 16-bit code
 

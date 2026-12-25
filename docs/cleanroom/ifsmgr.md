@@ -182,7 +182,9 @@ Every call builds an IOREQ in IFSMgr's memory:
   `DIR` with `CREATE_DIR`, `DELETE_DIR`, `CHECK_DIR`, `RENAME` with
   `ir_ppath2`, `DELETE`, `FLUSH` as documented.
 - File information by handle: `HM_ENUMHANDLE` with `ENUMH_GETFILEINFO`,
-  else the time stamp from `HM_FILETIMES`.
+  else the times from `HM_FILETIMES`: `ir_flags` 0 last write, 4 last
+  access, 6 creation (get), 1, 5 and 7 the same (set); the time is in
+  `ir_aux2`, the 10 ms units of the creation time in `ir_options`.
 
 ## 6. Who calls
 

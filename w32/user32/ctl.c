@@ -47,7 +47,7 @@ HBRUSH ctl_colours(struct wnd *w, struct wnd *asked, HDC dc, UINT msg)
 HFONT ctl_font(HFONT f) { return f ? f : (HFONT)GetStockObject(SYSTEM_FONT); }
 
 const char letters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-int letter_width(HDC dc)
+FRAME_CODE int letter_width(HDC dc)
 {
     SIZE z;
     return GetTextExtentPoint32A(dc, letters, sizeof letters - 1, &z) ? (z.cx / 26 + 1) / 2 : 0;

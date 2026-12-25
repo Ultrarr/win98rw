@@ -220,11 +220,19 @@ static u32 read_vxd(const char *name, u32 *phys, u32 *len)
     return worst;
 }
 
+/* The device whose id kept the last image from loading, when it is the
+ * same VxD: Windows 98 SE opens it for CreateFile("\\.\C:\...\NAME.VXD").
+ * Rendition's VeriteGL opens its mini-VDD so, whose module and DDB names
+ * differ. */
+static struct ddb *dup;
+struct ddb *vxdldr_duplicate(void) { return dup; }
+
 /* The file's image f (len bytes), which the caller frees afterwards. */
 static u32 load_image(const u8 *f, u32 len, const char *file, u32 flags, struct dyn **out)
 {
     u32 mflags = 0;
     char mod[33];
+    dup = NULL;
     if (!le_header(f, len, &mflags, mod, sizeof mod)) {
         kprintf("vxdldr: %s is not an LE file\n", file);
         return ERR_BAD_DEVICE_FILE;
@@ -254,6 +262,10 @@ static u32 load_image(const u8 *f, u32 len, const char *file, u32 flags, struct 
     struct ddb *ddb = (struct ddb *)d->img.ddb;
     if (ddb->req_device && vmm_dev_by_id(ddb->req_device)) {
         kprintf("vxdldr: %s: device id %x is taken\n", file, ddb->req_device);
+        dup = vmm_dev_by_id(ddb->req_device);
+        for (u32 i = 0; dup && i < sizeof ddb->name; i++)
+            if (dup->name[i] != ddb->name[i])
+                dup = NULL;
         free_dyn(d);
         return ERR_DUPLICATE_DEVICE;
     }

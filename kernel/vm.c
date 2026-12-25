@@ -2339,7 +2339,7 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
         if (cx && cx != 8 && cx != 16 && cx != 24 && cx != 32)
             return 7;
         if (r->edx && ((r->edx & 0xFFFF) < 320 || (r->edx & 0xFFFF) > 4096 ||
-                       (r->edx >> 16) < 200 || (r->edx >> 16) > 4096))
+                       (r->edx >> 16) < 100 || (r->edx >> 16) > 4096))
             return 7;
         display_depth = (int)cx;
         if (!cx)

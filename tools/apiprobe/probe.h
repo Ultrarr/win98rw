@@ -23,6 +23,7 @@ void locks(const char *me);                 /* locks.c */
 void lockbox(void);
 void lock_kid(const char *cmd);
 void masks_group(void);                    /* masks.c */
+void times(void);                           /* times.c */
 void protect(void);                         /* protect.c */
 void owner(const char *me);                 /* owner.c */
 void icons_child(void);

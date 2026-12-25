@@ -15,6 +15,11 @@ WinEvents: `ev()` in `user.h`, the order in `tools/apiprobe/events.c`.
 A call that programs make in loops gets `USER_TURN` as its first line and
 `EXPORT_TURN` (`user.h`), so that others run when it returns.
 
+A function outside of `wnd.c` that the painting of a title or frame calls
+gets `FRAME_CODE`, one that every destroyed window goes through
+`PROCESS_END` (`w32/lib/mini.h`). Otherwise the first window stops
+everybody while the disk reads it: `scripts/loadgap.sh`, rows `fm` and `fm-end`.
+
 Look in `user.h` before writing a helper: `ctl_*` (what the controls send,
 their fonts and colours), `set_state`, `str_dup`, `more_room` (an array that
 grows), `reg_*` (the registry), `GDI_PROC` and `K32_PROC` (GDI32's and

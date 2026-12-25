@@ -209,9 +209,9 @@ in QEMU) are in `apiref.h`; `APIPROBE /T /C` compares a run with them, in
 the main run and in `make test-apis`. Without switches it also writes
 `C:\APIPROBE.LOG`; group names (`stubs`, `process`, `memory`, `pipes`,
 `gdi`, `colours`, `fot`, `files`, `protect`, `drives`, `owner`, `share`,
-`locks`, `lockbox`, `masks`, `attr`, `view`, `mfile`, `subst`, `levels`, `user`, `events`,
+`locks`, `lockbox`, `masks`, `times`, `attr`, `view`, `mfile`, `subst`, `levels`, `user`, `events`,
 `classes`, `settings`, `fibers`) run only those. `/D:x` lets `share`, `attr`,
-`view`, `mfile`, `locks` and `masks` work on drive x instead of C:. `subst` and `locks` also start `APIPROBD.COM`, which has to lie next
+`view`, `mfile`, `locks`, `masks` and `times` work on drive x instead of C:. `subst` and `locks` also start `APIPROBD.COM`, which has to lie next
 to it (both in the root of C: or on the `PATH`).
 Remake the file after a deliberate change with
 `tools/apiprobe/mkref.py WIN98.LOG WIN98RW.LOG > tools/apiprobe/apiref.h`.
@@ -390,6 +390,50 @@ Ours still differs: a process can go on using the value of an inherited
 handle that it has closed while another process has it open. The same is
 true of a handle that it did not inherit.
 
+## The times of a file
+
+`GetFileTime`, `SetFileTime` and `GetFileInformationByHandle` as Windows 98
+SE has them (QEMU, 2026-12-25, APIPROBE's group `times`), and win98rw with
+them on its FAT drives, through IOS as well. How ours works:
+[disk.md](../cleanroom/disk.md#the-times-of-a-file).
+
+- **What there is.** The creation time counts 10 ms, the last use is a
+  date (00:00 local time), the last write counts two seconds. A time the
+  directory entry does not have is 0, in `FindFirstFile` too.
+- **Setting.** Creation and last use are cut to what the disk keeps. The
+  write time goes up to the next two seconds as soon as it is 10 ms past
+  the last, over midnight if need be. The three are set in the order of
+  the arguments: one before 1980 or after 2107 fails with error 13
+  (`ERROR_INVALID_DATA`), and those before it stay set. A `FILETIME` of 0
+  changes nothing and succeeds.
+- **Who may.** The handle needs write access, else error 5, even if all
+  three arguments are `NULL`. A handle that is not a file's: error 6 from
+  `GetFileTime`, 5 from `SetFileTime`.
+- **Last use.** Closing any handle to a file, also one that only read it
+  or did nothing, makes the last use today. The handle through which a
+  program set the last use leaves it when it closes; another handle's
+  close still changes it.
+- **Last write.** `WriteFile` changes it when the file is flushed or
+  closed, not at once. A time set after a write stays, a write after it
+  counts again.
+- `CopyFile`: the copy is made now and has the write time of the source.
+  A file created again (`CREATE_ALWAYS`) keeps its creation time, and so
+  does one that gets a new name. Attributes change no time.
+- **On a CD** creation and last write are the recorded time and the last
+  use is 0. `GetFileTime` gives the write time in steps of two seconds,
+  the creation time to the second.
+
+Known differences: while a file is open `FindFirstFile` shows its times as
+they are now, SE those of the directory until a flush or the close.
+`FindFirstFile` and `GetFileInformationByHandle` give the last write of a
+file on a CD in steps of two seconds too, SE to the second. SE takes
+times in the last days of 2107 and then gives 0. Drives that DOS serves
+(diskettes) have the write time only, and `GetFileTime` gives it for all
+three. The last use of a file on a USB disk does not change when it is
+only read, so that the disk is not written to (our choice).
+
+DOS and Win16 programs: [INT 21h AH=57h](../cleanroom/lfn.md#the-times-of-an-open-file).
+
 ## Less common exports of USER32
 
 The groups `user` (`tools/apiprobe/user.c`) and `events` (`events.c`) of
@@ -548,6 +592,19 @@ their own imports only use each other, never a program's copy. The lines in
 - `D3DIM.DLL` does not load without our `DDRAW.DLL`.
 - `LOAD_LIBRARY_AS_DATAFILE` still loads the DLL in full and runs its
   `DllMain`.
+
+## Where OpenFile looks
+
+A probe (OPF, win98helpers `templates/cloud86box/packgfx`) put a file in one folder after another and opened it by name. Windows 98 SE, and win98rw since #796:
+
+| Name | Where |
+|---|---|
+| `NAME.EXT`, `DIR\NAME.EXT` | the program's folder, the current one, SYSTEM, WINDOWS, `PATH` |
+| with a drive, or starting with `\` or `.` | only there |
+| any, with `OF_CREATE`, `OF_PARSE` or `OF_REOPEN` | not looked for: the current folder |
+
+`szPathName` is the full path of the file found. When it fails only `nErrCode` changes. On success SE leaves an older number in
+`nErrCode`, ours is 0. KERNEL's 16-bit `OpenFile` is the same function. APPTEST check 5.
 
 ## Shared VirtualAlloc on Windows 98
 
@@ -1553,7 +1610,7 @@ about 20 s. It boots a copy of `bench.img` from a disk served by
 every request that does not follow the last one and `KIBPS=` (1536) for the data.
 [LOADGAP](../../tools/diskbg/loadgap.c) prints the time, the longest gap of a busy
 peer and the lateness of a 10 ms timer for each first load and program
-start. It then ends a thread and a program during their load.
+start. `fm-end` is FM.EXE ended by the probe, with 100 ms of Sleep for what its window covered. It then ends a thread and a program during their load.
 Require `LOADGAP ended ok` and `LOADGAP done`. `B=` picks the build and
 `LOADGAP_FILES=` the directory with the probes. A build from before H03 stops at
 `thread done too early`, since its load does not let the test run. So

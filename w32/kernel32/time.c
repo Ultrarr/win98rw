@@ -107,6 +107,20 @@ LOCALCALL void dos_to_ft(u16 date, u16 time, LPFILETIME ft)
         ft->dwLowDateTime = ft->dwHighDateTime = 0;
 }
 
+/* A directory entry's times (date << 16 | time; cms: 10 ms units on top of
+ * the creation time). One that the entry does not have is 0. */
+void file_times(u32 wdt, u32 cdt, u32 cms, u32 adate, LPFILETIME made, LPFILETIME used, LPFILETIME written)
+{
+    dos_to_ft((u16)(wdt >> 16), (u16)wdt, written);
+    dos_to_ft((u16)(cdt >> 16), (u16)cdt, made);
+    dos_to_ft((u16)adate, 0, used);
+    if (cms < 200 && (made->dwLowDateTime || made->dwHighDateTime)) {
+        u32 lo = made->dwLowDateTime + cms * 100000u;
+        made->dwHighDateTime += lo < made->dwLowDateTime;
+        made->dwLowDateTime = lo;
+    }
+}
+
 EXPORT VOID WINAPI GetSystemTimeAsFileTime(LPFILETIME ft)
 {
     SYSTEMTIME st;
@@ -150,7 +164,7 @@ EXPORT BOOL WINAPI FileTimeToDosDateTime(const FILETIME *ft, LPWORD date, LPWORD
 {
     SYSTEMTIME st;
     if (!ft || !date || !time || !FileTimeToSystemTime(ft, &st) || st.wYear < 1980 || st.wYear > 2107)
-        return FALSE;
+        return fail(ERROR_INVALID_DATA);
     *date = (WORD)((st.wYear - 1980) << 9 | st.wMonth << 5 | st.wDay);
     *time = (WORD)(st.wHour << 11 | st.wMinute << 5 | st.wSecond / 2);
     return TRUE;

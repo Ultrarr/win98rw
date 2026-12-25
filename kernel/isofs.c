@@ -165,6 +165,7 @@ static u16 up(u16 c)
 /* a directory record, decoded */
 struct rec {
     u32 extent, size, attr, datetime;
+    u32 odd;                        /* 1: a second more than datetime can say */
     u32 len;                        /* the extent's length (a directory's too) */
     u16 name[66];                   /* upper and lower case as recorded */
     u32 n;                          /* characters */
@@ -183,6 +184,7 @@ static void decode(const struct ivol *v, const u8 *r, struct rec *e)
     e->extent = rd32(r + 2);
     e->size = e->len = rd32(r + 10);
     e->datetime = dos_stamp(r + 18);
+    e->odd = r[23] & 1;
     e->attr = 0x01 | (r[25] & 2 ? 0x10 : 0) | (r[25] & 1 ? 0x02 : 0);
     u32 len = r[32], n = 0;
     const u8 *s = r + 33;
@@ -321,7 +323,7 @@ typedef int (*visit_fn)(struct rec *e, const u16 *alias, void *ctx);
 static int walk_tracks(struct ivol *v, visit_fn fn, void *ctx)
 {
     for (u32 i = 0; i < v->ntr; i++) {
-        struct rec e = { CDA | i, CDA_SIZE, 0x01, 0, CDA_SIZE, { 0 }, 11 };
+        struct rec e = { CDA | i, CDA_SIZE, 0x01, 0, 0, CDA_SIZE, { 0 }, 11 };
         u16 alias[13] = { 0 };
         static const char name[] = "Track00.cda";
         if (v->data[i])
@@ -440,7 +442,7 @@ static int look_one(struct rec *e, const u16 *alias, void *ctx)
  * a directory record of its own. */
 static int lookup(struct ivol *v, const u8 *pp, u32 upto, struct rec *out)
 {
-    struct rec cur = { v->root, 0, 0x11, 0, v->rootlen, { 0 }, 0 };
+    struct rec cur = { v->root, 0, 0x11, 0, 0, v->rootlen, { 0 }, 0 };
     u32 total = *(const u16 *)pp, off = 4;
     while (off < total && off < upto) {
         u32 len = *(const u16 *)(pp + off);
@@ -461,7 +463,7 @@ static int lookup(struct ivol *v, const u8 *pp, u32 upto, struct rec *out)
 
 /* ------------------------------------------------------ handle functions */
 
-struct fil { struct ivol *v; u32 extent, size, datetime, attr; };
+struct fil { struct ivol *v; u32 extent, size, datetime, odd, attr; };
 struct srch {
     struct ivol *v;
     u32 extent, size, next, attr, label_done;
@@ -675,6 +677,18 @@ static int f_close(struct ioreq *ir)
     return 0;
 }
 
+/* As CDFS on Windows 98 SE: made and written when the disc says, the last
+ * use is 0. The structures are zeroed by the caller. */
+static void fill_times(u32 datetime, u32 odd, u32 *made, u32 *written)
+{
+    fsd_time(made, datetime);
+    u32 lo = made[0] + odd * 10000000u;
+    made[1] += lo < made[0];
+    made[0] = lo;
+    written[0] = made[0];
+    written[1] = made[1];
+}
+
 static int f_times(struct ioreq *ir)
 {
     struct fil *f = (struct fil *)ir->fh;
@@ -682,7 +696,7 @@ static int f_times(struct ioreq *ir)
         ir->aux2 = f->datetime;
         return 0;
     }
-    return fsd_fail(ir, E_ACC);
+    return fsd_fail(ir, E_BADFN);   /* as CDFS.VXD, for the others and for setting one */
 }
 
 static int f_enum(struct ioreq *ir)
@@ -693,9 +707,7 @@ static int f_enum(struct ioreq *ir)
     struct byhandle *b = (struct byhandle *)ir->data;
     memset(b, 0, sizeof *b);
     b->attr = f->attr;
-    fsd_time(b->wtime, f->datetime);
-    b->ctime[0] = b->atime[0] = b->wtime[0];
-    b->ctime[1] = b->atime[1] = b->wtime[1];
+    fill_times(f->datetime, f->odd, b->ctime, b->wtime);
     b->serial = f->v->drive;
     b->size_lo = f->size;
     b->links = 1;
@@ -726,9 +738,7 @@ static int find_one(struct rec *e, const u16 *alias, void *ctx)
     struct w32find *fd = c->fd;
     memset(fd, 0, sizeof *fd);
     fd->attr = e->attr;
-    fsd_time(fd->wtime, e->datetime);
-    fd->ctime[0] = fd->atime[0] = fd->wtime[0];
-    fd->ctime[1] = fd->atime[1] = fd->wtime[1];
+    fill_times(e->datetime, e->odd, fd->ctime, fd->wtime);
     fd->size_lo = e->size;
     memcpy(fd->name, e->name, 2 * (e->n + 1));
     for (u32 k = 0; alias[k] && k < 13; k++)
@@ -780,6 +790,7 @@ static int v_open(struct ioreq *ir)
     f->extent = e.extent;
     f->size = e.size;
     f->datetime = e.datetime;
+    f->odd = e.odd;
     f->attr = e.attr;
     struct hndlfunc *h = (struct hndlfunc *)ir->aux1;
     h->read = (u32)f_read;

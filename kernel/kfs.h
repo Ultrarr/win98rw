@@ -215,6 +215,7 @@ _Static_assert(sizeof(struct dirent) == 32, "directory entry");
 #define A_LFN 0x0F
 
 /* DOS error codes, as INT 21h returns them */
+#define E_BADFN 1
 #define E_FNF 2
 #define E_PNF 3
 #define E_MANY 4
@@ -222,6 +223,7 @@ _Static_assert(sizeof(struct dirent) == 32, "directory entry");
 #define E_HANDLE 6
 #define E_MEM 8
 #define E_DRIVE 0x0F
+#define E_BADDATA 0x0D
 #define E_CURDIR 0x10
 #define E_NOMORE 0x12
 #define E_WRPROT 0x13
@@ -384,6 +386,7 @@ int kfs_node_available(void);                /* before creating a new file */
 void *kfs_fsd_node(u32 vi, const struct dpos *p, const struct dirent *e);   /* with a reference */
 int kfs_fsd_open_at(u32 vi, const struct dpos *p);
 void kfs_fsd_put(void *n);
+void kfs_fsd_used(void *n);         /* a program closes it (node_used) */
 /* an open of what is at p (node_open): 0 and the node. A program's is counted;
  * who: ifs.h */
 int kfs_fsd_open(u32 vi, const struct dpos *p, const struct dirent *e, u32 mode, u32 action, u8 attr, int who,
@@ -397,8 +400,8 @@ int kfs_fsd_range(void *n, u32 file, u32 who, u32 pos, u32 len, int write);     
 int kfs_fsd_read(void *n, u32 pos, void *buf, u32 len, u32 *done);
 int kfs_fsd_write(void *n, u32 pos, const void *buf, u32 len, u32 *done);
 int kfs_fsd_trunc(void *n, u32 size);
-void kfs_fsd_info(void *n, u32 *size, u8 *attr, u32 *datetime);  /* datetime: date << 16 | time */
-int kfs_fsd_set_time(void *n, u32 datetime);
+void kfs_fsd_info(void *n, struct dirent *e);    /* the size, times and attributes as they are now */
+int kfs_fsd_set_time(void *n, u32 which, u32 datetime, u32 ms);  /* node_set_time */
 void kfs_fsd_set_attr(u32 vi, const struct dpos *p, u8 attr);
 int kfs_fsd_commit(void *n);
 int kfs_fsd_flush(u32 vi);
@@ -413,6 +416,8 @@ int kfs_lfn_create(const char *full, u8 attr, const struct lname *ln, u8 *name83
 int kfs_lfn_settime(const char *full, u32 which, u16 date, u16 time, u32 ms);
 u32 kfs_lfn_sft(u32 h);
 int kfs_lfn_file(u32 sft, struct dirent *e, u32 *serial, u32 *index, u32 *ih);
+int kfs_dos_times(u32 sft, u32 al, u32 *dt, u32 *ms);   /* INT 21h AH=57h; -1: DOS's */
+#define KFS_DEV_SET (-2)                    /* 5701h for a device: AX is 0 then, as on Windows 98 */
 u32 kfs_lfn_cds(u32 d);
 u32 kfs_lfn_curdrive(void);
 /* subst.c: SUBST drives (docs/cleanroom/subst.md) */

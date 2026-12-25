@@ -59,12 +59,12 @@
 /* in the TEB, while a thread runs on a Win16 stack: its flat ESP, below
  * which its own stack is free; an exception in 16-bit code is delivered
  * there (w16/thunk.S writes it) */
-#define W98RW_TEB_FLAT_ESP            0x108
+#define W98RW_TEB_FLAT_ESP            0x1CC
 /* and the thread's id there, for W16HOST's way into the display driver */
-#define W98RW_TEB_TID                 0x10C
+#define W98RW_TEB_TID                 0x1D0
 /* and the key of the message that the program's DispatchMessage works on, or 0;
  * the bit of the hint page's word for it (kernel/cold.c) */
-#define W98RW_TEB_COLD                0x110
+#define W98RW_TEB_COLD                0x1D4
 #define W98RW_COLD_BIT(key)            (1u << ((key) >> 27))
 #define W98RW_SPARE_STACK              0x4000
 

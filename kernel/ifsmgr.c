@@ -910,6 +910,14 @@ u32 *ifs_pos(u32 h)
 
 static u32 ft_to_dos(const u32 *ft) { return ifs_ft_to_dos(ft[0], ft[1]); }
 
+/* the 10 ms units a DOS time loses of it */
+static u32 ft_ms(const u32 *ft)
+{
+    u32 rem;
+    div32((u64)ft[1] << 32 | ft[0], 20000000u, &rem);
+    return rem / 100000;
+}
+
 int ifs_stat(u32 h, struct ifs_stat *s)
 {
     struct ih *ih = file_get(h);
@@ -926,12 +934,26 @@ int ifs_stat(u32 h, struct ifs_stat *s)
     if (!mcall(ih, HM_ENUMHANDLE, IFSFN_ENUMHANDLE, &ir)) {
         s->attr = bh.attr;
         s->datetime = ft_to_dos(bh.wtime);
+        s->cdatetime = ft_to_dos(bh.ctime);
+        s->cms = ft_ms(bh.ctime);
+        s->adate = ft_to_dos(bh.atime) >> 16;
         s->serial = bh.serial;
         s->index = bh.idx_lo;
     } else {
-        ir.flags = 0;               /* GET_MODIFY_DATETIME */
+        ir.flags = GET_MODIFY_DATETIME;
         if (!mcall(ih, HM_FILETIMES, IFSFN_FILETIMES, &ir))
             s->datetime = ir.aux2;  /* dt_time low, dt_date high */
+        ir.flags = GET_LAST_ACCESS_DATETIME;
+        ir.aux2 = 0;
+        if (!mcall(ih, HM_FILETIMES, IFSFN_FILETIMES, &ir))
+            s->adate = ir.aux2 >> 16;
+        ir.flags = GET_CREATION_DATETIME;
+        ir.aux2 = 0;
+        ir.options = 0;
+        if (!mcall(ih, HM_FILETIMES, IFSFN_FILETIMES, &ir)) {
+            s->cdatetime = ir.aux2;
+            s->cms = ir.options;
+        }
         s->index = ih->fh;
     }
     if (!s->datetime)
@@ -944,14 +966,39 @@ int ifs_stat(u32 h, struct ifs_stat *s)
     return 0;
 }
 
-int ifs_set_time(u32 h, u32 datetime)
+/* one time as the drive has it (which: FT_* - 1): not through a FILETIME,
+ * which a date that does not exist would not survive */
+int ifs_get_time(u32 h, u32 which, u32 *datetime, u32 *ms)
 {
     struct ih *ih = file_get(h);
     if (!ih)
         return 6;
     struct ioreq ir;
     memset(&ir, 0, sizeof ir);
-    ir.flags = SET_MODIFY_DATETIME;
+    ir.flags = (u8)which;           /* GET_MODIFY_DATETIME and the others */
+    if (!mcall(ih, HM_FILETIMES, IFSFN_FILETIMES, &ir)) {
+        *datetime = ir.aux2;
+        *ms = ir.options;
+        return 0;
+    }
+    struct ifs_stat st;
+    int k = ifs_stat(h, &st);
+    if (!k) {
+        *datetime = which == FT_WRITTEN - 1 ? st.datetime : which == FT_USED - 1 ? st.adate << 16 : st.cdatetime;
+        *ms = st.cms;
+    }
+    return k;
+}
+
+int ifs_set_time(u32 h, u32 which, u32 datetime, u32 ms)
+{
+    struct ih *ih = file_get(h);
+    if (!ih)
+        return 6;
+    struct ioreq ir;
+    memset(&ir, 0, sizeof ir);
+    ir.flags = (u8)which;           /* SET_MODIFY_DATETIME and the others are FT_* */
+    ir.options = (u16)ms;
     ir.aux2 = datetime;             /* dt_time low, dt_date high */
     return mcall(ih, HM_FILETIMES, IFSFN_FILETIMES, &ir);
 }
@@ -1215,6 +1262,7 @@ static void fill_found(const struct w32find *fd, struct ifs_found *f)
     f->size = fd->size_lo;
     f->datetime = ft_to_dos(fd->wtime);
     f->cdatetime = ft_to_dos(fd->ctime);
+    f->cms = ft_ms(fd->ctime);
     f->adate = ft_to_dos(fd->atime) >> 16;
     char s[260];
     uni_to_bcs(fd->name, 260, s, sizeof s, 1);

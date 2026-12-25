@@ -294,7 +294,7 @@ static int new_name(struct vol *v, u32 dir, const u8 *pp, const u16 *keep, int l
 
 /* ------------------------------------------------------ handle functions */
 
-struct fil { struct fvol *f; void *node; struct dpos pos; u32 mode; int counted; };
+struct fil { struct fvol *f; void *node; struct dpos pos; u32 mode; int counted, keep_used; };
 struct srch {
     struct fvol *f;
     u32 dir, idx, attr, label_done;
@@ -358,8 +358,11 @@ static int f_close(struct ioreq *ir)
         kfs_fsd_unlock_all(f->node, ir->fh, ir->pid);
     if (ir->flags == CLOSE_FINAL) {
         kfs_fsd_unlock_all(f->node, ir->fh, 0);
-        if (f->counted)
+        if (f->counted) {
             kfs_fsd_count(f->node, f->mode, -1);
+            if (!f->keep_used)
+                kfs_fsd_used(f->node);
+        }
         kfs_fsd_put(f->node);
         heap_free(f);
     }
@@ -383,18 +386,34 @@ static int f_lock(struct ioreq *ir)
 static int f_times(struct ioreq *ir)
 {
     struct fil *f = (struct fil *)ir->fh;
-    u32 size, dt;
-    u8 attr;
-    kfs_fsd_info(f->node, &size, &attr, &dt);
-    if (ir->flags == 0) {           /* GET_MODIFY_DATETIME */
-        ir->aux2 = dt;
-        return 0;
+    struct dirent e;
+    kfs_fsd_info(f->node, &e);
+    switch (ir->flags) {
+    case GET_MODIFY_DATETIME: ir->aux2 = (u32)e.date << 16 | e.time; break;
+    case GET_LAST_ACCESS_DATETIME: ir->aux2 = (u32)e.adate << 16; break;
+    case GET_CREATION_DATETIME:
+        ir->aux2 = (u32)e.cdate << 16 | e.ctime;
+        ir->options = e.ctime_ms;
+        break;
+    case SET_MODIFY_DATETIME: case SET_LAST_ACCESS_DATETIME: case SET_CREATION_DATETIME:
+        if (kfs_fsd_set_time(f->node, ir->flags, ir->aux2, ir->options))
+            return fsd_fail(ir, 0x1D);
+        f->keep_used |= ir->flags == SET_LAST_ACCESS_DATETIME;
     }
-    if (ir->flags == SET_MODIFY_DATETIME)
-        return kfs_fsd_set_time(f->node, ir->aux2) ? fsd_fail(ir, 0x1D) : 0;
-    if (!(ir->flags & 1))      /* the other gets (last access, creation): the modify time, our choice */
-        ir->aux2 = dt;
     return 0;
+}
+
+/* an entry's three times as FILETIMEs; one it does not have is 0 */
+static void fill_times(const struct dirent *e, u32 *made, u32 *used, u32 *written)
+{
+    fsd_time(written, (u32)e->date << 16 | e->time);
+    fsd_time(made, (u32)e->cdate << 16 | e->ctime);
+    fsd_time(used, (u32)e->adate << 16);
+    if (e->ctime_ms < 200 && (made[0] | made[1])) {
+        u32 lo = made[0] + e->ctime_ms * 100000u;
+        made[1] += lo < made[0];
+        made[0] = lo;
+    }
 }
 
 /* a file's index (BY_HANDLE_FILE_INFORMATION): where its entry lies */
@@ -405,17 +424,14 @@ static int f_enum(struct ioreq *ir)
     struct fil *f = (struct fil *)ir->fh;
     if (ir->flags != ENUMH_GETFILEINFO)
         return fsd_fail(ir, 1);
-    u32 size, dt;
-    u8 attr;
-    kfs_fsd_info(f->node, &size, &attr, &dt);
+    struct dirent e;
+    kfs_fsd_info(f->node, &e);
     struct byhandle *b = (struct byhandle *)ir->data;
     memset(b, 0, sizeof *b);
-    b->attr = attr;
-    fsd_time(b->wtime, dt);
-    b->ctime[0] = b->atime[0] = b->wtime[0];
-    b->ctime[1] = b->atime[1] = b->wtime[1];
+    b->attr = e.attr;
+    fill_times(&e, b->ctime, b->atime, b->wtime);
     b->serial = V(f->f)->serial;
-    b->size_lo = size;
+    b->size_lo = e.size;
     b->links = 1;
     b->idx_lo = index_of(&f->pos);
     return 0;
@@ -432,13 +448,7 @@ static void fill_find(struct w32find *fd, struct vol *v, struct dirent *e, const
     static struct lname ln;
     memset(fd, 0, sizeof *fd);
     fd->attr = e->attr;
-    fsd_time(fd->wtime, (u32)e->date << 16 | e->time);
-    fsd_time(fd->ctime, (u32)e->cdate << 16 | e->ctime);
-    fsd_time(fd->atime, (u32)e->adate << 16);
-    if (!fd->ctime[0] && !fd->ctime[1])
-        memcpy(fd->ctime, fd->wtime, 8);
-    if (!fd->atime[0] && !fd->atime[1])
-        memcpy(fd->atime, fd->wtime, 8);
+    fill_times(e, fd->ctime, fd->atime, fd->wtime);
     fd->size_lo = e->attr & A_DIR ? 0 : e->size;
     if (pos->lfn != pos->idx && !fat_long_name(v, pos, e, &ln)) {
         memcpy(fd->name, ln.c, 2 * ln.n);
@@ -558,17 +568,16 @@ static int v_open(struct ioreq *ir)
     fl->pos = h.pos;
     fl->mode = ir->flags;
     fl->counted = who != IFS_R0;
-    u32 size, dt;
-    u8 attr;
-    kfs_fsd_info(fl->node, &size, &attr, &dt);
+    struct dirent now;
+    kfs_fsd_info(fl->node, &now);
     struct hndlfunc *hf = (struct hndlfunc *)ir->aux1;
     hf->read = (u32)f_read;
     hf->write = (u32)f_write;
     hf->misc = (u32)&file_misc;
     ir->fh = (u32)fl;
-    ir->pos = size;
-    ir->length = attr;
-    ir->aux2 = dt;
+    ir->pos = now.size;
+    ir->length = now.attr;
+    ir->aux2 = (u32)now.date << 16 | now.time;
     ir->options = (u16)taken;
     return 0;
 }

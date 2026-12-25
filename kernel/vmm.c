@@ -1162,12 +1162,13 @@ u32 vmm_map_phys_user(u32 phys, u32 n)
     return c_map_phys(phys, n, 0);
 }
 
-static u32 c_get_free_pages(u32 *lockable, u32 flags)
+/* _GetFreePageCount(flags): EAX = free pages, EDX = those that can be
+ * locked (all: a locked page only takes a frame) */
+static u64 c_get_free_pages(u32 flags)
 {
     (void)flags;
-    if (lockable)
-        *lockable = mm_free_frames();
-    return mm_free_frames();
+    u32 n = mm_free_frames();
+    return (u64)n << 32 | n;
 }
 
 /* ------------------------------------------------------------- setup */

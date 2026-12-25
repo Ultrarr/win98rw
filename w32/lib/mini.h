@@ -19,9 +19,22 @@ typedef signed long long s64;
  * is kept together, after the rest of the code: after a cold start that is
  * one read of the disk, not one for each function. The export KERNEL32
  * calls comes first (PROCESS_END_ENTRY), since KERNEL32 brings in the
- * PROCESS_END_PAGES pages from there on ahead (proc.c, end_ahead). */
+ * PROCESS_END_PAGES pages from there on ahead (proc.c, end_ahead): 4 KiB
+ * in all fit there wherever it begins. The same for what every destroyed
+ * window goes through in the other files. */
 #define PROCESS_END_ENTRY __attribute__((noinline, section(".text$end_a")))
 #define PROCESS_END __attribute__((noinline, section(".text$end_m")))
+
+/* What paints a frame with a title, and only that: USER32 brings it in
+ * before the program's first such window (frame_ahead). In between nobody
+ * else can run, and the desktop, which has no title, has not used it. A
+ * function that the frame's painting calls outside of wnd.c belongs here,
+ * too. FRAME_ENTRY comes first, frame_end of wnd.c is behind the last.
+ * GDI32 has the same for what USER32 alone asks it for then, and the text
+ * metrics: at most 4 KiB, as FRAME_GDI_PAGES of wnd.c are read. */
+#define FRAME_ENTRY __attribute__((noinline, section(".text$fr_a")))
+#define FRAME_CODE __attribute__((noinline, section(".text$fr_m")))
+#define FRAME_LAST __attribute__((noinline, section(".text$fr_z")))
 
 void *memcpy(void *d, const void *s, unsigned n);
 void *memset(void *d, int c, unsigned n);
@@ -76,7 +89,7 @@ static inline int imax(int a, int b) { return a > b ? a : b; }
 static inline int iabs(int a) { return a < 0 ? -a : a; }
 
 /* rectangles: right and bottom are exclusive, as in Windows */
-static inline int rc_empty(const RECT *r) { return r->left >= r->right || r->top >= r->bottom; }
+static inline __attribute__((always_inline)) int rc_empty(const RECT *r) { return r->left >= r->right || r->top >= r->bottom; }
 /* d = a & b; 0 (and d all zero) if that is empty. Inline: every fill and
  * every clip test goes through it. */
 static inline int rc_and(RECT *d, const RECT *a, const RECT *b)

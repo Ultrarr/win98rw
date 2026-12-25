@@ -183,14 +183,22 @@ int kio_seek(u32 kh, u32 pos)
     return kio_call(W98RW_FS_SEEK, &kh, &c, &d, NULL, NULL) ? -1 : 0;
 }
 
+/* W98RW_FS_INFO's record; cms: 10 ms units on top of cdatetime */
+struct kinfo { u32 attr, size, datetime, drive, serial, index, cdatetime, adate, cms; };
+
+static int kio_info(u32 kh, struct kinfo *ki)
+{
+    return (int)kio_call(W98RW_FS_INFO, &kh, NULL, NULL, ki, NULL);
+}
+
 /* size and DOS date << 16 | time */
 int kio_stat(u32 kh, u32 *size, u32 *datetime)
 {
-    u32 ki[6] = { 0 };
-    if (kio_call(W98RW_FS_INFO, &kh, NULL, NULL, ki, NULL))
+    struct kinfo ki = { 0 };
+    if (kio_info(kh, &ki))
         return -1;
-    *datetime = ki[2];
-    *size = ki[1];
+    *datetime = ki.datetime;
+    *size = ki.size;
     return 0;
 }
 
@@ -737,13 +745,6 @@ EXPORT DWORD WINAPI SetFilePointer(HANDLE h, LONG dist, PLONG high, DWORD how)
     return (r.edx & 0xFFFF) << 16 | (r.eax & 0xFFFF);
 }
 
-struct kinfo { u32 attr, size, datetime, drive, serial, index; };
-
-static int kio_info(u32 kh, struct kinfo *ki)
-{
-    return (int)kio_call(W98RW_FS_INFO, &kh, NULL, NULL, ki, NULL);
-}
-
 /* file was opened with write access, as far as the kernel knows */
 int kio_writable(HANDLE file)
 {
@@ -843,15 +844,16 @@ EXPORT BOOL WINAPI GetFileTime(HANDLE h, LPFILETIME c, LPFILETIME a, LPFILETIME 
     FILETIME ft;
     if (o->code == KIO) {
         struct kinfo ki = { 0 };
+        FILETIME made, used;
         if (kio_info(o->dos, &ki))
             return fail(ERROR_INVALID_HANDLE);
-        dos_to_ft((u16)(ki.datetime >> 16), (u16)ki.datetime, &ft);
-        if (c) *c = ft;
-        if (a) *a = ft;
+        file_times(ki.datetime, ki.cdatetime, ki.cms, ki.adate, &made, &used, &ft);
+        if (c) *c = made;
+        if (a) *a = used;
         if (w) *w = ft;
         return TRUE;
     }
-    struct rm r = { 0 };
+    struct rm r = { 0 };            /* DOS tells the write time only */
     r.eax = 0x5700; r.ebx = o->dos;
     if (dos(&r))
         return fail(dos_err(r.eax));
@@ -862,25 +864,91 @@ EXPORT BOOL WINAPI GetFileTime(HANDLE h, LPFILETIME c, LPFILETIME a, LPFILETIME 
     return TRUE;
 }
 
+/* Time ft for a directory entry: *dt date << 16 | time, *ms the 10 ms units
+ * on top (up: none, to the next two seconds). 0 with the error set if DOS
+ * has no such time. */
+static int entry_time(const FILETIME *ft, int up, u32 *dt, u32 *ms)
+{
+    FILETIME l;
+    WORD date, time;
+    FileTimeToLocalFileTime(ft, &l);
+    if (!FileTimeToDosDateTime(&l, &date, &time))
+        return 0;                   /* before it goes up: not the last second of 1979 */
+    u64 t = (u64)l.dwHighDateTime << 32 | l.dwLowDateTime;
+    u32 rest = (u32)(t % 20000000u) / 100000;
+    if (up && rest)
+        t += 20000000u, rest = 0;
+    l.dwLowDateTime = (DWORD)t;
+    l.dwHighDateTime = (DWORD)(t >> 32);
+    if (!FileTimeToDosDateTime(&l, &date, &time))
+        return 0;
+    *dt = (u32)date << 16 | time;
+    *ms = rest;
+    return 1;
+}
+
+/* As on Windows 98 SE (docs/testing/win32.md, "The times of a file"): the
+ * times are set one by one up to the first bad one, 0 changes nothing, and
+ * the write time goes up to the next two seconds */
 EXPORT BOOL WINAPI SetFileTime(HANDLE h, const FILETIME *c, const FILETIME *a, const FILETIME *w)
 {
-    (void)c; (void)a;
+    static const u8 which[3] = { FT_MADE, FT_USED, FT_WRITTEN };
+    const FILETIME *ft[3] = { c, a, w };
     struct hobj *o = h_get(h, H_FILE);
-    u16 date, time;
-    if (!o)
-        return FALSE;
-    if (!w)
-        return TRUE;            /* DOS keeps only the write time */
-    if (!FileTimeToDosDateTime(w, &date, &time))
-        return fail(ERROR_INVALID_PARAMETER);
-    if (o->code == KIO) {
-        u32 b = o->dos, cx = (u32)date << 16 | time;
-        u32 e = kio_call(W98RW_FS_SET_TIME, &b, &cx, NULL, NULL, NULL);
-        return no_error(dos_err(e));
+    if (!o)                         /* h_get's error if it is no handle at all */
+        return (o = h_at(h)) && o->type ? fail(ERROR_ACCESS_DENIED) : FALSE;
+    u32 code = o->code, kh = o->dos;
+    if (code == KIO && !kio_writable(h))
+        return fail(ERROR_ACCESS_DENIED);
+    for (int i = 0; i < 3; i++) {
+        u32 dt, ms, e = 0;
+        if (!ft[i] || (!ft[i]->dwLowDateTime && !ft[i]->dwHighDateTime))
+            continue;
+        if (!entry_time(ft[i], which[i] == FT_WRITTEN, &dt, &ms))
+            return FALSE;
+        if (code == KIO) {
+            u32 b = kh, dx = which[i];
+            e = kio_call(W98RW_FS_SET_TIME, &b, &dt, &dx, (void *)ms, NULL);
+        } else if (which[i] == FT_WRITTEN) {    /* DOS takes no other */
+            struct rm r = { 0 };
+            r.eax = 0x5701; r.ebx = kh; r.ecx = (u16)dt; r.edx = dt >> 16;
+            e = dos(&r) ? r.eax & 0xFFFF : 0;
+        }
+        if (e)
+            return fail(dos_err(e));
     }
-    struct rm r = { 0 };
-    r.eax = 0x5701; r.ebx = o->dos; r.ecx = time; r.edx = date;
-    return !dos(&r) || fail(dos_err(r.eax));
+    return TRUE;
+}
+
+/* For W16HOST: INT 21h AH=57h (al) for a Win16 program's file. The rules
+ * are DOS's: a handle that only reads may set the times, and they are given
+ * as the directory has them. *dt: date << 16 | time, *ms the 10 ms units.
+ * 0 or DOS's error. */
+EXPORT DWORD WINAPI W98RW_DosFileTime(HANDLE h, DWORD al, DWORD *dt, DWORD *ms)
+{
+    struct hobj *o = h_get(h, H_FILE);
+    if (!o)
+        return ERROR_INVALID_HANDLE;
+    u32 kh = o->dos, dx = al | FT_DOS, t = *dt;
+    if (o->code != KIO) {           /* DOS knows the last write only */
+        struct rm r = { 0 };
+        if (al > 1)
+            return ERROR_INVALID_FUNCTION;
+        r.eax = 0x5700 | al; r.ebx = kh; r.ecx = (u16)t; r.edx = t >> 16;
+        if (dos(&r))
+            return r.eax & 0xFFFF;
+        if (!al)
+            *dt = r.edx << 16 | (u16)r.ecx;
+        return 0;
+    }
+    u32 e = kio_call(W98RW_FS_SET_TIME, &kh, &t, &dx, (void *)*ms, NULL);
+    if (al & 1)                     /* a CD's file: its last write stays what it is, and no error */
+        return e == ERROR_INVALID_FUNCTION && al == FT_WRITTEN ? 0 : e;
+    if (!e) {
+        *dt = t;
+        *ms = dx;
+    }
+    return e;
 }
 
 __attribute__((noinline)) EXPORT BOOL WINAPI CopyFileA(LPCSTR from, LPCSTR to, BOOL fail_if_exists)
@@ -1008,15 +1076,19 @@ EXPORT UINT WINAPI _lwrite(HFILE h, LPCCH buf, UINT n) { return (UINT)_hwrite(h,
 
 EXPORT HFILE WINAPI _lclose(HFILE h) { return CloseHandle((HANDLE)(UINT_PTR)h) ? 0 : HFILE_ERROR; }
 
-EXPORT HFILE WINAPI OpenFile(LPCSTR name, LPOFSTRUCT of, UINT style)
+/* OpenFile looks for a name that does not start with a drive, a
+ * backslash or a dot where SearchPath does, "DIR\FILE" too (SE; in
+ * docs/cleanroom/disk.md). Verite's display driver opens its microcode so. */
+static int of_find(const char *name, char *full)
 {
-    char full[MAX_PATH];
-    if (!of)
-        return HFILE_ERROR;
-    if (style & OF_REOPEN)
-        name = of->szPathName;
-    if (!GetFullPathNameA(name, sizeof full, full, NULL))
-        strcpy_(full, name);
+    if (!*name || *name == '\\' || *name == '/' || *name == '.' || name[1] == ':')
+        return 0;
+    return path_find(name, NULL, full);
+}
+
+/* a call that failed leaves all but nErrCode as it was (SE) */
+static void of_fill(LPOFSTRUCT of, const char *full)
+{
     of->cBytes = sizeof *of;
     of->fFixedDisk = 1;
     of->nErrCode = 0;
@@ -1025,11 +1097,27 @@ EXPORT HFILE WINAPI OpenFile(LPCSTR name, LPOFSTRUCT of, UINT style)
         n = sizeof of->szPathName - 1;
     memcpy(of->szPathName, full, n);
     of->szPathName[n] = 0;
-    if (style & OF_PARSE)
+}
+
+EXPORT HFILE WINAPI OpenFile(LPCSTR name, LPOFSTRUCT of, UINT style)
+{
+    char full[MAX_PATH];
+    if (!of)
+        return HFILE_ERROR;
+    if (style & OF_REOPEN)
+        name = of->szPathName;
+    if ((style & (OF_CREATE | OF_PARSE | OF_REOPEN)) || !of_find(name, full))
+        if (!GetFullPathNameA(name, sizeof full, full, NULL))
+            strcpy_(full, name);
+    if (style & OF_PARSE) {
+        of_fill(of, full);
         return 0;
+    }
     if (style & OF_DELETE) {
-        if (DeleteFileA(full))
+        if (DeleteFileA(full)) {
+            of_fill(of, full);
             return 1;
+        }
         of->nErrCode = (WORD)GetLastError();
         return HFILE_ERROR;
     }
@@ -1045,6 +1133,7 @@ EXPORT HFILE WINAPI OpenFile(LPCSTR name, LPOFSTRUCT of, UINT style)
         of->nErrCode = (WORD)GetLastError();
         return HFILE_ERROR;
     }
+    of_fill(of, full);
     FILETIME ft, lt;
     WORD dd, dt;
     if (GetFileTime(h, NULL, NULL, &ft) && FileTimeToLocalFileTime(&ft, &lt) && FileTimeToDosDateTime(&lt, &dd, &dt)) {

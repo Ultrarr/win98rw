@@ -426,6 +426,28 @@ APIPROBE's group `locks`, are in
   neither an entry nor a place on the list for that open
   ([check](../testing/win32.md#inherited-handle-and-duplicate)).
 
+### The times of a file
+
+What programs see is in [win32.md](../testing/win32.md#the-times-of-a-file).
+
+- An open file's node holds all its times: last write, creation with its
+  10 ms units, date of the last use. They go into the directory entry
+  together (`node_sync`): at a flush, at the last close, or about a second
+  after the change.
+- A write marks the node (`F_TOUCH`), and the entry's next writing makes
+  the last write now and the last use today. A time a program sets clears
+  the mark, so it stays until the next write.
+- The close of a program's handle, DOS's too, makes the last use today
+  (`node_used`), unless the last use was set through that handle (a DOS
+  handle keeps that in its SFT entry, +1Ah). This
+  dirties the entry's sector once a day for each file, in the cache, which
+  writes it in the background. The kernel's own opens (paged files, the
+  swap file, ring 0) and removable disks are left out.
+- The FAT file system driver ([fatfsd.md](fatfsd.md)) uses the same nodes.
+  It answers `FILETIMES` for each of the three times.
+- DOS and Win16 programs have them through
+  [INT 21h AH=57h](lfn.md#the-times-of-an-open-file).
+
 ## 6. Sectors: INT 13h, 25h and 26h
 
 - INT 13h for a BIOS unit that is a kernel disk is served from the cache:
@@ -497,8 +519,8 @@ the collision when its installer removed a file before copying a new one.
 | 423h | read: EBX handle, ESI buffer, ECX bytes, EDX the bytes of the program's whole call (0 or ECX if it is the whole; section 3); ECX = bytes read |
 | 424h | write the same way; ECX = 0 sets the end of the file at the position. With KIO_MAYWAIT the call may wait for room in the cache first (section 10), EDI = 0 at the first call |
 | 425h | seek: EBX handle, ECX distance, EDX 0 start, 1 here, 2 end; ECX = position |
-| 426h | EBX handle, ESI -> attributes, size, date and time, drive, serial number, index; EDX = the open mode, with bit 8 set for a file on a CD and bit 9 for one that a VxD's file system driver reads |
-| 427h | EBX handle, ECX date << 16 \| time: set the time stamp |
+| 426h | EBX handle, ESI -> attributes, size, date and time of the last write, drive, serial number, index, date and time of creation, date of the last use, 10 ms units on top of the creation time; EDX = the open mode, with bit 8 set for a file on a CD and bit 9 for one that a VxD's file system driver reads |
+| 427h | EBX handle, ECX date << 16 \| time, EDX which (as AL of INT 21h AH=57h: 1 last write, 5 last use, 7 creation), ESI 10 ms units (0-199, creation): set one [time](#the-times-of-a-file); error 5 without write access. With 100h in EDX by the [rules of INT 21h](lfn.md#the-times-of-an-open-file), and EDX 100h, 104h, 106h get one: ECX, EDX 10 ms units |
 | 428h | ESI path, EBX: 0 attributes (ECX, EDX size, EDI date and time), 1 set attributes ECX, 2 delete, 3 make directory (EDI -> a long name or 0, as for 421h), 4 remove directory, 5 is it a directory, 6 bring ECX bytes (at most 64 KiB) from EDX on into the disk cache, or with EDI copy ECX (at most 4096) bytes there and bring 4 KiB into the cache: ECX = bytes, EDX = 1 if some were not in the cache. EDX bit 1 is set for a file on a CD. 6 makes no handle and is refused on an FSD's drive, except a CD of our ISO 9660 driver on the kernel's ATAPI driver |
 | 429h | rename or move ESI to EDI; EDX -> a long name for the new name or 0, as for 421h |
 | 42Ah | find first: ESI path with wildcards, ECX attributes, EDI -> a search record the caller keeps |
@@ -788,7 +810,8 @@ come. The function then does its work as always and finds them in the cache. So 
   (`card_ahead`). The search for the card also goes card by card, and others run between two of them.
 - `CreateWindowEx` with a caption and `SetWindowText`: the glyphs of the title font. A composite glyph's parts
   come with it (`W98TT_Ahead`): in the Liberation fonts many Cyrillic letters are composites of Latin ones. The first
-  such window also brings in the pages of USER32 that paint the frame (`frame_ahead`).
+  such window also brings in the code that paints the frame (`frame_ahead`). USER32 and GDI32 keep it together (`FRAME_CODE` in `w32/lib/mini.h`), so its
+  place and size do not matter.
 
 An interrupt that wakes a waiter while the running thread is inside a system
 DLL cannot switch there. The kernel tries again at the next timer tick.

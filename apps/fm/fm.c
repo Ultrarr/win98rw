@@ -992,7 +992,7 @@ static int copy_data(HANDLE in, HANDLE out, const char *src)
 {
     static char *buf;
     DWORD n, w;
-    FILETIME c, a, m;
+    FILETIME m;
 
     if (!buf && !(buf = VirtualAlloc(0, 65536, MEM_COMMIT, PAGE_READWRITE)))
         return 0;
@@ -1012,8 +1012,8 @@ static int copy_data(HANDLE in, HANDLE out, const char *src)
         if (cancel)
             return 0;
     }
-    if (GetFileTime(in, &c, &a, &m))
-        SetFileTime(out, &c, &a, &m);
+    if (GetFileTime(in, NULL, NULL, &m))    /* a copy is made now, as CopyFile's */
+        SetFileTime(out, NULL, NULL, &m);
     return 1;
 }
 

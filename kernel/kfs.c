@@ -91,6 +91,10 @@ static struct fnode *node_get(u32 vi, const struct dpos *p, const struct dirent 
             f->size = e->size;
             f->date = e->date;
             f->time = e->time;
+            f->cdate = e->cdate;
+            f->ctime = e->ctime;
+            f->cms = e->ctime_ms;
+            f->adate = e->adate;
             return f;
         }
     return NULL;
@@ -168,24 +172,90 @@ int node_sync(struct fnode *f)
     struct dirent e;
     if (fat_get_dirent(v, &f->pos, &e))
         return E_GEN;
-    e.size = f->size;
     dent_set_clus(&e, v, f->first);
     e.attr = f->created ? f->created & 0x7F : f->attr;
-    if (f->flags & F_STAMP) {
-        e.date = f->date;
-        e.time = f->time;
-    } else {
-        fat_stamp(&e.date, &e.time);
-        f->date = e.date;
-        f->time = e.time;
+    if (f->flags & F_TOUCH) {
+        fat_stamp(&f->date, &f->time);
+        if (!f->keep_used)
+            f->adate = f->date;
     }
-    e.adate = e.date;
+    node_entry(f, &e);
     int status = fat_put_dirent(v, &f->pos, &e);
     if (!status) {
-        f->flags &= (u8)~F_DIRTY;
+        f->flags &= (u8)~(F_DIRTY | F_TOUCH);
         node_unhold(f);
     }
     return status;
+}
+
+/* a program sets one of the times (FT_*); ms: 10 ms units on top of the
+ * creation time */
+int node_set_time(struct fnode *f, u32 which, u32 datetime, u32 ms)
+{
+    if (node_hold(f))
+        return E_GEN;
+    if (which == FT_WRITTEN) {
+        f->date = (u16)(datetime >> 16);
+        f->time = (u16)datetime;
+        node_dirty(f, 1);
+        return 0;
+    }
+    if (which == FT_USED) {
+        f->adate = (u16)(datetime >> 16);
+        f->keep_used = 1;
+    } else {
+        f->cdate = (u16)(datetime >> 16);
+        f->ctime = (u16)datetime;
+        f->cms = (u8)ms;
+    }
+    f->flags |= F_DIRTY;
+    nodes_dirty = 1;
+    return 0;
+}
+
+/* one of the times (which: FT_* - 1, as AL of INT 21h AH=57h) */
+void node_get_time(const struct fnode *f, u32 which, u32 *datetime, u32 *ms)
+{
+    *datetime = which == FT_WRITTEN - 1 ? (u32)f->date << 16 | f->time :
+                which == FT_USED - 1 ? (u32)f->adate << 16 : (u32)f->cdate << 16 | f->ctime;
+    *ms = f->cms;
+}
+
+/* A time that INT 21h AH=57h sets (which: FT_*), made what the entry keeps:
+ * 0, or DOS's error. As in Windows 98 SE the last write is taken as it
+ * comes, the others have to be possible (a month has 31 days) or 0. */
+int dos_time_ok(u32 which, u32 *datetime, u32 *ms)
+{
+    u32 t = *datetime & 0xFFFF, d = *datetime >> 16, month = d >> 5 & 15;
+    if (which == FT_WRITTEN)
+        return 0;
+    if (which == FT_USED)
+        *datetime &= 0xFFFF0000u, t = 0;
+    if (!*datetime) {
+        *ms = 0;
+        return 0;
+    }
+    if (!month || month > 12 || !(d & 31) || t >> 11 > 23 || (t >> 5 & 63) > 59 || (t & 31) > 29 ||
+        (which == FT_MADE && *ms > 199))
+        return E_BADDATA;
+    return 0;
+}
+
+/* A program closes the file: it was last used today, as in Windows 98 SE.
+ * The entry is written for that once a day, and not on removable disks (our
+ * choice). */
+void node_used(struct fnode *f)
+{
+    u16 date, time;
+    if (vols[f->vol].rm)
+        return;
+    fat_stamp(&date, &time);
+    if (f->adate == date || node_hold(f))
+        return;
+    f->adate = date;
+    f->keep_used = 0;
+    f->flags |= F_DIRTY;
+    nodes_dirty = 1;
 }
 
 /* A removable disk may leave the drive at any time: what a finished
@@ -829,6 +899,7 @@ void kfs_fsd_unmount(u32 vi)
 void *kfs_fsd_node(u32 vi, const struct dpos *p, const struct dirent *e) { return node_get(vi, p, e); }
 int kfs_fsd_open_at(u32 vi, const struct dpos *p) { return node_find(vi, p) != NULL; }
 void kfs_fsd_put(void *n) { node_put(n); }
+void kfs_fsd_used(void *n) { node_used(n); }
 
 int kfs_fsd_open(u32 vi, const struct dpos *p, const struct dirent *e, u32 mode, u32 action, u8 attr, int who,
                  void **n, u32 *taken)
@@ -882,24 +953,15 @@ int kfs_fsd_write(void *n, u32 pos, const void *buf, u32 len, u32 *done)
 
 int kfs_fsd_trunc(void *n, u32 size) { return node_truncate(n, size); }
 
-void kfs_fsd_info(void *n, u32 *size, u8 *attr, u32 *datetime)
+void kfs_fsd_info(void *n, struct dirent *e)
 {
-    struct fnode *f = n;
-    *size = f->size;
-    *attr = f->attr;
-    *datetime = (u32)f->date << 16 | f->time;
+    const struct fnode *f = n;
+    memset(e, 0, sizeof *e);
+    node_entry(f, e);
+    e->attr = f->attr;
 }
 
-int kfs_fsd_set_time(void *n, u32 datetime)
-{
-    struct fnode *f = n;
-    if (node_hold(f))
-        return E_GEN;
-    f->date = (u16)(datetime >> 16);
-    f->time = (u16)datetime;
-    node_dirty(f, 1);
-    return 0;
-}
+int kfs_fsd_set_time(void *n, u32 which, u32 datetime, u32 ms) { return node_set_time(n, which, datetime, ms); }
 
 /* an attribute change by name while the file is open: the node's copy too */
 void kfs_fsd_set_attr(u32 vi, const struct dpos *p, u8 attr)
@@ -1677,14 +1739,23 @@ int kfs_lfn_settime(const char *full, u32 which, u16 date, u16 time, u32 ms)
         if (f) {
             f->date = date;
             f->time = time;
-            f->flags |= F_STAMP;
+            f->flags &= (u8)~F_TOUCH;
         }
-    } else if (which == 5)
+    } else if (which == 5) {
         e.adate = date;
-    else {
+        if (f) {
+            f->adate = date;
+            f->keep_used = 1;
+        }
+    } else {
         e.cdate = date;
         e.ctime = time;
         e.ctime_ms = (u8)ms;
+        if (f) {
+            f->cdate = date;
+            f->ctime = time;
+            f->cms = (u8)ms;
+        }
     }
     k = fat_put_dirent(t.v, &pos, &e);
     return k ? k : rm_sync(t.vi);

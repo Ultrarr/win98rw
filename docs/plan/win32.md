@@ -270,7 +270,8 @@ Left from H03:
   where others may run, and the title buttons need no line drawing.
 - **CreateProcess** and the **parts of composite glyphs**. Done ([#676](https://github.com/Ultrarr/win98rw/pull/676)): FM.EXE's [first window](../BENCH.md#the-pauses-left-after-internal-reads)
   stops others for 20 ms instead of 69, SE 24. CreateProcess looked for the program and read its headers without letting others run,
-  and a font's Cyrillic letters need the outlines of Latin ones.
+  and a font's Cyrillic letters need the outlines of Latin ones. It was back at 84 ms after USER32 had grown. Done ([#797](https://github.com/Ultrarr/win98rw/pull/797)): [14 ms](../BENCH.md#code-that-a-windows-title-needs),
+  and the place of the code no longer matters. New code that only a window's title or its end needs gets `FRAME_CODE` or `PROCESS_END`.
 - **A font file opened for the first time** and **a program found along PATH**. Done ([#683](https://github.com/Ultrarr/win98rw/pull/683)): the [first text](../BENCH.md#first-starts-path-fonts-and-cds)
   in a font stops others for 3 to 5 ms instead of 180, SE 12, and CreateProcess for 4 instead of 36, SE 17. INI files: Done ([#667](https://github.com/Ultrarr/win98rw/pull/667)).
 - **Files that system DLLs read for a program** and the first call of a DLL's function. Done ([#667](https://github.com/Ultrarr/win98rw/pull/667)):
@@ -786,6 +787,12 @@ does for pictures. Not started:
   [`scripts/fatvol.sh`](../cleanroom/fatfsd.md#fat12-and-fat32)) stopped in
   about half of the runs. VFAT works with interrupts on, and the kernel now
   [allows for that as SE does](../cleanroom/vxd-services.md#143-events-and-time-outs-register-based)
+- [x] Done (#795). `GetFileTime` gives the creation time and the last use,
+  not the last write three times, `SetFileTime` sets them, and closing a file
+  makes its last use today, [as on SE](../testing/win32.md#the-times-of-a-file).
+  Done (#798): the same for [DOS and Win16 programs](../cleanroom/lfn.md#the-times-of-an-open-file)
+  (INT 21h AX=5704h to 5707h), compared with SE call by call (TIMEPROB).
+  Left: files on diskettes, which DOS serves, have the last write only
 - [ ] The Winamp browser window stays empty (it hosts Internet Explorer)
 - [x] Done (#790). 16-bit code gets [long file names](../cleanroom/win16-thunks.md#41-long-file-names)
   from INT 21h AX=71xxh, compared with SE call by call (LFNPROBE). Win16 has

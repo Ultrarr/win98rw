@@ -161,6 +161,9 @@ entry whose bit is clear may hold the driver's 16-bit function
 [bitmaps in video memory](win16-display.md#bitmaps-in-video-memory) again (`W16_DDDestroyDriver`). The
 argument is a 16:16 pointer to `DDHAL_DESTROYDRIVERDATA`: lpDD (16:16, to a zeroed structure, as the
 program's own is gone), ddRVal, the function. Before that call S3MM.DRV refused every bitmap.
+It is also called before a mode change and before the next program starts with DirectDraw, if the programs before it have
+ended: `ATI2DRAA.DRV` (Rage 128) writes to its HAL's DLL in `ReEnable` until then, and the DLL has gone with them.
+W16RECT.DRV does the same in `HALTEST /2`.
 
 ## 5. The 32-bit callbacks
 
@@ -175,7 +178,8 @@ the structures our DDRAW.DLL already fills for its drivers
 ([../directx/ddraw.md](../directx/ddraw.md)); their layouts are those of
 mingw-w64's `ddrawi.h`. Video memory: when CreateSurface returns
 NOTHANDLED (or HANDLED with `fpVidMem` 0) for a surface in video memory,
-DirectDraw allocates it from the heaps of `vmiData` itself (DDK).
+DirectDraw allocates it from the heaps of `vmiData` itself (DDK). For the back
+buffers of the primary the driver may give the screen's pitch or leave it 0 (`CIRRUSMM.DRV` on the GD5446); HALTEST has both.
 
 ### Several heaps
 

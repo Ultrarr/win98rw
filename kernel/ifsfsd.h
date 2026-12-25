@@ -107,7 +107,12 @@ struct event { u32 handle, flags, func, vm; };
 #define ENUMH_GETFILEINFO 0
 #define GET_ATTRIBUTES 0
 #define SET_ATTRIBUTES 1
+#define GET_MODIFY_DATETIME 0         /* FILETIMES: the time in ir_aux2 */
 #define SET_MODIFY_DATETIME 1
+#define GET_LAST_ACCESS_DATETIME 4
+#define SET_LAST_ACCESS_DATETIME 5
+#define GET_CREATION_DATETIME 6     /* and its 10 ms units in ir_options */
+#define SET_CREATION_DATETIME 7
 
 #define IFS_VERSION 0x030A
 

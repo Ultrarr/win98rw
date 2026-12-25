@@ -75,3 +75,8 @@ $(eval $(call probe16,DIBPROBE,dibprobe))
 $(eval $(call probe16,LFNPROBE,lfnprobe))
 $(B)/LFNPROBE.EXE: tools/lfnprobe/lfnref.h
 $(eval $(call probe16,VDDPROBE,vddprobe))
+# The times of an open file, INT 21h AH=57h (docs/cleanroom/lfn.md): one
+# source, a Win16 and a DOS program
+TIMEPROB := tools/timeprob/timeprob.c tools/timeprob/timeref.h
+$(eval $(call ow,TIMEPRBW.EXE,$(TIMEPROB),-bt=windows -ml -3 -zW -we,windows))
+$(eval $(call ow,TIMEPRBD.EXE,$(TIMEPROB),-ml $(OWDOS),dos))

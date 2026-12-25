@@ -482,7 +482,7 @@ and refresh limits (720x480, 768x576 and so on).
 Ours: the kernel keeps the mode in its own [override](#7-our-choices-for-the-first-version),
 not in the registry, so 85h always has a mode and gives the one GDI32 is
 setting. GDI32 names the mode with vendor call 17h around each
-`ValidateMode`, so the driver sees the same limits as on SE.
+`ValidateMode`, so the driver sees the same limits as on SE. It takes heights from 100 lines, as the V1000 has 512×192 (up to #796 200).
 
 ### Monitor data
 

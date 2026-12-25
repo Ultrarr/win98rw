@@ -28,7 +28,6 @@
 #include "ifs.h"
 #include "ios.h"
 
-#define E_BADFN 1
 #define E_NOTSUP 0x7100
 #define E_NOTSAME 0x11
 
@@ -382,7 +381,7 @@ static void ent_ifs(const struct ifs_found *f, struct ent *x)
     x->cdate = (u16)(f->cdatetime >> 16);
     x->ctime = (u16)f->cdatetime;
     x->adate = (u16)f->adate;
-    x->cms = 0;
+    x->cms = (u8)f->cms;
 }
 
 /* does the entry have this name (long or 8.3, any case)? */
@@ -1203,6 +1202,8 @@ static int byhandle(struct regs *r)
         if (ifs_stat(ih, &st))
             return fail(r, E_HANDLE);
         poke32(V(b), st.attr);
+        put64(b + 0x04, ft_of((u16)(st.cdatetime >> 16), (u16)st.cdatetime, st.cms));
+        put64(b + 0x0C, ft_of((u16)st.adate, 0, 0));
         put64(b + 0x14, ifs_dos_to_ft(st.datetime));
         poke32(V(b + 0x24), st.size);
         serial = st.serial;
@@ -1211,6 +1212,34 @@ static int byhandle(struct regs *r)
     poke32(V(b + 0x1C), serial);
     poke32(V(b + 0x28), 1);
     poke32(V(b + 0x30), index);
+    return ok(r);
+}
+
+/* AH=57h: the times of an open file, on every drive that the kernel
+ * serves, and those of a device. DOS answers for its own files (only the
+ * last write: 5700h, 5701h). */
+static int times(struct regs *r)
+{
+    u32 al = r->eax & 0xFF, h = r->ebx & 0xFFFF, sft = kfs_lfn_sft(h);
+    if (al > 7 || al == 2 || al == 3)
+        return fail(r, E_BADFN);
+    u32 dt = r->edx << 16 | (r->ecx & 0xFFFF), ms = r->esi & 0xFFFF;
+    int k = sft ? kfs_dos_times(sft, al, &dt, &ms) : -1;
+    if (k == -1) {                  /* DOS's, or no file: 5706h and 5707h look only for a handle's number */
+        if (al < 2)
+            return 0;
+        return fail(r, al >= 6 ? h < 0x200 ? E_BADFN : E_HANDLE : sft ? E_BADFN : E_HANDLE);
+    }
+    if (k == KFS_DEV_SET)
+        SET16(r->eax, 0);
+    else if (k)
+        return fail(r, (u32)k);
+    if (!(al & 1)) {
+        SET16(r->ecx, dt);
+        SET16(r->edx, dt >> 16);
+        if (al == 6)
+            SET16(r->esi, ms);
+    }
     return ok(r);
 }
 
@@ -1375,6 +1404,8 @@ static int call(struct regs *r)
     static char b[PMAX], full[PMAX];
     u32 d;
     int k;
+    if ((r->eax & 0xFF00) == 0x5700)
+        return times(r);
     switch (fn) {
     case 0x0D:
         kfs_flush();
@@ -1461,7 +1492,7 @@ static int traced(struct regs *r, int done)
     return done;
 }
 
-/* INT 21h AH=71h at the INT instruction of V86 code: 1 if done here */
+/* INT 21h AH=71h or 57h at the INT instruction of V86 code: 1 if done here */
 int lfn_int21(struct regs *r)
 {
     struct regs save = *r;

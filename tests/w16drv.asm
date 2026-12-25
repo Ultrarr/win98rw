@@ -73,6 +73,8 @@ resnames:
         dw      11
         db      12, 'THK_SLDATA16'
         dw      12
+        db      5, 'SLOLD'
+        dw      18
         db      0
 
 modref: dw      kernel_name - impnames
@@ -127,6 +129,9 @@ enttab: db      7, 0FFh
 %endrep
         db      1, 2, 1                 ; ordinal 17 in the USE32 segment
         dw      low32
+        db      1, 0FFh
+        db      3, 0CDh, 3Fh, 1
+        dw      slold                   ; ordinal 18
         db      0
 enttab_end:
 
@@ -566,6 +571,12 @@ slsub:  mov     cx, 0
         jmp     slstub
 slnone: mov     cx, 4
         jmp     slstub
+; Target 0 through the stub as CSVERITE.DLL rewrites it: EAX = -1, EDX =
+; the target table, which W16TEST writes here, and the jump at stub + 11
+slold:  mov     cx, 0
+        mov     eax, 0FFFFFFFFh
+        mov     edx, 0
+        jmp     slstub + 11
 slstub: jmp     slinit
         times   32 - ($ - slstub) db 0CCh
 slinit: push    strict word 0FFFFh      ; selector of segment 2

@@ -136,8 +136,10 @@ enttab: db      5, 0FFh
         db      3, 0CDh, 3Fh, 1
         dw      exttextout
 %ifdef RECT_HEAP
-        db      7, 0                    ; skip ordinals 15 through 21
-        db      1, 0FFh
+        db      6, 0                    ; skip ordinals 15 through 20
+        db      2, 0FFh
+        db      3, 0CDh, 3Fh, 1         ; 21: the HAL's DestroyDriver
+        dw      destroydriver
         db      3, 0CDh, 3Fh, 1         ; 22: SetPalette
         dw      setpalette
         db      8, 0                    ; skip ordinals 23 through 30
@@ -285,6 +287,40 @@ setpalette:
         mov     [palrgb], eax
         epilogue 8
 
+; DWORD DestroyDriver(LPDDHAL_DESTROYDRIVERDATA), 16-bit: DirectDraw is over
+destroydriver:
+        prologue
+        mov     dword [shared + 44], 0
+        mov     ax, 1
+        xor     dx, dx
+        epilogue 4
+
+; W16THAL.DLL's memory is written on each mode change (ATI2DRAA.DRV); a
+; fault when the DLL has gone without DestroyDriver
+touch_hal:
+        cmp     dword [shared + 44], 0
+        je      .out
+        xor     ax, ax                  ; a descriptor of 4 bytes there
+        mov     cx, 1
+        int     31h
+        jc      .out
+        mov     bx, ax
+        mov     dx, [shared + 44]
+        mov     cx, [shared + 46]
+        mov     ax, 7
+        int     31h
+        xor     cx, cx
+        mov     dx, 3
+        mov     ax, 8
+        int     31h
+        push    es
+        mov     es, bx
+        inc     dword [es:0]
+        pop     es
+        mov     ax, 1
+        int     31h
+.out:   ret
+
 %ifdef HIGH_COLOR
 ; SetCursor(lpCursorShape): NULL takes the cursor off
 setcursor:
@@ -349,6 +385,7 @@ reenable:
         test    ax, ax
         jz      .out
 %endif
+        call    touch_hal
         call    check_mux
         test    ax, ax
         jz      .out
@@ -950,6 +987,10 @@ fix_deletedc equ $ - 4
         ; CreateSurface, Blt, Lock, WaitForVerticalBlank, GetBltStatus,
         ; CanCreateSurface, DestroySurface, UpdateOverlay, SetOverlayPosition, Flip
         mov     si, shared
+%ifdef RECT_HEAP
+        mov     word [ddcb + 8], destroydriver ; 16-bit, its flag bit stays clear
+        mov     [ddcb + 10], cs
+%endif
         mov     di, ddcb + 12           ; CreateSurface
         call    copy4
         mov     di, surfcb + 28         ; Blt

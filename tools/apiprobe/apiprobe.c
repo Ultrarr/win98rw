@@ -1234,6 +1234,8 @@ void WINAPI start(void)
         lockbox();
     if (group(cmd, "masks"))
         masks_group();
+    if (group(cmd, "times"))
+        times();
     if (group(cmd, "attr"))
         attrs();
     if (group(cmd, "view"))

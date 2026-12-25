@@ -100,7 +100,27 @@ static void t_coop_window(void)
     HR(IDirectDraw_SetCooperativeLevel(dd, NULL, DDSCL_NORMAL), DD_OK);
     HR(IDirectDraw_SetCooperativeLevel(dd, w2, ex), DD_OK);
     HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+    /* The window covers the screen and is in front at once, hidden or not;
+     * the mode change shows it and makes it topmost. */
+    HWND w4 = CreateWindowExA(0, "dxtest", "DXTEST 4", WS_POPUP, 10, 10, 64, 64, NULL, NULL,
+                              GetModuleHandleA(NULL), NULL);
+    HR(IDirectDraw_SetCooperativeLevel(dd, NULL, DDSCL_NORMAL), DD_OK);
+    HR(IDirectDraw_SetCooperativeLevel(dd, w4, ex), DD_OK);
+    RECT rc;
+    GetWindowRect(w4, &rc);
+    CHECK(!rc.left && !rc.top && rc.right == GetSystemMetrics(SM_CXSCREEN) && rc.bottom == GetSystemMetrics(SM_CYSCREEN),
+          "SetCooperativeLevel: the window is %ldx%ld", rc.right - rc.left, rc.bottom - rc.top);
+    CHECK(!IsWindowVisible(w4) && GetForegroundWindow() == w4, "SetCooperativeLevel: a hidden window is not in front");
+    HR(IDirectDraw_SetDisplayMode(dd, 640, 480, 8), DD_OK);
+    GetWindowRect(w4, &rc);
+    CHECK(rc.right == 640 && rc.bottom == 480 && IsWindowVisible(w4) &&
+          (GetWindowLongA(w4, GWL_EXSTYLE) & WS_EX_TOPMOST), "SetDisplayMode: the window is not shown, topmost and 640x480");
+    HR(IDirectDraw_RestoreDisplayMode(dd), DD_OK);
+    HR(IDirectDraw_SetCooperativeLevel(dd, NULL, DDSCL_NORMAL), DD_OK);
     CHECK(IDirectDraw_Release(dd) == 0, "DirectDraw object of the window checks still referenced");
+    if (w4)
+        DestroyWindow(w4);
+    SetForegroundWindow(win);
     if (w2)
         DestroyWindow(w2);
     pump();

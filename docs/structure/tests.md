@@ -100,6 +100,7 @@
 | `ROTPRB /T /C` | `tools/rotprb/rotprb.c` | compares text at an angle, its metrics, background, lines and alignment with the [reference cases](../cleanroom/rotated-text.md) |
 | `APIPROBE /G:locks` | [locks.c](../../tools/apiprobe/locks.c), [apiprobd.c](../../tools/apiprobe/apiprobd.c) | [Locked byte ranges](../testing/win32.md#locked-byte-ranges) across Win32 and DOS, file views, duplicate handles and child processes |
 | `APIPROBE /G:masks` | [masks.c](../../tools/apiprobe/masks.c) | [Masks of file searches](../cleanroom/lfn.md#wildcards) |
+| `APIPROBE /G:times` | [times.c](../../tools/apiprobe/times.c) | [The times of a file](../testing/win32.md#the-times-of-a-file): creation, last use and last write by handle and by name |
 | `APIPROBE /T /C` | `tools/apiprobe/apiprobe.c` (`make test-apis`) | (with `APIPROBD.COM` on the DOS side of SUBST drives) (`user.c`, `events.c` and `classes.c` for USER32) compares what the less common exports of KERNEL32, GDI32 and USER32 answer with [Windows 98 SE](../testing/win32.md#less-common-exports) |
 | `DLLPROB /T` | `tools/dllprobe/dllprobe.c` (`make test-dlls`) | (with `DLLPRBS.EXE`, `DLLPRBA.DLL` and `DLLPRBB.DLL`) compares which file `LoadLibrary`, `GetModuleHandle`, `FreeLibrary` and imports use when several folders have a DLL of one name with [Windows 98 SE](../testing/win32.md#dlls-of-the-same-name) |
 | `DISPCHK` | `tools/dispchk/dispchk.c` | reads back the initial desktop or a temporary GDI mode and checks DirectDraw objects (`/D`) and the gamma ramp (`/G`) across mode changes |
@@ -110,6 +111,7 @@
 | `W16DLG.DLL` | `tests/w16dlg/` (Open Watcom C, `scripts/ow.sh`) | W16TEST exercises a dialog box, GDI, VER, LZEXPAND, MMSYSTEM timers and OpenDriver on W16MID.DRV |
 | `W16FAIL.DLL` | `tests/w16fail.c` (Open Watcom C) | W16TEST check 115 requires the DLL on disk and two failed loads. The QEMU runners check that both calls reached LibMain. |
 | `LFNPROBE.EXE /C` | `tools/lfnprobe/lfnprobe.c` (Open Watcom C) | a 16-bit Windows program W16TEST starts: the [long file name functions](../cleanroom/win16-thunks.md#41-long-file-names) of INT 21h against what Windows 98 SE answers (`lfnref.h`, made by `mkref.py`) |
+| `TIMEPRBD.EXE /C`, `TIMEPRBW.EXE /C` | `tools/timeprob/timeprob.c` (Open Watcom C) | the [times of an open file](../cleanroom/lfn.md#the-times-of-an-open-file) (INT 21h AH=57h) against what Windows 98 SE answers (`timeref.h`, made by `mkref.py`): from DOS on `ifs.img` and, with `/D:D`, on the second disk of `scripts/fatvol.sh`, from Win16 started by W16TEST |
 | `W16APP.EXE` | `tests/w16app/` (Open Watcom C) | a 16-bit Windows program W16TEST starts with CreateProcess: a Win16 task with a window and a message loop; SETUPX's device installation; DDE with W16TEST in both directions and, started by `SHELL /T`, a group made through Program Manager's DDE server |
 | `W16MID.DRV` | `tests/w16mid/` (Open Watcom C) | MIDI input, output and mixer for WINMM's native backend, also opened by W16DLG |
 | `W16SND.DRV` | `tests/w16snd.asm` | a hand-made 16-bit wave driver (DriverProc, wodMessage) for WINMM's native backend in CI |

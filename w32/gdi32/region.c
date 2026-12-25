@@ -488,7 +488,7 @@ EXPORT BOOL WINAPI EqualRgn(HRGN a, HRGN b)
 }
 
 /* USER32 reads update regions through this */
-EXPORT int WINAPI W98RW_GdiRgnRects(HRGN h, RECT *out, int max)
+FRAME_CODE EXPORT int WINAPI W98RW_GdiRgnRects(HRGN h, RECT *out, int max)
 {
     struct area *a = rgn(h);
     if (!a)

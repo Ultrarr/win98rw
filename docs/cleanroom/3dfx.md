@@ -8,7 +8,7 @@ on Windows 98 SE and win98rw with the same virtual machine (86Box, board
 The sources are call logs, the card's register writes logged by 86Box,
 probe programs and data the drivers hand to Windows. No driver was
 disassembled. Results: [testing](../testing/drivers.md#3dfx-banshee-and-voodoo-3).
-Glide and Direct3D in hardware are not covered.
+Direct3D in hardware is not covered.
 
 ## 1. Start
 
@@ -131,3 +131,12 @@ full screen. Now the VxD [gets the running VM's FPU](vxd-services.md#247-what-so
 Windows 98 SE on the same machine goes to the full screen and back three
 times without a fault, and so does win98rw. The screen is the same as before
 each time.
+
+## 8. Glide
+
+`glide2x.dll` and `glide3x.dll` ran on the Voodoo, Voodoo 2, Banshee and Voodoo 3 with a program that draws three scenes and reads
+the frame buffer. win98rw gives SE's bytes ([results](../testing/drivers.md#the-3d-boards-own-apis)).
+
+Glide 3 keeps a pointer to its context in a TLS slot and reads the slot directly at `FS:[88h + 4 * index]`. So the slots must
+lie in the TIB, as on Windows 98 (80 of them, 88h to 1C7h; probe TLSP on SE). `TlsGetValue` and `TlsSetValue` use the same words. An
+index of 80 or more gives `ERROR_INVALID_PARAMETER`. W32TEST check 21.
