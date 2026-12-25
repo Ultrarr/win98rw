@@ -826,6 +826,20 @@ Sound Blaster 16), as the share of the CPU a busy loop loses:
 `DSOUND.DLL` takes 2.7 KB more in a process and `WINMM.DLL` 3.5 KB more
 once.
 
+Two games were run with it on QEMU (P-MMX build, 64 MiB, `-vga std`,
+Sound Blaster 16), and their sound read from the recording:
+
+| Game | Run | Sound |
+|---|---|---|
+| Quake II 3.24, software renderer | the first level, Alt+Tab away and back (7 rounds), `quit`, a second start, away and back again | silent 0.6 to 0.8 s after Alt+Tab, as before the change, and back with the game each time |
+| the same with `s_primary 1`, where the game writes the primary buffer | the same | the same: the game restores its primary buffer when it comes back |
+| Carmageddon 2, `CARMA2_SW.EXE` | the film, a race, the menus, Alt+Tab in the film and in the race, Quit, a second start | silent while away, back in the race and the menus |
+
+With a second program that plays a 3000 Hz `GLOBALFOCUS` tone, both are
+heard during Quake II, and the tone alone while the game is minimized and
+after it has ended. With `s_primary 1` the tone stops while the game is in
+front and plays again each time the game is left.
+
 ### Three more cards against Windows 98 SE
 
 CM8338, SBPCI128 (ES1371) and CS4236B with their pack drivers, in 86Box
