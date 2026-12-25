@@ -52,7 +52,7 @@ u32 nodes_top;                      /* no node at or past it has been used */
 struct fnode *node_find(u32 vi, const struct dpos *p)
 {
     for (u32 i = 0; i < nodes_top; i++)
-        if (nodes[i].used && nodes[i].vol == vi && nodes[i].pos.sec == p->sec && nodes[i].pos.off == p->off)
+        if (nodes[i].pos.sec == p->sec && nodes[i].pos.off == p->off && nodes[i].used && nodes[i].vol == vi)
             return &nodes[i];
     return NULL;
 }
@@ -1060,15 +1060,14 @@ static int is_device(const u8 *name)
     if (!boot.lol_seg)
         return 0;
     u32 lol = LIN(boot.lol_seg, boot.lol_off), h = lol + 0x22, guard = 64;
+    u8 want[8];
+    memcpy(want, name, 8);
+    if (want[0] == 0x05)
+        want[0] = 0xE5;
     while (guard--) {
         u16 attr = peek16(V(h + 4));
-        if (attr & 0x8000) {
-            u32 i = 0;
-            while (i < 8 && peek8(V(h + 10 + i)) == (name[i] == 0x05 ? 0xE5 : name[i]))
-                i++;
-            if (i == 8)
-                return 1;
-        }
+        if ((attr & 0x8000) && peek32(V(h + 10)) == rd32(want) && peek32(V(h + 14)) == rd32(want + 4))
+            return 1;
         u16 off = peek16(V(h)), seg = peek16(V(h + 2));
         if (off == 0xFFFF)
             break;

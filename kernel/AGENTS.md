@@ -12,3 +12,6 @@
   or `make test-dpmi`. For process or thread changes also run `make test-kernel32`.
   Use `make test-serial` for the [serial port and restarts](../docs/SERIAL.md#tests)
   and `make test TEST_GROUPS=usb` for USB.
+- Mark what only runs until VM 1 starts `INIT`, rare code `COLD` and big tables
+  that many machines do not use `LAZY`: see [Memory](../docs/structure/kernel.md#memory).
+  The build stops when code that stays uses something that is freed.

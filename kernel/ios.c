@@ -800,6 +800,8 @@ static void carry_out(struct iop *iop)
                             : bc_read(dev, (u32)lba, n, buf);
             if (write && (usb || bc_busy()))
                 bc_wrote(dev);
+            if (write && !bc_busy())
+                fat_walk_forget();  /* it may have been a directory's sector */
             if (e) {
                 r->status = usb && usbmsd_changed(dev - DISK_USB0) ? usb_medium(dev - DISK_USB0) : IORS_MEDIA_ERROR;
                 if (r->status == IORS_SUCCESS)

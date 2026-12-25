@@ -37,7 +37,7 @@ void cfg_memcpy(void *d, const void *s, uint32_t n)
         *dp++ = *sp++;
 }
 
-INIT char *cfg_strndup(const char *s, uint32_t n)
+char *cfg_strndup(const char *s, uint32_t n)
 {
     char *p = cfg_alloc(n + 1);
     if (p) {
@@ -291,7 +291,7 @@ void reg_clear(void)
     hklm = hku = hkdd = 0;
 }
 
-INIT uint32_t reg_key_path(struct rkey *k, char *buf, uint32_t cap)
+uint32_t reg_key_path(struct rkey *k, char *buf, uint32_t cap)
 {
     if (!k || k == &root) {
         if (cap)

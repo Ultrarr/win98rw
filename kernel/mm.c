@@ -308,8 +308,27 @@ u32 mm_top_frame(void) { return nframes; }              /* where it ends */
 static u32 hole_first, hole_end;
 int mm_frame_is_ram(u32 f) { return f < nframes && !(f >= hole_first && f < hole_end); }
 
-/* bit i: pd[i] may be set (see mm_swap_pdes) */
-static u32 pd_used[32];
+/* The page directory's entries below the kernel that are in use, each
+ * once, in no order (see mm_swap_pdes) */
+static u16 pd_live[KBASE >> 22];
+static u32 pd_nlive;
+
+static void pd_note(u32 i)
+{
+    if (i < KBASE >> 22 && pd_nlive < NELEM(pd_live))
+        pd_live[pd_nlive++] = (u16)i;
+}
+
+/* entry i is cleared */
+static void pd_drop(u32 i)
+{
+    pd[i] = 0;
+    for (u32 k = 0; k < pd_nlive; k++)
+        if (pd_live[k] == i) {
+            pd_live[k] = pd_live[--pd_nlive];
+            return;
+        }
+}
 
 /* the page table for lin, made if need be; NULL if there is no frame for it */
 static u32 *pt_for(uptr lin)
@@ -320,7 +339,7 @@ static u32 *pt_for(uptr lin)
         if (!f)
             return NULL;
         *pde = f | 7;               /* U/W/P; restrictions are per page */
-        pd_used[lin >> 27] |= 1u << ((lin >> 22) & 31);
+        pd_note(lin >> 22);
     }
     return (u32 *)P2V(*pde & ~0xFFFu);
 }
@@ -793,7 +812,7 @@ void mm_unmap_n(uptr lin, u32 n, int free_frames)
                 pt[k] = 0;
             }
             if (m == 1024 && lin >= 0x400000u && lin < 0xB0000000u) {
-                pd[lin >> 22] = 0;
+                pd_drop(lin >> 22);
                 frame_free(pde & ~0xFFFu);
                 dropped = 1;
             }
@@ -1040,28 +1059,24 @@ void mm_swap_pdes(u32 *save, const u32 *load, u32 first, u32 n)
                 save[l[k]] = 0;
         l[0] = 0;
     }
-    for (u32 w = first / 32; w <= (first + n - 1) / 32; w++) {
-        u32 bits = pd_used[w];
-        if (!bits)
+    u32 kept = 0;
+    for (u32 k = 0; k < pd_nlive; k++) {
+        u32 i = pd_live[k];
+        if (i - first >= n) {
+            pd_live[kept++] = (u16)i;
             continue;
-        if (w == first / 32)
-            bits &= ~0u << (first % 32);
-        if (w == (first + n - 1) / 32 && (first + n) % 32)
-            bits &= ~(~0u << ((first + n) % 32));
-        pd_used[w] &= ~bits;
-        for (; bits; bits &= bits - 1) {
-            u32 i = w * 32 + (u32)__builtin_ctz(bits);
-            if (save && pd[i]) {
-                u32 *l = save + PDSET_LIST;
-                save[i - first] = pd[i];
-                if (l[0] < PDSET_MAX)
-                    l[++l[0]] = i - first;
-                else
-                    l[0] = PDSET_ALL;
-            }
-            pd[i] = 0;
         }
+        if (save && pd[i]) {
+            u32 *l = save + PDSET_LIST;
+            save[i - first] = pd[i];
+            if (l[0] < PDSET_MAX)
+                l[++l[0]] = i - first;
+            else
+                l[0] = PDSET_ALL;
+        }
+        pd[i] = 0;
     }
+    pd_nlive = kept;
     if (load) {
         const u32 *l = load + PDSET_LIST;
         u32 all = l[0] == PDSET_ALL, cnt = all ? n : l[0];
@@ -1070,7 +1085,7 @@ void mm_swap_pdes(u32 *save, const u32 *load, u32 first, u32 n)
             if (!load[j])
                 continue;
             pd[first + j] = load[j];
-            pd_used[(first + j) / 32] |= 1u << ((first + j) % 32);
+            pd_note(first + j);
         }
     }
     write_cr3(V2P(pd));

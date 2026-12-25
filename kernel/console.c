@@ -9,7 +9,7 @@ static int use_e9;
 static u32 panic_restart_s;         /* W98RW_PANICREBOOT: restart this long after a panic */
 /* The log's last part. All of the boot's until klog.c has opened its file
  * and VM 1 starts, then only RING_KEPT of it stay (con_ring_shrink). */
-#define RING_KEPT 8192u
+#define RING_KEPT 16384u
 static char ring[32768] __attribute__((aligned(4096)));
 static u32 ring_pos, ring_size = sizeof ring;
 
