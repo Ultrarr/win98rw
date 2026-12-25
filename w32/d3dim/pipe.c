@@ -128,10 +128,15 @@ static int rs_for_driver(DWORD rs)
         { RS_SCENECAPTURE, RS_SCENECAPTURE },
         { D3DRENDERSTATE_WRAP0, D3DRENDERSTATE_WRAP7 },
     };
-    for (unsigned i = 0; i < sizeof range / sizeof *range; i++)
-        if (rs >= range[i][0] && rs <= range[i][1])
-            return 1;
-    return 0;
+    static BYTE known[RS_MAX];          /* 1: no, 2: yes */
+    if (!known[rs]) {
+        BYTE k = 1;
+        for (unsigned i = 0; i < sizeof range / sizeof *range; i++)
+            if (rs >= range[i][0] && rs <= range[i][1])
+                k = 2;
+        known[rs] = k;
+    }
+    return known[rs] - 1;
 }
 
 void pipe_rs(struct device *d, DWORD rs, DWORD v)
@@ -225,12 +230,19 @@ HRESULT pipe_flush(struct device *d, const void *verts, DWORD fvf, DWORD nverts)
     d->cmd_len = 0;
     d->last_cmd = ~0u;
     d->drv->DrawPrimitives2(&dp);
-    /* a display driver takes nothing while a flip to the target waits */
-    for (DWORD start = GetTickCount(); d->drv->native && dp.ddrval == DDERR_WASSTILLDRAWING &&
-                                       GetTickCount() - start < 5000; ) {
-        Sleep(0);
-        dp.ddrval = DD_OK;
-        d->drv->DrawPrimitives2(&dp);
+    /* a display driver takes nothing while a flip to the target waits: it is
+     * asked again and again, and the clock now and then */
+    if (d->drv->native && dp.ddrval == DDERR_WASSTILLDRAWING) {
+        DWORD start = GetTickCount(), n = 0;
+        do {
+            if (!(++n & 63)) {
+                if (GetTickCount() - start >= 5000)
+                    break;
+                Sleep(0);
+            }
+            dp.ddrval = DD_OK;
+            d->drv->DrawPrimitives2(&dp);
+        } while (dp.ddrval == DDERR_WASSTILLDRAWING);
     }
     if (FAILED(dp.ddrval)) {
         TRACE("DrawPrimitives2 failed %x at offset %u\n", (unsigned)dp.ddrval, (unsigned)dp.dwErrorOffset);
@@ -307,6 +319,8 @@ static DWORD pos_size(DWORD fvf)
 
 DWORD fvf_size(DWORD fvf)
 {
+    if (fvf == D3DFVF_TLVERTEX)
+        return sizeof(D3DTLVERTEX);
     DWORD s = pos_size(fvf);
     int nt = fvf_tex_count(fvf);
     if (!s || nt > 8)
@@ -315,6 +329,8 @@ DWORD fvf_size(DWORD fvf)
     if (fvf & D3DFVF_RESERVED1) s += 4;
     if (fvf & D3DFVF_DIFFUSE) s += 4;
     if (fvf & D3DFVF_SPECULAR) s += 4;
+    if (!(fvf >> 16))
+        return s + (DWORD)nt * 8;       /* two numbers in every set */
     for (int i = 0; i < nt; i++)
         s += (DWORD)fvf_tex_dim(fvf, i) * 4;
     return s;
@@ -457,6 +473,17 @@ static HRESULT draw_done(struct device *d, const void *base, DWORD fvf, DWORD nv
     return D3D_OK;
 }
 
+typedef DWORD __attribute__((may_alias, aligned(2))) two;      /* indices */
+
+static __attribute__((noinline)) void renumber(WORD *to, const WORD *from, DWORD n, DWORD first)
+{
+    const WORD *end = from + (n & ~1u);
+    for (DWORD both = first * 0x10001; from < end; from += 2, to += 2)
+        *(two *)to = *(const two *)from - both;         /* none is less than first: nothing is borrowed */
+    if (n & 1)
+        *to = (WORD)(*from - first);
+}
+
 /* Every part of a draw call must carry the same vertices. The implicit
  * flush in cmd_space is for state changes and what waited before them. */
 static HRESULT draw_indexed(struct device *d, D3DPRIMITIVETYPE pt, const WORD *ix, DWORD np,
@@ -499,7 +526,7 @@ static HRESULT draw_indexed(struct device *d, D3DPRIMITIVETYPE pt, const WORD *i
                 return DDERR_OUTOFMEMORY;
             D3DHAL_DP2STARTVERTEX *s = (D3DHAL_DP2STARTVERTEX *)(c + 1);
             s->wVStart = (WORD)d->vstart;
-            memcpy(s + 1, ix, (np + 2) * sizeof(WORD));
+            renumber((WORD *)(s + 1), ix, np + 2, 0);
             return draw_done(d, base, fvf, nv);
         }
     }
@@ -526,7 +553,7 @@ static HRESULT draw_indexed(struct device *d, D3DPRIMITIVETYPE pt, const WORD *i
             ((D3DHAL_DP2STARTVERTEX *)(cmd + 1))->wVStart = (WORD)d->vstart;
         WORD *out = (WORD *)((BYTE *)(cmd + 1) + prefix);
         if (pt == D3DPT_LINELIST || pt == D3DPT_TRIANGLELIST)
-            memcpy(out, ix + first * stride, bytes);
+            renumber(out, ix + first * stride, n * stride, 0);
         else {
             for (DWORD i = first; i < first + n; i++) {
                 DWORD v[3];
@@ -617,6 +644,39 @@ static HRESULT draw_whole(struct device *d, D3DPRIMITIVETYPE pt, const WORD *idx
     return draw_done(d, base, fvf, nv);
 }
 
+static int near_far(const struct device *d) { return d->drv->display && !d->drv->far_is_far && d->zb; }
+/* a float's bits: two that are not negative compare as whole numbers */
+static inline int bits(float f) { return ((union { float f; int i; }){ f }).i; }
+static inline int at_far(float z) { return bits(z) > 0x3F7FFF00 && bits(z) <= 0x3F800000; }
+
+/* a program's transformed vertices for the batch, those at the far plane
+ * drawn a little nearer (bound_far) */
+#define COPY_NEAR(bytes, rest)                                  \
+    for (; v < end; v += (bytes) / 4, o += (bytes) / 4) {       \
+        DWORD x = v[0], y = v[1], z = v[2], w = v[3];           \
+        if (z - from_z <= 0xFF)                                 \
+            z = 0x3F7FFF00;                                     \
+        o[0] = x; o[1] = y; o[2] = z; o[3] = w;                 \
+        rest                                                    \
+    }
+static __attribute__((noinline)) void copy_near(void *to, const void *from, DWORD nv, DWORD size, int mend)
+{
+    typedef DWORD __attribute__((may_alias)) part;
+    part *o = to;
+    const part *v = from, *end = v + nv * (size / 4);
+    DWORD from_z = mend ? 0x3F7FFF01 : 0xFFFFFF00;
+    if (size == 32)
+        COPY_NEAR(32, x = v[4]; y = v[5]; z = v[6]; w = v[7]; o[4] = x; o[5] = y; o[6] = z; o[7] = w;)
+    else if (size == 28)
+        COPY_NEAR(28, x = v[4]; y = v[5]; z = v[6]; o[4] = x; o[5] = y; o[6] = z;)
+    else if (size == 40)
+        COPY_NEAR(40, x = v[4]; y = v[5]; z = v[6]; w = v[7]; o[4] = x; o[5] = y; o[6] = z; o[7] = w;
+                      x = v[8]; y = v[9]; o[8] = x; o[9] = y;)
+    else
+        COPY_NEAR(size, for (DWORD i = 4; i < size / 4; i++) o[i] = v[i];)
+}
+#undef COPY_NEAR
+
 static HRESULT draw_tl(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *s, DWORD nv,
                        const WORD *idx, DWORD ni)
 {
@@ -630,7 +690,7 @@ static HRESULT draw_tl(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc 
     if (d->drv->native && base != d->batch && base != d->vout) {
         BYTE *p = nv <= BATCH_DRAW ? batch_room(d, s->fvf, nv) : NULL;
         if (p) {
-            memcpy(p, base, nv * fvf_size(s->fvf));
+            copy_near(p, base, nv, s->pos_s, near_far(d));
             base = d->batch;
         } else {
             if (d->batch_drawn)
@@ -686,9 +746,6 @@ static DWORD clip_tri(struct device *d, DWORD v[3], DWORD *ntl, WORD *out)
  * as Windows 98 SE sends it to all. */
 #define FAR_Z (65535.0f / 65536.0f)
 
-static int near_far(const struct device *d) { return d->drv->display && !d->drv->far_is_far && d->zb; }
-static int at_far(float z) { return z > FAR_Z && z <= 1.0f; }
-
 static void bound_far(struct device *d, DWORD nv)
 {
     if (near_far(d))
@@ -723,7 +780,7 @@ static BYTE *vertex_out(const struct device *d, const struct tlv *t, BYTE *p)
     o[1] = s[1];
     o[2] = s[2];
     o[3] = s[3];
-    if (near_far(d) && at_far(t->z))
+    if (at_far(t->z) && near_far(d))
         ((float *)p)[2] = FAR_Z;
     o += 4;
     if (d->vout_fvf & D3DFVF_DIFFUSE)
@@ -737,6 +794,35 @@ static BYTE *vertex_out(const struct device *d, const struct tlv *t, BYTE *p)
     return (BYTE *)o;
 }
 
+/* vertex_out for all of d->tl: the two layouts with both colours that most
+ * draws have in one loop each */
+static void vertices_copy(const struct device *d, DWORD nv, BYTE *p)
+{
+    typedef DWORD __attribute__((may_alias)) bits_;
+    const struct tlv *t = d->tl, *e = t + nv;
+    DWORD both = D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_SPECULAR, two = d->vout_fvf == (both | D3DFVF_TEX2);
+    if (!two && d->vout_fvf != (both | D3DFVF_TEX1)) {
+        while (t < e)
+            p = vertex_out(d, t++, p);
+        return;
+    }
+    int far_ = near_far(d);
+    for (; t < e; t++) {
+        const bits_ *s = (const bits_ *)t;
+        bits_ *o = (bits_ *)p;
+        DWORD z = s[2];
+        if ((int)z > 0x3F7FFF00 && (int)z <= 0x3F800000 && far_)
+            z = 0x3F7FFF00;             /* FAR_Z */
+        o[0] = s[0]; o[1] = s[1]; o[2] = z; o[3] = s[3];
+        o[4] = s[4]; o[5] = s[5]; o[6] = s[6]; o[7] = s[7];
+        p += 32;
+        if (two) {
+            o[8] = s[8]; o[9] = s[9];
+            p += 8;
+        }
+    }
+}
+
 /* d->tl for a DrawPrimitives2 display driver. A copy, as the triangles
  * still to be clipped need the vertices as they are. Gives the base of
  * the draw's commands (batch_room). */
@@ -745,8 +831,7 @@ static const void *vertices_out(struct device *d, DWORD nv)
     DWORD size = nv * fvf_size(d->vout_fvf);
     BYTE *b = batch_room(d, d->vout_fvf, nv);
     if (b) {
-        for (DWORD i = 0; i < nv; i++)
-            b = vertex_out(d, &d->tl[i], b);
+        vertices_copy(d, nv, b);
         return d->batch;
     }
     if (d->batch_drawn)
@@ -758,9 +843,7 @@ static const void *vertices_out(struct device *d, DWORD nv)
         d->vout = p;
         d->vout_max = size + 32768;
     }
-    BYTE *p = d->vout;
-    for (DWORD i = 0; i < nv; i++)
-        p = vertex_out(d, &d->tl[i], p);
+    vertices_copy(d, nv, d->vout);
     return d->vout;
 }
 
@@ -865,9 +948,11 @@ static HRESULT draw_tlv(struct device *d, D3DPRIMITIVETYPE pt, DWORD nv, const W
     DWORD np = prim_count(pt, idx ? ni : nv);
     DWORD ntl = nv;
     if (d->drv->native) {
-        WORD any = 0;
-        for (DWORD i = 0; i < nv; i++)
-            any |= d->clipc[i];
+        typedef DWORD __attribute__((may_alias)) pair;
+        const pair *c = (const pair *)d->clipc;
+        DWORD any = nv & 1 ? d->clipc[nv - 1] : 0;
+        for (const pair *e = c + nv / 2; c < e; c++)
+            any |= *c;
         if (!any)
             return np ? draw_ours(d, pt, idx, np, nv) : D3D_OK;
         if (pt >= D3DPT_TRIANGLELIST)
@@ -949,7 +1034,17 @@ int pipe_texture_unreadable(struct device *d)
     return 0;
 }
 
-int targets_lost(struct device *d) { return dd_lost(d->rt) || (d->zb && dd_lost(d->zb)); }
+int targets_lost(struct device *d)
+{
+    if (d->sound.rt == d->rt && d->sound.zb == d->zb && d->sound.changes == dd_changes->textures)
+        return 0;
+    if (dd_lost(d->rt) || (d->zb && dd_lost(d->zb)))
+        return 1;
+    d->sound.rt = d->rt;
+    d->sound.zb = d->zb;
+    d->sound.changes = dd_changes->textures;
+    return 0;
+}
 
 /* a display driver takes as many coordinate sets as its caps say, of two
  * numbers each */
@@ -986,6 +1081,17 @@ static int clip_tl(struct device *d, const struct vsrc *s, DWORD nv, const WORD 
         r = (struct rectf){ (float)d->vp.dwX, (float)d->vp.dwY, (float)(d->vp.dwX + d->vp.dwWidth),
                             (float)(d->vp.dwY + d->vp.dwHeight) };
     int depth = d->zb && d->rs[D3DRENDERSTATE_ZENABLE];
+    /* mostly every vertex is inside: that shows without the FPU */
+    int x0 = r.left > 0 ? bits(r.left) : 0, y0 = r.top > 0 ? bits(r.top) : 0, x1 = bits(r.right), y1 = bits(r.bottom);
+    int z1 = depth ? 0x3F7FFFFF : 0x7F800000;
+    DWORD in = 0;
+    for (const BYTE *p = s->pos; in < nv; in++, p += s->pos_s) {
+        const int __attribute__((may_alias)) *b = (const int __attribute__((may_alias)) *)p;
+        if (b[0] < x0 || b[0] > x1 || b[1] < y0 || b[1] > y1 || b[2] < 0 || b[2] > z1 || b[3] <= 0 || b[3] > 0x7F800000)
+            break;
+    }
+    if (in == nv)
+        return 0;
     for (DWORD i = 0; i < nv; i++) {
         memcpy(&v, s->pos + i * s->pos_s, 16);
         WORD c = geom_screen_code(&v, &r, depth);
@@ -1015,10 +1121,18 @@ static int clip_tl(struct device *d, const struct vsrc *s, DWORD nv, const WORD 
 static int vertices_in_use(struct device *d, struct vsrc *s, DWORD *nv, const WORD **idx, DWORD ni)
 {
     DWORD lo = 65535, hi = 0;
-    for (DWORD i = 0; i < ni; i++) {
-        DWORD v = (*idx)[i];
+    const WORD *p = *idx, *end = p + (ni & ~1u);
+    for (; p < end; p += 2) {
+        DWORD v = *(const two *)p, w = v >> 16;
+        v &= 0xFFFF;
         if (v < lo) lo = v;
         if (v > hi) hi = v;
+        if (w < lo) lo = w;
+        if (w > hi) hi = w;
+    }
+    if (ni & 1) {
+        if (*p < lo) lo = *p;
+        if (*p > hi) hi = *p;
     }
     if (!ni || hi >= *nv)
         return 0;
@@ -1030,8 +1144,7 @@ static int vertices_in_use(struct device *d, struct vsrc *s, DWORD *nv, const WO
             d->ridx = w;
             d->ridx_max = ni + 1024;
         }
-        for (DWORD i = 0; i < ni; i++)
-            d->ridx[i] = (WORD)((*idx)[i] - lo);
+        renumber(d->ridx, *idx, ni, lo);
         *idx = d->ridx;
         s->pos += lo * s->pos_s;
         if (s->codes) s->codes += lo;
@@ -1115,10 +1228,13 @@ HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *s, D
                 return hr;
             }
         }
-        int far_ = 0;
-        for (DWORD i = 0; near_far(d) && i < nv && !far_; i++)
+        /* what goes to the batch is mended there (copy_near) */
+        int far_ = 0, plain = !d->legacy && s->pos_s == fvf_size(s->fvf) &&
+                              (!d->drv->native || fvf_for_driver(d, s->fvf));
+        int look = near_far(d) && !(plain && d->drv->native && d->batch && nv <= BATCH_DRAW);
+        for (DWORD i = 0; look && i < nv && !far_; i++)
             far_ = at_far(((const float *)(s->pos + i * s->pos_s))[2]);
-        if (far_ || d->legacy || s->pos_s != fvf_size(s->fvf) || (d->drv->native && !fvf_for_driver(d, s->fvf))) {
+        if (far_ || !plain) {
             /* strided, padded, or more than the driver takes: copy into our layout */
             if (!pipe_tl_reserve(d, nv))
                 return DDERR_OUTOFMEMORY;

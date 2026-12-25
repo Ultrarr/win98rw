@@ -177,7 +177,7 @@ static HRESULT WINAPI p_SetEntries(void *This, DWORD flags, DWORD base, DWORD n,
     }
     if (first < end) {
         p->global.dwContentsStamp = p->generation = ++serial;
-        dd_changes++;
+        CHANGED();
     }
     /* GDI may have realized other colours on the shared desktop. In
      * exclusive mode just animate the span that actually changed. */

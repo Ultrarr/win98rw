@@ -16,6 +16,7 @@
  * a copy there (a "mirror"), brought up to date before a draw call.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
+#pragma GCC optimize("O2")      /* as pipe.c: the checks before every draw call */
 #include "d3di.h"
 
 #define MISC2_CREATESURFACEEX 2         /* DDK: DDHAL_MISC2CB32_CREATESURFACEEX */
@@ -348,12 +349,35 @@ struct mirror {
     struct d3d *d3d;
     int nlev, skip;
     DWORD stamp[LEVELS], own;           /* of the levels copied, and of the copy after that */
-    DWORD seen;                         /* *dd_changes when it was last up to date */
+    DWORD seen;                         /* dd_changes->textures when it was last up to date */
     DWORD used;
 };
 static struct mirror *mirrors;
 static DWORD tick;                      /* counts the draw calls */
 static int orphans;                     /* hal_ddraw_gone left some for sweep */
+static DWORD round;                     /* counts what makes a struct found out of date, but for dd_changes */
+
+/* what a draw call gets for a program's texture, by its handle, while
+ * no texture changes: a scene draws the same ones again and again */
+static struct found { DWORD changes, round, h; struct mirror *copy; } *found;
+static DWORD nfound;
+static void forget(DWORD h)
+{
+    if (h && h <= nfound)
+        found[h - 1].h = 0;
+}
+
+/* What is done to the copies is no change of the program's textures */
+static void own_work(int on)
+{
+    if (on) {
+        dd_lock();
+        dd_changes->ours++;
+    } else {
+        dd_changes->ours--;
+        dd_unlock();
+    }
+}
 
 /* The copies by their texture: every draw call looks for those of its
  * textures, and a scene can have hundreds. */
@@ -373,6 +397,7 @@ static struct mirror *find(LPDDRAWI_DDRAWSURFACE_LCL l)
 static void set_source(struct mirror *m, LPDDRAWI_DDRAWSURFACE_LCL l)
 {
     if (m->src) {
+        forget(m->src->lpSurfMore->dwSurfaceHandle);
         struct mirror **p = slot(m->src);
         while (*p != m)
             p = &(*p)->same;
@@ -391,6 +416,7 @@ static void set_source(struct mirror *m, LPDDRAWI_DDRAWSURFACE_LCL l)
  * only its shell is left to release. */
 static void drop(struct mirror *m)
 {
+    own_work(1);
     struct mirror **p = &mirrors;
     while (*p != m)
         p = &(*p)->next;
@@ -400,6 +426,7 @@ static void drop(struct mirror *m)
     if (m->lcl->lpSurfMore->lpDD_lcl)
         IDirectDraw7_AddRef(m->dd);
     IDirectDrawSurface7_Release(m->s);
+    own_work(0);
     mem_free(m);
 }
 
@@ -549,6 +576,9 @@ static int same_key(LPDDRAWI_DDRAWSURFACE_LCL a, LPDDRAWI_DDRAWSURFACE_LCL b)
     return keyed(a) == keyed(b) && (!keyed(a) || !memcmp(&a->ddckCKSrcBlt, &b->ddckCKSrcBlt, sizeof a->ddckCKSrcBlt));
 }
 
+/* a handle means another surface from now on */
+void hal_handles_moved(void) { round++; }
+
 void hal_next_draw(void)
 {
     tick++;
@@ -576,22 +606,10 @@ static int texblt(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL to, LPDDRAWI_DDRAW
     return 1;
 }
 
-/* The surface the driver can take for texture l: l itself when it is in
- * the video memory asked for, else its copy, made or brought up to date. */
-HRESULT hal_texture(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL l, DWORD memory, LPDDRAWI_DDRAWSURFACE_LCL *out)
+/* A program's texture that has no copy yet, or changed */
+static HRESULT update_copy(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL l, DWORD memory, struct mirror *m,
+                           LPDDRAWI_DDRAWSURFACE_LCL *out)
 {
-    if (dd_lost(l))
-        return DDERR_SURFACELOST;
-    if ((l->ddsCaps.dwCaps & (DDSCAPS_VIDEOMEMORY | memory)) == (DDSCAPS_VIDEOMEMORY | memory)) {
-        *out = l;
-        return DD_OK;
-    }
-    struct mirror *m = find(l);
-    if (m && m->seen == *dd_changes && !dd_lost(m->lcl)) {      /* most draw calls of a scene */
-        m->used = tick;
-        *out = m->lcl;
-        return DD_OK;
-    }
     LPDDRAWI_DDRAWSURFACE_LCL chain[LEVELS];
     DWORD prio, lod;
     int n = 0, skip = 0;
@@ -639,13 +657,35 @@ HRESULT hal_texture(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL l, DWORD memory,
         m->own = dd_stamp(m->lcl);
         if (FAILED(hr)) {
             m->own--;                   /* again the next time */
-            m->seen = *dd_changes - 1;
+            m->seen = dd_changes->textures - 1;
             return hr;
         }
     }
-    m->seen = *dd_changes;
+    m->seen = dd_changes->textures;
     *out = m->lcl;
     return DD_OK;
+}
+
+/* The surface the driver can take for texture l: l itself when it is in
+ * the video memory asked for, else its copy, made or brought up to date. */
+HRESULT hal_texture(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL l, DWORD memory, LPDDRAWI_DDRAWSURFACE_LCL *out)
+{
+    if (dd_lost(l))
+        return DDERR_SURFACELOST;
+    if ((l->ddsCaps.dwCaps & (DDSCAPS_VIDEOMEMORY | memory)) == (DDSCAPS_VIDEOMEMORY | memory)) {
+        *out = l;
+        return DD_OK;
+    }
+    struct mirror *m = find(l);
+    if (m && m->seen == dd_changes->textures && !dd_lost(m->lcl)) {      /* most draw calls of a scene */
+        m->used = tick;
+        *out = m->lcl;
+        return DD_OK;
+    }
+    own_work(1);
+    HRESULT hr = update_copy(d, l, memory, m, out);
+    own_work(0);
+    return hr;
 }
 
 /* --------------------------------- surfaces of a DrawPrimitives2 driver */
@@ -734,8 +774,9 @@ static void mark(DWORD h)
 
 void hal_mark(struct device *d)
 {
-    mark(tex_handle(d->rt));
-    mark(tex_handle(d->zb));
+    mark(d->rt->lpSurfMore->dwSurfaceHandle);
+    if (d->zb)
+        mark(d->zb->lpSurfMore->dwSurfaceHandle);
     mark(d->drs[D3DRENDERSTATE_TEXTUREHANDLE]);
     for (DWORD i = 0; i < STAGES && i < d->drv->caps.wMaxTextureBlendStages; i++)
         mark(d->dtss[i][D3DTSS_TEXTUREMAP]);
@@ -784,6 +825,7 @@ static int announce_palette(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL l, DWORD
 void hal_surface_gone(LPDDRAWI_DDRAWSURFACE_LCL l, DWORD h)
 {
     source_gone(l);
+    forget(h);
     if (h && h <= ntold && told[h - 1].lcl == l) {
         memset(told + h - 1, 0, sizeof *told);
         mem_free(told_pal[h - 1]);
@@ -806,6 +848,8 @@ HRESULT hal_context(struct device *d)
 HRESULT hal_target_now(struct device *d)
 {
     int news = 0;
+    if (d->told.rt == d->rt && d->told.zb == d->zb && d->told.changes == dd_changes->all + round)
+        return DD_OK;
     DWORD t = announce(d->rt, &news), z = d->zb ? announce(d->zb, &news) : 0;
     if (!t || (d->zb && !z))
         return DDERR_UNSUPPORTED;
@@ -813,7 +857,25 @@ HRESULT hal_target_now(struct device *d)
         D3DHAL_DP2SETRENDERTARGET s = { t, z };
         pipe_cmd(d, D3DDP2OP_SETRENDERTARGET, 1, &s, sizeof s);
     }
+    d->told.rt = d->rt;
+    d->told.zb = d->zb;
+    d->told.changes = dd_changes->all + round;      /* neither ever goes down */
     return DD_OK;
+}
+
+static void keep(DWORD map, DWORD h, struct mirror *copy)
+{
+    if (map > nfound) {
+        DWORD n = nfound ? nfound : 64;
+        while (n < map)
+            n *= 2;
+        struct found *t = mem_grow(found, nfound * sizeof *t, n * sizeof *t);
+        if (!t)
+            return;
+        found = t;
+        nfound = n;
+    }
+    found[map - 1] = (struct found){ dd_changes->textures, round, h, copy };
 }
 
 /* Before a draw call: the target, and the textures of the stages in use. */
@@ -828,9 +890,15 @@ HRESULT hal_before_draw(struct device *d)
     for (DWORD i = 0; i < STAGES && i < d->drv->caps.wMaxTextureBlendStages; i++) {
         if (d->tss[i][D3DTSS_COLOROP] == D3DTOP_DISABLE)
             on = 0;
-        LPDDRAWI_DDRAWSURFACE_LCL l = on ? tex_lcl(d->texmap[i]) : NULL;
-        DWORD h = 0;
-        if (l) {
+        DWORD map = on ? d->texmap[i] : 0, h = 0;
+        struct found *f = map && map <= nfound ? found + map - 1 : NULL;
+        LPDDRAWI_DDRAWSURFACE_LCL l;
+        if (f && f->h && f->changes == dd_changes->textures && f->round == round) {
+            h = f->h;
+            if (f->copy)
+                f->copy->used = tick;
+        } else if (map && (l = tex_lcl(map))) {
+            LPDDRAWI_DDRAWSURFACE_LCL own = l;
             hr = hal_texture(d, l, 0, &l);
             if (FAILED(hr))
                 return hr;
@@ -840,6 +908,7 @@ HRESULT hal_before_draw(struct device *d)
                 return DDERR_UNSUPPORTED;
             if (news)
                 d->dtss[i][D3DTSS_TEXTUREMAP] = d->drs[D3DRENDERSTATE_TEXTUREHANDLE] = ~0u;
+            keep(map, h, l == own ? NULL : find(own));
         }
         if (!i && d->by_handle)
             pipe_rs(d, D3DRENDERSTATE_TEXTUREHANDLE, h);

@@ -12,7 +12,8 @@ W98RW_DDDRIVER3D dd_driver3d;
 W98RW_DDSOFTWAREHAL dd_soft_hal;
 W98RW_DDSURFACELCL dd_lcl;
 W98RW_DDSURFACESTAMP dd_stamp;
-const DWORD *dd_changes;
+struct w98rw_ddchanges *dd_changes;
+void (WINAPI *dd_lock)(void), (WINAPI *dd_unlock)(void);
 W98RW_DDSURFACEPALETTE dd_palette;
 W98RW_DDSURFACELOST dd_lost;
 W98RW_DDSURFACEMANAGED dd_managed;
@@ -318,6 +319,8 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
         dd_stamp = ENTRY("SurfaceStamp");
         W98RW_DDSURFACECHANGES changes = ENTRY("SurfaceChanges");
         dd_changes = changes ? changes() : NULL;
+        dd_lock = (void *)GetProcAddress(dd, "AcquireDDThreadLock");
+        dd_unlock = (void *)GetProcAddress(dd, "ReleaseDDThreadLock");
         dd_palette = ENTRY("SurfacePalette");
         dd_lost = ENTRY("SurfaceLost");
         dd_managed = ENTRY("SurfaceManaged");
