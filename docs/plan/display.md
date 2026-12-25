@@ -17,7 +17,7 @@ also differ in board, CPU and video memory.
 | C03 | Done (#482) | XL PCI `1002:4752` passed the same checks as C02, including Jazz 2. |
 | C04 | Done (#434) | The [host bridge selects the miniport](../cleanroom/gart.md) through `GARTMiniports`. Registration and loading of `PCIMP.PCI` are covered. |
 | C05 | Done on 440BX (#434) | Both [GARTTEST runs](../testing/gart.md) passed on 86Box, including reads and writes through the aperture. QEMU uses `TESTMP.PCI`. |
-| C06 | Done (#439, #465, #467, #476, #486, #487, #791) | C06a passed with a 1 MiB test heap. [C06b](#c06-nonlocal-video-memory) is measured. C06d Done (#467, #476, #486): BASE on AGP lists SE's 28 MiB nonlocal heap. C06c Done (#487): driver blit caps per direction, textures placed in the nonlocal heap first as on SE. DISPLAYINFO has the monitor's data as on SE (#791). Open: [the second start on AGP](#second-start-on-agp). |
+| C06 | Done (#439, #465, #467, #476, #486, #487, #791) | C06a passed with a 1 MiB test heap. [C06b](#c06-nonlocal-video-memory) is measured. C06d Done (#467, #476, #486): BASE on AGP lists SE's 28 MiB nonlocal heap. C06c Done (#487): driver blit caps per direction, textures placed in the nonlocal heap first as on SE. DISPLAYINFO has the monitor's data as on SE (#791). The [second start on AGP](#second-start-on-agp) is a limit of the emulator, the same on SE (#PRNUM). |
 | C07 | Done (#464, #483) | The kernel offers the display node to the installed mini-VDD at every boot, as SE; `W98RW_VDD_PNP=0` turns it off. BASE and ATIR3 on Rage Pro, and BASE on LT Pro AGP and XL PCI (C02, C03), pass with it. On [QEMU RV100](../testing/radeon.md) the default boot gives the same `CR 0, CF 1` and 20 registered functions as SE; EnableDevice stays with D04. |
 | C08 | Done (#446, #464, #478) | `W98RW_W16PTR` was removed and display PnP is the default. Without `W98RW_DDRAW_WC=0` and `W98RW_VDD_PNP` (build 0a1e53a): BASE passes `DISPCHK /D` on AGP (Pentium II) and PCI, HALTEST `/V` and `/T` on PCI; ATIR3 passes on PCI and, after #478 (DDRAW.VXD service 1 pops its arguments as on SE), on AGP (`/D`, HALTEST `/V`, `/T` 109,093 copies/s). `W98RW_DDRAW_WC=0` stays a diagnostic. |
 
@@ -163,13 +163,23 @@ memory kind in local memory where SE uses the nonlocal heap first
 
 #### Second start on AGP
 
-Found while checking C06 on 86Box (P3B-F, Rage Pro AGP, BASE): the first
-program that uses DirectDraw works, but a second one started later in the
-same boot stops in `DirectDrawCreate` (NLPROBE then DISPCHK, or DISPCHK
-twice). The last thing seen is the mini-VDD's `_PageFree` after its 83h
-query 15h. It is older than the monitor's data: `W98RW_DDC=0` and the
-binaries of 4cc9859 do the same. On PCI two programs in a row work. Find
-what differs from SE in the driver's second Enable.
+**Done (#PRNUM), an emulator limit.** Reported while checking C06 on 86Box
+(P3B-F, Rage Pro AGP, BASE): a second program that uses DirectDraw
+stopped in `DirectDrawCreate` when both were started from the DOS
+prompt. It is the wait already described for PCI under
+[A06](games.md#a-directdraw-and-gdi): BASE polls for a scan line that the
+text mode of 86Box's Rage Pro never reaches. It comes from starting the
+desktop again, not from DirectDraw or AGP:
+
+- While one desktop stays up, three DirectDraw programs in a row work
+  on win98rw, and two on Windows 98 SE.
+- Windows 98 SE hangs at the same instructions of the driver when it
+  returns from "Restart in MS-DOS mode".
+- PCI hangs too, contrary to the first report.
+- With the changed Rage Pro model both systems start again on AGP.
+
+The [scan line comparison](../cleanroom/ati-base.md#second-desktop-on-rage-pro-agp)
+has the runs. win98rw needs no change.
 
 ## D. Radeon and Mobility
 
