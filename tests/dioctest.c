@@ -139,7 +139,9 @@ static DWORD wc_ask(HANDLE h, DWORD at, DWORD len, DWORD type, DWORD where, DWOR
 /* A range changes its type as a whole and in part, as on SE */
 static void check_wc(HANDLE h)
 {
-    DWORD at = 0xB0000000u, mb = 0x100000, st;
+    /* below 80000000h: QEMU's BIOS has one uncached MTRR for the 2 GiB above
+     * it, and the rest of that cut by 4 MiB alone would take nine */
+    DWORD at = 0x70000000u, mb = 0x100000, st;
     int k;
     st = wc_ask(h, at, 4 * mb, 2, at, 1, &k);
     CHECK(st == 0 && k == 1, "4 MiB write combining: %lx, %d MTRR(s)", st, k);
