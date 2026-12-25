@@ -349,6 +349,28 @@ pm32:
         int     31h
         cmp     al, 0
         jne     .f12
+        ; POPF sets it again after PUSHF and CLI, as sound libraries do it
+        ; (at IOPL 0 POPF does not trap), also with a loop, a second pair
+        ; and an INT 31h in between
+        pushfd
+        pop     ebx
+        cli
+        mov     ecx, 3000
+.p12:   loop    .p12
+        pushfd
+        cli
+        popfd
+        mov     ax, 0902h
+        int     31h
+        push    ebx
+        popfd
+        mov     bh, al
+        mov     ax, 0902h
+        int     31h
+        cmp     bh, 0
+        jne     .f12
+        cmp     al, 1
+        jne     .f12
 
         mov     dx, 21h                 ; 13: port I/O, plain and string (a
         in      al, dx                  ; DOS VM's client: its virtual PIC)

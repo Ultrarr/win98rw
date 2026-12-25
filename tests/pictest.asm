@@ -1,7 +1,9 @@
 ; PICTEST.COM - moves the master PIC to vector 50h, as some games and DOS
 ; extenders do, and checks that timer IRQs then arrive at INT 50h; then
-; moves it back and checks the BIOS tick again.
-; Usage: PICTEST [/T]. Exit codes: 1 no IRQ at new base, 2 none after restore.
+; moves it back and checks the BIOS tick again. The timer's handler must
+; also see IRQ 0 in service at the PIC (OCW3 0Bh).
+; Usage: PICTEST [/T]. Exit codes: 1 no IRQ at new base, 2 none after restore,
+; 3 IRQ 0 not in service in its handler.
 ;
 ; SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -43,7 +45,12 @@ start:
         mov     al, 1
         mov     si, msg_f1
         jmp     fail
-.ok1:   mov     si, msg_moved
+.ok1:   cmp     byte [no_isr], 0
+        je      .ok3
+        mov     al, 3
+        mov     si, msg_f3
+        jmp     fail
+.ok3:   mov     si, msg_moved
         call    print
 
         mov     ax, 40h                 ; BIOS tick after restoring the base
@@ -79,6 +86,16 @@ pic_base:
         ret
 
 int50:  inc     word [cs:count]
+        push    ax
+        mov     al, 0Bh                 ; the next read is the in-service register
+        out     20h, al
+        in      al, 20h
+        test    al, 1
+        jnz     .in
+        mov     byte [cs:no_isr], 1
+.in:    mov     al, 0Ah                 ; back to the request register
+        out     20h, al
+        pop     ax
         jmp     far [cs:old08]          ; the BIOS handler does the EOI
 
 %include "common.inc"
@@ -87,8 +104,10 @@ msg_banner db 'PICTEST', 13, 10, 0
 msg_moved  db 'Timer IRQ arrives at the vector DOS chose (50h)', 13, 10, 0
 msg_f1     db 'FAIL 1: no timer IRQ at INT 50h after moving the PIC', 13, 10, 0
 msg_f2     db 'FAIL 2: BIOS timer stopped after moving the PIC back', 13, 10, 0
+msg_f3     db 'FAIL 3: IRQ 0 is not in service at the PIC in its handler', 13, 10, 0
 msg_pass   db 'PICTEST: PASS', 13, 10, 0
            align 4
 old08      dd 0
 old50      dd 0
 count      dw 0
+no_isr     db 0
