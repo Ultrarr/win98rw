@@ -598,7 +598,8 @@ void dd_lcl(struct ddraw *dd)
     dd->lcl.dwLocalFlags = (excl_owner == dd ? DDRAWILCL_HASEXCLUSIVEMODE : 0) |
                            (dd->coop & DDSCL_FULLSCREEN ? DDRAWILCL_ISFULLSCREEN : 0) |
                            (dd->coop ? DDRAWILCL_SETCOOPCALLED : 0) |
-                           (dd->coop & DDSCL_ALLOWMODEX ? DDRAWILCL_ALLOWMODEX : 0);
+                           (dd->coop & DDSCL_ALLOWMODEX ? DDRAWILCL_ALLOWMODEX : 0) |
+                           (dd->coop & DDSCL_FPUPRESERVE ? DDRAWILCL_FPUPRESERVE : 0);
     dd->lcl.dwLocalRefCnt = 1;
     dd->lcl.dwProcessId = GetCurrentProcessId();
     dd->lcl.hWnd = (ULONG_PTR)dd->hwnd;

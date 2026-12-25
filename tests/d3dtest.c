@@ -2212,6 +2212,14 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) { return DefW
 /* /H is a separate test for a 16-bit desktop with a native HAL. Require
  * the HAL GUID, check pixels in local video memory, then change just the
  * centre by modulating white with a texture. Ignore the unused RGB555 bit. */
+/* The Voodoo's and the Verite's drivers let the program at a surface
+ * before the chip has drawn on it, on Windows 98 SE too. */
+static BYTE *lock_drawn(IDirectDrawSurface7 *s, LONG *pitch)
+{
+    Sleep(100);
+    return lock7(s, pitch);
+}
+
 static void t_hardware(void)
 {
     if (on_w98rw) {
@@ -2265,7 +2273,7 @@ static void t_hardware(void)
                                       crossing, 3, 0), D3D_OK);
     HR(IDirect3DDevice7_EndScene(dev), D3D_OK);
     LONG stride;
-    BYTE *pixels = lock7(rt, &stride);
+    BYTE *pixels = lock_drawn(rt, &stride);
     if (!pixels)
         goto done;
     WORD left = ((WORD *)(pixels + 64 * stride))[64], right = ((WORD *)(pixels + 64 * stride))[384];
@@ -2289,7 +2297,7 @@ static void t_hardware(void)
         quad(panel, 128, 32, 384, 96, .9f, 0xffff0000);
         draw(dev, D3DPT_TRIANGLELIST, panel, 6);
         HR(IDirect3DDevice7_EndScene(dev), D3D_OK);
-        pixels = lock7(rt, &stride);
+        pixels = lock_drawn(rt, &stride);
         if (!pixels)
             goto done;
         WORD far_pixel = ((WORD *)(pixels + 64 * stride))[64];
@@ -2324,13 +2332,16 @@ static void t_hardware(void)
         HR(IDirect3DDevice7_BeginScene(dev), D3D_OK);
         HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLELIST, TL_FVF, v, 3, 0), D3D_OK);
         HR(IDirect3DDevice7_EndScene(dev), D3D_OK);
-        BYTE *p = lock7(rt, &pitch);
+        BYTE *p = lock_drawn(rt, &pitch);
         if (!p)
             goto done;
         DWORD centre = ((WORD *)(p + pitch * 64))[64], corner = *(WORD *)p;
         HR(IDirectDrawSurface7_Unlock(rt, NULL), DD_OK);
         note("HAL pass %d centre %04x corner %04x", pass, centre, corner);
-        CHECK((centre & mask) == (pass ? f.dwRBitMask : f.dwGBitMask), "HAL centre %04x", centre);
+        /* the Mystique's red out of a texture is one step short of full */
+        DWORD steps = (f.dwRBitMask & -f.dwRBitMask) | (f.dwGBitMask & -f.dwGBitMask) | (f.dwBBitMask & -f.dwBBitMask);
+        DWORD want = pass ? f.dwRBitMask : f.dwGBitMask;
+        CHECK((centre & mask & ~steps) == (want & ~steps), "HAL centre %04x", centre);
         CHECK((corner & mask) == f.dwBBitMask, "HAL corner %04x", corner);
     }
 done:

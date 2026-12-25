@@ -26,6 +26,7 @@
 #define SURFCB32_LOCK 0x08
 #define SURFCB32_UNLOCK 0x10
 #define SURFCB32_BLT 0x20
+#define SURFCB32_SETCOLORKEY 0x40
 #define SURFCB32_GETBLTSTATUS 0x100
 #define SURFCB32_GETFLIPSTATUS 0x200
 #define SURFCB32_UPDATEOVERLAY 0x400
@@ -48,6 +49,10 @@ static DWORD hal_caps;                  /* the driver's own DDCAPS_* */
  * drivers; docs/cleanroom/ddhal.md, "A driver without heaps"). */
 static int own_vram;
 static LPDDHAL_GETAVAILDRIVERMEMORY avail_memory;
+/* The surfaces are tiled and the CPU reaches them only through a window
+ * that the driver's Lock gives (Savage4, docs/cleanroom/ddhal.md, "Tiled
+ * surfaces"): lPitch is the window's, not that of the memory. */
+static int tiled;
 
 static struct w16_ddhal *(WINAPI *halinfo)(void);   /* set once the driver's HAL DLL runs */
 int native_active(void) { return active; }
@@ -55,6 +60,8 @@ int native_connected(void) { return halinfo != NULL; }
 struct surface *native_client;
 
 /* ------------------------------------------------------------ wrappers */
+
+static LONG first_pitch(const struct surface *s);
 
 static int in_vram(LPDDRAWI_DDRAWSURFACE_LCL l)
 {
@@ -87,6 +94,11 @@ static void tell_destroy(struct surface *s, struct surface *client)
     native_client = prev;
 }
 
+/* the depth formats a DirectX 6 driver lists (GUID_ZPixelFormats) */
+#define DEPTHS_MAX 16
+static DWORD ndepths;
+int native_depths(void) { return active && ndepths; }
+
 /* another RGB format than the screen's needs the driver's word */
 static int needs_word(const DDPIXELFORMAT *pf, DWORD type)
 {
@@ -95,24 +107,35 @@ static int needs_word(const DDPIXELFORMAT *pf, DWORD type)
 }
 
 /* CanCreateSurface: 0 when the driver has no opinion, else its answer is in *hr */
-static int driver_checks(DDSURFACEDESC *desc, BOOL different, HRESULT *hr)
+static int driver_checks(DDSURFACEDESC2 *desc, BOOL different, HRESULT *hr)
 {
     LPDDHAL_CANCREATESURFACE can = VCB(CanCreateSurface, CB32_CANCREATESURFACE);
-    DDHAL_CANCREATESURFACEDATA c = { &dd_gbl, desc, different, DD_OK, NULL };
+    DDHAL_CANCREATESURFACEDATA c = { &dd_gbl, (DDSURFACEDESC *)desc, different, DD_OK, NULL };
     int handled = can && can(&c) == DDHAL_DRIVER_HANDLED;
+    if (can)
+        TRACE("driver's CanCreateSurface(%x, %ux%u, depth %u): %u, %x\n", desc->ddsCaps.dwCaps, desc->dwWidth,
+              desc->dwHeight, desc->ddpfPixelFormat.dwFlags & DDPF_ZBUFFER ? desc->ddpfPixelFormat.dwZBufferBitDepth : 0, handled, c.ddRVal);
     *hr = handled ? c.ddRVal : DD_OK;
     return handled;
 }
 
 /* CreateSurface; the memory the driver takes meanwhile belongs to client */
-static DWORD driver_makes(LPDDHAL_CREATESURFACE make, struct surface *client, DDSURFACEDESC *desc,
+static DWORD driver_makes(LPDDHAL_CREATESURFACE make, struct surface *client, DDSURFACEDESC2 *desc,
                           LPDDRAWI_DDRAWSURFACE_LCL *list, DWORD n, HRESULT *hr)
 {
-    DDHAL_CREATESURFACEDATA d = { &dd_gbl, desc, list, n, DD_OK, NULL };
+    DDHAL_CREATESURFACEDATA d = { &dd_gbl, (DDSURFACEDESC *)desc, list, n, DD_OK, NULL };
     struct surface *prev = native_client;
     native_client = client;
     DWORD r = make(&d);
+    TRACE("driver's CreateSurface(%x, %ux%u, %u surfaces): %u, %x, at %x pitch %d blocks %x %x\n", desc->ddsCaps.dwCaps,
+          desc->dwWidth, desc->dwHeight, n, r, d.ddRVal, (DWORD)list[0]->lpGbl->fpVidMem, list[0]->lpGbl->lPitch,
+          list[0]->lpGbl->dwBlockSizeX, list[0]->lpGbl->dwBlockSizeY);
     native_client = prev;
+    /* The driver is told the kind of memory only when the program names
+     * it: Banshee's refuses a primary chain with DDSCAPS_LOCALVIDMEM. */
+    for (DWORD i = 0; i < n; i++)
+        if (!(list[i]->ddsCaps.dwCaps & DDSCAPS_NONLOCALVIDMEM))
+            list[i]->ddsCaps.dwCaps |= DDSCAPS_LOCALVIDMEM;
     *hr = d.ddRVal;
     return r;
 }
@@ -154,12 +177,20 @@ void native_forget(struct surface *s)
     s->gbl.dwReserved1 = s->lcl.dwReserved1 = 0;
 }
 
+/* the memory of s in h rows of the given pitch, 0 when that is no layout */
+static DWORD memory_size(const struct surface *s, LONG pitch)
+{
+    const DDPIXELFORMAT *pf = &s->desc.ddpfPixelFormat;
+    if (tiled && !(pf->dwFlags & DDPF_FOURCC))
+        pitch = pitch >= (LONG)row_bytes(s->desc.dwWidth, pf) ? (LONG)row_bytes(s->desc.dwWidth, pf) : 0;
+    return surface_bytes(s->desc.dwWidth, s->desc.dwHeight, pitch, pf);
+}
+
 static int claim_rows(struct surface *owner, struct surface *s)
 {
     LONG pitch = s->gbl.lPitch;
-    DWORD h = s->desc.dwHeight;
     const DDPIXELFORMAT *pf = &s->desc.ddpfPixelFormat;
-    DWORD size = surface_bytes(s->desc.dwWidth, h, pitch, pf);
+    DWORD size = memory_size(s, pitch);
     /* A FourCC whose layout DirectDraw does not know: the driver vouches
      * for the size, the block must still belong to this surface. */
     if ((pf->dwFlags & DDPF_FOURCC) && !yuv_bits(pf))
@@ -186,7 +217,7 @@ static HRESULT place_block(struct surface *s)
     LONG row = (LONG)s->gbl.dwBlockSizeX, pitch = s->gbl.lPitch;
     DWORD rows = s->gbl.dwBlockSizeY;
     DWORD size = pitch > 0 && (DWORD)pitch >= row_bytes(s->desc.dwWidth, &s->desc.ddpfPixelFormat)
-                 ? surface_bytes(s->desc.dwWidth, s->desc.dwHeight, pitch, &s->desc.ddpfPixelFormat) : 0;
+                 ? memory_size(s, pitch) : 0;
     if (!size || row <= 0 || !rows || rows > 0x7fffffffu / (DWORD)row)
         return DDERR_INVALIDPIXELFORMAT;
     LONG heap = row;
@@ -257,8 +288,8 @@ HRESULT native_chain(struct surface *root)
     int members = native_rectangular();
     if ((!make && !primary) || !(can_make() || members))
         return primary ? DDERR_NOFLIPHW : DDERR_NOOVERLAYHW;
-    DDSURFACEDESC desc = { 0 };
-    desc.dwSize = sizeof desc;
+    DDSURFACEDESC2 desc = { 0 };
+    desc.dwSize = root->version < 4 ? sizeof(DDSURFACEDESC) : sizeof desc;
     desc.dwFlags = DDSD_CAPS | DDSD_BACKBUFFERCOUNT;
     if (!primary) {
         desc.dwFlags |= DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
@@ -282,16 +313,16 @@ HRESULT native_chain(struct surface *root)
     DWORD n = 0;
     do {
         list[n++] = &s->lcl;
-        s->lcl.ddsCaps.dwCaps = (s->desc.ddsCaps.dwCaps & ~DDSCAPS_SYSTEMMEMORY) |
-                                DDSCAPS_LOCALVIDMEM | DDSCAPS_VIDEOMEMORY;
+        s->lcl.ddsCaps.dwCaps = (s->desc.ddsCaps.dwCaps & ~(DWORD)(DDSCAPS_SYSTEMMEMORY | DDSCAPS_LOCALVIDMEM)) |
+                                DDSCAPS_VIDEOMEMORY;
         if (!s->is_primary) {
             s->gbl.fpVidMem = 0;
-            s->gbl.lPitch = 0;
+            s->gbl.lPitch = first_pitch(s);
         }
         s = s->chain;
     } while (s != root);
     DWORD r = driver_makes(make, root, &desc, list, n, &hr);
-    if (members && SUCCEEDED(hr) && (!primary || root->chain->gbl.fpVidMem == DDHAL_PLEASEALLOC_BLOCKSIZE))
+    if (SUCCEEDED(hr) && (primary ? root->chain->gbl.fpVidMem == DDHAL_PLEASEALLOC_BLOCKSIZE : members || tiled))
         return place_members(root);
     if (r != DDHAL_DRIVER_HANDLED || FAILED(hr)) {
         vram_discard(root);
@@ -339,8 +370,8 @@ void native_primary(struct surface *s)
     LPDDHAL_CREATESURFACE make = VCB(CreateSurface, CB32_CREATESURFACE);
     if (!make || s->native_mem)
         return;
-    DDSURFACEDESC desc = { 0 };
-    desc.dwSize = sizeof desc;
+    DDSURFACEDESC2 desc = { 0 };
+    desc.dwSize = s->version < 4 ? sizeof(DDSURFACEDESC) : sizeof desc;
     desc.dwFlags = DDSD_CAPS;
     desc.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE;
     HRESULT hr;
@@ -394,15 +425,40 @@ HRESULT native_flip(struct surface *front, struct surface *target, DWORD flags)
 }
 
 /* what the driver is asked for one surface of s's size; the caller adds the format */
-static DDSURFACEDESC single_desc(const struct surface *s, DWORD caps)
+/* The request as the driver is told of it: the structure is that of the
+ * program's interface. A depth buffer has its format there, and its depth
+ * in the old field too unless some of its bits are a stencil. */
+static DDSURFACEDESC2 single_desc(const struct surface *s, DWORD caps)
 {
-    DDSURFACEDESC desc = { 0 };
-    desc.dwSize = sizeof desc;
+    DDSURFACEDESC2 desc = { 0 };
+    desc.dwSize = s->version < 4 ? sizeof(DDSURFACEDESC) : sizeof desc;
     desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
     desc.dwWidth = s->desc.dwWidth;
     desc.dwHeight = s->desc.dwHeight;
     desc.ddsCaps.dwCaps = caps;
+    if (caps & DDSCAPS_ZBUFFER) {
+        const DDPIXELFORMAT *pf = &s->desc.ddpfPixelFormat;
+        desc.dwFlags |= DDSD_PIXELFORMAT | (s->version < 4 ? DDSD_ZBUFFERBITDEPTH : 0);
+        desc.ddpfPixelFormat = *pf;
+        if (!(pf->dwFlags & DDPF_STENCILBUFFER))
+            desc.dwMipMapCount = pf->dwZBufferBitDepth;     /* DDSURFACEDESC.dwZBufferBitDepth */
+    }
     return desc;
+}
+
+/* bIsDifferentPixelFormat. Windows 98 SE says so of a depth buffer only
+ * to a driver that lists its depth formats. */
+static BOOL format_differs(const struct surface *s, DWORD type)
+{
+    return type & DDSCAPS_ZBUFFER ? ndepths != 0 : (s->lcl.dwFlags & DDRAWISURF_HASPIXELFORMAT) != 0;
+}
+
+/* The pitch before the driver sets its own: the bytes of a row, and
+ * -1 for a FourCC format. */
+static LONG first_pitch(const struct surface *s)
+{
+    const DDPIXELFORMAT *pf = &s->desc.ddpfPixelFormat;
+    return pf->dwFlags & DDPF_FOURCC ? -1 : (LONG)row_bytes(s->desc.dwWidth, pf);
 }
 
 /* An offscreen flipping chain or a mipmap chain: one CanCreateSurface and
@@ -416,13 +472,13 @@ HRESULT native_list(struct surface *root, struct surface **part, int n, int nonl
     LPDDHAL_CREATESURFACE make = VCB(CreateSurface, CB32_CREATESURFACE);
     const DDPIXELFORMAT *pf = &root->desc.ddpfPixelFormat;
     DWORD caps = root->desc.ddsCaps.dwCaps & ~(DDSCAPS_FRONTBUFFER | DDSCAPS_LOCALVIDMEM);
-    DWORD memory = DDSCAPS_VIDEOMEMORY | (nonlocal ? DDSCAPS_NONLOCALVIDMEM : DDSCAPS_LOCALVIDMEM);
+    DWORD memory = DDSCAPS_VIDEOMEMORY | (nonlocal ? DDSCAPS_NONLOCALVIDMEM : 0);
     if (nonlocal)
         caps |= DDSCAPS_NONLOCALVIDMEM;
     int texture = (caps & DDSCAPS_TEXTURE) != 0;
     int other = needs_word(pf, caps);
     BOOL different = (root->lcl.dwFlags & DDRAWISURF_HASPIXELFORMAT) != 0;
-    DDSURFACEDESC desc = single_desc(root, caps | DDSCAPS_VIDEOMEMORY);
+    DDSURFACEDESC2 desc = single_desc(root, caps | DDSCAPS_VIDEOMEMORY);
     if (root->chain) {
         desc.dwFlags |= DDSD_BACKBUFFERCOUNT;
         desc.dwBackBufferCount = root->desc.dwBackBufferCount;
@@ -451,7 +507,7 @@ HRESULT native_list(struct surface *root, struct surface **part, int n, int nonl
         list[i] = &s->lcl;
         s->lcl.ddsCaps.dwCaps = (s->desc.ddsCaps.dwCaps & ~(DWORD)DDSCAPS_SYSTEMMEMORY) | memory;
         s->gbl.fpVidMem = 0;
-        s->gbl.lPitch = 0;
+        s->gbl.lPitch = first_pitch(s);
         if (nonlocal)
             s->gbl.lpVidMemHeap = agp_vmemheap();
     }
@@ -514,12 +570,9 @@ HRESULT native_place_nonlocal(struct surface *s)
     DWORD caps = s->desc.ddsCaps.dwCaps;
     DWORD type = caps & ~(DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM | DDSCAPS_NONLOCALVIDMEM);
     const DDPIXELFORMAT *pf = &s->desc.ddpfPixelFormat;
-    BOOL different = (s->lcl.dwFlags & DDRAWISURF_HASPIXELFORMAT) != 0;
-    DDSURFACEDESC desc = single_desc(s, type | DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM);
-    if (type & DDSCAPS_ZBUFFER) {       /* as in native_place */
-        desc.dwFlags |= DDSD_ZBUFFERBITDEPTH;
-        desc.dwZBufferBitDepth = pf->dwZBufferBitDepth;
-    } else if (different) {
+    BOOL different = format_differs(s, type);
+    DDSURFACEDESC2 desc = single_desc(s, type | DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM);
+    if (different) {
         desc.dwFlags |= DDSD_PIXELFORMAT;
         desc.ddpfPixelFormat = *pf;
     }
@@ -534,7 +587,7 @@ HRESULT native_place_nonlocal(struct surface *s)
     DDRAWI_DDRAWSURFACE_LCL old_lcl = s->lcl;
     s->lcl.ddsCaps.dwCaps = desc.ddsCaps.dwCaps;
     s->gbl.fpVidMem = 0;
-    s->gbl.lPitch = 0;
+    s->gbl.lPitch = first_pitch(s);
     s->gbl.lpVidMemHeap = agp_vmemheap();
     LPDDHAL_CREATESURFACE make = VCB(CreateSurface, CB32_CREATESURFACE);
     LPDDRAWI_DDRAWSURFACE_LCL list[] = { &s->lcl };
@@ -625,16 +678,11 @@ HRESULT native_place(struct surface *s)
     if (!place && !other)
         return declined;
 
-    BOOL different = (s->lcl.dwFlags & DDRAWISURF_HASPIXELFORMAT) != 0;
-    DDSURFACEDESC desc = single_desc(s, type | DDSCAPS_VIDEOMEMORY);
-    if (type & DDSCAPS_ZBUFFER) {
-        /* CanCreateSurface takes the old depth field. The driver's
-         * surface global still needs the explicit pixel format. */
-        if (!(pf->dwFlags & DDPF_ZBUFFER))
-            return S_FALSE;
-        desc.dwFlags |= DDSD_ZBUFFERBITDEPTH;
-        desc.dwZBufferBitDepth = pf->dwZBufferBitDepth;
-    } else if (different) {
+    BOOL different = format_differs(s, type);
+    DDSURFACEDESC2 desc = single_desc(s, type | DDSCAPS_VIDEOMEMORY);
+    if ((type & DDSCAPS_ZBUFFER) && !(pf->dwFlags & DDPF_ZBUFFER))
+        return S_FALSE;
+    if (different) {
         desc.dwFlags |= DDSD_PIXELFORMAT;
         desc.ddpfPixelFormat = *pf;
     }
@@ -644,6 +692,9 @@ HRESULT native_place(struct surface *s)
         return DDERR_INVALIDPIXELFORMAT;
     if (!place)
         return S_FALSE;
+    /* a texture format that the driver was asked about and does not know (Verite 1000) */
+    if (texture && different && !checked && !alpha && !yuv && VCB(CanCreateSurface, CB32_CANCREATESURFACE))
+        return DDERR_INVALIDPIXELFORMAT;
     if (checked) {
         if (FAILED(check))
             return check == DDERR_UNSUPPORTED && !alpha && !yuv && !texture ? declined : check;
@@ -656,9 +707,9 @@ HRESULT native_place(struct surface *s)
     DDRAWI_DDRAWSURFACE_GBL old_gbl = s->gbl;
     DDRAWI_DDRAWSURFACE_LCL old_lcl = s->lcl;
     DDRAWI_DDRAWSURFACE_MORE old_more = s->more;
-    s->lcl.ddsCaps.dwCaps = desc.ddsCaps.dwCaps | DDSCAPS_LOCALVIDMEM;
+    s->lcl.ddsCaps.dwCaps = desc.ddsCaps.dwCaps | (caps & DDSCAPS_LOCALVIDMEM);
     s->gbl.fpVidMem = 0;
-    s->gbl.lPitch = 0;
+    s->gbl.lPitch = first_pitch(s);
     LPDDRAWI_DDRAWSURFACE_LCL list[] = { &s->lcl };
     HRESULT made, hr = yuv ? DDERR_INVALIDPIXELFORMAT : S_FALSE;
     DWORD r = driver_makes(make, s, &desc, list, 1, &made);
@@ -854,6 +905,25 @@ PASS_ON(Unlock, LPDDHAL_UNLOCKDATA, SURFCB32_UNLOCK)
 PASS_ON(GetBltStatus, LPDDHAL_GETBLTSTATUSDATA, SURFCB32_GETBLTSTATUS)
 PASS_ON(GetFlipStatus, LPDDHAL_GETFLIPSTATUSDATA, SURFCB32_GETFLIPSTATUS)
 
+/* The key is in the surface already. Savage4's driver takes a texture's
+ * key from this call alone. */
+void native_color_key(struct surface *s, DWORD flags, const DDCOLORKEY *key)
+{
+    LPDDHALSURFCB_SETCOLORKEY f = VSURF(SetColorKey, SURFCB32_SETCOLORKEY);
+    if (!f || !in_vram(&s->lcl))
+        return;
+    struct {                            /* the DDK's DDHAL_SETCOLORKEYDATA, not in our headers */
+        LPDDRAWI_DIRECTDRAW_GBL lpDD;
+        LPDDRAWI_DDRAWSURFACE_LCL lpDDSurface;
+        DWORD dwFlags;
+        DDCOLORKEY ckNew;
+        HRESULT ddRVal;
+        LPDDHALSURFCB_SETCOLORKEY SetColorKey;
+    } d = { &dd_gbl, &s->lcl, flags, *key, DD_OK, f };
+    DWORD r = f((LPDDHAL_SETCOLORKEYDATA)&d);
+    TRACE("SetColorKey %x %x: driver %u, %x\n", flags, key->dwColorSpaceLowValue, r, d.ddRVal);
+}
+
 static DWORD PASCAL n_WaitForVerticalBlank(LPDDHAL_WAITFORVERTICALBLANKDATA d)
 {
     LPDDHAL_WAITFORVERTICALBLANK f = VCB(WaitForVerticalBlank, CB32_WAITFORVERTICALBLANK);
@@ -989,15 +1059,37 @@ static int esc(DWORD cmd, DWORD p1, void *out, int nout)
 static DDHALINFO hal;                   /* the driver's last DDHAL_SetInfo */
 static VIDMEM heaps[MAX_HEAPS];
 
-/* the driver's description of video memory onto ours: the primary must be
- * GDI32's frame buffer. All linear heaps count, after the visible page or
- * before it (3dfx puts the desktop at the end of the memory), and the
- * rectangles spanning whole scanlines (rectheap.c). */
+/* May the HAL's pitch differ from GDI32's? S3_8.DRV gives GDI a window with
+ * rows of 2048 bytes onto its tiled screen, and DirectDraw the memory
+ * itself with the pitch of the mode. The driver's Lock is needed then. */
+static int through_window(void)
+{
+    return (vsurf.dwFlags & SURFCB32_LOCK) && vsurf.Lock &&
+           hal.vmiData.ddpfDisplay.dwRGBBitCount == (DWORD)disp.bpp &&
+           (hal.vmiData.fpPrimary != (FLATPTR)disp.fb || hel_windowed());
+}
+
+/* the last byte of a rectangular heap: its rows are the display's pitch apart */
+static FLATPTR rect_end(const VIDMEM *v)
+{
+    return v->fpStart + (v->dwHeight - 1) * (DWORD)disp.pitch + v->dwWidth - 1;
+}
+
+/* The driver's description of video memory onto ours: the primary must be
+ * GDI32's frame buffer, or what its window shows. The heaps count after
+ * the visible page and before it (3dfx puts the desktop at the end of the
+ * memory), linear ones and rectangles (rectheap.c). */
 static int take_vmi(int require_heap)
 {
-    if ((BYTE *)hal.vmiData.fpPrimary != disp.fb || hal.vmiData.dwDisplayWidth != (DWORD)disp.w ||
+    int window = hal.vmiData.lDisplayPitch != disp.pitch;
+    if (window && !through_window())
+        return 0;
+    if ((!window && (BYTE *)hal.vmiData.fpPrimary != disp.fb) || hal.vmiData.dwDisplayWidth != (DWORD)disp.w ||
         hal.vmiData.dwDisplayHeight != (DWORD)disp.h)
         return 0;
+    if (window)
+        hel_window_onto(hal.vmiData.fpPrimary);
+    tiled = window;
     VIDMEM use[MAX_HEAPS];
     int n = 0;
     for (DWORD i = 0; i < hal.vmiData.dwNumHeaps; i++) {
@@ -1006,23 +1098,22 @@ static int take_vmi(int require_heap)
             continue;
         DWORD off = (DWORD)(v->fpStart - hal.vmiData.fpPrimary);
         int below = v->fpStart < hal.vmiData.fpPrimary;
-        if (below ? !(v->dwFlags & VIDMEM_ISLINEAR) || v->fpEnd >= hal.vmiData.fpPrimary :
-                    off < (DWORD)(disp.pitch * disp.h))
+        if (below ? (v->dwFlags & VIDMEM_ISLINEAR) && v->fpEnd >= hal.vmiData.fpPrimary :
+                    off < (DWORD)(hal.vmiData.lDisplayPitch * disp.h))
             continue;
         FLATPTR end;                    /* the last byte */
         if (v->dwFlags & VIDMEM_ISLINEAR)
             end = v->fpEnd;
         else if ((v->dwFlags & VIDMEM_ISRECTANGULAR) && disp.pitch > 0 &&
-                 hal.vmiData.lDisplayPitch == disp.pitch && v->dwWidth == (DWORD)disp.pitch &&
-                 !(v->dwWidth & 7) && !(off % v->dwWidth) && v->dwHeight &&
-                 v->dwHeight <= (~(DWORD)v->fpStart) / v->dwWidth)
-            end = v->fpStart + v->dwWidth * v->dwHeight - 1;
+                 hal.vmiData.lDisplayPitch == disp.pitch && v->dwWidth && v->dwWidth <= (DWORD)disp.pitch &&
+                 !(v->dwWidth & 7) && v->dwHeight &&
+                 v->dwHeight <= (~(DWORD)v->fpStart) / (DWORD)disp.pitch)
+            end = rect_end(v);
         else
             continue;
-        int bad = end <= v->fpStart;
+        int bad = end <= v->fpStart || (below && end >= hal.vmiData.fpPrimary);
         for (int k = 0; k < n; k++) {   /* memory listed twice belongs to the first */
-            FLATPTR e = (use[k].dwFlags & VIDMEM_ISRECTANGULAR) ?
-                        use[k].fpStart + use[k].dwWidth * use[k].dwHeight - 1 : use[k].fpEnd;
+            FLATPTR e = (use[k].dwFlags & VIDMEM_ISRECTANGULAR) ? rect_end(&use[k]) : use[k].fpEnd;
             bad |= v->fpStart <= e && end >= use[k].fpStart;
         }
         if (!bad)
@@ -1032,6 +1123,7 @@ static int take_vmi(int require_heap)
         return 0;
     hel_use_heaps(use, n);
     dd_gbl.vmiData.fpPrimary = hal.vmiData.fpPrimary;
+    dd_gbl.vmiData.lDisplayPitch = hal.vmiData.lDisplayPitch;
     dd_gbl.vmiData.dwOffscreenAlign = hal.vmiData.dwOffscreenAlign ? hal.vmiData.dwOffscreenAlign : 8;
     dd_gbl.hInstance = hal.hInstance;
     dd_gbl.dwPDevice = (DWORD)hal.lpPDevice;
@@ -1040,7 +1132,7 @@ static int take_vmi(int require_heap)
 
 void native_resume(void)
 {
-    if (native.name && hal.vmiData.lDisplayPitch == disp.pitch && take_vmi(0))
+    if (native.name && take_vmi(0))
         active = 1;
 }
 
@@ -1068,6 +1160,9 @@ static void driver_info(const GUID *what, void *table, DWORD size, DWORD *flags)
 
 static void ask_misc(void)
 {
+    struct { DWORD n; DDPIXELFORMAT f[DEPTHS_MAX]; } depths;
+    driver_info(&GUID_ZPixelFormats, &depths, sizeof depths, &depths.n);
+    ndepths = depths.n <= DEPTHS_MAX ? depths.n : 0;
     driver_info(&GUID_MiscellaneousCallbacks, &misc, sizeof misc, &misc.dwFlags);
     driver_info(&GUID_Miscellaneous2Callbacks, &misc2, sizeof misc2, &misc2.dwFlags);
     avail_memory = NULL;
@@ -1198,8 +1293,10 @@ int native_init(void)
     hal.vmiData.dwNumHeaps = (DWORD)nh;
     take_table(&vcb, sizeof vcb, hal.lpDDCallbacks);
     take_table(&vsurf, sizeof vsurf, hal.lpDDSurfaceCallbacks);
-    if (hal.vmiData.lDisplayPitch != disp.pitch || (!driver_context && (!(vsurf.dwFlags & SURFCB32_BLT) || !vsurf.Blt))) {
-        dbgout("ddraw: %s has no usable HAL at the desktop pitch\n", dn.szName);
+    if ((hal.vmiData.lDisplayPitch != disp.pitch && !through_window()) ||
+        (!driver_context && (!(vsurf.dwFlags & SURFCB32_BLT) || !vsurf.Blt))) {
+        dbgout("ddraw: %s has no usable HAL: pitch %d, the desktop's %d, surface callbacks %x\n", dn.szName,
+               hal.vmiData.lDisplayPitch, disp.pitch, vsurf.dwFlags);
         return 0;
     }
     if (!take_vmi(!driver_context)) {
@@ -1272,8 +1369,8 @@ int native_init(void)
     hel_driver_modes(hal.lpModeInfo, hal.dwNumModes);
     ddrv = &native;
     active = 1;
-    dbgout("ddraw: HAL of the display driver: %s, callbacks %x/%x, %u KiB video memory\n",
-           dn.szName, vcb.dwFlags, vsurf.dwFlags, native.caps.dwVidMemTotal >> 10);
+    dbgout("ddraw: HAL of the display driver: %s, flags %x, callbacks %x/%x, %u KiB video memory\n",
+           dn.szName, hal.dwFlags, vcb.dwFlags, vsurf.dwFlags, native.caps.dwVidMemTotal >> 10);
     return 1;
 }
 

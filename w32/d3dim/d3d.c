@@ -182,7 +182,7 @@ void caps_pair(const struct d3d_driver *drv, D3DDEVICEDESC *hal, DWORD hal_size,
             D3DLIGHTCAPS_POINT | D3DLIGHTCAPS_SPOT | D3DLIGHTCAPS_DIRECTIONAL | D3DLIGHTCAPS_PARALLELPOINT,
             D3DLIGHTINGMODEL_RGB, 0 };
         f.dpcLineCaps.dwSize = f.dpcTriCaps.dwSize = sizeof f.dpcTriCaps;
-        f.dwMaxVertexCount = 1024;
+        f.dwMaxVertexCount = drv->max_vertex_count;
         memcpy(other, &f, other_size < sizeof f ? other_size : sizeof f);
     }
 }
@@ -415,6 +415,8 @@ static HRESULT WINAPI d3d_EnumZBufferFormats(void *This, REFCLSID dev, LPD3DENUM
     const struct d3d_driver *drv = dev ? drv_find(dev, ver) : NULL;
     if (!drv)
         return DDERR_INVALIDPARAMS;
+    if (drv->display && hal_depth_formats(cb, ctx))
+        return D3D_OK;
     /* 16 bits; 24 bits in 32; 32 bits; with a stencil: 15 + 1, 24 + 8 */
     static const struct { BYTE bits, sbits; DWORD z, s; } fmt[5] = {
         { 16, 0, 0xFFFF, 0 }, { 32, 0, 0xFFFFFF00, 0 }, { 32, 0, 0xFFFFFFFF, 0 },

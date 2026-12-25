@@ -1,11 +1,13 @@
 /* D3DIM.DLL for win98rw: the display driver's Direct3D (the "Direct3D
  * HAL" device).
  *
- * A driver draws in one of two ways:
+ * A driver draws in one of three ways:
  * - from DirectX 7 on, by DrawPrimitives2 (GUID_D3DCallbacks3), with
  *   surfaces it was told of by CreateSurfaceEx. pipe.c's command buffers
  *   go to it as they are;
- * - before, by execute buffers (RenderState, RenderPrimitive): legacy.c.
+ * - with DirectX 5, by DrawPrimitives (GUID_D3DCallbacks2);
+ * - before, by execute buffers (RenderState, RenderPrimitive). Both are
+ *   in legacy.c.
  *
  * This file reads the driver's tables, fills in the device's caps, and
  * does what both ways need: the rules for render targets, clears as fills
@@ -23,6 +25,11 @@ static struct d3d_driver hw;
 static D3DHAL_CALLBACKS cb;
 static DDPIXELFORMAT formats[FORMATS_MAX];  /* of textures */
 static DWORD nformats;
+#define DEPTHS_MAX 16
+static DDPIXELFORMAT depths[DEPTHS_MAX];    /* of depth buffers, if the driver lists them */
+static DWORD ndepths;
+static LPDDHALSURFCB_SETCOLORKEY key_told;
+static LPD3DHAL_DRAWPRIMITIVESCB dp1;
 
 /* -------------------------------------------------------------- tables */
 
@@ -39,6 +46,8 @@ int hal_tables(LPDDRAWI_DIRECTDRAW_GBL *dd, D3DHAL_GLOBALDRIVERDATA *g, D3DHAL_C
     return g->dwSize >= sizeof *g && g->hwCaps.dwSize == sizeof g->hwCaps && c->dwSize >= sizeof *c &&
            c->ContextCreate && c->ContextDestroy;
 }
+
+LPD3DHAL_DRAWPRIMITIVESCB hal_draw_primitives(void) { return dp1; }
 
 /* GetDriverInfo: how many bytes the driver filled in, 0 when it has none */
 static DWORD ask(const DDHALINFO *h, LPDDRAWI_DIRECTDRAW_GBL dd, const GUID *what, void *data, DWORD size)
@@ -57,6 +66,37 @@ static DWORD ask(const DDHALINFO *h, LPDDRAWI_DIRECTDRAW_GBL dd, const GUID *wha
         return q.dwActualSize < size ? q.dwActualSize : size;
     memset(data, 0, size);
     return 0;
+}
+
+/* What a driver calls for a command that it does not know (DDK,
+ * D3dParseUnknownCommand): those that it may leave out are skipped. The
+ * Rage 128's driver knows no WINFO. */
+static HRESULT CALLBACK parse_unknown(void *command, void **next)
+{
+    const D3DHAL_DP2COMMAND *c = command;
+    DWORD each;
+    switch (c->bCommand) {
+    case D3DDP2OP_VIEWPORTINFO: each = sizeof(D3DHAL_DP2VIEWPORTINFO); break;
+    case D3DDP2OP_WINFO:        each = sizeof(D3DHAL_DP2WINFO); break;
+    case D3DDP2OP_ZRANGE:       each = sizeof(D3DHAL_DP2ZRANGE); break;
+    case D3DDP2OP_SETPRIORITY:  each = sizeof(D3DHAL_DP2SETPRIORITY); break;
+    case D3DDP2OP_SETTEXLOD:    each = sizeof(D3DHAL_DP2SETTEXLOD); break;
+    default:                    return D3DERR_COMMAND_UNPARSED;
+    }
+    *next = (BYTE *)(c + 1) + c->wStateCount * each;
+    return DD_OK;
+}
+
+static void tell_parser(const DDHALINFO *h, LPDDRAWI_DIRECTDRAW_GBL dd)
+{
+    if (!(h->dwFlags & DDHALINFO_GETDRIVERINFOSET) || !h->GetDriverInfo)
+        return;
+    DDHAL_GETDRIVERINFODATA q = {0};
+    q.dwSize = sizeof q;
+    q.guidInfo = GUID_D3DParseUnknownCommandCallback;
+    q.lpvData = parse_unknown;          /* the function itself */
+    q.dwContext = dd->dwReserved3;
+    h->GetDriverInfo(&q);
 }
 
 static void read_formats(const D3DHAL_GLOBALDRIVERDATA *g)
@@ -84,12 +124,17 @@ const struct d3d_driver *hal_driver(void)
     int dp2 = ask(h, dd, &GUID_D3DCallbacks3, &cb3, sizeof cb3) && cb3.DrawPrimitives2 &&
               ask(h, dd, &GUID_Miscellaneous2Callbacks, &misc2, sizeof misc2) &&
               (misc2.dwFlags & MISC2_CREATESURFACEEX) && misc2.CreateSurfaceEx;
-    if (!dp2 && !(cb.RenderState && cb.RenderPrimitive))
+    D3DHAL_CALLBACKS2 cb2;
+    dp1 = !dp2 && ask(h, dd, &GUID_D3DCallbacks2, &cb2, sizeof cb2) ? cb2.DrawPrimitives : NULL;
+    if (!dp2 && !dp1 && !(cb.RenderState && cb.RenderPrimitive))
         return NULL;
     D3DHAL_D3DEXTENDEDCAPS ext;
     if (ask(h, dd, &GUID_D3DExtendedCaps, &ext, sizeof ext) < offsetof(D3DHAL_D3DEXTENDEDCAPS, dwMaxTextureRepeat))
         memset(&ext, 0, sizeof ext);
     read_formats(&g);
+    struct { DWORD n; DDPIXELFORMAT f[DEPTHS_MAX]; } z;
+    ndepths = ask(h, dd, &GUID_ZPixelFormats, &z, sizeof z) && z.n <= DEPTHS_MAX ? z.n : 0;
+    memcpy(depths, z.f, ndepths * sizeof *depths);
 
     struct d3d_driver n = {0};
     n.name = "Direct3D HAL";
@@ -118,8 +163,6 @@ const struct d3d_driver *hal_driver(void)
     c->wMaxVertexBlendMatrices = sw_rgb.caps.wMaxVertexBlendMatrices;
     c->dwVertexProcessingCaps = sw_rgb.caps.dwVertexProcessingCaps;
     if (!dp2) {
-        c->dwDevCaps |= D3DDEVCAPS_DRAWPRIMTLVERTEX;
-        c->dwDeviceRenderBitDepth &= DDBD_16 | DDBD_32;
         c->dwDeviceZBufferBitDepth &= DDBD_16;
         c->dpcTriCaps.dwRasterCaps |= D3DPRASTERCAPS_WFOG;
         /* the filters by their DirectX 6 names too */
@@ -136,6 +179,8 @@ const struct d3d_driver *hal_driver(void)
         c->dwMaxAnisotropy = 1;
         c->wMaxTextureBlendStages = c->wMaxSimultaneousTextures = 1;
         c->dwTextureOpCaps = D3DTEXOPCAPS_DISABLE | D3DTEXOPCAPS_SELECTARG1 | D3DTEXOPCAPS_MODULATE | D3DTEXOPCAPS_BLENDTEXTUREALPHA;
+        if (c->dpcTriCaps.dwTextureBlendCaps & D3DPTBLENDCAPS_ADD)
+            c->dwTextureOpCaps |= D3DTEXOPCAPS_ADD;
         hw = n;
         return &hw;
     }
@@ -152,7 +197,12 @@ const struct d3d_driver *hal_driver(void)
     c->dwTextureOpCaps = ext.dwTextureOpCaps;
     c->wMaxTextureBlendStages = ext.wMaxTextureBlendStages;
     c->wMaxSimultaneousTextures = ext.wMaxSimultaneousTextures;
+    tell_parser(h, dd);
+    const DDHAL_DDSURFACECALLBACKS *sc = h->lpDDSurfaceCallbacks;
+    key_told = sc && (sc->dwFlags & 0x40) ? sc->SetColorKey : NULL;     /* DDHAL_SURFCB32_SETCOLORKEY */
+    c->dwDevCaps |= D3DDEVCAPS_DRAWPRIMITIVES2;
     n.native = 1;
+    n.far_is_far = ndepths != 0;
     n.ContextCreate = cb.ContextCreate;
     n.ContextDestroy = cb.ContextDestroy;
     n.DrawPrimitives2 = cb3.DrawPrimitives2;
@@ -174,28 +224,14 @@ HRESULT hal_formats(LPD3DENUMPIXELFORMATSCALLBACK f, LPD3DENUMTEXTUREFORMATSCALL
     return DD_OK;
 }
 
-static int same_format(const DDPIXELFORMAT *a, const DDPIXELFORMAT *b)
+int hal_depth_formats(LPD3DENUMPIXELFORMATSCALLBACK f, void *ctx)
 {
-    const DWORD kind = DDPF_RGB | DDPF_FOURCC | DDPF_ALPHAPIXELS | DDPF_PALETTEINDEXED4 | DDPF_PALETTEINDEXED8 |
-                       DDPF_LUMINANCE | DDPF_ALPHA | DDPF_BUMPDUDV;
-    if ((a->dwFlags ^ b->dwFlags) & kind)
-        return 0;
-    if (a->dwFlags & DDPF_FOURCC)
-        return a->dwFourCC == b->dwFourCC;
-    if (a->dwRGBBitCount != b->dwRGBBitCount)
-        return 0;
-    if (a->dwFlags & (DDPF_PALETTEINDEXED4 | DDPF_PALETTEINDEXED8))
-        return 1;
-    return a->dwRBitMask == b->dwRBitMask && a->dwGBitMask == b->dwGBitMask && a->dwBBitMask == b->dwBBitMask &&
-           (!(a->dwFlags & DDPF_ALPHAPIXELS) || a->dwRGBAlphaBitMask == b->dwRGBAlphaBitMask);
-}
-
-static int texture_format_ok(LPDDRAWI_DDRAWSURFACE_LCL l)
-{
-    for (DWORD i = 0; i < nformats; i++)
-        if (same_format(&l->lpGbl->ddpfSurface, formats + i))
-            return 1;
-    return 0;
+    for (DWORD i = 0; i < ndepths; i++) {
+        DDPIXELFORMAT d = depths[i];
+        if (f(&d, ctx) != D3DENUMRET_OK)
+            break;
+    }
+    return ndepths != 0;
 }
 
 /* ------------------------------------------------------------- targets */
@@ -214,12 +250,8 @@ HRESULT hal_target_ok(const struct d3d_driver *drv, LPDDRAWI_DDRAWSURFACE_LCL rt
         return DDERR_INVALIDPIXELFORMAT;
     if (drv->native)
         return DD_OK;
-    /* an execute-buffer driver only draws in the screen's format, in
-     * local video memory, with 16 bits of depth */
-    LPDDRAWI_DIRECTDRAW_GBL dd;
-    if (!dd_driver3d(&dd) || dd->vmiData.ddpfDisplay.dwRGBBitCount != bits ||
-        dd->vmiData.ddpfDisplay.dwGBitMask != rt->lpGbl->ddpfSurface.dwGBitMask)
-        return DDERR_INVALIDPIXELFORMAT;
+    /* a driver from before DrawPrimitives2 only draws in local video
+     * memory, with 16 bits of depth */
     if (!(rt->ddsCaps.dwCaps & DDSCAPS_LOCALVIDMEM) ||
         (zb && (!(zb->ddsCaps.dwCaps & DDSCAPS_LOCALVIDMEM) || zb->lpGbl->ddpfSurface.dwZBufferBitDepth != 16)))
         return DDERR_INVALIDCAPS;
@@ -484,15 +516,29 @@ void hal_next_draw(void)
     sweep();
 }
 
+static DWORD announce(LPDDRAWI_DDRAWSURFACE_LCL l, int *news);
+static int announce_palette(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL l, DWORD h);
+
+/* The driver itself copies a managed texture with all its levels, as on
+ * Windows 98 SE: it knows then that the copy has changed. (The Banshee's
+ * went on drawing the texture that was in this memory before.) */
+static int texblt(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL to, LPDDRAWI_DDRAWSURFACE_LCL from)
+{
+    int news;
+    DWORD src = announce(from, &news), dst = announce(to, &news);
+    if (!src || !dst || !announce_palette(d, to, dst) || !announce_palette(d, from, src))
+        return 0;
+    D3DHAL_DP2TEXBLT b = { dst, src, { 0, 0 }, { 0, 0, from->lpGbl->wWidth, from->lpGbl->wHeight }, 0 };
+    pipe_cmd(d, D3DDP2OP_TEXBLT, 1, &b, sizeof b);
+    return 1;
+}
+
 /* The surface the driver can take for texture l: l itself when it is in
  * the video memory asked for, else its copy, made or brought up to date. */
 HRESULT hal_texture(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL l, DWORD memory, LPDDRAWI_DDRAWSURFACE_LCL *out)
 {
     if (dd_lost(l))
         return DDERR_SURFACELOST;
-    /* an execute-buffer driver says itself in TextureCreate */
-    if (d->drv->native && !texture_format_ok(l))
-        return DDERR_UNSUPPORTED;
     if ((l->ddsCaps.dwCaps & (DDSCAPS_VIDEOMEMORY | memory)) == (DDSCAPS_VIDEOMEMORY | memory)) {
         *out = l;
         return DD_OK;
@@ -500,11 +546,16 @@ HRESULT hal_texture(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL l, DWORD memory,
     LPDDRAWI_DDRAWSURFACE_LCL chain[LEVELS];
     DWORD prio, lod;
     int n = 0, skip = 0;
+    LPDDRAWI_DIRECTDRAW_GBL dd;
     for (LPDDRAWI_DDRAWSURFACE_LCL t = l; t && n < LEVELS; t = tex_next_level(t))
         chain[n++] = t;
     if (n > 1 && dd_managed(l, &prio, &lod) && lod)
         skip = lod < (DWORD)n ? (int)lod : n - 1;
     n -= skip;
+    /* a chip without mipmaps gets the largest one (SE draws nothing then) */
+    const DDHALINFO *h = dd_driver3d(&dd);
+    if (h && !(h->ddCaps.ddsCaps.dwCaps & DDSCAPS_MIPMAP))
+        n = 1;
 
     struct mirror **p = &mirrors, *m;
     while (*p && (*p)->src != l)
@@ -537,7 +588,9 @@ HRESULT hal_texture(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL l, DWORD memory,
     }
     m->lcl->lpDDPalette = l->lpDDPalette;
     if (dirty) {
-        HRESULT hr = copy_levels(m, chain + skip);
+        HRESULT hr = DD_OK;
+        if (!(d->drv->native && !skip && dd_managed(l, &prio, &lod) && texblt(d, m->lcl, l)))
+            hr = copy_levels(m, chain + skip);
         m->own = dd_stamp(m->lcl);
         if (FAILED(hr)) {
             m->own--;                   /* again the next time */
@@ -560,6 +613,24 @@ static struct told {
     DDCOLORKEY key;
 } *told;
 static DWORD ntold;
+/* and of its palette, in the same place: NULL if it has none */
+static struct told_palette { DWORD flags, n; PALETTEENTRY e[256]; } **told_pal;
+
+/* Savage4's driver takes a texture's key only from SetColorKey, and only
+ * for a surface that it knows by CreateSurfaceEx. */
+static void tell_key(LPDDRAWI_DDRAWSURFACE_LCL l)
+{
+    struct {                            /* the DDK's DDHAL_SETCOLORKEYDATA, not in our headers */
+        LPDDRAWI_DIRECTDRAW_GBL lpDD;
+        LPDDRAWI_DDRAWSURFACE_LCL lpDDSurface;
+        DWORD dwFlags;
+        DDCOLORKEY ckNew;
+        HRESULT ddRVal;
+        LPDDHALSURFCB_SETCOLORKEY SetColorKey;
+    } d = { l->lpSurfMore->lpDD_lcl->lpGbl, l, DDCKEY_SRCBLT, l->ddckCKSrcBlt, DD_OK, key_told };
+    if (key_told)
+        key_told((LPDDHAL_SETCOLORKEYDATA)&d);
+}
 
 /* The surface's handle, 0 when the driver refused it; *news is set when
  * the driver had to be told. */
@@ -576,6 +647,10 @@ static DWORD announce(LPDDRAWI_DDRAWSURFACE_LCL l, int *news)
         if (!t)
             return 0;
         told = t;
+        struct told_palette **q = mem_grow(told_pal, ntold * sizeof *q, n * sizeof *q);
+        if (!q)
+            return 0;
+        told_pal = q;
         ntold = n;
     }
     struct told *t = told + h - 1;
@@ -592,9 +667,38 @@ static DWORD announce(LPDDRAWI_DDRAWSURFACE_LCL l, int *news)
               l->lpGbl->fpVidMem, l->lpGbl->lPitch, rc, cs.ddRVal);
     if (FAILED(hr))
         return 0;
+    if (now.keyed)
+        tell_key(l);
     *t = now;
     *news = 1;
     return h;
+}
+
+/* The palette of a texture, with the colours, when either is new. The
+ * driver keeps it by a number of ours: the surface's own. */
+static int announce_palette(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL l, DWORD h)
+{
+    LPDDRAWI_DDRAWPALETTE_GBL g = l->lpDDPalette ? l->lpDDPalette->lpLcl->lpGbl : NULL;
+    if (!g || !(l->lpGbl->ddpfSurface.dwFlags & (DDPF_PALETTEINDEXED8 | DDPF_PALETTEINDEXED4)))
+        return 1;
+    struct told_palette *t = told_pal[h - 1], now;
+    now.flags = (g->dwFlags & (DDRAWIPAL_256 | DDRAWIPAL_16 | DDRAWIPAL_ALLOW256 | DDRAWIPAL_ALPHA)) |
+                DDRAWIPAL_INHEL | DDRAWIPAL_DIRTY;      /* as Windows 98 SE has them */
+    now.n = g->dwFlags & DDRAWIPAL_16 ? 16 : 256;
+    memcpy(now.e, g->lpColorTable, now.n * sizeof *now.e);
+    DWORD size = offsetof(struct told_palette, e) + now.n * sizeof *now.e;
+    if (t && !memcmp(t, &now, size))
+        return 1;
+    if (!t && !(t = told_pal[h - 1] = mem_alloc(sizeof *t)))
+        return 0;
+    memcpy(t, &now, size);
+    D3DHAL_DP2SETPALETTE s = { h, now.flags, h };
+    pipe_cmd(d, D3DDP2OP_SETPALETTE, 1, &s, sizeof s);
+    struct { D3DHAL_DP2UPDATEPALETTE u; PALETTEENTRY e[256]; } u;
+    u.u = (D3DHAL_DP2UPDATEPALETTE){ h, 0, (WORD)now.n };
+    memcpy(u.e, now.e, now.n * sizeof *now.e);
+    pipe_cmd(d, D3DDP2OP_UPDATEPALETTE, 1, &u, sizeof u.u + now.n * sizeof *now.e);
+    return 1;
 }
 
 /* the surface goes away: no context may keep its handle, which the next
@@ -604,6 +708,8 @@ void hal_surface_gone(LPDDRAWI_DDRAWSURFACE_LCL l, DWORD h)
     source_gone(l);
     if (h && h <= ntold && told[h - 1].lcl == l) {
         memset(told + h - 1, 0, sizeof *told);
+        mem_free(told_pal[h - 1]);
+        told_pal[h - 1] = NULL;
         dev_forget_handle(h);
     }
 }
@@ -652,12 +758,15 @@ HRESULT hal_before_draw(struct device *d)
                 return hr;
             news = 0;
             h = announce(l, &news);
-            if (!h)
+            if (!h || !announce_palette(d, l, h))
                 return DDERR_UNSUPPORTED;
             if (news)
-                d->dtss[i][D3DTSS_TEXTUREMAP] = ~0u;
+                d->dtss[i][D3DTSS_TEXTUREMAP] = d->drs[D3DRENDERSTATE_TEXTUREHANDLE] = ~0u;
         }
-        pipe_texmap(d, i, h);
+        if (!i && d->by_handle)
+            pipe_rs(d, D3DRENDERSTATE_TEXTUREHANDLE, h);
+        else
+            pipe_texmap(d, i, h);
     }
     return DD_OK;
 }

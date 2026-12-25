@@ -1,4 +1,5 @@
-/* Execute-buffer Direct3D HAL (before DrawPrimitives2).
+/* Direct3D HAL before DrawPrimitives2: execute buffers, and DirectX 5's
+ * DrawPrimitives.
  * Public DDK d3dhal.h ABI, including the records only forward declared
  * by MinGW. The driver receives surface interfaces, not DX7 LCLs.
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -32,6 +33,17 @@ struct _D3DHAL_TEXTUREDESTROYDATA {
     HRESULT ddrval;
 };
 
+/* DirectX 5's DrawPrimitives: a run of counts, each with its states and
+ * then, on a 32-byte boundary, its vertices; one without vertices ends it */
+struct _D3DHAL_DRAWPRIMITIVESDATA {
+    ULONG_PTR dwhContext;
+    DWORD dwFlags;
+    LPVOID lpvData;
+    DWORD dwFVFControl;
+    HRESULT ddrval;
+};
+struct prim_counts { WORD states, type, vertex_type, vertices; };
+
 struct texture_binding {
     DDRAWI_DDRAWSURFACE_INT surface;
     DWORD handle;
@@ -44,11 +56,15 @@ struct legacy_context {
     struct legacy_context *next;
     struct texture_binding *textures;
     D3DTLVERTEX *vertices;
-    DWORD capacity;
+    DWORD capacity;                     /* of vertices, in vertices */
+    LPD3DHAL_DRAWPRIMITIVESCB prims;
+    struct prim_counts *stream;         /* for prims */
+    DWORD stream_size;
     DWORD state[64];
     BYTE valid[64];
     DWORD batches;
     DWORD blend;                        /* the last TEXTUREMAPBLEND that stage 0 made */
+    int split;                          /* the driver has had two address modes */
     FLATPTR drawn;                      /* where the target was at the last draw; 0: a new scene */
     ULONG_PTR ctx;
     D3DHAL_CALLBACKS cb;
@@ -77,6 +93,8 @@ HRESULT legacy_create(struct device *d)
     if (d->zb)
         cc.lpDDSZ = surface(&l->zb, d->zb);
     cc.dwPID = GetCurrentProcessId();
+    /* the version of the interface, as for a newer driver (dev_create) */
+    cc.dwhContext = d->ver == 7 ? 3 : (ULONG_PTR)d->ver - 1;
     TRACE("HAL ContextCreate rt %x pitch %d caps %x z %p\n", d->rt->lpGbl->fpVidMem,
           d->rt->lpGbl->lPitch, d->rt->ddsCaps.dwCaps, cc.lpDDSZ);
     DWORD rc = l->cb.ContextCreate(&cc);
@@ -87,6 +105,7 @@ HRESULT legacy_create(struct device *d)
         return hr;
     }
     l->blend = D3DTBLEND_MODULATE;
+    l->prims = hal_draw_primitives();
     d->ctx = cc.dwhContext;
     l->ctx = cc.dwhContext;
     l->next = contexts;
@@ -172,6 +191,7 @@ void legacy_destroy(struct device *d)
     l->cb.ContextDestroy(&cd);
     TRACE("HAL ContextDestroy %u batches hr %x\n", l->batches, cd.ddrval);
     mem_free(l->vertices);
+    mem_free(l->stream);
     mem_free(l);
 }
 
@@ -242,17 +262,15 @@ static HRESULT blend_of(struct device *d, DWORD *blend)
         cap = alpha == BOTH ? D3DPTBLENDCAPS_MODULATEALPHA : D3DPTBLENDCAPS_MODULATE;
         return can & cap ? D3D_OK : D3DERR_UNSUPPORTEDCOLOROPERATION;
     }
-    if (t[D3DTSS_COLOROP] == D3DTOP_ADD && (can & D3DPTBLENDCAPS_ADD))
-        *blend = D3DTBLEND_ADD;
-    else if (t[D3DTSS_COLOROP] == D3DTOP_BLENDTEXTUREALPHA && (can & D3DPTBLENDCAPS_DECALALPHA))
-        *blend = D3DTBLEND_DECALALPHA;
-    else
+    if (t[D3DTSS_COLOROP] != D3DTOP_ADD && t[D3DTSS_COLOROP] != D3DTOP_BLENDTEXTUREALPHA)
         return D3DERR_UNSUPPORTEDCOLOROPERATION;
-    if (alpha != DIFFUSE) {
-        *blend = d->legacy->blend;
-        return D3DERR_UNSUPPORTEDALPHAOPERATION;
-    }
-    return D3D_OK;
+    int add = t[D3DTSS_COLOROP] == D3DTOP_ADD;
+    /* the driver gets the blend even if it does not list it (Verite 1000) */
+    if (alpha == DIFFUSE)
+        *blend = add ? D3DTBLEND_ADD : D3DTBLEND_DECALALPHA;
+    if (!(can & (add ? D3DPTBLENDCAPS_ADD : D3DPTBLENDCAPS_DECALALPHA)))
+        return D3DERR_UNSUPPORTEDCOLOROPERATION;
+    return alpha == DIFFUSE ? D3D_OK : D3DERR_UNSUPPORTEDALPHAOPERATION;
 }
 
 HRESULT legacy_validate(struct device *d)
@@ -261,7 +279,10 @@ HRESULT legacy_validate(struct device *d)
     return blend_of(d, &blend);
 }
 
-static HRESULT states(struct device *d)
+#define STATES_MAX 64
+
+/* the states that the driver has not got yet, *n of them */
+static HRESULT changed_states(struct device *d, D3DSTATE *st, DWORD *n)
 {
     /* the states that Windows 98 SE gives such a driver, before those of
      * the texture; it sends them all once, as the empty shadow does here */
@@ -303,15 +324,18 @@ static HRESULT states(struct device *d)
         if (FAILED(hr))
             return hr;
     }
-    D3DSTATE st[sizeof ids + 10];
+    _Static_assert(sizeof ids + 10 <= STATES_MAX, "room for the states");
     DWORD count = 0;
     for (DWORD i = 0; i < sizeof ids; i++)
         st[count++] = (D3DSTATE){ .drstRenderStateType = ids[i], .dwArg = { d->rs[ids[i]] } };
 #define STATE(id, v) st[count++] = (D3DSTATE){ .drstRenderStateType = D3DRENDERSTATE_##id, .dwArg = { (v) } }
     int old = d->ver < 3;
+    /* one mode for both goes by TEXTUREADDRESS alone (the Mystique's clamp
+     * looks different with the other two) */
     STATE(TEXTUREADDRESS, t[D3DTSS_ADDRESSU]);
-    STATE(TEXTUREADDRESSU, t[D3DTSS_ADDRESSU]);
-    STATE(TEXTUREADDRESSV, t[D3DTSS_ADDRESSV]);
+    l->split |= t[D3DTSS_ADDRESSU] != t[D3DTSS_ADDRESSV];
+    STATE(TEXTUREADDRESSU, l->split ? t[D3DTSS_ADDRESSU] : D3DTADDRESS_WRAP);
+    STATE(TEXTUREADDRESSV, l->split ? t[D3DTSS_ADDRESSV] : D3DTADDRESS_WRAP);
     STATE(BORDERCOLOR, old ? d->rs[D3DRENDERSTATE_BORDERCOLOR] : t[D3DTSS_BORDERCOLOR]);
     STATE(MIPMAPLODBIAS, old ? d->rs[D3DRENDERSTATE_MIPMAPLODBIAS] : t[D3DTSS_MIPMAPLODBIAS]);
     STATE(ANISOTROPY, old ? d->rs[D3DRENDERSTATE_ANISOTROPY] : t[D3DTSS_MAXANISOTROPY]);
@@ -320,32 +344,47 @@ static HRESULT states(struct device *d)
     STATE(TEXTUREMAPBLEND, l->blend);
     STATE(TEXTUREHANDLE, handle);
 #undef STATE
-    /* Commit the shadow only after the driver accepts the entire list.
-     * A failed callback may already have consumed some records. */
-    DWORD changed = 0;
+    /* a texture goes with every draw of an IDirect3DDevice7, as on Windows
+     * 98 SE: the Verite 1000's driver looks at a new blend only then */
+    DWORD each = d->ver == 7 && handle ? D3DRENDERSTATE_TEXTUREHANDLE : 0;
+    *n = 0;
     for (DWORD i = 0; i < count; i++) {
         DWORD id = st[i].drstRenderStateType;
-        if (!l->valid[id] || l->state[id] != st[i].dwArg[0])
-            st[changed++] = st[i];
-    }
-    if (!changed)
-        return DD_OK;
-    count = changed;
-    struct buffer exe;
-    struct _D3DHAL_RENDERSTATEDATA s = { d->ctx, 0, count, buffer(&exe, st, count * sizeof *st), DD_OK };
-    DWORD rc = l->cb.RenderState(&s);
-    HRESULT hr = hal_result(rc, s.ddrval);
-    if (FAILED(hr)) {
-        TRACE("HAL RenderState rc %x hr %x\n", rc, s.ddrval);
-        memset(l->valid, 0, sizeof l->valid);
-        return hr;
-    }
-    for (DWORD i = 0; i < count; i++) {
-        DWORD id = st[i].drstRenderStateType;
-        l->state[id] = st[i].dwArg[0];
-        l->valid[id] = 1;
+        if (!l->valid[id] || l->state[id] != st[i].dwArg[0] || id == each)
+            st[(*n)++] = st[i];
     }
     return DD_OK;
+}
+
+/* Commit the shadow only after the driver accepts the entire list.
+ * A failed callback may already have consumed some records. */
+static HRESULT states_taken(struct legacy_context *l, const D3DSTATE *st, DWORD n, HRESULT hr)
+{
+    if (FAILED(hr))
+        memset(l->valid, 0, sizeof l->valid);
+    else
+        for (DWORD i = 0; i < n; i++) {
+            DWORD id = st[i].drstRenderStateType;
+            l->state[id] = st[i].dwArg[0];
+            l->valid[id] = 1;
+        }
+    return hr;
+}
+
+static HRESULT states(struct device *d)
+{
+    D3DSTATE st[STATES_MAX];
+    DWORD n;
+    HRESULT hr = changed_states(d, st, &n);
+    if (FAILED(hr) || !n)
+        return hr;
+    struct buffer exe;
+    struct _D3DHAL_RENDERSTATEDATA s = { d->ctx, 0, n, buffer(&exe, st, n * sizeof *st), DD_OK };
+    DWORD rc = d->legacy->cb.RenderState(&s);
+    hr = hal_result(rc, s.ddrval);
+    if (FAILED(hr))
+        TRACE("HAL RenderState rc %x hr %x\n", rc, s.ddrval);
+    return states_taken(d->legacy, st, n, hr);
 }
 
 static HRESULT instruction(struct legacy_context *l, struct _D3DHAL_RENDERPRIMITIVEDATA *p, BYTE op, void *data,
@@ -383,6 +422,62 @@ static void wait_flip(struct device *d)
     IDirectDrawSurface7_Release(s);
 }
 
+/* One call with the states before the vertices. Windows 98 SE gives an
+ * indexed primitive this way too, its vertices written out one by one. */
+static HRESULT draw_stream(struct device *d, D3DPRIMITIVETYPE pt, const WORD *ix, DWORD first, DWORD count, DWORD nv)
+{
+    struct legacy_context *l = d->legacy;
+    D3DSTATE st[STATES_MAX];
+    DWORD n;
+    HRESULT hr = changed_states(d, st, &n);
+    if (FAILED(hr))
+        return hr;
+    DWORD head = (sizeof *l->stream + n * sizeof *st + 31) & ~31u;
+    DWORD size = head + count * sizeof(D3DTLVERTEX) + sizeof *l->stream;
+    if (size + 31 > l->stream_size) {
+        void *p = mem_alloc_raw(size + 31);
+        if (!p)
+            return DDERR_OUTOFMEMORY;
+        mem_free(l->stream);
+        l->stream = p;
+        l->stream_size = size + 31;
+    }
+    BYTE *p = (BYTE *)(((ULONG_PTR)l->stream + 31) & ~(ULONG_PTR)31);
+    *(struct prim_counts *)p = (struct prim_counts){ (WORD)n, (WORD)pt, D3DVT_TLVERTEX, (WORD)count };
+    memcpy(p + sizeof *l->stream, st, n * sizeof *st);
+    D3DTLVERTEX *v = (D3DTLVERTEX *)(p + head);
+    for (DWORD i = 0; i < count; i++) {
+        DWORD k = ix ? ix[first + i] : first + i;
+        if (k >= nv)
+            return DDERR_INVALIDPARAMS;
+        memcpy(v + i, d->tl + k, sizeof *v);
+    }
+    memset(v + count, 0, sizeof *l->stream);
+    struct _D3DHAL_DRAWPRIMITIVESDATA q = { d->ctx, 0, p, 0, DD_OK };
+    DWORD rc = l->prims(&q);
+    hr = hal_result(rc, q.ddrval);
+    l->batches++;
+    if (l->batches <= 4 || !(l->batches & 4095) || FAILED(hr))
+        TRACE("HAL DrawPrimitives #%u type %u count %u rc %x hr %x\n", l->batches, pt, count, rc, q.ddrval);
+    return states_taken(l, st, n, hr);
+}
+
+static HRESULT draw_stream_all(struct device *d, D3DPRIMITIVETYPE pt, const WORD *ix, DWORD np, DWORD nv)
+{
+    DWORD count = pt == D3DPT_POINTLIST ? np : pt == D3DPT_LINELIST ? 2 * np : pt == D3DPT_LINESTRIP ? np + 1 :
+                  pt == D3DPT_TRIANGLELIST ? 3 * np : np + 2;
+    enum { MOST = 3 * 2 * 1024 };       /* whole lines and whole triangles */
+    if (count <= MOST || pt == D3DPT_TRIANGLEFAN)
+        return count > 65535 ? DDERR_INVALIDPARAMS : draw_stream(d, pt, ix, 0, count, nv);
+    DWORD again = pt == D3DPT_LINESTRIP ? 1 : pt == D3DPT_TRIANGLESTRIP ? 2 : 0;
+    for (DWORD i = 0; i + again < count; i += MOST - again) {
+        HRESULT hr = draw_stream(d, pt, ix, i, count - i > MOST ? MOST : count - i, nv);
+        if (FAILED(hr))
+            return hr;
+    }
+    return DD_OK;
+}
+
 HRESULT legacy_draw(struct device *d, D3DPRIMITIVETYPE pt, const WORD *ix, DWORD np, DWORD nv)
 {
     if (!np)
@@ -390,6 +485,10 @@ HRESULT legacy_draw(struct device *d, D3DPRIMITIVETYPE pt, const WORD *ix, DWORD
     if (nv > 65535)
         return DDERR_INVALIDPARAMS;
     struct legacy_context *l = d->legacy;
+    if (l->prims) {
+        wait_flip(d);
+        return draw_stream_all(d, pt, ix, np, nv);
+    }
     if (nv > l->capacity) {
         D3DTLVERTEX *v = mem_alloc_raw(nv * sizeof *v);
         if (!v)

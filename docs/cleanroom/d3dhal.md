@@ -4,13 +4,14 @@ What Windows 98 SE's Direct3D asks of a display driver and what its
 devices report and draw through one. Measured on 25 December 2026 in
 86Box (P3B-F, Rage Pro PCI and AGP) with ATI's BASE package
 (`ATI2DRAE.DRV`, a DirectX 7 driver with `DrawPrimitives2`) and with SE's
-own ATIR3 (execute buffers only), DirectX 8.1 runtime. Sources: the public
+own ATIR3 (execute buffers only), DirectX 8.1 runtime. The rules marked with
+other cards come from [their own drivers](#cards-compared). Sources: the public
 [DDK callback table](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dhal/ns-d3dhal-_d3dhal_callbacks),
 the public headers, `D3DPROBE` on both systems, and a logger that a probe puts
 into the driver's callback tables in its own process.
 
 win98rw's side: `w32/d3dim/hal.c` (DP2 drivers), `legacy.c` (execute
-buffers), `pipe.c` and `geom.c`; see [d3d.md](../directx/d3d.md#display-driver-hal).
+buffers and DirectX 5's `DrawPrimitives`), `pipe.c` and `geom.c`; see [d3d.md](../directx/d3d.md#display-driver-hal).
 
 ## The devices that each interface lists
 
@@ -29,7 +30,13 @@ lighting for the four light types and `dwMaxVertexCount` 400h.
 
 An execute-buffer driver has no DirectX 7 caps of its own. The runtime
 reports `WFOG`, the DirectX 6 names of the filters, a maximum anisotropy
-of 1, FVF caps 0 and texture operation caps 100Bh.
+of 1, FVF caps 0 and texture operation caps 100Bh, with `ADD` (40h) if the
+driver lists that blend. `dwDevCaps` and `dwDeviceRenderBitDepth` are the driver's own,
+the depth buffer's bits are 400h. A DP2 driver's device has
+`D3DDEVCAPS_DRAWPRIMITIVES2`.
+
+`EnumZBufferFormats` gives the driver's list (`GUID_ZPixelFormats`: Savage4,
+Rage 128) as it is.
 
 ## The DrawPrimitives2 stream
 
@@ -43,6 +50,35 @@ of 1, FVF caps 0 and texture operation caps 100Bh.
 - BASE refuses a stream of states with a null vertex pointer. The runtime
   passes a valid one.
 - `DrawPrimitives2` may answer `DDERR_WASSTILLDRAWING`; the call is repeated.
+- `TEXCOORDINDEX` starts as 0 for every stage.
+- On interfaces before DirectX 7 the old texture states go to the driver as render states.
+  Setting a stage to the value it has sends nothing.
+- A driver learns by `GUID_D3DParseUnknownCommandCallback` which function to call for a
+  command that it does not know. The Rage 128's knows no `WINFO`.
+- Strips and fans that need no clipping keep the program's primitive
+  (indexed: `INDEXEDTRIANGLESTRIP`, `INDEXEDTRIANGLEFAN`). A clipped triangle is a
+  `TRIANGLEFAN_IMM` with edge flags FFFFFFFFh and its vertices on a 4-byte boundary.
+
+### Vertices that the runtime transformed
+
+| Driver | Vertex format |
+|---|---|
+| with `D3DFVFCAPS_DONOTSTRIPELEMENTS` (Rage 128, Banshee) | always diffuse, specular and at least one coordinate set |
+| without (Rage Pro, Savage4) | diffuse if the program's vertices have it or lighting is on; specular if they have it, or with lighting and `SPECULARENABLE`, or with fog; as many coordinate sets as the program's, or none |
+
+A specular colour that nobody set is 0. Generated coordinates have three components on SE and
+two on win98rw.
+
+### Palettes, colour keys and managed textures
+
+- A palette goes as `SETPALETTE` (surface's handle, flags 381h for 256 colours, the
+  same handle) and `UPDATEPALETTE` with all entries. The surface callback
+  `SetPalette` is not called for textures.
+- A colour key goes to the surface callback `SetColorKey` with flags 8. Savage4's driver takes a
+  texture's key from this call alone, and only after `CreateSurfaceEx`.
+- A managed texture is copied by `D3DDP2OP_TEXBLT`, all levels at once. The Banshee's driver
+  went on drawing the texture that had been in that memory before when the runtime
+  copied it by itself.
 
 ## Global state that a driver reads
 
@@ -98,6 +134,10 @@ two points. Colours are cut to whole steps at every plane. The result is drawn a
 triangles (i, i+1, 0). The order decides which vertex gives a flat colour and how shades
 round, so a different order shows in pixels.
 
+The sides are those of the guard band in the driver's extended caps (Savage4: 2048
+each way), else of the viewport. A cut point is computed from the inside vertex towards the outside
+one. A coordinate that rounding still leaves outside is moved to the edge.
+
 win98rw does not clip vertices with rhw <= 0.
 
 - `D3DDP_DONOTCLIP` leaves these triangles alone.
@@ -138,7 +178,47 @@ expressed stays when a later one cannot:
 | `BLENDTEXTUREALPHA` | diffuse | `DECALALPHA` |
 
 `ValidateDevice` returns 88760819h where the driver lacks the cap and
-8876081Bh for other alpha operations. The second stage is ignored.
+8876081Bh for other alpha operations. The second stage is ignored. The driver
+gets `ADD` and `DECALALPHA` even if it does not list them.
+
+- `dwhContext` of `ContextCreate` holds the interface's version on entry: 1, 2 or 3 for
+  `IDirect3D2`, `IDirect3D3` and `IDirect3D7`.
+- With `IDirect3DDevice7` the texture's handle goes with every draw, after the changed states.
+  The Verite 1000's driver looks at a new blend only then. The older interfaces send
+  it when it changes.
+- One address mode for both directions goes as `TEXTUREADDRESS` alone. The Mystique's clamp
+  looks different when `TEXTUREADDRESSU` and `TEXTUREADDRESSV` follow.
+- A target may have another depth than the screen if the driver lists it in
+  `dwDeviceRenderBitDepth` and makes the surface (Mystique, 32 bits on a 16-bit desktop).
+- A texture format that the driver's `CanCreateSurface` does not handle is refused in video memory with
+  `DDERR_INVALIDPIXELFORMAT` (Verite 1000).
+- `DDSCAPS_MIPMAP` in video memory without that cap in the driver: `DDERR_NOMIPMAPHW`
+  (Mystique).
+
+### DirectX 5's DrawPrimitives
+
+The drivers of the ViRGE (`S3V.DLL`) and the Mystique (`MGAXDD32.DLL`) answer
+`GUID_D3DCallbacks2` with 1Ch bytes and flags 1Dh: `SetRenderTarget`, `Clear`,
+`DrawOnePrimitive`, `DrawOneIndexedPrimitive`, `DrawPrimitives`. SE then draws by
+`DrawPrimitives`. Its data is the context, flags 0, the pointer to a stream,
+`dwFVFControl` 0 and the result. The stream is a run of
+
+1. four words: how many states, the primitive type, the vertex type (3,
+   `D3DVT_TLVERTEX`), how many vertices;
+2. the states, 8 bytes each;
+3. the vertices, from the next 32-byte boundary.
+
+A record of zeros ends it. Indexed draws are expanded, with the program's primitive type; a clipped
+polygon is a fan. SE uses `DrawOnePrimitive` for a draw without new states; win98rw sends a
+stream for it too.
+
+## Precision of the FPU
+
+`CreateDevice` sets the FPU to single precision unless the program asked for
+`DDSCL_FPUPRESERVE`, but only if the display driver has `DrawPrimitives2` (Rage
+Pro, Banshee, also for the devices of older interfaces). With the ViRGE, the
+Verite 1000 and the Mystique it stays in double precision. The Mystique's driver depends on
+that: in single precision it puts every vertex at 0,0 and nothing appears.
 
 ## BASE's bus master and the page directory
 
@@ -147,19 +227,56 @@ BASE keeps the descriptor table for its bus master in memory that its VxD got fr
 the physical address. An empty entry gives address 0, and the card then
 reads its commands from there.
 
+## Cards compared
+
+`D3DPROBE` on SE and win98rw in 86Box, 25 December 2026, 16 bits; also 32 bits on the
+Rage Pro (BASE), Rage 128, Savage4 and Mystique. The number is the lines that differ out of about 450. The line with the caps always does
+([certification](#what-still-differs)) and counts as two.
+
+| Card | Driver | Interface | Differ |
+|---|---|---|---|
+| Rage Pro PCI, Rage XL | BASE | DP2 | 2 |
+| Rage 128 | ATI's | DP2 | 2 |
+| Savage4 | S3's | DP2 | 6 |
+| Mystique | SE's | DirectX 5 | 16 |
+| Rage Pro PCI | ATIR3 | execute buffers | 2 |
+| Voodoo 3 | 3dfx's | DP2 | 2 |
+| Voodoo Banshee | 3dfx's | DP2 | 14 |
+| ViRGE/DX | SE's | DirectX 5 | 4 |
+| Verite 1000 | Rendition's | execute buffers | 4 |
+
+The Verite 2200 stops the probe on SE itself in 86Box and was not compared. SE has no
+3D driver for the Rage IIc. The drivers of the Voodoo cards and the Verite let a program lock
+a surface before the chip has drawn on it, on SE too: compare them with
+`D3DPROBE /W`, and the Voodoo cards with `/V` as well.
+
 ## What still differs
 
-`D3DPROBE` gives the same lines on SE and win98rw with both drivers at 16
-and 32 bits, except for:
+On all cards:
 
-- `DDCAPS2_CERTIFIED` and `ddsCaps` bit 40000000h, which win98rw does not report;
+- win98rw sets `DDCAPS2_CERTIFIED` and `ddsCaps` bit 40000000h
+  ([why](../directx/ddraw.md)), and SE does not for these drivers;
 - a texture stage filter set to the value that SE still remembers from before an
   old render state changed it. SE ignores the call; win98rw takes it;
 - the last bit of some colours where a triangle is cut at the front plane
   (`D3DPROBE /B`, "plain behind", "buffer behind").
 
+On single cards:
+
+- Savage4: an 8-bit managed texture, which SE draws with wrong colours; the last bit of green
+  in a 1024x1024 texture, after the same commands. On a 32-bit desktop SE refuses a target whose
+  32-bit format is named; win98rw makes it.
+- Banshee: `BLTFOURCC` in the caps, and the pitch of 32-bit textures that the driver does not
+  list.
+- Mystique: mipmaps in system memory or managed. SE draws black or
+  fails with `DDERR_NOMIPMAPHW`; win98rw gives the driver the largest level. After `SetRenderTarget` to a
+  target of 32 bits SE's picture is broken, win98rw's is right.
+- ViRGE and Verite 1000: SE reports `DDSCAPS_MODEX`, for a reason not found. One
+  scene that writes outside a vertex buffer's range differs.
+
 Of its own, `IDirect3DDevice7::Load` copies level by level through the driver's Blt. SE
 queues it as `D3DDP2OP_TEXBLT`; the time is the same once something is drawn.
 
-Depth in (65535/65536, 1] goes to a display driver as 65535/65536, because the
-Rage Pro takes 1.0 as nearer than 0.9 ([Porsche menu](../GAMES.md)).
+Depth in (65535/65536, 1] goes to a driver that does not list its depth formats as
+65535/65536, because the Rage Pro takes 1.0 as nearer than 0.9
+([Porsche menu](../GAMES.md)). The others get it as it is.

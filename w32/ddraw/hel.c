@@ -64,13 +64,13 @@ static int nonlocal_index = -1;
  * heaps"). Without a driver there is one, after the visible page. */
 static struct vheap {
     DWORD start, end;                   /* offsets from disp.fb, modulo 2^32: a heap can lie below the visible page (3dfx) */
-    DWORD pitch;                        /* of a rectangular heap (rectheap.c); 0 = linear */
-    VIDMEM desc;                        /* a linear one's lpHeap points here (VidMemFree) */
+    DWORD pitch, width;                 /* of a rectangular heap (rectheap.c): the display's, and its own; 0 = linear */
+    VIDMEM desc;                        /* its lpHeap points here (VidMemFree) */
 } vheaps[MAX_HEAPS];
 static int nheaps;
 
 /* The blocks of the linear heaps, heap by heap and in address order
- * within one, as many as there are surfaces (Windows 98 fills 4 MiB
+ * within one, and those that a driver took from a rectangular one, as many as there are surfaces (Windows 98 fills 4 MiB
  * with 922 surfaces of 64x64 bytes). off is an offset from disp.fb. */
 struct vblock {
     DWORD off, size;
@@ -94,12 +94,14 @@ static void set_heaps(const VIDMEM *v, int n)
         h->desc = v[i];
         h->start = (DWORD)v[i].fpStart - (DWORD)disp.fb;
         if (v[i].dwFlags & VIDMEM_ISRECTANGULAR) {
-            h->pitch = v[i].dwWidth;
-            h->end = h->start + v[i].dwWidth * v[i].dwHeight;
+            h->width = v[i].dwWidth;
+            h->pitch = (DWORD)disp.pitch;
+            h->end = h->start + h->pitch * (v[i].dwHeight - 1) + h->width;
+            h->desc.lpHeap = (LPVMEMHEAP)h;
             if (rect_heap(nheaps, v[i].dwWidth, v[i].dwHeight))
                 nheaps++;
         } else {
-            h->pitch = 0;
+            h->pitch = h->width = 0;
             h->end = (DWORD)v[i].fpEnd + 1 - (DWORD)disp.fb;
             h->desc.lpHeap = (LPVMEMHEAP)h;
             blocks[nblocks++] = (struct vblock){ h->start, h->end - h->start, free_seq++, 0, nheaps++, NULL };
@@ -210,7 +212,7 @@ DWORD vram_surface(LONG *pitch, DWORD height, DWORD caps, int whole_rows)
             if ((caps & (pass ? h->desc.ddsCapsAlt.dwCaps : h->desc.ddsCaps.dwCaps)) || !row)
                 continue;
             if (h->pitch) {
-                if (row <= h->pitch && rect_alloc(i, whole_rows ? h->pitch : row, height, &x, &y)) {
+                if (row <= h->width && rect_alloc(i, whole_rows ? h->width : row, height, &x, &y)) {
                     *pitch = (LONG)h->pitch;
                     return h->start + y * h->pitch + x;
                 }
@@ -238,9 +240,19 @@ static int free_pair(int i)
 
 /* frees the block that holds off (a driver's aligned allocation may
  * start inside its block) */
+static void rect_block_free(DWORD off);
+
 static void block_free(DWORD off, struct surface *owner)
 {
     for (int i = 0; i < nblocks; i++) {
+        if (vheaps[blocks[i].heap].pitch) {
+            if (off != blocks[i].off || blocks[i].owner != owner)
+                continue;
+            nblocks--;
+            memmove(&blocks[i], &blocks[i + 1], (DWORD)(nblocks - i) * sizeof *blocks);
+            rect_block_free(off);
+            return;
+        }
         if (off < blocks[i].off || off - blocks[i].off >= blocks[i].size ||
             !blocks[i].used || blocks[i].owner != owner)
             continue;
@@ -257,16 +269,27 @@ static void block_free(DWORD off, struct surface *owner)
     }
 }
 
+static int in_rect_heap(DWORD off)
+{
+    for (int i = 0; i < nheaps; i++)
+        if (vheaps[i].pitch && off - vheaps[i].start < vheaps[i].end - vheaps[i].start)
+            return i;
+    return -1;
+}
+
+static void rect_block_free(DWORD off)
+{
+    int i = in_rect_heap(off);
+    if (i >= 0)
+        rect_free(i, (off - vheaps[i].start) % vheaps[i].pitch, (off - vheaps[i].start) / vheaps[i].pitch);
+}
+
 void vram_free(DWORD off)
 {
-    for (int i = 0; i < nheaps; i++) {
-        const struct vheap *h = &vheaps[i];
-        if (h->pitch && off - h->start < h->end - h->start) {
-            rect_free(i, (off - h->start) % h->pitch, (off - h->start) / h->pitch);
-            return;
-        }
-    }
-    block_free(off, NULL);
+    if (in_rect_heap(off) >= 0)
+        rect_block_free(off);
+    else
+        block_free(off, NULL);
 }
 
 /* The owner's block with all of these bytes. The returned pointer may
@@ -276,7 +299,7 @@ static struct vblock *block_with(struct surface *owner, FLATPTR p, DWORD size)
     DWORD off = (DWORD)p - (DWORD)disp.fb;
     for (int i = 0; i < nblocks; i++)
         if (blocks[i].used && blocks[i].owner == owner && size <= blocks[i].size && off >= blocks[i].off &&
-            off - blocks[i].off <= blocks[i].size - size)
+            off - blocks[i].off <= blocks[i].size - size && (off == blocks[i].off || !vheaps[blocks[i].heap].pitch))
             return &blocks[i];
     return NULL;
 }
@@ -331,7 +354,7 @@ DWORD vram_total(void)
 {
     DWORD n = 0;
     for (int i = 0; i < nheaps; i++)
-        n += vheaps[i].end - vheaps[i].start;
+        n += vheaps[i].pitch ? vheaps[i].width * vheaps[i].desc.dwHeight : vheaps[i].end - vheaps[i].start;
     return n;
 }
 
@@ -339,18 +362,19 @@ DWORD vram_total(void)
 
 /* A display driver's DirectDraw HAL DLL takes memory for itself from the
  * heaps it described (DDK dmemmgr.h; docs/cleanroom/ddhal.md, "Heap
- * manager"). The driver gets blocks of its linear heaps, whose VIDMEM's
- * lpHeap points at our vheap.
- * Widths are in bytes; a linear allocation is width x height bytes. */
+ * manager"). The driver gets blocks of its heaps, whose VIDMEM's lpHeap
+ * points at our vheap. Widths are in bytes; a linear allocation is
+ * width x height bytes, one of a rectangular heap has the display's pitch
+ * (Banshee's back buffers). */
 typedef struct {
     DWORD dwStartAlignment, dwPitchAlignment, dwReserved1, dwReserved2;
 } SURFALIGN;
 
-/* the number of the linear heap that v describes, -1: none of ours */
+/* the number of the heap that v describes, -1: none of ours */
 static int our_heap(const VIDMEM *v)
 {
-    for (int i = 0; v && !(v->dwFlags & VIDMEM_ISRECTANGULAR) && i < nheaps; i++)
-        if (!vheaps[i].pitch && v->fpStart == vheaps[i].desc.fpStart)
+    for (int i = 0; v && i < nheaps; i++)
+        if (v->fpStart == vheaps[i].desc.fpStart && !((v->dwFlags ^ vheaps[i].desc.dwFlags) & VIDMEM_ISRECTANGULAR))
             return i;
     return -1;
 }
@@ -373,10 +397,22 @@ static FLATPTR heap_take(int heap, DWORD size, DWORD align)
     return (FLATPTR)a;
 }
 
+static FLATPTR rect_take(int heap, DWORD w, DWORD h)
+{
+    const struct vheap *v = &vheaps[heap];
+    DWORD x, y;
+    if (!more_blocks() || !rect_alloc(heap, w, h, &x, &y))
+        return 0;
+    DWORD off = v->start + y * v->pitch + x;
+    blocks[nblocks++] = (struct vblock){ off, h * v->pitch, 0, 1, heap, native_client };
+    return (FLATPTR)(disp.fb + off);
+}
+
 static void heap_give(const struct vheap *h, FLATPTR p)
 {
-    if (p >= h->desc.fpStart && p <= h->desc.fpEnd)
-        block_free((DWORD)((BYTE *)p - disp.fb), native_client);
+    DWORD off = (DWORD)((BYTE *)p - disp.fb);
+    if (off - h->start < h->end - h->start)
+        block_free(off, native_client);
 }
 
 EXPORT FLATPTR WINAPI HeapVidMemAllocAligned(LPVIDMEM v, DWORD w, DWORD h, void *alignment, LPLONG pitch)
@@ -385,6 +421,14 @@ EXPORT FLATPTR WINAPI HeapVidMemAllocAligned(LPVIDMEM v, DWORD w, DWORD h, void 
     int nonlocal = agp_owns(v), own = nonlocal ? -1 : our_heap(v);
     if ((!nonlocal && own < 0) || !w || !h)
         return 0;
+    if (own >= 0 && vheaps[own].pitch) {
+        DD_LOCK();
+        FLATPTR r = rect_take(own, w, h);
+        if (r && pitch)
+            *pitch = (LONG)vheaps[own].pitch;
+        TRACE("HeapVidMemAllocAligned %lux%lu of rectangular heap %d -> %lx\n", w, h, own, (DWORD)r);
+        return r;
+    }
     DWORD pa = a && a->dwPitchAlignment ? a->dwPitchAlignment : 1;
     if (w > ~0u - (pa - 1))
         return 0;
@@ -410,8 +454,10 @@ EXPORT void WINAPI VidMemFree(LPVMEMHEAP heap, FLATPTR p)
         agp_free(p);
     else
         for (int i = 0; i < nheaps; i++)
-            if (!vheaps[i].pitch && (void *)heap == (void *)&vheaps[i])
+            if ((void *)heap == (void *)&vheaps[i]) {
                 heap_give(&vheaps[i], p);
+                break;
+            }
 }
 
 EXPORT FLATPTR WINAPI DDHAL32_VidMemAlloc(LPDDRAWI_DIRECTDRAW_GBL dd, int n, DWORD w, DWORD h)
@@ -655,12 +701,17 @@ static void size_by_heaps(struct w98rw_disp *d)
         d->vram_size = disp.vram_size;
 }
 
+/* A window that GDI32 draws through and the memory it shows
+ * (hel_window_onto) */
+static BYTE *window_fb, *window_mem;
+static BYTE *behind_window(BYTE *fb) { return fb == window_fb && fb ? window_mem : fb; }
+
 /* The desktop's own mode, taken by an exclusive program or given back:
  * the same frame buffer, picture and heap. Windows 98 sets no mode then
  * and no surface is lost (SCRPROBE). */
 static int same_screen(const struct w98rw_disp *a, const struct w98rw_disp *b)
 {
-    return a->fb == b->fb && a->w == b->w && a->h == b->h && a->bpp == b->bpp && a->pitch == b->pitch &&
+    return behind_window(a->fb) == behind_window(b->fb) && a->w == b->w && a->h == b->h && a->bpp == b->bpp && a->pitch == b->pitch &&
            a->vram_size == b->vram_size && a->rmask == b->rmask && a->gmask == b->gmask && a->bmask == b->bmask &&
            !((a->flags ^ b->flags) & (W98RW_DISP_DRIVER | W98RW_DISP_SHADOW | W98RW_DISP_BANKED));
 }
@@ -704,6 +755,7 @@ static DWORD PASCAL hel_SetMode(LPDDHAL_SETMODEDATA d)
                 int known = disp_info(&now);
                 size_by_heaps(&now);
                 if (known && same_screen(&disp, &now)) {
+                    now.fb = disp.fb;
                     disp = now;
                     memset(&flip, 0, sizeof flip);
                     redraw_all();
@@ -746,6 +798,7 @@ static DWORD PASCAL hel_SetMode(LPDDHAL_SETMODEDATA d)
     if (!disp_owned && d->dwModeIndex == desktop_mode)
         size_by_heaps(&next);
     if (!disp_owned && d->dwModeIndex == desktop_mode && (next.flags & W98RW_DISP_GDI) && same_screen(&disp, &next)) {
+        next.fb = disp.fb;
         disp = next;
         disp_owned = 1;
         owned_mode = desktop_mode;
@@ -1207,6 +1260,19 @@ static int init_display(void)
            disp.w, disp.h, disp.bpp, nmodes, disp.vram_size >> 10, cpu_name);
     return 1;
 }
+
+/* The desktop's frame buffer is a window that the CPU has onto a tiled
+ * screen, primary the memory itself (native.c). disp.fb is the memory from
+ * here on: heaps and surfaces are counted from it. */
+void hel_window_onto(FLATPTR primary)
+{
+    if ((FLATPTR)disp.fb != primary)
+        window_fb = disp.fb;
+    window_mem = disp.fb = (BYTE *)primary;
+    dd_gbl.fpPrimaryOrig = primary;
+}
+
+int hel_windowed(void) { return window_mem && disp.fb == window_mem; }
 
 /* GDI32's frame buffer after the driver's DDCREATEDRIVEROBJECT, which may
  * have moved it (drv.c) */

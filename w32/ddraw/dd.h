@@ -128,6 +128,8 @@ BOOL dd_primary_gamma(void);
 #define MAX_HEAPS 4                     /* of a display driver, in local memory */
 void hel_use_heaps(const VIDMEM *v, int n);
 void hel_follow_primary(void);
+void hel_window_onto(FLATPTR primary);
+int hel_windowed(void);
 void hel_publish_heaps(void);           /* dd_gbl's heap list: the local ones, then the nonlocal one */
 int hel_nonlocal_index(void);           /* the nonlocal heap's place in that list, -1: none */
 
@@ -355,6 +357,8 @@ void native_primary(struct surface *s);  /* a driver without heaps learns of the
 void native_vidmem(DWORD caps, DWORD *total, DWORD *freeb); /* adds what the driver manages itself */
 HRESULT native_place(struct surface *s);  /* S_FALSE leaves placement to the runtime */
 int native_dx7(void);                   /* the driver has DirectX 7's callbacks */
+void native_color_key(struct surface *s, DWORD flags, const DDCOLORKEY *key);    /* a new key, to the driver */
+int native_depths(void);                /* the driver lists its depth formats */
 int native_nonlocal(void);              /* a nonlocal heap is in place */
 int native_rectangular(void);           /* the driver's heaps are rectangular */
 HRESULT native_place_nonlocal(struct surface *s);
