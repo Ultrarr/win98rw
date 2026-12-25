@@ -44,11 +44,11 @@ PY
 run_case() {
     local fat=$1 driver=$2 d=$dir/data.img mode tests
     mkdata "$d" "$fat"
-    case_disk "$driver" "$b/FATDOS.COM" "$b/FATW32.EXE" "$b/FATVOL.EXE" "$b/APIPROBE.EXE" "$b/APIPROBD.COM"
+    case_disk "$driver" "$b/FATDOS.COM" "$b/FATW32.EXE" "$b/FATVOL.EXE" "$b/APIPROBE.EXE" "$b/APIPROBD.COM" "$b/TIMEPRBD.EXE"
     for mode in write read; do
         tests=('FATDOS /T' 'W32RUN FATW32 /T' 'FATDOS /T R' 'FATDOS /T F' 'W32RUN FATVOL /T D: W')
         [[ $mode == write ]] || tests=('FATDOS /T R' 'W32RUN FATW32 /T R' 'W32RUN FATVOL /T D: R'
-            'W32RUN APIPROBE /T /C /D:D /G:share /G:attr /G:view /G:locks /G:masks /G:times /G:files')
+            'W32RUN APIPROBE /T /C /D:D /G:share /G:attr /G:view /G:locks /G:masks /G:times /G:files' 'TIMEPRBD /C /D:D')
         case_autoexec "${tests[@]}"
         log=$logs/fatvol-${cpu%%,*}-$fat-$driver-$mode.log rc=0 ok=1
         boot 150 "$cpu" "$ram" "$log" -drive "$snap,file=$c,index=0" -drive "$ide,file=$d,index=1" || rc=$?
@@ -64,7 +64,7 @@ run_case() {
             if [[ $mode == write ]]; then
                 has 'FATW32: PASS' 'FATDOS: FULL PASS' 'FATVOL: WRITE PASS'
             else
-                has 'FATW32: REMOUNT PASS' 'FATVOL: REMOUNT PASS' 'APIPROBE: PASS'
+                has 'FATW32: REMOUNT PASS' 'FATVOL: REMOUNT PASS' 'APIPROBE: PASS' 'TIMEPROB: PASS'
             fi
         } > "$dir/missing"
         cat "$dir/missing" >> "$log"

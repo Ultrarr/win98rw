@@ -1744,6 +1744,15 @@ void __stdcall start(void)
     GetExitCodeProcess(pi.hProcess, &code);
     if (code)
         fail(141, "long file names of 16-bit code (LFNPROBE's lines above)", code);
+    /* TIMEPRBW the same for AH=57h, the times of open files (tools/timeprob) */
+    static char timecmd[] = "TIMEPRBW.EXE /C";
+    code = 0xFFFF;
+    if (!CreateProcessA(NULL, timecmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+        fail(151, "CreateProcess of TIMEPRBW.EXE", GetLastError());
+    WaitForSingleObject(pi.hProcess, 60000);
+    GetExitCodeProcess(pi.hProcess, &code);
+    if (code)
+        fail(152, "times of 16-bit code's files (TIMEPRBW's lines above)", code);
     /* two programs with one module name, from two directories, at once and
      * then again: each has its own path and data (InstallShield setups) */
     CreateDirectoryA("W16PAIR", NULL);

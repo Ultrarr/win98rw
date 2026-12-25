@@ -207,7 +207,8 @@ INT 21h pointers, so W16HOST does:
 | 36h | free space (`GetDiskFreeSpace`) |
 | 39h, 3Ah, 41h, 43h, 56h | directories, delete, attributes, rename |
 | 3Ch, 3Dh, 5Bh, 6Ch | create / open with DOS's access and sharing modes: a Win32 file; DOS handles 5-19 name them (a 16-bit C runtime keeps handles under 20) |
-| 3Eh, 3Fh, 40h, 42h, 45h, 57h | close, read, write (0 bytes: truncate), seek, duplicate, date and time |
+| 3Eh, 3Fh, 40h, 42h, 45h, 68h, 6Ah | close, read, write (0 bytes: truncate), seek, duplicate, commit |
+| 57h | the [times of an open file](lfn.md#the-times-of-an-open-file) |
 | 44h | IOCTL: device information (handles 0-4 are character devices, files are on the current drive), status, "not removable" |
 | 4Eh, 4Fh | find first / next: `FindFirstFile`, the search kept in the DTA's reserved bytes (our choice); 8.3 names |
 | 51h, 62h | a PSP selector (256 bytes, `INT 20h` at 0) |

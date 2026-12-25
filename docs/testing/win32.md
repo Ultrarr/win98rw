@@ -432,6 +432,8 @@ times in the last days of 2107 and then gives 0. Drives that DOS serves
 three. The last use of a file on a USB disk does not change when it is
 only read, so that the disk is not written to (our choice).
 
+DOS and Win16 programs: [INT 21h AH=57h](../cleanroom/lfn.md#the-times-of-an-open-file).
+
 ## Less common exports of USER32
 
 The groups `user` (`tools/apiprobe/user.c`) and `events` (`events.c`) of

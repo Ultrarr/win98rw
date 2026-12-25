@@ -213,6 +213,34 @@ int node_set_time(struct fnode *f, u32 which, u32 datetime, u32 ms)
     return 0;
 }
 
+/* one of the times (which: FT_* - 1, as AL of INT 21h AH=57h) */
+void node_get_time(const struct fnode *f, u32 which, u32 *datetime, u32 *ms)
+{
+    *datetime = which == FT_WRITTEN - 1 ? (u32)f->date << 16 | f->time :
+                which == FT_USED - 1 ? (u32)f->adate << 16 : (u32)f->cdate << 16 | f->ctime;
+    *ms = f->cms;
+}
+
+/* A time that INT 21h AH=57h sets (which: FT_*), made what the entry keeps:
+ * 0, or DOS's error. As in Windows 98 SE the last write is taken as it
+ * comes, the others have to be possible (a month has 31 days) or 0. */
+int dos_time_ok(u32 which, u32 *datetime, u32 *ms)
+{
+    u32 t = *datetime & 0xFFFF, d = *datetime >> 16, month = d >> 5 & 15;
+    if (which == FT_WRITTEN)
+        return 0;
+    if (which == FT_USED)
+        *datetime &= 0xFFFF0000u, t = 0;
+    if (!*datetime) {
+        *ms = 0;
+        return 0;
+    }
+    if (!month || month > 12 || !(d & 31) || t >> 11 > 23 || (t >> 5 & 63) > 59 || (t & 31) > 29 ||
+        (which == FT_MADE && *ms > 199))
+        return E_BADDATA;
+    return 0;
+}
+
 /* A program closes the file: it was last used today, as in Windows 98 SE.
  * The entry is written for that once a day, and not on removable disks (our
  * choice). */

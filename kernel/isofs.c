@@ -696,7 +696,7 @@ static int f_times(struct ioreq *ir)
         ir->aux2 = f->datetime;
         return 0;
     }
-    return fsd_fail(ir, E_ACC);
+    return fsd_fail(ir, E_BADFN);   /* as CDFS.VXD, for the others and for setting one */
 }
 
 static int f_enum(struct ioreq *ir)

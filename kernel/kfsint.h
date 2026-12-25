@@ -72,6 +72,8 @@ int share_clash(u32 a, u32 b);              /* opens with the modes a and b do n
 int node_hold(struct fnode *f);
 int node_sync(struct fnode *f);
 int node_set_time(struct fnode *f, u32 which, u32 datetime, u32 ms);
+void node_get_time(const struct fnode *f, u32 which, u32 *datetime, u32 *ms);
+int dos_time_ok(u32 which, u32 *datetime, u32 *ms);
 void node_used(struct fnode *f);
 void node_put(struct fnode *f);
 u32 sync_all(void);

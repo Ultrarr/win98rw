@@ -69,13 +69,13 @@ int reflect_int(struct regs *r, u8 vec, done_fn done)
 }
 
 /* the same for an INT 21h the client makes itself: long file names
- * (AH=71h), which the kernel does at V86 code's INT 21h, are done here
- * as at INT 31h AX=0300h */
+ * (AH=71h) and the times of files (AH=57h), which the kernel does at V86
+ * code's INT 21h, are done here as at INT 31h AX=0300h */
 static int reflect21(struct regs *r, done_fn done)
 {
     if (!reflect_int(r, 0x21, done))
         return 0;
-    if ((r->eax & 0xFF00) == 0x7100)
+    if ((r->eax & 0xFF00) == 0x7100 || (r->eax & 0xFF00) == 0x5700)
         lfn_int21_entry(r);
     else
         winx_int21_entry(r);        /* a Windows program from a DOS VM */
