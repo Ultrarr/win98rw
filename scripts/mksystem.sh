@@ -169,9 +169,11 @@ mcopy -i "$c" "${sys[@]/#/$b/}" "$root/apps/fm/FM.INI" "$win/SYSTEM.INI" "$win/W
 [[ -d "$win/SYSTEM" ]] && mcopy -s -i "$c" "$win/SYSTEM" ::/WINDOWS/
 mmd -i "$c" ::/WINDOWS/SYSTEM ::/WINDOWS/FONTS 2>/dev/null || true
 # the shell folders the registry names (base.reg, Explorer\Shell Folders):
-# installers look for the Start menu's Programs folder before they copy
+# installers look for the Start menu's Programs folder before they copy, and
+# ADVPACK.DLL takes ProgramFilesDir from the registry only if the folder exists
 mmd -i "$c" "::/WINDOWS/Desktop" "::/WINDOWS/Start Menu" "::/WINDOWS/Start Menu/Programs" \
-    "::/WINDOWS/Start Menu/Programs/StartUp" "::/My Documents" 2>/dev/null || true
+    "::/WINDOWS/Start Menu/Programs/StartUp" "::/My Documents" \
+    "::/Program Files" "::/Program Files/Common Files" 2>/dev/null || true
 mcopy -o -i "$c" "${ttf[@]/#/$b/ttf/}" ::/WINDOWS/FONTS/
 mcopy -o -i "$c" "${dx[@]/#/$b/}" "${wdm[@]/#/$b/}" ::/WINDOWS/SYSTEM/
 mmd -i "$c" ::/WINDOWS/SYSTEM32 ::/WINDOWS/SYSTEM32/DRIVERS 2>/dev/null || true

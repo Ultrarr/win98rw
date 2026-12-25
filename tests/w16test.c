@@ -1678,7 +1678,7 @@ void __stdcall start(void)
     if (!same(text, "hello, \"you\""))
         fail(44, "GenInstall (UpdateInis)", (u32)text[0]);
     /* GenFormStrWithoutPlaceHolders and IpGetProfileString */
-    static char tmpl[] = "%Greeting%-%%-%10%\\X";
+    static char tmpl[] = "%Greeting%-%%-%10%\\X-%24%\\Y-%30%";
     u32 ptm = W16_MapLS2(tmpl, sizeof tmpl);
     u16 f1[5] = { hiw(pfs), (u16)pfs, hiw(ptm), (u16)ptm, hinf };
     W16_CallProc(W16_GetProcAddress(sx, (const char *)103), f1, 5, 0);
@@ -1686,7 +1686,7 @@ void __stdcall start(void)
     UINT wl = GetWindowsDirectoryA(win, sizeof win);
     if (wl > 3 && win[wl - 1] == '\\')
         win[wl - 1] = 0;
-    wsprintfA(expect, "hello, \"you\"-%%-%s\\X", win);
+    wsprintfA(expect, "hello, \"you\"-%%-%s\\X-%c:\\Y-%c:\\", win, win[0], win[0]);
     if (!same(fs, expect))
         fail(45, "GenFormStrWithoutPlaceHolders", (u32)fs[0]);
     u32 pst = W16_MapLS2("Strings", 8), pkey = W16_MapLS2("Greeting", 9);

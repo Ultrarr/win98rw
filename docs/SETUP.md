@@ -50,7 +50,7 @@ Enter goes on, F3 leaves. Up to the last question it only reads.
 5. **Ready to install.** Typing YES starts the copy.
 
 Then take the medium out and press Enter. The first start makes the
-folders with long names (Start Menu, My Documents), looks for drivers if
+folders with long names (Start Menu, My Documents, Program Files), looks for drivers if
 that was chosen (`DRVINST /F /A`, then one more restart), and the desktop
 follows.
 
