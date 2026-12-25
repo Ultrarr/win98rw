@@ -1410,7 +1410,8 @@ EAX and the high one in EDX.
 | 7Ch `_SetDescriptor` | selector, VM, high, low, flags | EAX nonzero on success |
 
 win98rw uses the current DPMI host's LDT and ignores the VM argument.
-The LDT alias is a ring 0 data selector in the GDT made on first use.
+The LDT alias is a ring 0 data selector in the GDT made on first use; its
+limit follows the LDT, which [grows](../DOSRUN.md#dpmi-in-dos-windows) up to 8192 selectors.
 `_SetDescriptor` refuses the kernel's own GDT entries.
 
 The system host outlives individual clients. Selectors allocated by

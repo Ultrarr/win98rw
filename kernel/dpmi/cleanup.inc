@@ -90,9 +90,12 @@ static void cleanup(void)
     rm_state_back();
     /* The system host survives a client exit. A resident VxD may
      * return its own selectors to the next client of the same VM. */
-    for (u32 i = 0; i < LDT_ENTRIES; i++) {
-        if (H->ldt_used[i] == LDT_VXD)
+    u32 kept = 0;
+    for (u32 i = 0; i < H->ldt_n; i++) {
+        if (H->ldt_used[i] == LDT_VXD) {
+            kept = i;
             continue;
+        }
         H->ldt_used[i] = 0;
         H->ldt[i] = 0;
     }
@@ -108,6 +111,8 @@ static void cleanup(void)
     H->nirqf = 0;
     H->up_sel = H->rmcb_ss = 0;
     H->exc_sel = H->ldt_sel = H->dta_sel = 0;
+    H->ldt_low = LDT_SPECIFIC;
+    ldt_cut(H, (kept / LDT_PAGE + 1) * LDT_PAGE);
     H->mouse_cb = 0;
     memset(H->rmcb, 0, sizeof H->rmcb);
     H->vif = 1;

@@ -321,8 +321,9 @@ static void client_fault_end(struct regs *r)
  * a ring-3 selector for the client's LDT, AX=0 the version 0100h; CF set
  * for anything else. RTM only reads its descriptors through it, so a DOS
  * VM's is read-only (our choice). A Win16 driver writes a flat code
- * descriptor of its own (3dfx, win16-display.md). The LDT is the first
- * two pages of the host, opened to ring 3 until the host goes. */
+ * descriptor of its own (3dfx, win16-display.md). The LDT's
+ * pages are open to ring 3 until the host goes, and the selector's limit
+ * follows its size (ldt.inc). */
 static void msdos_call(struct regs *r)
 {
     if (LO16(r->eax) == 0) {
@@ -337,9 +338,9 @@ static void msdos_call(struct regs *r)
         return;
     }
     if (!H->ldt_sel) {
-        H->ldt_sel = host_sel((u32)H->ldt, sizeof H->ldt - 1, DOSHOST ? 0xF0 : 0xF2, 0);
+        H->ldt_sel = host_sel((u32)H->ldt, H->ldt_n * 8 - 1, DOSHOST ? 0xF0 : 0xF2, 0);
         if (H->ldt_sel && !H->ldt_shared) {
-            mm_user_share((u32)H->ldt, sizeof H->ldt);
+            mm_user_share((u32)H->ldt, H->ldt_n * 8);
             H->ldt_shared = 1;
         }
     }

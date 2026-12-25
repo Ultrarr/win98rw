@@ -2,9 +2,11 @@
 # dll and crt (Win32), dosbin and dosc (DOS), vxd, ow (Open Watcom).
 
 # DOS test programs: tests/foo.asm -> FOO.COM
-TESTS := v86test xmstest emstest vcpitest arbtest pictest dpmitest nestprob vmtest doswtest moustest gfxtest winxtest cliptest vxdtest sbtest hdtest fslock ifsdos cddos lfndos fatdos serdos done
+TESTS := v86test xmstest emstest vcpitest arbtest pictest dpmitest nestprob ldtprob vmtest doswtest moustest gfxtest winxtest cliptest vxdtest sbtest hdtest fslock ifsdos cddos lfndos fatdos serdos done
 TESTCOMS := $(addprefix $(B)/,$(addsuffix .COM,$(shell echo $(TESTS) | tr a-z A-Z)))
 $(foreach p,$(join $(notdir $(TESTCOMS)),$(TESTS:%=:%)),$(eval $(call dosbin,$(word 1,$(subst :, ,$p)),tests/$(word 2,$(subst :, ,$p)).asm)))
+# ldtprob.asm as a Win16 program too
+$(eval $(call dosbin,LDTPROBW.EXE,tests/ldtprob.asm,-DWIN16))
 
 # FM's copy and move, with failures (docs/testing/shell.md): FM.EXE's source
 # in a test program

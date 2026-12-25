@@ -366,7 +366,7 @@ block stays untouched (a VRAM dump after LOSTPROBE).
 - `ATIR3.DRV` calls API 83h with ECX = 5, EDX = 570000h (its code
   selector and an offset). The mini-VDD answers through the client
   registers: Client_EDX = 1FFFh and Client_EDI = the linear address of
-  the system VM's LDT (our LDT has limit 1FFFh); the driver has made a
+  the system VM's LDT (our LDT had limit 1FFFh); the driver has made a
   flat selector (AllocSelector, base 0, limit FFFFFFFFh) just before.
 - With that, `CIRRUSMM.DRV`'s Enable(EnableDevice) goes: API 86h
   (PRE_MODE_CHANGE: the mini-VDD runs INT 10h twice through
@@ -582,7 +582,7 @@ EBX = 800000h (EAX = the driver's DS), (87h), 16h (ECX = 3).
 
 win98rw makes the same calls in the same order with the same results,
 apart from selectors, devnode handles and linear addresses. Query 5 also
-returns the LDT's limit, 2FFFh on SE and 1FFFh here, and after query 4
+returns the LDT's limit, 2FFFh on SE and 0FFFh here (1FFFh before the LDT grew on demand), and after query 4
 carry is set on SE and clear here; neither changed what the driver did
 next. The monitor's fields of 85h were the only other difference. BASE does
 not call 8085h.
@@ -835,14 +835,16 @@ ESI = C8010000h and EDI = 0153F000h. It only recorded the registers
 for that call.
 
 On win98rw, the first reply originally gave the kernel address
-of the system LDT and its correct byte limit (1FFFh). During the
+of the system LDT and its correct byte limit (1FFFh then). During the
 [BASE loader experiment](win16-display.md#base-driverinit-and-the-auxiliary-dll)
 the display faulted on a read at C01A1798h. This was the upper
 DWORD of the descriptor for selector F7h, at C01A16A4h + F0h + 4.
 
 After a successful registration call on the system desktop, VDD
-recognizes the exact LDT base and byte limit in the client registers.
-It returns a read-only mapping of the live descriptor pages. The
+recognizes the exact LDT base and a byte limit that is or was the LDT's
+(it grows a page at a time) in the client registers.
+It returns a read-only mapping of the live descriptor pages, to which
+later pages of the LDT are added. The
 pages occupy a separate aligned range. Repeated calls reuse the
 mapping until the client releases it or exits. The value of ECX
 is specific to the mini-VDD. Other address pairs, including the

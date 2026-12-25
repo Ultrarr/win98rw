@@ -233,6 +233,8 @@ int dosrun_out(struct regs *r)
     }
     dr_save->h = *H;
     if (!host_tabs_dup(H)) {        /* the program gets copies: the desktop's stay in dr_save->h */
+        *H = dr_save->h;
+        ldt_load();
         frame_free(V2P(dr_save->cur_pdes));
         frame_free(V2P(dr_save->shared_pdes));
         frame_free_contig(ds_phys, ds_pages);
@@ -319,8 +321,10 @@ int dosrun_out(struct regs *r)
     }
 
     /* a clean host for the program */
-    memset(H->ldt, 0, sizeof H->ldt);
-    memset(H->ldt_used, 0, sizeof H->ldt_used);
+    memset(H->ldt, 0, H->ldt_n * 8);
+    memset(H->ldt_used, 0, H->ldt_n);
+    H->ldt_low = LDT_SPECIFIC;
+    H->nest_sel = H->irq16_sel = 0;
     H->nseg_cache = 0;
     memset(H->rmvec_saved, 0, sizeof H->rmvec_saved);
     memset(H->blocks, 0, H->blocks_cap * sizeof *H->blocks);
@@ -376,6 +380,7 @@ void dosrun_back(void)
 
     host_tabs_free(H);              /* the program's copies */
     *H = dr_save->h;
+    ldt_load();
     if (dri.flags & 2) {
         dr_save->file = kfs_kopen(dr_path, 0);
         if (!dr_save->file)

@@ -192,7 +192,7 @@ the DPMI entry point (INT 2Fh AX=1687h). The host's state lives in a
 real-mode vectors, memory blocks, contexts, exception handlers and the
 client's page tables. The system VM's host (`host0`, `W32RUN` and every
 Win32 program) is one of them, held in the kernel image; a DOS VM's
-(about 16 KiB, its tables of memory blocks and threads growing in the
+(about 12 KiB, its tables of memory blocks and threads growing in the
 kernel heap as the program uses them) is allocated when its program
 enters protected mode and freed when it ends ("dpmi: VM n's host is gone" in the log). With no DPMI
 program in a DOS window nothing is allocated.
@@ -202,6 +202,13 @@ program in a DOS window nothing is allocated.
   swapped when the scheduler switches VMs (`dpmi_vm_switch`), as the
   0-4 MiB page table of each VM already is; the LDT descriptor in the GDT
   is reloaded. The shared arena above stays the desktop's.
+- Selectors: an LDT (the desktop's and every DOS VM's) has 64 KiB of
+  kernel address space and one page of memory, 512 descriptors, at the
+  start. When no free ones are left it gets more pages, up to the 8192
+  descriptors a selector can name (`kernel/dpmi/ldt.inc`), as on
+  [Windows 98 SE](testing/dos.md#descriptors-a-program-can-have). It never
+  moves; the selectors that show it follow its size. A DOS VM's goes with
+  its host, the desktop's extra pages when the desktop's client ends.
 - Privilege: the system client runs with IOPL 3 and the real interrupt
   flag, a DOS VM's client with IOPL 0. Its port I/O faults through the
   TSS bitmap and the kernel performs it with the same virtual devices a

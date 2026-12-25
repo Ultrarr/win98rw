@@ -113,7 +113,7 @@ third-party programs that were run: [GAMES.md](GAMES.md).
 | BFE80000 | ADVAPI32.DLL |
 | BFF70000 | KERNEL32.DLL (the W32RUN boot stack right below it) |
 | C0000000– | all physical memory; the kernel from C0100000 |
-| F0000000–FF7FFFFF | device memory mapped by the kernel (frame buffers) |
+| F0000000–FF7FFFFF | device memory mapped by the kernel (frame buffers); at the end, memory it fills by pages (cache headers, LDTs) |
 
 The bases are set in [mk/](../mk/) (`--image-base`).
 

@@ -100,16 +100,18 @@ u32 dpmi_video_reserve(u32 pages)
 
 /* A mini-VDD can return the LDT to its display driver through the
  * client registers. Give the desktop a read-only view of the live
- * descriptors. The block goes away with the DPMI client. */
+ * descriptors, with room for the pages it does not have yet (ldt_page).
+ * The driver may name a size from before it grew. The block goes away with
+ * the DPMI client. */
 u32 dpmi_video_ldt(u32 base, u32 limit)
 {
-    if (base != (u32)host0.ldt || limit != sizeof host0.ldt - 1 || !dpmi_video_client())
+    if (base != (u32)host0.ldt || (limit & 4095) != 4095 || limit >= host0.ldt_n * 8 || !dpmi_video_client())
         return base;
     if (!video_ldt) {
-        u32 lin = dpmi_video_reserve(sizeof host0.ldt / 4096);
+        u32 lin = dpmi_video_reserve(LDT_MAX / LDT_PAGE);
         if (!lin)
             return 0;
-        for (u32 off = 0; off < sizeof host0.ldt; off += 4096) {
+        for (u32 off = 0; off < host0.ldt_n * 8; off += 4096) {
             u32 phys = mm_lin2phys(base + off);
             if (phys == 0xFFFFFFFFu || !mm_map_user(lin + off, phys, 0)) {
                 dpmi_unmap_shared(lin);
@@ -119,6 +121,18 @@ u32 dpmi_video_ldt(u32 base, u32 limit)
         video_ldt = lin;
     }
     return video_ldt;
+}
+
+/* The view shows a page the LDT gets after it was made (test boots). */
+static int video_ldt_selftest(void)
+{
+    u32 view = dpmi_video_ldt((u32)host0.ldt, host0.ldt_n * 8 - 1), i = host0.ldt_n;
+    if (!view || view == (u32)host0.ldt || !ldt_grow(&host0, i + 1))
+        return 0;
+    host0.ldt[i] = 0x1234567890ull;
+    int ok = *(volatile u64 *)(view + i * 8) == host0.ldt[i];
+    ldt_cut(&host0, i);
+    return dpmi_unmap_shared(view) && !video_ldt && host0.ldt_n == i && ok;
 }
 
 /* Next free client range of npages pages, with an unmapped guard page.
