@@ -97,9 +97,12 @@ Rendering Support".
 
 | `-icount shift=3`, 640x480x16 | win98rw | Windows 98 SE |
 |---|---|---|
-| `timedemo 1`, first view of the level `Vortex2` | 7.07 fps | 6.48 fps |
-| Start-up time in `Unreal.log` | 9.4 s | 9.8 s |
-| Quick save in the same view | 2.63 s | 2.57 s |
+| `timedemo 1`, first view of the level `Vortex2` | 7.02 fps | 6.48 fps |
+| Start-up time in `Unreal.log` | 9.5 s (9.3 to 10.5) | 9.4 s (9.3 to 9.4) |
+| Quick save in the same view | 2.66 s | 2.57 s |
+
+Medians of three runs on 25 December 2026, `main` at fdaf2fa. On
+23 December it was 7.07 against 6.48 fps.
 
 What the game needed:
 
