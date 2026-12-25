@@ -61,6 +61,6 @@ ULONG __cdecl PCILinToPhys(PVOID lin)
 ULONG __cdecl PCISetPhysicalCacheTypeRange(PVOID phys, ULONG len, ULONG type)
 {
     ntk_log("pci: PCISetPhysicalCacheTypeRange(%p, %x, %u)\n", phys, len, type);
-    ULONG st = kapi->cache_range((unsigned)phys, 0, len, type);
+    NTSTATUS st = kapi->cache_range((unsigned)phys, 0, len, type);
     return st == STATUS_NOT_SUPPORTED && type != 2 ? STATUS_SUCCESS : st;
 }

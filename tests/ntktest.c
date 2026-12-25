@@ -31,6 +31,7 @@ u32 SC ntk_cancel_io(u32 h, void *iosb);
 #define STATUS_SUCCESS 0u
 #define STATUS_INVALID_HANDLE 0xC0000008u
 #define STATUS_INVALID_PARAMETER 0xC000000Du
+#define STATUS_NOT_SUPPORTED 0xC00000BBu
 #define STATUS_OBJECT_NAME_NOT_FOUND 0xC0000034u
 
 struct ustr { u16 len, max; const u16 *buf; };
