@@ -37,7 +37,7 @@ struct devbmp {
     u32 mem_drawn;                  /* what that has is as it was then */
     u32 used;                       /* uses, at the last one */
 };
-static struct devbmp copies[COPIES], scratch;
+static struct devbmp *copies[COPIES], scratch;   /* each made when it is first needed, then kept */
 static u32 uses;                    /* of all the copies */
 static int scratch_refused;
 /* Drivers whose bitmaps are no use here, although they have RC_DEVBITS:
@@ -67,7 +67,7 @@ void drv_leave(struct surf *s)
 {
     if (!s->chip)
         return;
-    struct devbmp *b = &copies[s->dev - 1];
+    struct devbmp *b = copies[s->dev - 1];
     if (b->mem_drawn != s->drawn) {
         drv_sync();
         copy_rows(b->mem, b->mem_pitch, s->bits, s->pitch, s);
@@ -97,7 +97,8 @@ static void drop(struct devbmp *b)
 void drv_dev_reset(void)
 {
     for (int i = 0; i < COPIES; i++)
-        drop(&copies[i]);
+        if (copies[i])
+            drop(copies[i]);
     drop(&scratch);
     scratch_refused = 0;
     memset(refused, 0, sizeof refused);
@@ -106,9 +107,9 @@ void drv_dev_reset(void)
 void drv_dev_forget(struct surf *s)
 {
     if (s->chip)
-        copies[s->dev - 1].mem_drawn = s->drawn;    /* nobody wants the pixels */
+        copies[s->dev - 1]->mem_drawn = s->drawn;    /* nobody wants the pixels */
     if (s->dev)
-        drop(&copies[s->dev - 1]);
+        drop(copies[s->dev - 1]);
 }
 
 static void ddraw_look(void);
@@ -231,9 +232,11 @@ static int make(struct devbmp *b, int w, int h)
 static struct devbmp *oldest(void)
 {
     struct devbmp *o = NULL;
-    for (int i = 0; i < COPIES; i++)
-        if (copies[i].hdr && uses - copies[i].used >= KEEP_USES && (!o || uses - copies[i].used > uses - o->used))
-            o = &copies[i];
+    for (int i = 0; i < COPIES; i++) {
+        struct devbmp *b = copies[i];
+        if (b && b->hdr && uses - b->used >= KEEP_USES && (!o || uses - b->used > uses - o->used))
+            o = b;
+    }
     return o;
 }
 
@@ -242,15 +245,21 @@ static struct devbmp *place(struct surf *s)
 {
     struct devbmp *b;
     if (s->dev)
-        return &copies[s->dev - 1];
-    for (b = copies; b < copies + COPIES && b->hdr; b++)
-        ;
-    if (b == copies + COPIES) {
-        b = oldest();
-        if (!b)
+        return copies[s->dev - 1];
+    int i = 0;
+    while (i < COPIES && copies[i] && copies[i]->hdr)
+        i++;
+    if (i == COPIES) {
+        struct devbmp *o = oldest();
+        if (!o)
             return NULL;
-        drop(b);
+        drop(o);
+        for (i = 0; copies[i] != o; i++)
+            ;
     }
+    if (!copies[i] && !(copies[i] = mem_alloc(sizeof *copies[i])))
+        return NULL;
+    b = copies[i];
     while (!make(b, s->w, s->h)) {
         struct devbmp *o = oldest();
         if (!o)
@@ -260,7 +269,7 @@ static struct devbmp *place(struct surf *s)
     b->of = s;
     b->drawn = s->drawn - 1;
     b->used = ++uses;
-    s->dev = (short)(b - copies + 1);
+    s->dev = (short)(i + 1);
     return b;
 }
 
@@ -286,7 +295,7 @@ void drv_weigh_(struct surf *s, int gain, int covered)
     most = most * (s->bpp / 8) * MOVES + MOVE_WORK;
     s->gain = imax(-most, imin(most, s->gain + gain));
     if (s->chip) {
-        copies[s->dev - 1].used = ++uses;
+        copies[s->dev - 1]->used = ++uses;
         if (s->gain == -most)
             drv_leave(s);
         return;
@@ -318,7 +327,7 @@ struct devbmp *drv_cached(struct surf *s, int pixels, u32 code)
 {
     if (!s->owned || s->is_dib || s->is_screen || s->w * s->h > COPY_PIXELS)
         return NULL;
-    struct devbmp *b = s->dev ? &copies[s->dev - 1] : NULL;
+    struct devbmp *b = s->dev ? copies[s->dev - 1] : NULL;
     if (!b || b->drawn != s->drawn) {
         if (s->want_at != s->drawn) {
             s->want_at = s->drawn;
@@ -338,7 +347,7 @@ struct devbmp *drv_cached(struct surf *s, int pixels, u32 code)
     return b;
 }
 
-int drv_copied(const struct surf *s) { return s->dev && copies[s->dev - 1].drawn == s->drawn; }
+int drv_copied(const struct surf *s) { return s->dev && copies[s->dev - 1]->drawn == s->drawn; }
 
 /* For the tests: 1 if a bitmap's pixels are in video memory, 0 if not, -1
  * if the driver does not have them there now */
@@ -385,7 +394,7 @@ void drv_chip_blt(struct surf *d, struct surf *s, const RECT *to, int sx, int sy
  * at it */
 int drv_blt_again(struct surf *s, const RECT *to, int sx, int sy, u32 code)
 {
-    struct devbmp *b = s->dev ? &copies[s->dev - 1] : NULL;
+    struct devbmp *b = s->dev ? copies[s->dev - 1] : NULL;
     if (!b || (!s->chip && b->drawn != s->drawn) || !drv_can_src(code))
         return 0;
     if (s->chip)

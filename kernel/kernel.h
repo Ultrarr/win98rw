@@ -161,7 +161,7 @@ void mm_pte_to_swap(u32 *pte, u32 slot);    /* swap.c: the page is in slot now, 
 int mm_pte_pinned(u32 pte);
 /* fmap.c: pages of files (program images, views of file mappings) */
 int mm_file_pages_init(void);
-int mm_pte_to_file(u32 *pte, u32 id);       /* an untouched committed page becomes the file's */
+u32 mm_pages_to_file(uptr lin, u32 n, u32 id);
 int mm_pte_clean_file(u32 pte);             /* an unwritten copy of a file's page: may just go */
 int mm_pte_swapped(u32 pte);                /* in the swap file */
 int mm_pte_files(u32 pte);                  /* still what the file holds (not read, or not written) */
@@ -282,6 +282,7 @@ void vmmv86_vm_created(struct vm *v, const struct vm *parent);
 extern u32 vmm_idle_procs;                  /* vmmsched.c */
 void vmm_idle(void);
 int vmm_int2f(struct regs *r);
+int vmm_vm_room(struct vm *v);      /* before a new VM: a page for its control block */
 void vmm_vm_created(struct vm *v);
 void vmm_vm_destroyed(struct vm *v);
 void vmm_io_traps(struct vm *v);            /* v's VxD port trapping into the TSS */

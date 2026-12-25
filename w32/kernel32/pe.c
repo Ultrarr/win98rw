@@ -341,6 +341,42 @@ static int f_stat(int h, u32 *size, u32 *time)
 void K32_NoOrdinal(void);
 void K32_NoOrdinal(void) { }
 
+/* The first four characters at s as a number that sorts as they do. Not
+ * across the end of a page: what is there may not be ours. */
+static inline __attribute__((always_inline)) int first4(const char *s, u32 *v)
+{
+    if (((u32)s & 0xFFF) > 0xFFC)
+        return 0;
+    __asm__("bswap %0" : "=r"(*v) : "0"(*(const u32 *)s));
+    return 1;
+}
+
+/* the place of name among the n sorted names of the exports, ~0: not there */
+static __attribute__((optimize("O2"))) u32 find_name(u32 base, const u32 *names, u32 n, const char *name)
+{
+    u32 lo = 0, hi = n, key = 0, v;
+    int keyed = name[0] && name[1] && name[2] && name[3];   /* else what follows the 0 would count */
+    for (int i = 0; keyed && i < 4; i++)
+        key = key << 8 | (u8)name[i];
+    while (lo < hi) {
+        u32 mid = (lo + hi) / 2;
+        const char *b = (const char *)(base + names[mid]), *a = name;
+        if (keyed && first4(b, &v)) {       /* a program start looks up hundreds */
+            if (v != key) {
+                if (key < v) hi = mid; else lo = mid + 1;
+                continue;
+            }
+            a += 4, b += 4;
+        }
+        while (*a && *a == *b)
+            a++, b++;
+        if (*a == *b)
+            return mid;
+        if ((u8)*a < (u8)*b) hi = mid; else lo = mid + 1;
+    }
+    return ~0u;
+}
+
 u32 pe_export(struct module *m, const char *name, u32 ord)
 {
     IMAGE_NT_HEADERS32 *nt = nt_of(m->base);
@@ -353,16 +389,9 @@ u32 pe_export(struct module *m, const char *name, u32 ord)
     if (name) {
         u32 *names = (u32 *)(m->base + ed->AddressOfNames);
         u16 *ords = (u16 *)(m->base + ed->AddressOfNameOrdinals);
-        u32 lo = 0, hi = ed->NumberOfNames;
-        while (lo < hi) {                   /* names are sorted */
-            u32 mid = (lo + hi) / 2;
-            const char *a = name, *b = (const char *)(m->base + names[mid]);
-            while (*a && *a == *b)
-                a++, b++;
-            int c = (u8)*a - (u8)*b;
-            if (!c) { idx = ords[mid]; break; }
-            if (c < 0) hi = mid; else lo = mid + 1;
-        }
+        u32 at = find_name(m->base, names, ed->NumberOfNames, name);
+        if (at != ~0u)
+            idx = ords[at];
     } else if (ord >= ed->Base) {
         idx = ord - ed->Base;
     }

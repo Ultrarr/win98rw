@@ -262,6 +262,10 @@ static int is_83(const char *c, u32 n)
     u32 base = 0, ext = 0, dots = 0;
     for (u32 i = 0; i < n; i++) {
         u8 ch = (u8)c[i];
+        if ((u8)((ch | 0x20) - 'a') < 26 || (u8)(ch - '0') < 10) {
+            if (dots) ext++; else base++;
+            continue;
+        }
         if (ch == '.') {
             if (dots++ || !base)
                 return 0;

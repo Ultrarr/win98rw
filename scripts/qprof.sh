@@ -6,6 +6,8 @@
 #
 #   scripts/qprof.sh [PROFILE [PHASES [TOP]]]   # e.g. pentium 5,7 30
 #
+# QPROF_START=1 counts from power-on (as phase 1, with the idle system).
+#
 # Needs QEMU with plugins and its qemu-plugin.h (QEMU_PLUGIN_H=dir if not
 # next to the QEMU binary or in /usr/include), glib, and the build (make
 # images; CPU=pmmx or CPU=p2 for those builds). Unstripped copies of the Win32 binaries are linked for the
@@ -40,7 +42,7 @@ p=${1:-pentium}
 read -r _ qcpu ram shift < <(bench_machines | grep "^$p ") || { echo "profile: 486, pentium or pentium3" >&2; exit 1; }
 log="$out/$p.log"
 rm -f "$out/$p.out"
-timed "$qcpu" "$ram" "$shift" "$log" -drive "$snap,file=$b/bench.img,index=0" -plugin "$out/qprof.so,out=$out/$p.out"
+timed "$qcpu" "$ram" "$shift" "$log" -drive "$snap,file=$b/bench.img,index=0" -plugin "$out/qprof.so,out=$out/$p.out${QPROF_START:+,phase=1}"
 until_line "${BENCH_TIMEOUT:-900}" 'PROBE done' || true
 stop || true
 grep -a 'IDLE\|LAUNCH\|UI ' "$log" || true

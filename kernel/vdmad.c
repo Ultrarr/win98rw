@@ -227,7 +227,10 @@ void vdmad_init(void)
 
 #define BUF_SIZE 0x20000u          /* 128 KiB below 16 MiB, aligned */
 #define VDS_MAX  0x1FE00u          /* the largest buffer VDS reports (SE) */
-static u32 buf_phys, buf_user;      /* the DMA buffer below 16 MiB */
+/* The DMA buffer below 16 MiB: made with the first use of a service that
+ * a driver's setup makes (a channel virtualized, the version, VDS), so
+ * while memory still has such a run, and not at all without such drivers. */
+static u32 buf_phys, buf_user;
 
 static void ok(struct sregs *f) { f->eflags &= ~EFL_CF; }
 
@@ -248,8 +251,15 @@ static int ch_of(struct sregs *f) { return ch_of_h(f, f->eax); }
 
 static void fail(struct sregs *f, u32 err) { f->eax = (f->eax & ~0xFFu) | err; f->eflags |= EFL_CF; }
 
+static void buf_make(void)
+{
+    if (!buf_phys)
+        buf_phys = frame_alloc_aligned(BUF_SIZE / 4096, BUF_SIZE / 4096, 0, 0x1000000);
+}
+
 static void s_version(struct sregs *f)
 {
+    buf_make();
     f->eax = 0x0400;
     f->ecx = buf_phys ? BUF_SIZE : 0;
     ok(f);
@@ -267,6 +277,7 @@ static void s_virtualize(struct sregs *f)
     vch[ch].on = 1;
     vch[ch].callback = f->esi;
     nvirt++;
+    buf_make();
     vdmad_trap(1);
     kprintf("vdmad: channel %u virtualized\n", ch);
     f->eax = (u32)&vch[ch];
@@ -515,6 +526,7 @@ static void s_set_eisa(struct sregs *f) { f->eflags |= EFL_CF; }
 
 static void s_request_buffer(struct sregs *f)
 {
+    buf_make();
     if (!buf_phys) {
         fail(f, ERR_NO_BUFFER);
         return;
@@ -661,8 +673,6 @@ void vdmad_services(void)
         { 0x23, s_set_virt_addr },
     };
     VMM_BUILTIN(&vdmad_ddb, vdmad_tab, s);
-    if (!buf_phys)
-        buf_phys = frame_alloc_aligned(BUF_SIZE / 4096, BUF_SIZE / 4096, 0, 0x1000000);
     /* W98RW_VDSBDA (experiment, G09b): the BIOS data byte 40:7Bh as on
      * Windows 98 SE (bits 3 and 5, VDS present). Off by default: DOS
      * programs would then call VDS in V86 mode, which is not answered. */
@@ -692,6 +702,7 @@ int vds_call(struct regs *r, u32 dds, u32 (*sel_base)(u16))
     u8 *d = (u8 *)dds;
     u32 fn = r->eax & 0xFF, fl = r->edx & 0xFFFF, err = 0;
     struct sregs f = { 0 };
+    buf_make();
     switch (fn) {
     case 0x02:                      /* Get Version */
         SET16(r->eax, 0x0100);

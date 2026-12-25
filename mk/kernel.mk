@@ -8,6 +8,11 @@ $(eval $(call dosbin,START.COM,tools/start/start.asm))
 $(eval $(call dosc,SUBST.COM,tools/subst/subst.c))
 
 DEPFILES += $(KOBJS:.o=.d)
+
+# What runs when the machine or a DOS program starts, or once in a while:
+# for size, all of the kernel's code stays in memory. The rest is -O2.
+KERNEL_COLD := appy apmcall cmnode cmrange config configmg dispdrv dosrun gart isapnp kfsvol klog le mscdex pci pcivxd rminit subst vcpi vmclip vxdldr winexec
+$(KERNEL_COLD:%=$(B)/kernel/%.o): CFLAGS += -Os
 $(B)/kernel/%.o: kernel/%.c mk/kernel.mk mk/toolchain.mk
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(DEPFLAGS) -c -o $@ $<

@@ -30,11 +30,12 @@ $(B)/dosvmstub.h: w32/kernel32/dosvm.asm
 # -Os like USER32: about a quarter smaller than -O2, less memory on the
 # 20 MiB 486
 
-KERNEL32_FLAGS := -Os $(ARCH) -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
+KERNEL32_FLAGS := -Os $(call code_order_flags,KERNEL32.DLL) $(ARCH) -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
 		-ffreestanding -fno-builtin -nostdlib -shared -fno-asynchronous-unwind-tables -Icommon -I$(B)
 $(eval $(call pe_objects,KERNEL32,$(K32SRC),$(KERNEL32_FLAGS)))
 $(B)/obj/KERNEL32/w32/kernel32/nls.o: $(B)/cptab.h
 $(B)/obj/KERNEL32/w32/kernel32/dosvm.o: $(B)/dosvmstub.h
+$(eval $(call code_order,KERNEL32.DLL,w32/kernel32/order.txt))
 $(B)/KERNEL32.DLL: $(KERNEL32_OBJS) w32/kernel32/kernel32.def
 	$(MINGW) $(KERNEL32_FLAGS) \
 		-Wl,--image-base,0xBFF70000 -Wl,--kill-at -Wl,-e,_k32_entry -Wl,--disable-dynamicbase \
@@ -56,7 +57,8 @@ $(eval $(call system_dll,CRTDLL.DLL,0x78100000,w32/crtdll/crtdll.c,,w32/crtdll/c
 VIDEO_CHIPS := $(addprefix w32/gdi32/,cirrus.c ct.c mach64.c neomagic.c radeon.c)
 GDISRC := $(filter-out $(VIDEO_CHIPS),$(wildcard w32/gdi32/*.c)) w32/lib/advreg.c w32/lib/mini.c w32/lib/vendor.c
 
-$(eval $(call system_dll,GDI32.DLL,0xBF800000,$(GDISRC),,,-O2))
+$(eval $(call code_order,GDI32.DLL,w32/gdi32/order.txt))
+$(eval $(call system_dll,GDI32.DLL,0xBF800000,$(GDISRC),,,-O2 $(call code_order_flags,GDI32.DLL)))
 
 # W98TTF.DLL: the TrueType rasterizer GDI32 loads when there are TrueType
 # fonts (w32/w98ttf, docs/NLS.md): FreeType from scripts/freetype.sh
@@ -87,7 +89,8 @@ $(eval $(call system_dll,W98TTF.DLL,0xBF000000,w32/w98ttf/ttlibc.c w32/lib/mini.
 USERSRC := $(wildcard w32/user32/*.c) w32/lib/advreg.c w32/lib/mini.c w32/lib/vendor.c
 $(eval $(call resource,user32,w32/user32/user32.rc $(ICONS)))
 
-$(eval $(call system_dll,USER32.DLL,0xBF900000,$(USERSRC),gdi32,$(B)/user32.res.o))
+$(eval $(call code_order,USER32.DLL,w32/user32/order.txt))
+$(eval $(call system_dll,USER32.DLL,0xBF900000,$(USERSRC),gdi32,$(B)/user32.res.o,$(call code_order_flags,USER32.DLL)))
 
 # WINMM.DLL: multimedia timers, waveOut on the Sound Blaster, mixer, MIDI
 # (w32/winmm), in the shared arena at 0BF600000h

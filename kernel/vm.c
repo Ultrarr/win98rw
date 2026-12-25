@@ -1884,6 +1884,8 @@ static void vm_fork(struct regs *r)
     u32 id = c->id;
     memset(c, 0, sizeof *c);
     c->id = id;
+    if (!vmm_vm_room(c))
+        goto fail;
     if (!conv_alloc(c, b >> 12, end >> 12)) {
         kprintf("vm: no %u KiB below 16 MiB for a new VM, %u KiB free\n", n * 4, mm_phys_free_frames() * 4);
         goto fail;

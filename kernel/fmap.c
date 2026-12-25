@@ -72,6 +72,7 @@ struct fseg {
 };
 
 static struct ffile files[MAX_FILES];
+static u32 files_top;               /* no used one from here on */
 static struct fseg *segs;           /* kernel heap; id - 1 */
 static u32 nsegs, segs_cap, seg_hint;
 static u32 st_read, st_fail, st_segs;
@@ -247,8 +248,8 @@ static u32 page_part(const struct fseg *s, struct ffile *f, uptr lin, u32 *pos)
     return *pos >= size ? 0 : n < size - *pos ? n : size - *pos;
 }
 
-/* A page of segment id (the one at lin) into dst, a zeroed frame: 0, or -1
- * if it cannot be read now */
+/* A page of segment id (the one at lin) into dst, a frame with anything in it:
+ * 0, or -1 if it cannot be read now */
 int fmap_read(u32 id, uptr lin, void *dst)
 {
     struct fseg *s = seg_of(id);
@@ -258,6 +259,8 @@ int fmap_read(u32 id, uptr lin, void *dst)
         return -1;
     }
     u32 pos, n = page_part(s, f, lin, &pos);
+    if (!n)
+        memset(dst, 0, 4096);
     if (n && f->node && !s->image && kfs_node_range(f->node, pos, n)) {
         st_fail++;                  /* a view's page with locked bytes, as on Windows 98 */
         return -1;
@@ -268,6 +271,8 @@ int fmap_read(u32 id, uptr lin, void *dst)
             st_fail++;
             return -1;
         }
+        if (n < 4096)
+            memset((u8 *)dst + n, 0, 4096 - n);
     } else if (n) {                 /* the rest reads as zero */
         if (!f->ext && find_runs(f)) {
             st_fail++;
@@ -392,7 +397,7 @@ static int map_pages(uptr lin, u32 npages, u32 h, u32 off, u32 len, int image)
     if (!n.node && !(n.vol = ifs_cd_file(h, &n.dev, &place.lba, &n.size)) && !(n.h = ifs_page_file(h) ? h : 0))
         return -1;
     int fi = -1;
-    for (u32 i = 0; i < MAX_FILES; i++)
+    for (u32 i = 0; i < files_top && fi < 0; i++)
         if (n.node ? files[i].node == n.node : n.h ? files[i].h == n.h :
             files[i].vol == n.vol && files[i].ext[0].lba == place.lba)
             fi = (int)i;
@@ -423,6 +428,8 @@ static int map_pages(uptr lin, u32 npages, u32 h, u32 off, u32 len, int image)
             return -1;
         }
         files[fi] = n;
+        if ((u32)fi >= files_top)
+            files_top = (u32)fi + 1;
     }
     struct ffile *f = &files[fi];
     u32 id = seg_new();
@@ -438,12 +445,7 @@ static int map_pages(uptr lin, u32 npages, u32 h, u32 off, u32 len, int image)
     s->file = (u16)(fi + 1);
     s->image = (u8)image;
     s->refs = 0;
-    u32 got = 0;
-    for (u32 i = 0; i < npages; i++) {
-        u32 *pte = mm_pte_ptr(lin + i * 4096);
-        if (pte && mm_pte_to_file(pte, id))
-            got++;
-    }
+    u32 got = mm_pages_to_file(lin, npages, id);
     if (!got) {
         if (!f->segs)
             file_free(f);
