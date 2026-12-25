@@ -1227,7 +1227,7 @@ static struct module *load_file(const char *path, DWORD *err, int *fresh)
             *m = *v;
             m->name = path_base(m->path);
             m->path_at = m->path;
-            m->attached = m->attach_seq = m->pinned = m->imp = 0;
+            m->attached = m->attach_seq = m->pinned = m->drop = m->imp = 0;
             m->refs = 1;
             m->ndeps = 0;
             m->deps = NULL;
@@ -1854,7 +1854,9 @@ static void mod_detach(struct module *m)
 {
     if (m->attached && m->is_dll && m->entry) {
         m->attached = 0;
+        cur->detaching++;
         call_dllmain(m, DLL_PROCESS_DETACH);
+        cur->detaching--;
     }
 }
 
@@ -1892,15 +1894,31 @@ static void mod_free(struct module *m)
     user_module_end(base);
 }
 
+/* what lost its last reference while a DLL was being detached */
+static void drop_freed(void)
+{
+    struct module *m = cur->detaching ? NULL : cur->mods;
+    while (m) {
+        int *imp, drop = m->drop && !*refs_of(m, &imp);
+        m->drop = 0;
+        if (drop) {
+            mod_free(m);
+            m = cur->mods;              /* the list has changed */
+        } else
+            m = m->next;
+    }
+}
+
 /* A load has failed: nothing half loaded stays to be found by the next
  * LoadLibrary of the same name. A shared module stays if another process
  * has taken it meanwhile. */
 static void load_undo(struct module *m)
 {
     int *imp;
-    if (!m->shared)
+    if (!m->shared) {
         mod_free(m);
-    else if (m->users <= (refs_of(m, &imp) ? 1 : 0)) {
+        drop_freed();
+    } else if (m->users <= (refs_of(m, &imp) ? 1 : 0)) {
         mod_detach(m);
         mod_drop(m);
     }
@@ -1908,7 +1926,11 @@ static void load_undo(struct module *m)
 
 /* The process's references: what its imports hold stays, whatever the
  * program does (Windows 98 SE lets it take that away too, and it crashes).
- * FALSE: it has none. */
+ * FALSE: it has none. Also when a DLL frees its last one of another DLL
+ * while it is detached itself: that DLL stays callable until the detach is
+ * over, and until the end when the process ends, as on Windows 98 SE
+ * (ATI's Direct3D driver frees its helpers there, and the 16-bit driver
+ * calls them once more when the mode is restored). */
 BOOL pe_free(struct module *m)
 {
     int *imp, *refs = refs_of(m, &imp);
@@ -1919,9 +1941,14 @@ BOOL pe_free(struct module *m)
     if (m == exe_mod || *refs <= *imp || (m->pinned && *refs == 1))
         return TRUE;
     if (!--*refs) {
-        if (!m->shared)
+        if (!m->shared && cur->detaching) {
+            m->drop = 1;
+            return FALSE;
+        }
+        if (!m->shared) {
             mod_free(m);
-        else
+            drop_freed();
+        } else
             user_module_end(m->base);
     }
     return TRUE;

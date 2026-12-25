@@ -488,6 +488,16 @@ struct cv {
     float u0, v0, u1, v1;
 };
 
+/* a vertex that geom_process left in clip space, wherever it lands */
+void geom_to_screen(struct device *d, struct tlv *t)
+{
+    float iw = 1.0f / t->rhw;
+    t->x = t->x * iw * d->vp_scale[0] + d->vp_off[0];
+    t->y = t->y * iw * d->vp_scale[1] + d->vp_off[1];
+    t->z = t->z * iw * d->vp_scale[2] + d->vp_off[2];
+    t->rhw = iw;
+}
+
 /* the clip codes of a vertex on the screen; depth: with a depth buffer */
 WORD geom_screen_code(const struct tlv *t, float x0, float y0, float x1, float y1, int depth)
 {
@@ -564,7 +574,8 @@ static void lerp(struct cv *o, const struct cv *a, const struct cv *b, float t)
  * give other pixels (D3DPROBE, "outside", "clipped" and "far slope").
  * Each plane takes the edges from the first one on and emits the point on
  * the plane and the end of the edge; the next plane, and the result,
- * begin with the last two of these vertices. */
+ * begin with the last two of these vertices. A plane that has nothing
+ * beyond it any more is left out: it does not turn the order. */
 int geom_clip_tri(struct device *d, struct tlv *in[3], const WORD codes[3], struct tlv *out, int max)
 {
     static const BYTE order[6] = { 4, 5, 0, 1, 3, 2 };  /* front, back, left, right, bottom, top */
@@ -578,13 +589,22 @@ int geom_clip_tri(struct device *d, struct tlv *in[3], const WORD codes[3], stru
         if (!(all & (1 << p)))
             continue;
         struct cv *src = buf[cur], *dst = buf[cur ^ 1];
-        int m = 0;
+        int m = 0, beyond = 0;
+        for (int i = 0; i < n; i++)
+            beyond |= plane_dist(d, &src[i], p, d->guard) < 0;
+        if (!beyond)
+            continue;
         for (int i = 0; i < n && m < 19; i++) {
             struct cv *a = &src[(first + i) % n], *b = &src[(first + i + 1) % n];
             float da = plane_dist(d, a, p, d->guard), db = plane_dist(d, b, p, d->guard);
             if ((da >= 0) != (db >= 0)) {
                 struct cv *c = &dst[m++];
-                lerp(c, a, b, da / (da - db));
+                /* from the vertex outside to the one inside, as SE: the
+                 * other way the colour can be cut one step lower */
+                if (da >= 0)
+                    lerp(c, b, a, db / (db - da));
+                else
+                    lerp(c, a, b, da / (da - db));
                 /* on the plane, not a rounding beside it */
                 switch (p) {
                 case 0: c->x = -d->guard * c->w; break;

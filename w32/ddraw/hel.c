@@ -895,6 +895,30 @@ static HRESULT wait_for_blt(struct surface *s)
     return status.ddRVal == DDERR_UNSUPPORTED ? DD_OK : status.ddRVal;
 }
 
+/* The driver's Lock waits until the chip has drawn everything into the
+ * surface, triangles too, which GetBltStatus does not count. A driver may
+ * also keep a texture in an order of its own (BASE for the Rage Pro tiles
+ * some): its Lock gives rows and its Unlock puts them back, so the CPU
+ * reaches the texels only between the two. */
+int pixels_open(struct surface *s, struct bsurf *b)
+{
+    if (!s->in_vram || !native_active())
+        return 0;
+    DDHAL_LOCKDATA l = { &dd_gbl, &s->lcl, FALSE, { 0, 0, 0, 0 }, NULL, DD_OK, NULL, DDLOCK_WAIT };
+    ddrv->surf.Lock(&l);
+    if (FAILED(l.ddRVal) || !l.lpSurfData)
+        return 0;
+    b->bits = l.lpSurfData;
+    b->pitch = s->gbl.lPitch;
+    return 1;
+}
+
+void pixels_close(struct surface *s)
+{
+    DDHAL_UNLOCKDATA u = { &dd_gbl, &s->lcl, DD_OK, NULL };
+    ddrv->surf.Unlock(&u);
+}
+
 /* A blit with a FourCC texture in system memory. SE does not fill them.
  * YUV ones are only written whole. S_FALSE: an ordinary copy. */
 static HRESULT fourcc_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT *sr, DWORD flags,
@@ -922,11 +946,66 @@ static HRESULT fourcc_blt(struct surface *d, const RECT *dr, struct surface *s, 
     return dxt_blt(d, dr, s, sr, mirror, clips);
 }
 
+/* the blit itself, on the pixels ds and ss */
+static HRESULT cpu_blt(struct surface *d, struct bsurf ds, const RECT *dr, struct surface *s, struct bsurf ss,
+                       const RECT *sr, DWORD flags, const DDBLTFX *fx, struct blt_keys keys, struct clip_iter *clips)
+{
+    DWORD dw = (DWORD)dr->right - (DWORD)dr->left, dh = (DWORD)dr->bottom - (DWORD)dr->top;
+    if (flags & (DDBLT_COLORFILL | DDBLT_DEPTHFILL)) {
+        blt_fill(&ds, dr->left, dr->top, dw, dh, (flags & DDBLT_COLORFILL) ? fx->dwFillColor : fx->dwFillDepth);
+        return DD_OK;
+    }
+    if ((flags & DDBLT_ROP) && fx->dwROP != SRCCOPY) {
+        if (fx->dwROP != BLACKNESS && fx->dwROP != WHITENESS)
+            return DDERR_NORASTEROPHW;
+        blt_fill(&ds, dr->left, dr->top, dw, dh, fx->dwROP == BLACKNESS ? 0 : key_mask(d));
+        return DD_OK;
+    }
+    if (!s)
+        return DDERR_INVALIDPARAMS;
+    DWORD mirror = (flags & DDBLT_DDFX) ? fx->dwDDFX & (DDBLTFX_MIRRORLEFTRIGHT | DDBLTFX_MIRRORUPDOWN) : 0;
+    int stretch = dw != (DWORD)(sr->right - sr->left) || dh != (DWORD)(sr->bottom - sr->top);
+    if (stretch && keys.dst && d->in_vram && s->in_vram && native_active() &&
+        !(ddrv->caps.dwCaps & DDCAPS_BLTSTRETCH))
+        return DDERR_NOSTRETCHHW;
+    RECT overlap;
+    int shared = ds.bits == ss.bits && (ds.pitch != ss.pitch || rc_and(&overlap, dr, sr));
+    int general = clips || mirror || stretch ||
+        (keys.src && keys.dst) || key_range(keys.src) || key_range(keys.dst) ||
+        ((keys.src || keys.dst) && shared);
+    if (!general && !keys.src && !keys.dst) {
+        blt_copy(&ds, dr->left, dr->top, &ss, sr->left, sr->top, dw, dh);
+        return DD_OK;
+    }
+    DWORD mask = key_mask(d);
+    DWORD key = keys.src ? keys.src->dwColorSpaceLowValue : 0;
+    DWORD caps = DDSCAPS_SYSTEMMEMORY | DDSCAPS_OFFSCREENPLAIN;
+    int select = mirror || (shared && (keys.src || stretch));
+    if ((disp.flags & W98RW_DISP_DRIVER) && (select || (keys.src && ds.bpp == 4)) &&
+        (d->desc.ddsCaps.dwCaps & s->desc.ddsCaps.dwCaps & caps) == caps) {
+        const DDPIXELFORMAT *pf = &s->desc.ddpfPixelFormat;
+        if (select)
+            image_depth = selected_depth = pf->dwRGBBitCount;
+        if (ds.bpp == 4 && keys.src && !keys.dst && !key_range(keys.src) &&
+            pf->dwFlags == DDPF_RGB && d->desc.ddpfPixelFormat.dwFlags == DDPF_RGB &&
+            pf->dwRBitMask == 0xFF0000 && pf->dwGBitMask == 0xFF00 && pf->dwBBitMask == 0xFF) {
+            int whole = !general && dw == s->desc.dwWidth && dh == s->desc.dwHeight;
+            mask = source_mask(s, &key, whole);
+        }
+    }
+    if (general)
+        return blt_general(&ds, dr, &ss, sr, flags, mirror, keys, mask, clips);
+    if (keys.src)
+        blt_srckey(&ds, dr->left, dr->top, &ss, sr->left, sr->top, dw, dh, key, mask);
+    else
+        blt_dstkey(&ds, dr->left, dr->top, &ss, sr->left, sr->top, dw, dh, keys.dst->dwColorSpaceLowValue, mask);
+    return DD_OK;
+}
+
 /* Both software-only blits and the hardware fallback end up here. */
 HRESULT hel_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT *sr, DWORD flags,
                 const DDBLTFX *fx, struct blt_keys keys, struct clip_iter *clips)
 {
-    struct bsurf ds = bits_of(d);
     hel_flip_wait_page(d->bits);        /* not into the page still on the screen */
     /* The HEL permits Lock on alpha textures, but cannot draw on them. */
     if (d->desc.ddpfPixelFormat.dwFlags == DDPF_ALPHA)
@@ -965,56 +1044,18 @@ HRESULT hel_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT
         if (FAILED(hr))
             return hr;
     }
-    if (flags & (DDBLT_COLORFILL | DDBLT_DEPTHFILL)) {
-        blt_fill(&ds, dr->left, dr->top, dw, dh, (flags & DDBLT_COLORFILL) ? fx->dwFillColor : fx->dwFillDepth);
-        return DD_OK;
-    }
-    if ((flags & DDBLT_ROP) && fx->dwROP != SRCCOPY) {
-        if (fx->dwROP != BLACKNESS && fx->dwROP != WHITENESS)
-            return DDERR_NORASTEROPHW;
-        blt_fill(&ds, dr->left, dr->top, dw, dh, fx->dwROP == BLACKNESS ? 0 : key_mask(d));
-        return DD_OK;
-    }
-    if (!s)
-        return DDERR_INVALIDPARAMS;
-    struct bsurf ss = bits_of(s);
-    DWORD mirror = (flags & DDBLT_DDFX) ? fx->dwDDFX & (DDBLTFX_MIRRORLEFTRIGHT | DDBLTFX_MIRRORUPDOWN) : 0;
-    int stretch = dw != (DWORD)(sr->right - sr->left) || dh != (DWORD)(sr->bottom - sr->top);
-    if (stretch && keys.dst && d->in_vram && s->in_vram && native_active() &&
-        !(ddrv->caps.dwCaps & DDCAPS_BLTSTRETCH))
-        return DDERR_NOSTRETCHHW;
-    RECT overlap;
-    int shared = ds.bits == ss.bits && (ds.pitch != ss.pitch || rc_and(&overlap, dr, sr));
-    int general = clips || mirror || stretch ||
-        (keys.src && keys.dst) || key_range(keys.src) || key_range(keys.dst) ||
-        ((keys.src || keys.dst) && shared);
-    if (!general && !keys.src && !keys.dst) {
-        blt_copy(&ds, dr->left, dr->top, &ss, sr->left, sr->top, dw, dh);
-        return DD_OK;
-    }
-    DWORD mask = key_mask(d);
-    DWORD key = keys.src ? keys.src->dwColorSpaceLowValue : 0;
-    DWORD caps = DDSCAPS_SYSTEMMEMORY | DDSCAPS_OFFSCREENPLAIN;
-    int select = mirror || (shared && (keys.src || stretch));
-    if ((disp.flags & W98RW_DISP_DRIVER) && (select || (keys.src && ds.bpp == 4)) &&
-        (d->desc.ddsCaps.dwCaps & s->desc.ddsCaps.dwCaps & caps) == caps) {
-        const DDPIXELFORMAT *pf = &s->desc.ddpfPixelFormat;
-        if (select)
-            image_depth = selected_depth = pf->dwRGBBitCount;
-        if (ds.bpp == 4 && keys.src && !keys.dst && !key_range(keys.src) &&
-            pf->dwFlags == DDPF_RGB && d->desc.ddpfPixelFormat.dwFlags == DDPF_RGB &&
-            pf->dwRBitMask == 0xFF0000 && pf->dwGBitMask == 0xFF00 && pf->dwBBitMask == 0xFF) {
-            int whole = !general && dw == s->desc.dwWidth && dh == s->desc.dwHeight;
-            mask = source_mask(s, &key, whole);
-        }
-    }
-    if (general)
-        return blt_general(&ds, dr, &ss, sr, flags, mirror, keys, mask, clips);
-    if (keys.src)
-        blt_srckey(&ds, dr->left, dr->top, &ss, sr->left, sr->top, dw, dh, key, mask);
-    else
-        blt_dstkey(&ds, dr->left, dr->top, &ss, sr->left, sr->top, dw, dh, keys.dst->dwColorSpaceLowValue, mask);
-    return DD_OK;
+    struct bsurf ds = bits_of(d), ss = { 0 };
+    if (s)
+        ss = bits_of(s);
+    int dopen = pixels_open(d, &ds), sopen = s && s != d && pixels_open(s, &ss);
+    if (s == d)
+        ss = ds;
+    HRESULT hr = cpu_blt(d, ds, dr, s, ss, sr, flags, fx, keys, clips);
+    if (sopen)
+        pixels_close(s);
+    if (dopen)
+        pixels_close(d);
+    return hr;
 }
 
 static DWORD PASCAL hel_Blt(LPDDHAL_BLTDATA d)

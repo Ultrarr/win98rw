@@ -598,6 +598,7 @@ static ULONG WINAPI vb_Release(void *This)
         return 0;
     ULONG r = (ULONG)--b->ref;
     if (!r) {
+        mem_free(b->codes);
         mem_free(b->data);
         mem_free(b);
     }
@@ -641,6 +642,11 @@ static void tlv_store(BYTE *o, DWORD fvf, const struct tlv *t)
     }
 }
 
+/* As Windows 98 SE (D3DPROBE, "process"): with D3DVOP_CLIP a vertex outside
+ * the clip volume stays in clip space, moved to 0 <= x, y <= w, and the
+ * buffer remembers which ones these are, also when the program writes over
+ * them. Without it, or in a D3DVBCAPS_DONOTCLIP buffer, every vertex is
+ * brought to the screen. */
 static HRESULT process(struct vbuf *dst, DWORD op, DWORD di, DWORD n, const struct vsrc *src, DWORD si,
                        struct device *d, DWORD flags)
 {
@@ -649,6 +655,10 @@ static HRESULT process(struct vbuf *dst, DWORD op, DWORD di, DWORD n, const stru
     if (!d || di + n > dst->desc.dwNumVertices)
         return DDERR_INVALIDPARAMS;
     geom_update(d);
+    int clip = (op & D3DVOP_CLIP) && !(dst->desc.dwCaps & D3DVBCAPS_DONOTCLIP);
+    if (clip && !dst->codes && !(dst->codes = mem_alloc(dst->desc.dwNumVertices * sizeof *dst->codes)))
+        return DDERR_OUTOFMEMORY;
+    int fog = d->rs[D3DRENDERSTATE_FOGENABLE] && d->rs[D3DRENDERSTATE_FOGVERTEXMODE] != D3DFOG_NONE;
     int light = (op & D3DVOP_LIGHT) && (src->fvf & D3DFVF_NORMAL) && d->rs[D3DRENDERSTATE_LIGHTING];
     for (DWORD i = 0; i < n; i++) {
         struct tlv t;
@@ -656,9 +666,19 @@ static HRESULT process(struct vbuf *dst, DWORD op, DWORD di, DWORD n, const stru
         geom_process(d, src, si + i, 1, &t, &code, light);
         if (!light && !(src->fvf & D3DFVF_DIFFUSE))
             t.diffuse = 0xFFFFFFFF;
+        if (!light && !fog && !(src->fvf & D3DFVF_SPECULAR))
+            t.specular = 0;
+        if (code && clip) {
+            t.x = (t.x + t.rhw) / 2;
+            t.y = (t.y + t.rhw) / 2;
+        } else if (code) {
+            geom_to_screen(d, &t);
+            code = 0;
+        }
+        if (dst->codes)
+            dst->codes[di + i] = code;
         tlv_store(dst->data + (di + i) * dst->stride, dst->desc.dwFVF, &t);
     }
-    dst->processed = 1;
     return D3D_OK;
 }
 

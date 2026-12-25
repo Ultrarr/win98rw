@@ -37,6 +37,8 @@ $(eval $(call probe,DEVPROBE,devprobe/devprobe,,advapi32))
 $(eval $(call probe,VMPROBE,vmprobe/vmprobe,,ddraw))
 # Direct3D through the display driver's HAL (docs/directx/d3d.md).
 $(eval $(call probe,D3DPROBE,d3dprobe/d3dprobe,,ddraw))
+# Focus and device windows of DirectDraw (docs/directx/ddraw.md).
+$(eval $(call probe,COOPWIN,coopwin/coopwin,,ddraw))
 # DirectDraw's answers with a display driver that has no HAL.
 $(eval $(call probe,NOHAL,nohal/nohal,,ddraw))
 # DirectDraw HAL start (DriverInit) from Win32 on the active screen.

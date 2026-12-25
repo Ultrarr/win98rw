@@ -22,7 +22,10 @@ as `W98RW SB16.VXD`, then `SBTEST /V`.
 `W32RUN SNDTEST` checks our `WINMM.DLL`: timers (`timeGetTime`,
 `timeSetEvent`), `waveOut` sound output, `PlaySound`, the mixer and
 `mmio` (a file longer than its 8 KiB buffer read through `mmioGetInfo`
-and `mmioAdvance`, whose flags are 0 for reading: `MMIO_READ` is 0).
+and `mmioAdvance`, whose flags are 0 for reading: `MMIO_READ` is 0;
+checks 67 and 68: `mmioOpen` without a name takes the open file in
+`adwInfo[0]` from its present position and without a buffer, and
+`mmioClose` with `MMIO_FHOPEN` leaves it open, as Rally's music needs).
 WINMM looks for a card in this order:
 
 | Chip | Laptops | How it is found | In QEMU |

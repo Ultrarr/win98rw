@@ -576,7 +576,9 @@ What Windows 98 SE does, and win98rw too:
   `LOAD_WITH_ALTERED_SEARCH_PATH`.
 - **`FreeLibrary`** counts for each process. The last one detaches the DLL
   and then frees the DLLs that only it imported. One more gives `FALSE` and
-  error 6.
+  error 6. A DLL that frees another one in its `DLL_PROCESS_DETACH` gets
+  `FALSE`, and that one stays callable until the detach is over, or until
+  the end when the process ends (measured on SE; W32TEST check 162).
 - `NAME.` stands for the file `NAME`, or for `NAME.DLL` without one.
 
 System DLLs in the shared area exist once for all processes, so they and

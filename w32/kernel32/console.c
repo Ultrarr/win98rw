@@ -32,6 +32,7 @@ static struct sb {
 } sbs[MAX_SB];
 static int active;                  /* the screen buffer on screen */
 static int text_ok;                 /* the VM is in a text mode */
+static int retake;                  /* the GUI has left the display */
 static u32 vid_base;
 static u16 vid_w, vid_h;
 static u8 vid_page, char_h;
@@ -187,11 +188,49 @@ static void sb_show(int i, int on)
     }
 }
 
+/* The buffer is what the text screen shows now. */
+static void take_screen(struct sb *b)
+{
+    u16 pos = bda16(0x50 + vid_page * 2u);
+    u16 shape = bda16(0x60);
+    u16 *vid = (u16 *)low(vid_base);
+    b->attr = (u16)(vid[(u32)(pos >> 8) * vid_w + (pos & 0xFF)] >> 8);
+    if (!b->attr)
+        b->attr = 0x07;
+    b->mem = vid;
+    b->onscreen = 1;
+    b->cpos.X = (SHORT)(pos & 0xFF);
+    b->cpos.Y = (SHORT)(pos >> 8);
+    if (b->cpos.X >= b->w) b->cpos.X = 0;
+    if (b->cpos.Y >= b->h) b->cpos.Y = (SHORT)(b->h - 1);
+    b->ci.bVisible = !(shape & 0x2000);
+    u32 lines = (u32)(shape & 0x1F) - ((shape >> 8) & 0x1F) + 1;
+    b->ci.dwSize = lines > 0 && lines <= char_h ? lines * 100 / char_h : 12;
+    if (b->ci.dwSize < 1)
+        b->ci.dwSize = 1;
+}
+
+/* the text screen is back after the GUI */
+static void screen_back(struct sb *b)
+{
+    probe_screen();
+    if (!text_ok)
+        return;
+    retake = 0;
+    if (b->mem)
+        HeapFree(W98RW_SharedHeap(), 0, b->mem);
+    b->w = vid_w;
+    b->h = vid_h;
+    take_screen(b);
+}
+
 static struct sb *sb_get(int o)
 {
     if (o < 0 || o >= MAX_SB || !sbs[o].used)
         return fail_null(ERROR_INVALID_HANDLE);
     struct sb *b = &sbs[o];
+    if (retake && o == active && !b->onscreen)
+        screen_back(b);
     if (!b->mem && !(b->mem = heap_cells((u32)b->w * b->h, b->attr)))
         return fail_null(ERROR_NOT_ENOUGH_MEMORY);                /* buffer 0 in a graphics mode */
     return b;
@@ -517,25 +556,8 @@ static void con_setup(void)
     b->mode = ENABLE_PROCESSED_OUTPUT | ENABLE_WRAP_AT_EOL_OUTPUT;
     b->ci.dwSize = 12;
     b->ci.bVisible = TRUE;
-    if (text_ok) {
-        u16 pos = bda16(0x50 + vid_page * 2u);
-        u16 shape = bda16(0x60);
-        u16 *vid = (u16 *)low(vid_base);
-        b->attr = (u16)(vid[(u32)(pos >> 8) * vid_w + (pos & 0xFF)] >> 8);
-        if (!b->attr)
-            b->attr = 0x07;
-        b->mem = vid;
-        b->onscreen = 1;
-        b->cpos.X = (SHORT)(pos & 0xFF);
-        b->cpos.Y = (SHORT)(pos >> 8);
-        if (b->cpos.X >= b->w) b->cpos.X = 0;
-        if (b->cpos.Y >= b->h) b->cpos.Y = (SHORT)(b->h - 1);
-        b->ci.bVisible = !(shape & 0x2000);
-        u32 lines = (u32)(shape & 0x1F) - ((shape >> 8) & 0x1F) + 1;
-        b->ci.dwSize = lines > 0 && lines <= char_h ? lines * 100 / char_h : 12;
-        if (b->ci.dwSize < 1)
-            b->ci.dwSize = 1;
-    }
+    if (text_ok)
+        take_screen(b);
     struct rm r = { 0 };
     r.eax = 0x6601;
     if (!dos(&r) && ((r.ebx & 0xFFFF) == 437 || (r.ebx & 0xFFFF) == 866))
@@ -573,6 +595,22 @@ HANDLE con_std(u32 i)
     if (!std_is_console(i, i != 0))
         return NULL;
     return con_handle(i == 0 ? OBJ_INPUT : active);
+}
+
+/* The GUI takes the display or leaves it. Meanwhile the console is kept in
+ * memory: B8000h may be a piece of the frame buffer then (BASE.DRV). GDI32
+ * sets the text mode after it has left, so sb_get looks for it. */
+void con_display(int gui)
+{
+    struct sb *b = &sbs[active];
+    retake = !gui;
+    if (!gui)
+        return;
+    text_ok = 0;
+    if (b->onscreen) {
+        b->mem = NULL;                  /* sb_get makes one when it is needed */
+        b->onscreen = 0;
+    }
 }
 
 void con_exit(void)

@@ -388,7 +388,8 @@ The frames come from AVIFIL32's `IGetFrame` and go into the surface
 through the surface's DC with DrawDib, so any surface format the DC can
 take works, stretched to the sample's rectangle. The sound plays on the
 file's MCI `avivideo` device with its video off (the driver then decodes
-no frames). `GetFormat` gives the video's size in the display's pixel
+no frames, and as on SE `play` does not show its window). The cooperative
+level of a DirectDraw object that the program passes in stays as it is. `GetFormat` gives the video's size in the display's pixel
 format unless `SetFormat` set another; a sample made without a surface
 gets a system memory surface of that format.
 

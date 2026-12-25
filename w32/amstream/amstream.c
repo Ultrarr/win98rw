@@ -339,9 +339,13 @@ static HRESULT WINAPI vs_get_dd(IDirectDrawMediaStream *s, IDirectDraw **out)
     struct vstream *v = VS(s);
     if (!out)
         return E_POINTER;
-    if (!v->dd && FAILED(DirectDrawCreate(NULL, &v->dd, NULL))) {
-        *out = NULL;
-        return E_FAIL;
+    if (!v->dd) {
+        if (FAILED(DirectDrawCreate(NULL, &v->dd, NULL))) {
+            *out = NULL;
+            return E_FAIL;
+        }
+        /* only our own: the program's object keeps its exclusive mode */
+        IDirectDraw_SetCooperativeLevel(v->dd, NULL, DDSCL_NORMAL);
     }
     *out = com_ref(v->dd);
     return S_OK;
@@ -371,7 +375,6 @@ static HRESULT WINAPI vs_create_sample(IDirectDrawMediaStream *s, IDirectDrawSur
         IDirectDraw *dd;
         if (FAILED(vs_get_dd(s, &dd)))
             return E_FAIL;
-        IDirectDraw_SetCooperativeLevel(dd, NULL, DDSCL_NORMAL);
         desc_of(v, &d);
         HRESULT hr = IDirectDraw_CreateSurface(dd, &d, &surf, NULL);
         IDirectDraw_Release(dd);

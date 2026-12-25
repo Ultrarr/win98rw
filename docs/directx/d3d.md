@@ -109,7 +109,9 @@ remains open. A successful HAL enumeration alone says nothing about the
 pixels. `D3DPROBE.EXE` lists the devices with all their caps and draws
 small scenes; its log is compared with Windows 98 SE line by line. BASE and
 ATIR3 on Rage Pro AGP and PCI give SE's lines except for
-[known differences](../cleanroom/d3dhal.md#what-still-differs).
+[known differences](../cleanroom/d3dhal.md#what-still-differs). `/B` draws only
+the scenes with clipped vertices and vertex buffers.
+[Games](../GAMES.md#direct3d-games-on-the-rage-pro-pci) run on both drivers.
 
 Run `D3DTEST /H` on a 16-bit desktop. It requests the HAL by GUID,
 checks a triangle crossing the right viewport edge on a 512x128 target,
