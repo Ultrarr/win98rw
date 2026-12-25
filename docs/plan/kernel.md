@@ -77,7 +77,7 @@ Done:
   a DOS VM that touches the Sound Blaster first has it until its program
   ends, WINMM while it plays or records; the others do not see the card
   or are told it is busy.
-- The swap file grows when programs commit more than it holds, while the others run (#793), up to half
+- The swap file grows when programs commit more than it holds, while the others run (#794), up to half
   of the drive's room and 1024 MiB (`SWAPGROW`, on by default,
   [SWAP.md](../SWAP.md#growing)); the shell says when a program cannot start
   for lack of memory (#192). A page table emptied by a release is freed
