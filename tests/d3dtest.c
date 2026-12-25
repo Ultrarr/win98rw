@@ -2220,6 +2220,127 @@ static BYTE *lock_drawn(IDirectDrawSurface7 *s, LONG *pitch)
     return lock7(s, pitch);
 }
 
+/* The same scene from the program's memory and from a vertex buffer: many
+ * small indexed draws, with little or nothing changed between them. The
+ * two take different ways through D3DIM.DLL and must give the same picture. */
+static void t_buffers(IDirectDraw7 *dd, IDirect3D7 *d3d, IDirect3DDevice7 *dev, IDirectDrawSurface7 *rt, int w, int h)
+{
+    enum { NV = 700, NI = 300 };
+    static struct tl v[NV];
+    static WORD idx[NI + 1], first[512 * 128];
+    IDirect3DVertexBuffer7 *vb = NULL;
+    IDirectDrawSurface7 *tex[2] = { checker_texture(dd, 0xF800, 0x07E0), checker_texture(dd, 0x001F, 0xFFFF) };
+    D3DVERTEXBUFFERDESC bd = { sizeof bd, D3DVBCAPS_SYSTEMMEMORY, TL_FVF, NV };
+    HR(IDirect3D7_CreateVertexBuffer(d3d, &bd, &vb, 0), D3D_OK);
+    if (!vb || !tex[0] || !tex[1] || w * h > 512 * 128)
+        goto done;
+    rnd_state = 99;
+    for (int i = 0; i < NV; i++) {
+        v[i] = tv((float)(rnd() % (DWORD)w), (float)(rnd() % (DWORD)h), i % 5 ? (float)(rnd() % 1000) / 1000 : 1,
+                  0xff000000 | rnd() << 8 | (rnd() & 0xff), (float)(rnd() % 40) / 10, (float)(rnd() % 40) / 10);
+    }
+    void *p;
+    HR(IDirect3DVertexBuffer7_Lock(vb, DDLOCK_WAIT, &p, NULL), D3D_OK);
+    memcpy(p, v, sizeof v);
+    HR(IDirect3DVertexBuffer7_Unlock(vb), D3D_OK);
+    rs(dev, D3DRENDERSTATE_CULLMODE, D3DCULL_NONE);
+    rs(dev, D3DRENDERSTATE_CLIPPING, FALSE);
+    rs(dev, D3DRENDERSTATE_ZENABLE, TRUE);
+    rs(dev, D3DRENDERSTATE_ZWRITEENABLE, TRUE);
+    rs(dev, D3DRENDERSTATE_ZFUNC, D3DCMP_LESSEQUAL);
+    for (int buffer = 0; buffer < 2; buffer++) {
+        rnd_state = 7;
+        HR(IDirect3DDevice7_Clear(dev, 0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xff000040, 1, 0), D3D_OK);
+        tss(dev, 0, D3DTSS_COLOROP, D3DTOP_MODULATE);
+        tss(dev, 0, D3DTSS_ADDRESS, D3DTADDRESS_WRAP);
+        rs(dev, D3DRENDERSTATE_SHADEMODE, D3DSHADE_GOURAUD);
+        HR(IDirect3DDevice7_SetTexture(dev, 0, tex[0]), D3D_OK);
+        HR(IDirect3DDevice7_BeginScene(dev), D3D_OK);
+        for (int i = 0; i < 300; i++) {
+            DWORD what = rnd() % 16, n = i == 150 ? NI : 3 + rnd() % (i % 7 ? 12 : 60);
+            DWORD span = i == 150 ? NV : 4 + rnd() % 100, low = rnd() % (NV - span + 1);
+            DWORD start = i % 3 ? 0 : rnd() % (low + 1), nv = i % 3 ? NV : low + span - start;
+            D3DPRIMITIVETYPE pt = i % 4 == 1 ? D3DPT_TRIANGLESTRIP : i % 4 == 2 ? D3DPT_TRIANGLEFAN : D3DPT_TRIANGLELIST;
+            WORD *ix = idx + i % 2;             /* the odd draws' indices lie across DWORDs */
+            for (DWORD k = 0; k < n; k++)
+                ix[k] = (WORD)(low - start + rnd() % span);
+            if (what < 6)
+                HR(IDirect3DDevice7_SetTexture(dev, 0, what == 5 ? NULL : tex[what & 1]), D3D_OK);
+            if (what == 6 || what == 7)
+                tss(dev, 0, D3DTSS_COLOROP, what == 6 ? D3DTOP_SELECTARG2 : D3DTOP_MODULATE);
+            if (what == 8)
+                tss(dev, 0, D3DTSS_ADDRESS, i & 1 ? D3DTADDRESS_CLAMP : D3DTADDRESS_WRAP);
+            if (what == 9 || what == 10)
+                tss(dev, 0, D3DTSS_ADDRESSU, what == 9 ? D3DTADDRESS_CLAMP : D3DTADDRESS_WRAP);
+            if (what == 11)
+                rs(dev, D3DRENDERSTATE_SHADEMODE, i & 1 ? D3DSHADE_FLAT : D3DSHADE_GOURAUD);
+            if (what == 12) {                   /* a recorded state is not a set one */
+                DWORD block = 0;
+                HR(IDirect3DDevice7_BeginStateBlock(dev), D3D_OK);
+                tss(dev, 0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+                HR(IDirect3DDevice7_EndStateBlock(dev, &block), D3D_OK);
+                if (i & 1)
+                    HR(IDirect3DDevice7_ApplyStateBlock(dev, block), D3D_OK);
+                HR(IDirect3DDevice7_DeleteStateBlock(dev, block), D3D_OK);
+            }
+            if (what == 13 && i > 100) {        /* other vertices send what waits */
+                struct xyzc t[] = { { -.1f, -.1f, .5f, 0xffffff00 }, { .1f, -.1f, .5f, 0xffff00ff }, { 0, .1f, .5f, 0xff00ffff } };
+                rs(dev, D3DRENDERSTATE_LIGHTING, FALSE);
+                HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLELIST, D3DFVF_XYZ | D3DFVF_DIFFUSE, t, 3, 0), D3D_OK);
+            }
+            if (buffer)
+                HR(IDirect3DDevice7_DrawIndexedPrimitiveVB(dev, pt, vb, start, nv, ix, n, 0), D3D_OK);
+            else
+                HR(IDirect3DDevice7_DrawIndexedPrimitive(dev, pt, TL_FVF, v + start, nv, ix, n, 0), D3D_OK);
+        }
+        HR(IDirect3DDevice7_EndScene(dev), D3D_OK);
+        LONG pitch;
+        BYTE *at = lock_drawn(rt, &pitch);
+        if (!at)
+            break;
+        int other = 0, drawn = 0;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                WORD c = ((WORD *)(at + y * pitch))[x], *old = &first[y * w + x];
+                if (!buffer)
+                    *old = c;
+                other += c != *old;
+                drawn += c != *(WORD *)at;
+            }
+        HR(IDirectDrawSurface7_Unlock(rt, NULL), DD_OK);
+        CHECK(drawn > w * h / 4, "vertex buffer scene: %d pixels", drawn);
+        CHECK(!other, "a vertex buffer gives %d other pixels", other);
+    }
+done:
+    IDirect3DDevice7_SetTexture(dev, 0, NULL);
+    if (vb) IDirect3DVertexBuffer7_Release(vb);
+    for (int i = 0; i < 2; i++)
+        if (tex[i]) IDirectDrawSurface7_Release(tex[i]);
+}
+
+static void t_software_buffers(void)
+{
+    IDirectDraw7 *dd = NULL;
+    IDirect3D7 *d3d = NULL;
+    IDirect3DDevice7 *dev = NULL;
+    HR(DirectDrawCreateEx(NULL, (void **)&dd, &IID_IDirectDraw7, NULL), DD_OK);
+    if (!dd)
+        return;
+    HR(IDirectDraw7_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+    IDirectDrawSurface7 *rt = mk7(dd, 256, 128, 16, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE), *z = rt ? mk_z7(dd, rt, 256, 128) : NULL;
+    HR(IDirectDraw7_QueryInterface(dd, &IID_IDirect3D7, (void **)&d3d), DD_OK);
+    if (d3d && z)
+        HR(IDirect3D7_CreateDevice(d3d, &IID_IDirect3DRGBDevice, rt, &dev), D3D_OK);
+    if (dev) {
+        t_buffers(dd, d3d, dev, rt, 256, 128);
+        IDirect3DDevice7_Release(dev);
+    }
+    if (z) IDirectDrawSurface7_Release(z);
+    if (rt) IDirectDrawSurface7_Release(rt);
+    if (d3d) IDirect3D7_Release(d3d);
+    IDirectDraw7_Release(dd);
+}
+
 static void t_hardware(void)
 {
     if (on_w98rw) {
@@ -2344,6 +2465,7 @@ static void t_hardware(void)
         CHECK((centre & mask & ~steps) == (want & ~steps), "HAL centre %04x", centre);
         CHECK((corner & mask) == f.dwBBitMask, "HAL corner %04x", corner);
     }
+    t_buffers(dd, d3d, dev, rt, 512, 128);
 done:
     if (tex) IDirectDrawSurface7_Release(tex);
     if (dev) IDirect3DDevice7_Release(dev);
@@ -2383,6 +2505,7 @@ void __stdcall start(void)
         t_dx7_more();
         t_state_blocks();
         t_dx3_5_6();
+        t_software_buffers();
         /* Windows 98 lists no Ramp device from DirectX 6 on and its RGB device does not look up the 8-bit palette */
         if (on_w98rw)
             t_ramp8();

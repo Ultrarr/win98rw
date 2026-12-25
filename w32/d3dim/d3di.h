@@ -165,6 +165,8 @@ HRESULT hal_validate(struct device *d, DWORD *passes);
 void hal_mark(struct device *d);                            /* the waiting commands use the current target and textures */
 int hal_in_batch(LPDDRAWI_DDRAWSURFACE_LCL l);              /* they use l */
 void hal_batch_sent(void);
+int hal_short_draw(struct device *d);                       /* hal_before_draw, if it is only textures it knows */
+void hal_short_mark(struct device *d);
 
 /* legacy.c: execute buffers */
 LPD3DHAL_DRAWPRIMITIVESCB hal_draw_primitives(void);    /* of a DirectX 5 driver, or null */
@@ -420,6 +422,7 @@ struct device {
     /* what the driver has (pipe.c) */
     DWORD drs[RS_MAX];                  /* lpdwRStates */
     DWORD dtss[STAGES][TSS_MAX];
+    DWORD settled[STAGES][TSS_MAX];      /* a value that SetTextureStageState need do nothing about; ~0: none */
     DWORD texmap[STAGES];               /* the program's texture handles; a HAL may get a copy's instead */
     BYTE *cmd;
     DWORD cmd_len, cmd_max, last_cmd;     /* last_cmd: offset of the last command */
@@ -466,6 +469,10 @@ struct device {
     DWORD batch_fvf, batch_n;
     int batch_drawn;                    /* cmd has draws from batch */
     DWORD vstart;                       /* the current draw's first vertex there */
+    DWORD short_fvf;                    /* the last vertices of pipe_draw_short, or 0 */
+    DWORD short_size;
+    DWORD short_stages;                 /* with a texture; ~0: to be counted again */
+    DWORD marked;                       /* the batch that hal_mark was last called for */
     WORD *idx;
     DWORD idx_max;
     WORD *ridx;                         /* pipe_draw: indices from the first vertex in use */
@@ -505,6 +512,7 @@ void pipe_surface_use(LPDDRAWI_DDRAWSURFACE_LCL l);         /* send them before 
 HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *src, DWORD nv,
                   const WORD *idx, DWORD ni, DWORD flags);
 /* draw from d->tl / d->clipc as geom_process left them */
+int pipe_draw_short(struct device *d, D3DPRIMITIVETYPE pt, DWORD fvf, const BYTE *v, DWORD n, const WORD *idx, DWORD ni);
 HRESULT pipe_draw_processed(struct device *d, D3DPRIMITIVETYPE pt, DWORD nv, const WORD *idx, DWORD ni);
 int pipe_tl_reserve(struct device *d, DWORD n);
 void dev_set_lightstate(struct device *d, DWORD s, DWORD v);
