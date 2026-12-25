@@ -34,7 +34,7 @@ main_log() {
     has 'TTTEST: PASS (TrueType)' 'TTTEST: PASS (raster)' 'TTTEST: MS Sans Serif is W98RW' 'GUITEST: PASS' \
         'GUITEST: a DOS program with DPMI ran in a DOS window' 'GUITEST: Close Program ended a program that did not respond' \
         'watchdog: thread [0-9]* ended by Ctrl+Alt+Del' 'GUITEST: the watchdog ended a thread stuck in a system DLL' \
-        'PENPROBE: PASS' 'CLRPROBE: PASS' 'HATCHPRB: PASS' 'PATHPRB: PASS' 'FONTPRB: PASS' 'ROTPRB: PASS'
+        'PENPROBE: PASS' 'CLRPROBE: PASS' 'HATCHPRB: PASS' 'PATHPRB: PASS' 'FONTPRB: PASS' 'ROTPRB: PASS' 'STRINGS: PASS'
     has 'DRVINST: PASS' 'DRVFIND: PASS' 'CONTROL: PASS' 'SHELL: PASS' 'REGTEST: PASS' 'APPTEST: PASS' 'REGEDIT: PASS'
     # QEMU's VGA (1234:1111) has no driver: the standard PCI adapter of
     # Windows 98 SE, in the registry and EnumDisplayDevices (E07);

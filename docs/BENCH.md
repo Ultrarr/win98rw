@@ -8282,7 +8282,7 @@ half a minute, the same numbers every time; on SE from StartUp):
 - **More for a busy program:** a program that looks at the clock all the time next to
   another one now computes 93% of the time where it was 79% (LOWPRIO's
   `share` and `busy`); how they share is unchanged.
-- The pixels are the same: GUITEST's [strings.c](../tests/guitest/strings.c), 600 random
+- The pixels are the same: STRINGS ([strings.c](../tests/strings.c)), 600 random
   strings on the screen at 8, 16, 24 bits, with the chip, with the older chips' subset
   and without, and on bitmaps.
 - **Still behind SE:** short strings, whose cost is the call itself, a picture in

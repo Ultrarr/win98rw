@@ -3,13 +3,10 @@
  * same text on a bitmap of one bit, which GDI32 draws pixel by pixel:
  * strings of all lengths in several fonts, cut by a region, with a rectangle,
  * with and without the background, with the program's own spacing. On the
- * screen a string goes through the chip (w32/gdi32/draw/textrows.inc). */
-#include <windows.h>
-#ifdef ALONE
-#include "alone.h"
-#else
-#include "guitest.h"
-#endif
+ * screen a string goes through the chip (w32/gdi32/draw/textrows.inc).
+ * STRINGS [/T]: 600 strings, or 100. Not a part of GUITEST, whose DOS window
+ * needs the memory that these fonts and bitmaps keep, on the 486 with 20 MB. */
+#include "guitest/alone.h"
 
 enum { SW = 1100, SH = 48, SURFACES = 5, FONTS = 9 };
 static DWORD seed = 98;
@@ -88,13 +85,13 @@ static void draw(HDC dc, HFONT f, HRGN cut, COLORREF ink, COLORREF back, COLORRE
     GdiFlush();
 }
 
-void test_strings(int cases)
+static void test_strings(int cases)
 {
     static const struct { int h, w, weight; BYTE slant; const char *name; } fonts[FONTS] = {
         { -11, 0, 400, 0, "MS Sans Serif" }, { -13, 0, 400, 0, "Arial" }, { 15, 0, 400, 0, "Fixedsys" },
         { -12, 0, 400, 0, "Courier New" }, { -16, 0, 400, 1, "Times New Roman" }, { -40, 0, 700, 0, "Arial" },
         { -13, 0, 700, 1, "MS Sans Serif" }, { -26, 0, 400, 0, "MS Sans Serif" }, { -9, 0, 400, 0, "Arial" } };
-    DWORD *want = VirtualAlloc(NULL, SW * SH * sizeof *want, MEM_COMMIT, PAGE_READWRITE);     /* GUITEST has little to spare */
+    DWORD *want = VirtualAlloc(NULL, SW * SH * sizeof *want, MEM_COMMIT, PAGE_READWRITE);
     static const COLORREF colour[2] = { 0, 0xFFFFFF };
     HWND w = CreateWindowExA(WS_EX_TOPMOST, "STATIC", "", WS_POPUP | WS_VISIBLE, 0, 0, GetSystemMetrics(SM_CXSCREEN), SH, NULL, NULL, NULL, NULL);
     pump();
@@ -158,6 +155,15 @@ void test_strings(int cases)
     DestroyWindow(w);
 }
 
-#ifdef ALONE
-ALONE_MAIN("STRINGS", Sleep(3000); test_strings(600))
-#endif
+static void run(void)
+{
+    for (const char *c = GetCommandLineA(); *c; c++)
+        if (c[0] == '/' && c[1] == 'T') {
+            test_strings(100);
+            note("PASS");
+            return;
+        }
+    Sleep(3000);            /* the desktop has drawn itself */
+    test_strings(600);
+}
+ALONE_MAIN("STRINGS", run())

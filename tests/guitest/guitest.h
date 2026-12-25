@@ -121,9 +121,6 @@ void test_stretch_blt(void);
 void test_gdi_curves(void);
 void test_gdi_metafiles(void);
 
-/* strings.c */
-void test_strings(int cases);
-
 /* pixels.c */
 DWORD palette_hash(const PALETTEENTRY *p, UINT n);
 void test_system_palette(HDC dc, int indexed);

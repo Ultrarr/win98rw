@@ -235,8 +235,11 @@ GUIPARTS := SENDTEST:sends TURNTEST:turns DEFERTST:defer EDITTEST:edits FIELDTST
 	CLICKTST:clicks WNDSTATE:states DRAWTEST:texts DLGTEST:dialogs LISTTEST:lists CCTEST:commctl \
 	LVTEST:listview TOOLKEYS:toolkeys CCEVENT:ccevents TABSIZES:tabsizes FRAMECTL:framectl \
 	SCROLBAR:scrollbar COMBOLK:combolook PARTEST:params UPDTEST:updates MOVETEST:moves SAVETEST:saves \
-	MDITEST:mdi PAINTTEST:paints TYPETEST:typing STRINGS:strings
+	MDITEST:mdi PAINTTEST:paints TYPETEST:typing
 $(foreach p,$(GUIPARTS),$(eval $(call console,$(word 1,$(subst :, ,$p)),tests/guitest/$(word 2,$(subst :, ,$p)).c,-DALONE)))
+
+# text as a whole string, on the screen and on bitmaps
+$(eval $(call console,STRINGS,tests/strings.c))
 
 # --- Win32 system tests ----------------------------------------------------
 $(eval $(call console,W32TEST,tests/w32test.c))

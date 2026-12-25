@@ -118,7 +118,7 @@ same bits become whole dwords with the CPU if the background is drawn too;
 text without a background goes character by character as before, and so
 does everything with a Windows 98 display driver, underlined text, text at
 an angle and characters above 255 pixels. The pixels are the same on every
-way: GUITEST's [strings.c](../../tests/guitest/strings.c).
+way: STRINGS ([strings.c](../../tests/strings.c)).
 
 ## A DOS program on the screen
 
