@@ -365,7 +365,7 @@ EXPORT BOOL WINAPI KillTimer(HWND h, UINT_PTR id)
     return t != NULL;
 }
 
-void kill_timers(HWND h)
+PROCESS_END void kill_timers(HWND h)
 {
     for (int i = 0; i < MAX_TIMERS; i++)
         if (timers[i].used && timers[i].h == h)
@@ -448,7 +448,7 @@ static int matches(const MSG *m, HWND h, UINT lo, UINT hi)
 /* A window is gone: what was posted to it must not reach the next one with
  * the same handle. */
 #define NO_HWND ((HWND)0xFFFFFFFEu)
-void queue_window_gone(HWND h)
+PROCESS_END void queue_window_gone(HWND h)
 {
     for (int i = 0; i < qlen; i++) {
         MSG *m = &Q(i)->m;

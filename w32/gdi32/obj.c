@@ -762,7 +762,7 @@ EXPORT HDC WINAPI W98RW_GdiScreenDC(HWND hwnd)
     return h;
 }
 
-static void vis_part_cut(struct dc *d)
+FRAME_CODE static void vis_part_cut(struct dc *d)
 {
     if (!d->part)
         return;
@@ -799,7 +799,7 @@ EXPORT void WINAPI W98RW_GdiSetVis(HDC h, int org_x, int org_y, const RECT *r, i
 /* USER32: of the window's visible part only what is inside these
  * rectangles (screen coordinates), until the next W98RW_GdiTrackVis: an
  * update region or GetDCEx's region. It goes along with the window. */
-EXPORT void WINAPI W98RW_GdiVisPart(HDC h, const RECT *r, int n)
+FRAME_CODE EXPORT void WINAPI W98RW_GdiVisPart(HDC h, const RECT *r, int n)
 {
     struct dc *d = dc_get(h);
     if (!d)

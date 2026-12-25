@@ -267,7 +267,7 @@ EXPORT BOOL WINAPI ChangeClipboardChain(HWND remove, HWND next)
 
 /* wnd.c: window w is destroyed: promised formats are rendered first, the
  * viewer chain loses it */
-void clip_window_gone(HWND w)
+PROCESS_END void clip_window_gone(HWND w)
 {
     if (w == clip_owner) {
         int promised = 0;

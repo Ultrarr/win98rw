@@ -2111,7 +2111,7 @@ PROCESS_END void ddeml_end(DWORD pid, DWORD tid)
 
 /* window h is gone: a conversation whose partner it was has ended, as if
  * the partner had said so */
-void ddeml_window_gone(HWND h)
+PROCESS_END void ddeml_window_gone(HWND h)
 {
     for (int k = 0; k < conv_top; k++) {
         struct dconv *c = convs[k];

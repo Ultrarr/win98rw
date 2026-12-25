@@ -6,14 +6,14 @@
 #include "signs.h"
 
 /* a measure for a box of n pixels: in proportion for larger ones */
-static int size_of(int what, int n)
+FRAME_CODE static int size_of(int what, int n)
 {
     if (n < 0)
         n = 0;
     return n < SIZES ? measures[what][n] : (measures[what][SIZES - 1] * n + (SIZES - 1) / 2) / (SIZES - 1);
 }
 
-static void bar(HDC dc, int x, int y, int cx, int cy, HBRUSH b)
+FRAME_CODE static void bar(HDC dc, int x, int y, int cx, int cy, HBRUSH b)
 {
     RECT r;
     if (cx <= 0 || cy <= 0)
@@ -23,7 +23,7 @@ static void bar(HDC dc, int x, int y, int cx, int cy, HBRUSH b)
 }
 
 /* a window's outline with its title */
-static void window_sign(HDC dc, int x, int y, int cx, int cy, int title, int side, HBRUSH b)
+FRAME_CODE static void window_sign(HDC dc, int x, int y, int cx, int cy, int title, int side, HBRUSH b)
 {
     bar(dc, x, y, cx, title, b);
     bar(dc, x, y + title, side, cy - title, b);
@@ -101,7 +101,7 @@ static int title_kind(UINT state)
 }
 
 /* the sign of a title button of n pixels without its border, at x, y */
-static void title_part(HDC dc, int x, int y, int n, int kind, HBRUSH b)
+FRAME_CODE static void title_part(HDC dc, int x, int y, int n, int kind, HBRUSH b)
 {
     int side = size_of(SIDE, n), cx, cy;
     switch (kind) {
@@ -148,7 +148,7 @@ static void arrow_part(HDC dc, int x, int y, int n, int dir, HBRUSH b)
 }
 
 /* the square in the middle of *r: its size, its corner in *x and *y */
-static int square(const RECT *r, int *x, int *y)
+FRAME_CODE static int square(const RECT *r, int *x, int *y)
 {
     int cx = rc_w(r), cy = rc_h(r), n = imin(cx, cy);
     *x = r->left + (cx - n) / 2;
@@ -157,7 +157,7 @@ static int square(const RECT *r, int *x, int *y)
 }
 
 /* the sign of a title button *r (kind: DFCS_CAPTION*), its border included */
-void title_sign(HDC dc, const RECT *r, int kind, HBRUSH ink)
+FRAME_CODE void title_sign(HDC dc, const RECT *r, int kind, HBRUSH ink)
 {
     int x, y, n = square(r, &x, &y);
     title_part(dc, x + 2, y + 2, n - 4, kind, ink);

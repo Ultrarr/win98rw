@@ -75,8 +75,15 @@ static void run(const char *label, const char *path, DWORD want)
     }
     end(label, t);
     check(ok, path);
-    if (!want)
+    if (!want) {                /* its window goes, and what was under it is drawn */
+        char closed[32];
+        wsprintfA(closed, "%s-end", label);
+        t = begin();
         TerminateProcess(pi.hProcess, 0);
+        WaitForSingleObject(pi.hProcess, 5000);
+        Sleep(100);
+        end(closed, t);
+    }
     WaitForSingleObject(pi.hProcess, 5000);
     GetExitCodeProcess(pi.hProcess, &code);
     check(code == want, "exit code");

@@ -143,14 +143,14 @@ static void reg_bits(const char *name, void *v)
 static HFONT fonts[FONTS + 1];          /* 3: the message font */
 static struct { int height, lead, ave; } fsize[FONTS];     /* height 0: not measured yet */
 
-static HFONT font(int i)
+FRAME_CODE static HFONT font(int i)
 {
     if (!fonts[i])
         fonts[i] = CreateFontIndirectA(i == 0 ? &par.nc.lfCaptionFont : i == 1 ? &par.nc.lfSmCaptionFont :
                                        i == 2 ? &par.nc.lfMenuFont : &par.nc.lfMessageFont);
     return fonts[i] ? fonts[i] : GetStockObject(DEFAULT_GUI_FONT);
 }
-HFONT caption_font(int small) { return font(small != 0); }
+FRAME_CODE HFONT caption_font(int small) { return font(small != 0); }
 HFONT menu_font(void) { return font(2); }
 HFONT message_font(void) { return font(3); }
 
@@ -176,7 +176,7 @@ void title_font_ahead(void)
         gdi_text_ahead(NULL, letters, sizeof letters - 1);
 }
 
-static void font_measure(int i)
+FRAME_CODE static void font_measure(int i)
 {
     TEXTMETRICA tm;
     HDC dc;

@@ -678,7 +678,7 @@ static int justify(struct dc *d, const struct face *fc, const char *s, int n, IN
 
 /* USER32, for a call the program's own code made: what text s needs of the
  * file of h's font (h NULL: the title bars'), ahead (tt_ahead) */
-EXPORT void WINAPI W98RW_GdiTextAhead(HDC h, LPCSTR s, int n)
+FRAME_ENTRY EXPORT void WINAPI W98RW_GdiTextAhead(HDC h, LPCSTR s, int n)
 {
     struct dc *d = h ? dc_get(h) : NULL;
     struct gobj *o = h ? NULL : obj_get(stock(SYSTEM_FONT), O_FONT);
@@ -1225,7 +1225,7 @@ EXPORT_TURN BOOL WINAPI GetTextExtentPoint32W(HDC h, LPCWSTR s, int n, SIZE *sz)
 }
 EXPORT BOOL WINAPI GetTextExtentPointW(HDC h, LPCWSTR s, int n, SIZE *sz) { return GetTextExtentPoint32W(h, s, n, sz); }
 
-EXPORT BOOL WINAPI GetTextMetricsA(HDC h, TEXTMETRICA *tm)
+FRAME_CODE EXPORT BOOL WINAPI GetTextMetricsA(HDC h, TEXTMETRICA *tm)
 {
     struct dc *d = dc_get(h);
     if (!d || !tm)

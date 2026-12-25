@@ -2083,7 +2083,7 @@ EXPORT int WINAPI MenuItemFromPoint(HWND h, HMENU hm, POINT p)
 
 /* the window's own system menu has no Close, or a greyed one: its close
  * box is greyed and does nothing */
-int sysmenu_no_close(HWND h)
+FRAME_CODE int sysmenu_no_close(HWND h)
 {
     struct wnd *w = W(h);
     return w && w->sysmenu && (GetMenuState(w->sysmenu, SC_CLOSE, MF_BYCOMMAND) & (MF_GRAYED | MF_DISABLED)) != 0;
@@ -2173,7 +2173,7 @@ void menu_sys_command(struct wnd *w, WPARAM wp, LPARAM lp)
 }
 
 /* the window is going away: its bar menu and its system menu go too */
-void menu_window_gone(struct wnd *w)
+PROCESS_END void menu_window_gone(struct wnd *w)
 {
     if (has_bar(w))
         DestroyMenu(w->menu);

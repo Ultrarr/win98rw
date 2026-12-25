@@ -8,17 +8,19 @@ static void free_window(struct wnd *w);
 static void minimize(struct wnd *w, int cmd, int show);
 
 /* The code that paints a frame, once: a page of it that is not in memory
- * yet would stop everybody while the window is drawn. It lies in two
- * places, wherever the linker puts them. */
-#define FRAME_PAGES 3                   /* title_button to nc_draw_all */
+ * yet would stop everybody while the window is drawn. The linker keeps it
+ * together (FRAME_CODE), from title_button to here. */
+#define FRAME_GDI_PAGES 2
+FRAME_LAST static void frame_end(void) { __asm__ volatile(""); }
 static void frame_ahead(void)
 {
     static int done;
     if (done)
         return;
-    code_ahead((const void *)title_button, FRAME_PAGES);
-    code_ahead((const void *)sysmenu_no_close, 1);
-    code_ahead((const void *)gdi_text_ahead, 1);    /* called from in here, so not waited for either */
+    u32 from = (u32)title_button >> 12, to = (u32)frame_end >> 12;
+    code_ahead((const void *)title_button, to - from + 1);
+    code_ahead((const void *)nc_draw, 1);           /* larger than all of that, and other windows use it */
+    code_ahead((const void *)gdi_text_ahead, FRAME_GDI_PAGES);     /* GDI32's FRAME_CODE */
     done = 1;                           /* not before: another thread may have come here meanwhile */
 }
 

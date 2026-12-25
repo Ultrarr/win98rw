@@ -1181,7 +1181,7 @@ void tt_prep(const struct face *cf, const u8 *s, int n)
 
 /* --------------------------------------------------------- metrics */
 
-void tt_metrics(const struct face *f, TEXTMETRICA *tm)
+FRAME_CODE void tt_metrics(const struct face *f, TEXTMETRICA *tm)
 {
     tm->tmItalic = (BYTE)f->italic;
     tm->tmPitchAndFamily = (BYTE)f->pitchfam;
