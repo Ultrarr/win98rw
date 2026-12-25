@@ -123,7 +123,7 @@ static void legacy_texture(struct device *d)
 static void legacy_blend(struct device *d)
 {
     DWORD cop, aop;
-    LPDDRAWI_DDRAWSURFACE_LCL l = tex_lcl(d->dtss[0][D3DTSS_TEXTUREMAP]);
+    LPDDRAWI_DDRAWSURFACE_LCL l = tex_lcl(d->texmap[0]);
     int tex_alpha = l && (l->lpGbl->ddpfSurface.dwFlags & DDPF_ALPHAPIXELS);
     switch (d->rs[D3DRENDERSTATE_TEXTUREMAPBLEND]) {
     case D3DTBLEND_DECAL:
@@ -147,7 +147,9 @@ static void legacy_blend(struct device *d)
     dev_set_tss(d, 0, D3DTSS_ALPHAARG2, D3DTA_CURRENT);
 }
 
-static DWORD mag_of(DWORD f) { return f == D3DFILTER_NEAREST || f == D3DFILTER_MIPNEAREST || f == D3DFILTER_MIPLINEAR ? D3DTFG_POINT : D3DTFG_LINEAR; }
+/* The last word of a filter's name is the filter in a mipmap, LINEARMIP
+ * the blend of two mipmaps (D3DPROBE, "old filter", on Windows 98 SE) */
+static DWORD mag_of(DWORD f) { return f == D3DFILTER_NEAREST || f == D3DFILTER_MIPNEAREST || f == D3DFILTER_LINEARMIPNEAREST ? D3DTFG_POINT : D3DTFG_LINEAR; }
 
 static void min_of(struct device *d, DWORD f)
 {
@@ -155,8 +157,8 @@ static void min_of(struct device *d, DWORD f)
     switch (f) {
     case D3DFILTER_LINEAR: mn = D3DTFN_LINEAR; break;
     case D3DFILTER_MIPNEAREST: mp = D3DTFP_POINT; break;
-    case D3DFILTER_MIPLINEAR: mp = D3DTFP_LINEAR; break;
-    case D3DFILTER_LINEARMIPNEAREST: mn = D3DTFN_LINEAR; mp = D3DTFP_POINT; break;
+    case D3DFILTER_MIPLINEAR: mn = D3DTFN_LINEAR; mp = D3DTFP_POINT; break;
+    case D3DFILTER_LINEARMIPNEAREST: mp = D3DTFP_LINEAR; break;
     case D3DFILTER_LINEARMIPLINEAR: mn = D3DTFN_LINEAR; mp = D3DTFP_LINEAR; break;
     }
     dev_set_tss(d, 0, D3DTSS_MINFILTER, mn);
@@ -292,7 +294,10 @@ void dev_set_viewport7(struct device *d, const D3DVIEWPORT7 *vp)
     D3DHAL_DP2VIEWPORTINFO vi = { vp->dwX, vp->dwY, vp->dwWidth, vp->dwHeight };
     pipe_cmd(d, D3DDP2OP_VIEWPORTINFO, 1, &vi, sizeof vi);
     D3DHAL_DP2ZRANGE zr = { vp->dvMinZ, vp->dvMaxZ };
-    pipe_cmd(d, D3DDP2OP_ZRANGE, 1, &zr, sizeof zr);
+    if (!d->drv->native || zr.dvMinZ != d->zrange[0] || zr.dvMaxZ != d->zrange[1])
+        pipe_cmd(d, D3DDP2OP_ZRANGE, 1, &zr, sizeof zr);
+    d->zrange[0] = zr.dvMinZ;
+    d->zrange[1] = zr.dvMaxZ;
 }
 
 /* all of the render target */
@@ -426,18 +431,72 @@ static void find_zbuffer(struct device *d)
     IDirectDrawSurface7_Release(s7);
 }
 
-static void context_create(struct device *d)
+static HRESULT context_create(struct device *d)
 {
+    if (d->drv->display) {
+        HRESULT hr = hal_target_ok(d->drv, d->rt, d->zb);
+        if (FAILED(hr))
+            return hr;
+        if (!d->drv->native)
+            return legacy_create(d);
+        hr = hal_context(d);
+        if (FAILED(hr))
+            return hr;
+    } else {
+        tex_handle(d->rt);
+        if (d->zb)
+            tex_handle(d->zb);
+    }
     D3DHAL_CONTEXTCREATEDATA cc;
     memset(&cc, 0, sizeof cc);
+    cc.lpDDLcl = d->rt->lpSurfMore->lpDD_lcl;
     cc.lpDDSLcl = d->rt;
     cc.lpDDSZLcl = d->zb;
-    cc.dwPID = GetCurrentProcessId();
-    d->drv->ContextCreate(&cc);
+    /* a DirectX 7 driver gets the render states here, and in dwhContext
+     * the version of the interface: 3 for DirectX 7, 0 for DirectX 3 */
+    if (d->drv->native) {
+        cc.dwPID = (DWORD)d->drs;
+        cc.dwhContext = d->ver == 7 ? 3 : (ULONG_PTR)d->ver - 1;
+    } else
+        cc.dwPID = GetCurrentProcessId();
+    DWORD rc = d->drv->ContextCreate(&cc);
+    HRESULT hr = hal_result(rc, cc.ddrval);
+    if (d->drv->native)
+        TRACE("HAL ContextCreate %x context %x\n", hr, cc.dwhContext);
     d->ctx = cc.dwhContext;
+    return hr;
+}
+
+static void context_destroy(struct device *d)
+{
+    if (d->legacy) {
+        legacy_destroy(d);
+        d->legacy = NULL;
+        return;
+    }
+    D3DHAL_CONTEXTDESTROYDATA cd = { d->ctx, DD_OK };
+    d->drv->ContextDestroy(&cd);
 }
 
 static struct device *devices;
+
+/* A new device tells a display driver its first render states, but not
+ * these: they are only sent when a program changes them, as on Windows. */
+static int rs_at_start(DWORD rs)
+{
+    switch (rs) {
+    case D3DRENDERSTATE_ANTIALIAS:
+    case D3DRENDERSTATE_MONOENABLE:
+    case D3DRENDERSTATE_ROP2:
+    case D3DRENDERSTATE_PLANEMASK:
+    case D3DRENDERSTATE_SUBPIXEL:
+    case D3DRENDERSTATE_SUBPIXELX:
+    case D3DRENDERSTATE_STIPPLEENABLE:
+    case D3DRENDERSTATE_EDGEANTIALIAS:
+        return 0;
+    }
+    return rs < D3DRENDERSTATE_STIPPLEPATTERN00 || rs > D3DRENDERSTATE_STIPPLEPATTERN31;
+}
 
 HRESULT dev_create(struct d3d *d3d, int ver, IUnknown *d3d_iface, REFCLSID guid, IUnknown *surf, void **out)
 {
@@ -466,19 +525,12 @@ HRESULT dev_create(struct d3d *d3d, int ver, IUnknown *d3d_iface, REFCLSID guid,
     IUnknown_AddRef(surf);
     d->rt = rt;
     find_zbuffer(d);
-    if (!drv->DrawPrimitives2) {
-        HRESULT hr = legacy_create(d);
-        if (FAILED(hr)) {
-            IUnknown_Release(surf);
-            IUnknown_Release(d3d_iface);
-            mem_free(d);
-            return hr;
-        }
-    } else {
-        tex_handle(d->rt);
-        if (d->zb)
-            tex_handle(d->zb);
-        context_create(d);
+    HRESULT hr = context_create(d);
+    if (FAILED(hr)) {
+        IUnknown_Release(surf);
+        IUnknown_Release(d3d_iface);
+        mem_free(d);
+        return hr;
     }
     pipe_init(d);
     default_states(d);
@@ -490,10 +542,17 @@ HRESULT dev_create(struct d3d *d3d, int ver, IUnknown *d3d_iface, REFCLSID guid,
     for (int i = 0; i < 8; i++)
         mat_identity(&d->texm[i]);
     d->mat.power = 0;
+    if (d->drv->native) {
+        d->zrange[1] = 1;               /* what the driver starts with */
+        D3DHAL_DP2WINFO w = { 1, 1 };
+        pipe_cmd(d, D3DDP2OP_WINFO, 1, &w, sizeof w);
+    }
     /* everything to the driver once */
     for (DWORD i = 1; i < RS_MAX; i++)
-        if (i != D3DRENDERSTATE_TEXTUREHANDLE && i != D3DRENDERSTATE_TEXTUREMAPBLEND)
+        if (i != D3DRENDERSTATE_TEXTUREHANDLE && i != D3DRENDERSTATE_TEXTUREMAPBLEND) {
+            d->drs[i] = d->drv->native && !rs_at_start(i) ? d->rs[i] : ~d->rs[i];
             pipe_rs(d, i, d->rs[i]);
+        }
     for (DWORD s = 0; s < STAGES; s++)
         for (DWORD t = 1; t < TSS_MAX; t++)
             pipe_tss(d, s, t, d->tss[s][t]);
@@ -533,6 +592,25 @@ void dev_surface_gone(LPDDRAWI_DDRAWSURFACE_LCL lcl)
     }
 }
 
+void dev_forget_handle(DWORD h)
+{
+    for (struct device *d = devices; d; d = d->next)
+        for (DWORD i = 0; d->drv->native && i < STAGES; i++)
+            if (d->dtss[i][D3DTSS_TEXTUREMAP] == h) {
+                pipe_texmap(d, i, 0);
+                pipe_flush(d, NULL, 0, 0);
+            }
+}
+
+/* The driver and its contexts outlive a process that leaves its devices
+ * behind. */
+void dev_all_contexts_gone(void)
+{
+    for (; devices; devices = devices->next)
+        if (devices->drv->display)
+            context_destroy(devices);
+}
+
 static void dev_destroy(struct device *d)
 {
     TRACE("device %p goes\n", d);
@@ -561,11 +639,7 @@ static void dev_destroy(struct device *d)
         free_block(b);
     }
     free_block(d->recording);
-    D3DHAL_CONTEXTDESTROYDATA cd = { d->ctx, DD_OK };
-    if (d->legacy)
-        legacy_destroy(d);
-    else
-        d->drv->ContextDestroy(&cd);
+    context_destroy(d);
     pipe_free(d);
     mem_free(d->lights);
     mem_free(d->matrices);
@@ -651,7 +725,7 @@ static HRESULT texture_formats(struct device *d, LPD3DENUMPIXELFORMATSCALLBACK c
 {
     if (!cb && !old)
         return DDERR_INVALIDPARAMS;
-    return d->legacy ? legacy_formats(d, cb, old, ctx) : enum_texture_formats(cb, old, ctx);
+    return d->drv->display ? hal_formats(cb, old, ctx) : enum_texture_formats(cb, old, ctx);
 }
 
 static HRESULT WINAPI d_EnumTextureFormatsOld(void *This, LPD3DENUMTEXTUREFORMATSCALLBACK cb, void *ctx)
@@ -696,8 +770,8 @@ static HRESULT WINAPI d_BeginScene(void *This)
         return D3DERR_SCENE_IN_SCENE;
     if (dd_lost(d->rt))
         return DDERR_SURFACELOST;
-    if (d->legacy) {
-        HRESULT hr = legacy_scene(d, D3DHAL_SCENE_CAPTURE_START);
+    if (d->drv->display) {
+        HRESULT hr = hal_scene(d, D3DHAL_SCENE_CAPTURE_START);
         if (FAILED(hr))
             return hr;
     }
@@ -712,9 +786,11 @@ static HRESULT WINAPI d_EndScene(void *This)
     if (!d->in_scene)
         return D3DERR_SCENE_NOT_IN_SCENE;
     d->in_scene = 0;
-    if (d->legacy)
-        return legacy_scene(d, D3DHAL_SCENE_CAPTURE_END);
     HRESULT hr = pipe_flush(d, NULL, 0, 0);
+    if (d->drv->display) {
+        HRESULT end = hal_scene(d, D3DHAL_SCENE_CAPTURE_END);
+        return FAILED(hr) ? hr : end;
+    }
     return SUCCEEDED(hr) && d->scene_failed ? D3DERR_SCENE_END_FAILED : hr;
 }
 
@@ -725,8 +801,6 @@ static HRESULT set_target(struct device *d, IUnknown *surf)
     LPDDRAWI_DDRAWSURFACE_LCL l = dd_lcl(surf);
     if (!l)
         return DDERR_INVALIDPARAMS;
-    if (d->legacy && l != d->rt)
-        return DDERR_UNSUPPORTED;
     if (!target_ok(l, d->ver)) {
         /* Windows takes the reference all the same and GetRenderTarget
          * answers the surface (a program releases it as often as Wine's
@@ -741,14 +815,38 @@ static HRESULT set_target(struct device *d, IUnknown *surf)
         IUnknown_Release(d->asked);
         d->asked = NULL;
     }
+    if (d->drv->display) {
+        HRESULT hr = hal_target_ok(d->drv, l, NULL);
+        if (FAILED(hr))
+            return hr;
+    }
     pipe_flush(d, NULL, 0, 0);
+    /* an execute-buffer driver draws to the target of its context */
+    int again = d->legacy && l != d->rt;
+    if (again && d->in_scene)
+        hal_scene(d, D3DHAL_SCENE_CAPTURE_END);
+    if (again)
+        context_destroy(d);
     IUnknown_AddRef(surf);
     IUnknown_Release(d->target);
     d->target = surf;
     d->rt = l;
     find_zbuffer(d);
-    D3DHAL_DP2SETRENDERTARGET t = { tex_handle(d->rt), d->zb ? tex_handle(d->zb) : 0 };
-    pipe_cmd(d, D3DDP2OP_SETRENDERTARGET, 1, &t, sizeof t);
+    if (again) {
+        HRESULT hr = context_create(d);
+        if (FAILED(hr))
+            return hr;
+        if (d->in_scene)
+            hal_scene(d, D3DHAL_SCENE_CAPTURE_START);
+    } else if (d->drv->native) {
+        HRESULT hr = hal_context(d);
+        if (FAILED(hr))
+            return hr;
+    }
+    if (!d->legacy) {
+        D3DHAL_DP2SETRENDERTARGET t = { tex_handle(d->rt), d->zb ? tex_handle(d->zb) : 0 };
+        pipe_cmd(d, D3DDP2OP_SETRENDERTARGET, 1, &t, sizeof t);
+    }
     if (d->ver == 7)
         whole_target(d);
     return pipe_flush(d, NULL, 0, 0);
@@ -1046,16 +1144,16 @@ static HRESULT WINAPI d_SetTextureStageState(void *This, DWORD stage, D3DTEXTURE
 static HRESULT WINAPI d_ValidateDevice(void *This, DWORD *passes)
 {
     struct device *d = DEV(This);
+    if (d->legacy) {
+        HRESULT hr = legacy_validate(d);
+        if (passes)
+            *passes = SUCCEEDED(hr);
+        return hr;
+    }
     if (passes)
         *passes = 1;
-    if (d->legacy) {
-        if (d->tss[1][D3DTSS_COLOROP] != D3DTOP_DISABLE)
-            return D3DERR_TOOMANYOPERATIONS;
-        DWORD op = d->tss[0][D3DTSS_COLOROP];
-        if (op != D3DTOP_DISABLE && op != D3DTOP_SELECTARG1 && op != D3DTOP_SELECTARG2 && op != D3DTOP_MODULATE)
-            return D3DERR_UNSUPPORTEDCOLOROPERATION;
-        return D3D_OK;
-    }
+    if (d->drv->native)
+        return hal_validate(d, passes);
     /* everything the software device takes, it draws in one pass */
     for (int s = 0; s < STAGES; s++) {
         DWORD op = d->tss[s][D3DTSS_COLOROP];
@@ -1538,6 +1636,10 @@ static HRESULT WINAPI d7_PreLoad(IDirect3DDevice7 *This, IDirectDrawSurface7 *s)
     DWORD prio, lod;
     if (!dd_managed(l, &prio, &lod))
         return D3D_OK;
+    if (d->drv->display) {
+        hal_next_draw();
+        return hal_texture(d, l, d->legacy ? DDSCAPS_LOCALVIDMEM : 0, &l);
+    }
     D3DHAL_DP2TEXBLT b;
     memset(&b, 0, sizeof b);
     b.dwDDSrcSurface = tex_handle(l);

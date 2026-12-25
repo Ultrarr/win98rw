@@ -51,7 +51,7 @@ void *d3d_iface(struct d3d *d, int ver)
 
 static struct d3d_driver sw_hal;
 
-static const struct d3d_driver *hal_driver(void)
+static const struct d3d_driver *soft_hal(void)
 {
     if (!sw_hal.name) {
         sw_hal = sw_rgb;
@@ -65,20 +65,22 @@ static const struct d3d_driver *hal_driver(void)
     return &sw_hal;
 }
 
-/* the devices each interface version lists, in order */
+/* the devices each interface version lists, in the order of Windows 98
+ * SE (D3DPROBE): no MMX device before DirectX 5, and only RGB beside the
+ * HAL from DirectX 6 on */
 static int list_devices(int ver, const struct d3d_driver **out)
 {
     int n = 0;
-    if (ver <= 3)
+    if (ver <= 2)
         out[n++] = &sw_ramp;
     out[n++] = &sw_rgb;
-    if (ver <= 3 && cpu_mmx)
-        out[n++] = &sw_mmx;
-    const struct d3d_driver *hw = legacy_driver();
+    const struct d3d_driver *hw = hal_driver();
     if (hw)
         out[n++] = hw;
     else if (dd_soft_hal && dd_soft_hal())
-        out[n++] = hal_driver();
+        out[n++] = soft_hal();
+    if (ver == 2 && cpu_mmx)
+        out[n++] = &sw_mmx;
     return n;
 }
 
@@ -89,10 +91,12 @@ const struct d3d_driver *drv_find(REFCLSID guid, int ver)
     for (int i = 0; i < n; i++)
         if (IsEqualGUID(guid, l[i]->guid))
             return l[i];
-    /* the MMX device on a CPU without MMX: Windows makes it; it is the
-     * same rasterizer here */
+    /* devices that are not listed, but made: MMX (on a CPU without MMX
+     * too, as Windows does; it is the same rasterizer here) and Ramp */
     if (ver <= 3 && IsEqualGUID(guid, &IID_IDirect3DMMXDevice))
         return &sw_mmx;
+    if (ver <= 3 && IsEqualGUID(guid, &IID_IDirect3DRampDevice))
+        return &sw_ramp;
     return NULL;
 }
 
@@ -139,6 +143,20 @@ static void caps_to_old(const struct d3d_driver *drv, D3DDEVICEDESC *d, DWORD si
     f.dwTextureOpCaps = c->dwTextureOpCaps;
     f.wMaxTextureBlendStages = c->wMaxTextureBlendStages;
     f.wMaxSimultaneousTextures = c->wMaxSimultaneousTextures;
+    if (drv->display) {
+        /* the driver only draws; and what only DirectX 6 and 7 name */
+        f.dwFlags &= ~(DWORD)(D3DDD_TRANSFORMCAPS | D3DDD_LIGHTINGCAPS | D3DDD_BCLIPPING | D3DDD_MAXBUFFERSIZE |
+                              D3DDD_MAXVERTEXCOUNT);
+        f.dwDevCaps &= ~(DWORD)D3DDEVCAPS_HWRASTERIZATION;
+        f.dtcTransformCaps.dwCaps = 0;
+        f.bClipping = FALSE;
+        f.dlcLightingCaps.dwCaps = f.dlcLightingCaps.dwLightingModel = 0;
+        if (!drv->native && size < DESC_SIZE_V3) {
+            f.dpcTriCaps.dwRasterCaps &= ~(DWORD)D3DPRASTERCAPS_WFOG;
+            f.dpcTriCaps.dwTextureFilterCaps &= 0xFF;
+        }
+    } else if (!is_hw(drv) && size < DESC_SIZE_V3)
+        f.dwFlags &= ~(DWORD)D3DDD_LINECAPS;
     if (size > sizeof f)
         size = sizeof f;
     memcpy(d, &f, size);
@@ -152,6 +170,21 @@ void caps_pair(const struct d3d_driver *drv, D3DDEVICEDESC *hal, DWORD hal_size,
     caps_to_old(drv, hw ? hal : hel, hw ? hal_size : hel_size);
     memset(other, 0, other_size);
     other->dwSize = other_size;
+    if (drv->display) {
+        /* what the runtime does for the driver (Windows 98 SE's answer) */
+        D3DDEVICEDESC f = {0};
+        f.dwSize = other_size;
+        f.dwFlags = D3DDD_COLORMODEL | D3DDD_DEVCAPS | D3DDD_TRANSFORMCAPS | D3DDD_LIGHTINGCAPS | D3DDD_BCLIPPING;
+        f.dwDevCaps = D3DDEVCAPS_FLOATTLVERTEX;
+        f.dtcTransformCaps = (D3DTRANSFORMCAPS){ sizeof f.dtcTransformCaps, D3DTRANSFORMCAPS_CLIP };
+        f.bClipping = TRUE;
+        f.dlcLightingCaps = (D3DLIGHTINGCAPS){ sizeof f.dlcLightingCaps,
+            D3DLIGHTCAPS_POINT | D3DLIGHTCAPS_SPOT | D3DLIGHTCAPS_DIRECTIONAL | D3DLIGHTCAPS_PARALLELPOINT,
+            D3DLIGHTINGMODEL_RGB, 0 };
+        f.dpcLineCaps.dwSize = f.dpcTriCaps.dwSize = sizeof f.dpcTriCaps;
+        f.dwMaxVertexCount = 1024;
+        memcpy(other, &f, other_size < sizeof f ? other_size : sizeof f);
+    }
 }
 
 /* ---------------------------------------------------------- formats */
@@ -388,7 +421,7 @@ static HRESULT WINAPI d3d_EnumZBufferFormats(void *This, REFCLSID dev, LPD3DENUM
         { 16, 1, 0xFFFE, 0x0001 }, { 32, 8, 0xFFFFFF00, 0xFF },
     };
     for (int i = 0; i < 5; i++) {
-        if (!drv->DrawPrimitives2 && (i || !(drv->caps.dwDeviceZBufferBitDepth & DDBD_16)))
+        if (drv->display && (i || !(drv->caps.dwDeviceZBufferBitDepth & DDBD_16)))
             continue;
         DDPIXELFORMAT f;
         memset(&f, 0, sizeof f);

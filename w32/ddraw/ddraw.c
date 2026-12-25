@@ -10,6 +10,18 @@
 #include "../lib/ahead.h"
 
 struct ddraw *excl_owner;
+
+/* The global object's dwFlags as on Windows 98 SE. A display driver reads
+ * them: BASE for the Rage Pro moves Direct3D's pixel centres by half a
+ * pixel outside full screen. */
+#define GBL_EMULATION 0x00004000        /* the HEL is up */
+#define GBL_GDIDRV    0x00800000        /* the driver is GDI's too */
+#define GBL_DESKTOP   0x01000000        /* and shows the desktop */
+void dd_tell_driver(void)
+{
+    dd_gbl.dwFlags = DDRAWI_DISPLAYDRV | GBL_EMULATION | GBL_GDIDRV | GBL_DESKTOP |
+                     (excl_owner && !excl_owner->away ? DDRAWI_FULLSCREEN : 0);
+}
 struct ddraw *all_dd;
 DWORD dd_creation;
 static unsigned initialized_objects;
@@ -164,6 +176,7 @@ static LRESULT CALLBACK dd_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             TRACE("deactivated: the desktop comes back\n");
             dd->away_mode = dd->set_mode && disp_owned ? dd_gbl.dwModeIndex : HEL_MODE_DESKTOP;
             dd->away = 1;
+            dd_tell_driver();
             hold_keys(0);           /* another window came up by itself; SE keeps them from it too */
             surf_lose_vram(dd);
             minimize = !(dd->coop & DDSCL_NOWINDOWCHANGES);     /* in the desktop's own mode too (FSPROBE) */
@@ -176,6 +189,7 @@ static LRESULT CALLBACK dd_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         } else if (wp && dd->away) {
             int shown = 1;
             dd->away = 0;
+            dd_tell_driver();
             if (excl_owner == dd && dd->away_mode != HEL_MODE_DESKTOP) {
                 TRACE("activated again: mode %u\n", (unsigned)dd->away_mode);
                 DDHAL_SETMODEDATA sm = { &dd_gbl, dd->away_mode, DD_OK, NULL, TRUE, FALSE };
@@ -274,6 +288,7 @@ static void dd_destroy(struct ddraw *dd)
     dd_unhook(dd);
     if (excl_owner == dd) {
         excl_owner = NULL;
+        dd_tell_driver();
         if (!dd_detaching)              /* USER32 does it when the process ends */
             hold_keys(0);
     }
@@ -592,6 +607,7 @@ static HRESULT WINAPI dd_SetCooperativeLevel(void *This, HWND hwnd, DWORD flags)
         if (entering)
             surf_lose_vram(dd);
         excl_owner = dd;
+        dd_tell_driver();
         dd->coop_ver = ver;
         dd->hwnd = hwnd;
         if (dd_hook(dd, hwnd) && !dd->away)
@@ -600,6 +616,7 @@ static HRESULT WINAPI dd_SetCooperativeLevel(void *This, HWND hwnd, DWORD flags)
     } else if (flags & DDSCL_NORMAL) {
         if (excl_owner == dd) {
             excl_owner = NULL;
+            dd_tell_driver();
             hold_keys(0);
             /* SE takes the window out of the topmost band (FSPROBE) */
             if (dd->hwnd && IsWindow(dd->hwnd) && !(dd->coop & DDSCL_NOWINDOWCHANGES))

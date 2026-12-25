@@ -258,6 +258,8 @@ struct surface {
     int natt;
     int att_explicit[8];            /* AddAttachedSurface: 1 + the interface it holds a reference on */
     ATTACHLIST att_node[8];         /* lcl.lpAttachList: att[] as the DDK lists it */
+    DDRAWI_DDRAWSURFACE_INT att_int;    /* this surface in the lpIAttached of such a list */
+    ATTACHLIST att_from;            /* lcl.lpAttachListFrom: the surface this one was attached to last */
 
     DDSURFACEDESC2 desc;            /* caps, size, pitch, pixel format, keys */
     DDRAWI_DDRAWSURFACE_LCL lcl;    /* what drivers see */
@@ -335,6 +337,7 @@ struct clipper {
 };
 
 extern struct ddraw *excl_owner;    /* the object in exclusive mode */
+void dd_tell_driver(void);          /* after a change of it: dd_gbl.dwFlags */
 extern struct ddraw *all_dd;
 
 /* A hosted HAL can call the DDRAW heap exports during CreateSurface

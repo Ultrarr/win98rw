@@ -1606,7 +1606,8 @@ static void t_dx3_5_6(void)
     IDirect3D2_Release(d2b);
     HR(IDirect3D3_EnumDevices(d3, devs3_cb, NULL), D3D_OK);
     if (on_w98rw) {
-        CHECK(have_rgb && have_ramp, "devices: RGB %d, Ramp %d (%d devices)", have_rgb, have_ramp, dev_count);
+        /* as Windows 98 SE: Ramp is listed for DirectX 3 and 5 only */
+        CHECK(have_rgb && !have_ramp, "devices: RGB %d, Ramp %d (%d devices)", have_rgb, have_ramp, dev_count);
         DDCAPS caps;
         memset(&caps, 0, sizeof caps);
         caps.dwSize = sizeof caps;
@@ -2272,28 +2273,33 @@ static void t_hardware(void)
     note("HAL clipped triangle left %04x right %04x", left, right);
     CHECK((left & mask) == f.dwBBitMask && (right & mask) == f.dwGBitMask,
           "HAL guard band %04x / %04x", left, right);
-    /* A background at the far plane must leave room for a nearer
-     * overlay. Keep a strip of background for a second pixel check. */
-    HR(IDirect3DDevice7_Clear(dev, 0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xff0000ff, 1, 0), D3D_OK);
-    rs(dev, D3DRENDERSTATE_ZENABLE, TRUE);
-    rs(dev, D3DRENDERSTATE_ZWRITEENABLE, TRUE);
-    rs(dev, D3DRENDERSTATE_ZFUNC, D3DCMP_LESSEQUAL);
-    struct tl panel[6];
-    HR(IDirect3DDevice7_BeginScene(dev), D3D_OK);
-    quad(panel, 16, 16, 480, 112, 1, 0xff00ff00);
-    draw(dev, D3DPT_TRIANGLELIST, panel, 6);
-    quad(panel, 128, 32, 384, 96, .9f, 0xffff0000);
-    draw(dev, D3DPT_TRIANGLELIST, panel, 6);
-    HR(IDirect3DDevice7_EndScene(dev), D3D_OK);
-    pixels = lock7(rt, &stride);
-    if (!pixels)
-        goto done;
-    WORD far_pixel = ((WORD *)(pixels + 64 * stride))[64];
-    WORD near_pixel = ((WORD *)(pixels + 64 * stride))[240];
-    HR(IDirectDrawSurface7_Unlock(rt, NULL), DD_OK);
-    note("HAL far %04x near %04x", far_pixel, near_pixel);
-    CHECK((far_pixel & mask) == f.dwGBitMask && (near_pixel & mask) == f.dwRBitMask,
-          "HAL far plane occludes overlay %04x / %04x", far_pixel, near_pixel);
+    /* With clipping, a background in the far plane itself is outside, as
+     * on Windows 98 SE. Without, it must leave room for a nearer overlay.
+     * Keep a strip of background for a second pixel check. */
+    for (int clip = 1; clip >= 0; clip--) {
+        HR(IDirect3DDevice7_Clear(dev, 0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xff0000ff, 1, 0), D3D_OK);
+        rs(dev, D3DRENDERSTATE_ZENABLE, TRUE);
+        rs(dev, D3DRENDERSTATE_ZWRITEENABLE, TRUE);
+        rs(dev, D3DRENDERSTATE_ZFUNC, D3DCMP_LESSEQUAL);
+        rs(dev, D3DRENDERSTATE_CLIPPING, (DWORD)clip);
+        struct tl panel[6];
+        HR(IDirect3DDevice7_BeginScene(dev), D3D_OK);
+        quad(panel, 16, 16, 480, 112, 1, 0xff00ff00);
+        draw(dev, D3DPT_TRIANGLELIST, panel, 6);
+        quad(panel, 128, 32, 384, 96, .9f, 0xffff0000);
+        draw(dev, D3DPT_TRIANGLELIST, panel, 6);
+        HR(IDirect3DDevice7_EndScene(dev), D3D_OK);
+        pixels = lock7(rt, &stride);
+        if (!pixels)
+            goto done;
+        WORD far_pixel = ((WORD *)(pixels + 64 * stride))[64];
+        WORD near_pixel = ((WORD *)(pixels + 64 * stride))[240];
+        HR(IDirectDrawSurface7_Unlock(rt, NULL), DD_OK);
+        note("HAL clipping %d far %04x near %04x", clip, far_pixel, near_pixel);
+        CHECK((far_pixel & mask) == (clip ? f.dwBBitMask : f.dwGBitMask) && (near_pixel & mask) == f.dwRBitMask,
+              "HAL far plane with clipping %d: %04x / %04x", clip, far_pixel, near_pixel);
+    }
+    rs(dev, D3DRENDERSTATE_CLIPPING, TRUE);
     rs(dev, D3DRENDERSTATE_ZENABLE, FALSE);
     for (int pass = 0; pass < 2; pass++) {
         LONG pitch;
@@ -2366,7 +2372,7 @@ void __stdcall start(void)
         t_dx7_more();
         t_state_blocks();
         t_dx3_5_6();
-        /* Windows 98 has no Ramp device and its RGB device does not look up the 8-bit palette */
+        /* Windows 98 lists no Ramp device from DirectX 6 on and its RGB device does not look up the 8-bit palette */
         if (on_w98rw)
             t_ramp8();
     }

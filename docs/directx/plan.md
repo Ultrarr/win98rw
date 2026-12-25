@@ -25,7 +25,7 @@ Rage Pro. Broader driver coverage follows laptop validation.
 | DX-4 DirectInput 3–8 | done: keyboard, mouse, game port joysticks, action maps | the joystick checked in 86Box and on hardware | [dinput.md](dinput.md) |
 | DX-5 Existing 2D acceleration | Cirrus Logic, C&T HiQV, NeoMagic, ATI Mach64 and Radeon (#87, #102, #119–#122) | retain as fallback and compare with installed drivers on matching hardware | [hal.md](hal.md) |
 | DX-6 Direct3D 3–7 | done on the software rasterizer (RGB, MMX and Ramp devices) | MMX in more pixel loops | [d3d.md](d3d.md) |
-| DX-7 Hardware 3D | partial, ATI execute buffers in 86Box | extend callback coverage after laptop validation | [DX-7](#dx-7-hardware-3d) |
+| DX-7 Hardware 3D | partial: ATI drivers with execute buffers and with DrawPrimitives2, equal to Windows 98 SE on a Rage Pro in 86Box | extend callback coverage after laptop validation | [DX-7](#dx-7-hardware-3d) |
 | DX-8 Direct3D 8 and 9 | done on the software rasterizer, with vertex shaders 1.1 and 2.0 | pixel shaders, cube and volume textures, an SSE path for shaders, hardware vertex processing (with DX-7), DX8 games on the laptops | [d3d8.md](d3d8.md) |
 | DX-9 the rest | Video for Windows, ACM, MCI AVI, DirectShow, MPEG-1, DirectMusic (first part) and retained mode done | DirectMusic bands, styles and wave tracks; MPEG audio layers I and III; what Egor's games need | [video.md](video.md), [dmusic.md](dmusic.md), [d3drm.md](d3drm.md) |
 | DX-10 native Windows 98 drivers | Cirrus, S3 and ATI have working paths on specific profiles. Native and WDM sound have separate checks | [Display tasks C–E](../plan/display.md) and [sound tasks F](../plan/directx.md#f-sound) | [Display checks](#display-driver-checks-in-86box) |
@@ -89,8 +89,10 @@ busy high-priority thread does not stop the others.
 
 ### DX-7: hardware 3D
 
-The [display driver HAL](d3d.md#display-driver-hal) already submits
-execute buffers through ATIR3. The [Rage Pro PCI comparison](../GAMES.md#rage-pro-direct3d-on-pentium-mmx)
+The [display driver HAL](d3d.md#display-driver-hal) draws through
+ATIR3's execute buffers and through BASE's DrawPrimitives2. With both
+drivers `D3DPROBE` gives [SE's results](../cleanroom/d3dhal.md) at 16
+and 32 bits. The [Rage Pro PCI comparison](../GAMES.md#rage-pro-direct3d-on-pentium-mmx)
 covers specific 16-bit scenes on an emulated Pentium MMX. The 486
 build was compiled only. Physical laptops remain untested here.
 

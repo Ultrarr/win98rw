@@ -61,6 +61,18 @@ int main(int argc, char **argv)
     CHECK(6, !r && n == 16, "size query", n);
     r = RegQueryValueExA(k, "Missing", NULL, NULL, NULL, NULL);
     CHECK(7, r == ERROR_FILE_NOT_FOUND, "missing value", r);
+    type = 0x77;
+    n = sizeof b;
+    r = RegQueryValueExA(k, "Missing", NULL, &type, b, &n);
+    CHECK(7, r == ERROR_FILE_NOT_FOUND && type == REG_NONE && n == sizeof b, "a missing value clears the type", type);
+    type = 0x77;
+    n = 0;
+    b[0] = 0x55;
+    r = RegQueryValueExA(k, NULL, NULL, &type, b, &n);
+    CHECK(7, !r && type == REG_SZ && n == 1 && b[0] == 0x55, "a default value never set, no room", n);
+    n = sizeof b;
+    r = RegQueryValueExA(k, "", NULL, &type, b, &n);
+    CHECK(7, !r && n == 1 && !b[0], "a default value never set is an empty string", n);
     RegCloseKey(k);
     r = qstr(HKEY_CURRENT_USER, "Software\\win98rw", "UserPreset");
     CHECK(8, !r && !strcmp(sbuf, "from USER.DAT"), "USER.DAT value (HKCU = HKU\\.DEFAULT)", r);
@@ -154,6 +166,9 @@ int main(int argc, char **argv)
     CHECK(47, r == ERROR_BADKEY, "a made-up handle", r);
     r = RegQueryValueExA((HKEY)0xC0001000, "x", NULL, NULL, NULL, NULL);
     CHECK(48, r == ERROR_BADKEY, "a kernel address as handle", r);
+    type = 0x77;
+    r = RegQueryValueExA((HKEY)0x12345678, "x", NULL, &type, NULL, NULL);
+    CHECK(48, r == ERROR_BADKEY && type == REG_NONE, "a wrong handle clears the type", type);
     RegCloseKey(k);
 
     /* 50-52: RegFlushKey writes SYSTEM.DAT and USER.DAT */

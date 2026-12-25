@@ -1110,6 +1110,7 @@ static int init_display(void)
     }
     dd_gbl.dwNumModes = (DWORD)nmodes;
     dd_gbl.lpModeInfo = mode_info;
+    dd_tell_driver();
     info(&disp);
     driver_desktop = !!(disp.flags & W98RW_DISP_DRIVER);
     disp_info = info;

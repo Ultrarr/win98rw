@@ -28,6 +28,7 @@ void pipe_init(struct device *d)
     d->cmd = d->legacy ? NULL : mem_alloc(CMD_MAX);
     d->cmd_max = d->cmd ? CMD_MAX : 0;
     d->cmd_lcl.lpGbl = &d->cmd_gbl;
+    d->cmd_lcl.ddsCaps.dwCaps = DDSCAPS_EXECUTEBUFFER | DDSCAPS_SYSTEMMEMORY;
     d->cmd_gbl.fpVidMem = (FLATPTR)d->cmd;
     d->cmd_gbl.dwLinearSize = d->cmd_max;
     d->last_cmd = ~0u;
@@ -91,12 +92,35 @@ static void append_record(struct device *d, BYTE op, const void *data, DWORD len
     pipe_cmd(d, op, 1, data, len);
 }
 
+/* A display driver hears only of the states it can act upon: not of
+ * numbers without a meaning, those that became texture stage states
+ * (dev_set_rs), and those of the transformation and lighting done here. */
+static int rs_for_driver(DWORD rs)
+{
+    static const BYTE range[][2] = {
+        { D3DRENDERSTATE_ANTIALIAS, D3DRENDERSTATE_ANTIALIAS },
+        { D3DRENDERSTATE_TEXTUREPERSPECTIVE, D3DRENDERSTATE_TEXTUREPERSPECTIVE },
+        { D3DRENDERSTATE_ZENABLE, D3DRENDERSTATE_LASTPIXEL },
+        { D3DRENDERSTATE_SRCBLEND, D3DRENDERSTATE_DESTBLEND },
+        { D3DRENDERSTATE_CULLMODE, D3DRENDERSTATE_COLORKEYENABLE },
+        { D3DRENDERSTATE_ZBIAS, D3DRENDERSTATE_RANGEFOGENABLE },
+        { D3DRENDERSTATE_STENCILENABLE, D3DRENDERSTATE_TEXTUREFACTOR },
+        { D3DRENDERSTATE_STIPPLEPATTERN00, D3DRENDERSTATE_STIPPLEPATTERN31 },
+        { RS_SCENECAPTURE, RS_SCENECAPTURE },
+        { D3DRENDERSTATE_WRAP0, D3DRENDERSTATE_WRAP7 },
+    };
+    for (unsigned i = 0; i < sizeof range / sizeof *range; i++)
+        if (rs >= range[i][0] && rs <= range[i][1])
+            return 1;
+    return 0;
+}
+
 void pipe_rs(struct device *d, DWORD rs, DWORD v)
 {
     if (rs >= RS_MAX || d->drs[rs] == v)
         return;
     d->drs[rs] = v;
-    if (d->legacy)
+    if (d->legacy || (d->drv->native && !rs_for_driver(rs)))
         return;
     D3DHAL_DP2RENDERSTATE s;
     s.RenderState = (D3DRENDERSTATETYPE)rs;
@@ -104,21 +128,47 @@ void pipe_rs(struct device *d, DWORD rs, DWORD v)
     append_record(d, D3DDP2OP_RENDERSTATE, &s, sizeof s);
 }
 
-void pipe_tss(struct device *d, DWORD stage, DWORD t, DWORD v)
+static void send_tss(struct device *d, DWORD stage, DWORD t, DWORD v)
 {
-    if (stage >= STAGES || t >= TSS_MAX || d->dtss[stage][t] == v)
+    if (d->dtss[stage][t] == v)
         return;
     d->dtss[stage][t] = v;
     if (d->legacy)
         return;
+    if (d->drv->native && (stage >= d->drv->caps.wMaxTextureBlendStages ||
+                           t > D3DTSS_TEXTURETRANSFORMFLAGS))
+        return;
     D3DHAL_DP2TEXTURESTAGESTATE s = { (WORD)stage, (WORD)t, v };
     append_record(d, D3DDP2OP_TEXTURESTAGESTATE, &s, sizeof s);
+}
+
+void pipe_texmap(struct device *d, DWORD stage, DWORD h) { send_tss(d, stage, D3DTSS_TEXTUREMAP, h); }
+
+/* The texture of a DrawPrimitives2 display driver waits for the draw
+ * call: only then is it known where the driver finds it (hal.c). */
+void pipe_tss(struct device *d, DWORD stage, DWORD t, DWORD v)
+{
+    if (stage >= STAGES || t >= TSS_MAX)
+        return;
+    if (t == D3DTSS_TEXTUREMAP) {
+        d->texmap[stage] = v;
+        if (d->drv->native)
+            return;
+    }
+    send_tss(d, stage, t, v);
 }
 
 HRESULT pipe_flush(struct device *d, const void *verts, DWORD fvf, DWORD nverts)
 {
     if (!d->cmd_len)
         return D3D_OK;
+    if (d->drv->native && !fvf) {
+        /* BASE.DRV refuses a buffer of states alone (CANTLOCKSURFACE)
+         * without the address and format of vertices */
+        static const D3DTLVERTEX none;
+        verts = &none;
+        fvf = D3DFVF_TLVERTEX;
+    }
     D3DHAL_DRAWPRIMITIVES2DATA dp;
     memset(&dp, 0, sizeof dp);
     dp.dwhContext = d->ctx;
@@ -133,6 +183,13 @@ HRESULT pipe_flush(struct device *d, const void *verts, DWORD fvf, DWORD nverts)
     d->cmd_len = 0;
     d->last_cmd = ~0u;
     d->drv->DrawPrimitives2(&dp);
+    /* a display driver takes nothing while a flip to the target waits */
+    for (DWORD start = GetTickCount(); d->drv->native && dp.ddrval == DDERR_WASSTILLDRAWING &&
+                                       GetTickCount() - start < 5000; ) {
+        Sleep(0);
+        dp.ddrval = DD_OK;
+        d->drv->DrawPrimitives2(&dp);
+    }
     if (FAILED(dp.ddrval)) {
         TRACE("DrawPrimitives2 failed %x at offset %u\n", (unsigned)dp.ddrval, (unsigned)dp.dwErrorOffset);
         return dp.ddrval;
@@ -152,14 +209,21 @@ HRESULT pipe_clear(struct device *d, DWORD n, const D3DRECT *r, DWORD flags, DWO
     }
     const DWORD header = offsetof(D3DHAL_DP2CLEAR, Rects);
     D3DHAL_DP2COMMAND *cmd = NULL;
-    if (!d->legacy && d->cmd_max < sizeof *cmd + header + sizeof(RECT))
+    /* an execute-buffer driver has no command for it */
+    int fills = d->drv->display && !d->drv->native;
+    if (d->drv->native) {
+        HRESULT hr = hal_target_now(d);
+        if (FAILED(hr))
+            return hr;
+    }
+    if (!fills && d->cmd_max < sizeof *cmd + header + sizeof(RECT))
         return DDERR_OUTOFMEMORY;
     for (DWORD i = 0; i < n; i++) {
         RECT a = { r[i].x1, r[i].y1, r[i].x2, r[i].y2 }, clipped;
         if (!rc_and(&clipped, &a, &vpr))
             continue;
-        if (d->legacy) {
-            HRESULT hr = legacy_clear(d, &clipped, flags, color, z);
+        if (fills) {
+            HRESULT hr = hal_clear(d, &clipped, flags, color, z, stencil);
             if (FAILED(hr))
                 return hr;
             continue;
@@ -407,7 +471,7 @@ static void send_winfo(struct device *d)
     pipe_cmd(d, D3DDP2OP_WINFO, 1, &w, sizeof w);
 }
 
-static void before_draw(struct device *d)
+static HRESULT before_draw(struct device *d)
 {
     if (d->rs[D3DRENDERSTATE_ZENABLE] == D3DZB_USEW)
         send_winfo(d);
@@ -428,6 +492,7 @@ static void before_draw(struct device *d)
             d->dirty |= DIRTY_LIGHTS;
         }
     }
+    return d->drv->native ? hal_before_draw(d) : D3D_OK;
 }
 
 /* ------------------------------------------------------------- drawing */
@@ -496,16 +561,38 @@ static DWORD clip_tri(struct device *d, DWORD v[3], DWORD *ntl, WORD *out)
     }
     *ntl += (DWORD)n;
     for (int i = 1; i + 1 < n; i++) {
-        out[(i - 1) * 3] = (WORD)base;
-        out[(i - 1) * 3 + 1] = (WORD)(base + i);
-        out[(i - 1) * 3 + 2] = (WORD)(base + i + 1);
+        out[(i - 1) * 3] = (WORD)(base + i);
+        out[(i - 1) * 3 + 1] = (WORD)(base + i + 1);
+        out[(i - 1) * 3 + 2] = (WORD)base;
     }
     return (DWORD)n - 2;
 }
 
-static HRESULT draw_tlv(struct device *d, D3DPRIMITIVETYPE pt, DWORD nv, const WORD *idx, DWORD ni)
+/* Rage Pro takes z = 1 for nearer than 0.9. For a display driver the far
+ * plane is the last step of a 16-bit depth buffer, in our copy of the
+ * vertices, after clipping (GAMES.md, "Porsche menu depth"). */
+#define FAR_Z (65535.0f / 65536.0f)
+
+static int at_far(float z) { return z > FAR_Z && z <= 1.0f; }
+
+static void bound_far(struct device *d, DWORD nv)
 {
-    route_tci(d, 1);
+    if (d->drv->display && d->zb)
+        for (DWORD i = 0; i < nv; i++)
+            if (at_far(d->tl[i].z))
+                d->tl[i].z = FAR_Z;
+}
+
+static HRESULT draw_ours(struct device *d, D3DPRIMITIVETYPE pt, DWORD np, DWORD nv)
+{
+    bound_far(d, nv);
+    return draw_indexed(d, pt, d->idx, np, d->tl, TLV_FVF, nv);
+}
+
+/* ours: geom.c made the texture coordinates, one set for each stage */
+static HRESULT draw_tlv(struct device *d, D3DPRIMITIVETYPE pt, DWORD nv, const WORD *idx, DWORD ni, int ours)
+{
+    route_tci(d, ours);
     DWORD np = prim_count(pt, idx ? ni : nv);
     DWORD ntl = nv;
     if (pt == D3DPT_POINTLIST) {
@@ -517,7 +604,7 @@ static HRESULT draw_tlv(struct device *d, D3DPRIMITIVETYPE pt, DWORD nv, const W
             if (!d->clipc[v])
                 d->idx[k++] = (WORD)v;
         }
-        return draw_indexed(d, D3DPT_POINTLIST, d->idx, k, d->tl, TLV_FVF, ntl);
+        return draw_ours(d, D3DPT_POINTLIST, k, ntl);
     } else if (pt == D3DPT_LINELIST || pt == D3DPT_LINESTRIP) {
         if (!grow_idx(d, np * 2) || !pipe_tl_reserve(d, nv + np * 2))
             return DDERR_OUTOFMEMORY;
@@ -543,7 +630,7 @@ static HRESULT draw_tlv(struct device *d, D3DPRIMITIVETYPE pt, DWORD nv, const W
             d->idx[k++] = (WORD)v[0];
             d->idx[k++] = (WORD)v[1];
         }
-        return draw_indexed(d, D3DPT_LINELIST, d->idx, k / 2, d->tl, TLV_FVF, ntl);
+        return draw_ours(d, D3DPT_LINELIST, k / 2, ntl);
     } else {
         if (!grow_idx(d, np * 3 + 32))
             return DDERR_OUTOFMEMORY;
@@ -567,7 +654,7 @@ static HRESULT draw_tlv(struct device *d, D3DPRIMITIVETYPE pt, DWORD nv, const W
             d->idx[k++] = (WORD)v[1];
             d->idx[k++] = (WORD)v[2];
         }
-        return draw_indexed(d, D3DPT_TRIANGLELIST, d->idx, k / 3, d->tl, TLV_FVF, ntl);
+        return draw_ours(d, D3DPT_TRIANGLELIST, k / 3, ntl);
     }
 }
 
@@ -586,6 +673,49 @@ int pipe_texture_unreadable(struct device *d)
 
 int targets_lost(struct device *d) { return dd_lost(d->rt) || (d->zb && dd_lost(d->zb)); }
 
+/* a display driver takes as many coordinate sets as its caps say, of two
+ * numbers each */
+static int fvf_for_driver(struct device *d, DWORD fvf)
+{
+    int n = fvf_tex_count(fvf);
+    return n <= (int)(d->drv->caps.dwFVFCaps & D3DFVFCAPS_TEXCOORDCOUNTMASK) && !(fvf >> 16) &&
+           !(fvf & D3DFVF_RESERVED1);
+}
+
+/* a program's transformed vertices in our layout */
+static void copy_tl(struct device *d, const struct vsrc *s, DWORD nv)
+{
+    for (DWORD i = 0; i < nv; i++) {
+        struct tlv *t = &d->tl[i];
+        memcpy(t, s->pos + i * s->pos_s, 16);
+        t->diffuse = s->diffuse ? *(const DWORD *)(s->diffuse + i * s->diffuse_s) : 0xFFFFFFFF;
+        t->specular = s->specular ? *(const DWORD *)(s->specular + i * s->specular_s) : 0xFF000000;
+        plain_uv(t, s, i);
+    }
+}
+
+/* Clip a program's transformed vertices for a display driver, as Windows
+ * 98 SE does: at the viewport, and in depth only with a depth buffer.
+ * There z = 1 is outside, so that a flat polygon in the far plane is not
+ * drawn (D3DPROBE, "far"). < 0: nothing is left, 0: nothing to clip. */
+static int clip_tl(struct device *d, const struct vsrc *s, DWORD nv)
+{
+    struct tlv v;
+    WORD all = 0xFFFF, any = 0;
+    float x1 = (float)(d->vp.dwX + d->vp.dwWidth), y1 = (float)(d->vp.dwY + d->vp.dwHeight);
+    int depth = d->zb && d->rs[D3DRENDERSTATE_ZENABLE];
+    for (DWORD i = 0; i < nv; i++) {
+        memcpy(&v, s->pos + i * s->pos_s, 16);
+        WORD c = geom_screen_code(&v, (float)d->vp.dwX, (float)d->vp.dwY, x1, y1, depth);
+        if (!(v.rhw > 0))
+            return 0;                   /* no way back to clip space */
+        d->clipc[i] = c;
+        all &= c;
+        any |= c;
+    }
+    return all ? -1 : any != 0;
+}
+
 HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *s, DWORD nv,
                   const WORD *idx, DWORD ni, DWORD flags)
 {
@@ -595,25 +725,42 @@ HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *s, D
         return DDERR_INVALIDPARAMS;
     if (targets_lost(d))
         return DDERR_SURFACELOST;
-    if (pipe_texture_unreadable(d)) {
+    if (!d->drv->display && pipe_texture_unreadable(d)) {
         d->scene_failed = 1;
         return D3D_OK;
     }
-    before_draw(d);
+    HRESULT hr = before_draw(d);
+    if (FAILED(hr))
+        return hr;
     d->stats.dwVerticesProcessed += nv;
     if ((s->fvf & D3DFVF_POSITION_MASK) == D3DFVF_XYZRHW) {
-        if (d->legacy || s->pos_s != fvf_size(s->fvf)) {
-            /* strided or padded: copy into our layout */
+        if (d->drv->display && d->rs[D3DRENDERSTATE_CLIPPING] && !(flags & D3DDP_DONOTCLIP) && nv) {
             if (!pipe_tl_reserve(d, nv))
                 return DDERR_OUTOFMEMORY;
-            for (DWORD i = 0; i < nv; i++) {
-                struct tlv *t = &d->tl[i];
-                memcpy(t, s->pos + i * s->pos_s, 16);
-                t->diffuse = s->diffuse ? *(const DWORD *)(s->diffuse + i * s->diffuse_s) : 0xFFFFFFFF;
-                t->specular = s->specular ? *(const DWORD *)(s->specular + i * s->specular_s) : 0xFF000000;
-                plain_uv(t, s, i);
-                d->clipc[i] = 0;
+            int clip = clip_tl(d, s, nv);
+            if (clip < 0)
+                return D3D_OK;
+            if (clip) {
+                for (DWORD i = 0; idx && i < ni; i++)
+                    if (idx[i] >= nv)
+                        return DDERR_INVALIDPARAMS;
+                geom_update(d);
+                copy_tl(d, s, nv);
+                d->tl_screen = 1;
+                hr = draw_tlv(d, pt, nv, idx, ni, 0);
+                d->tl_screen = 0;
+                return hr;
             }
+        }
+        int far_ = 0;
+        for (DWORD i = 0; d->drv->display && d->zb && i < nv && !far_; i++)
+            far_ = at_far(((const float *)(s->pos + i * s->pos_s))[2]);
+        if (far_ || d->legacy || s->pos_s != fvf_size(s->fvf) || (d->drv->native && !fvf_for_driver(d, s->fvf))) {
+            /* strided, padded, or more than the driver takes: copy into our layout */
+            if (!pipe_tl_reserve(d, nv))
+                return DDERR_OUTOFMEMORY;
+            copy_tl(d, s, nv);
+            bound_far(d, nv);
             struct vsrc t;
             vsrc_from_fvf(&t, TLV_FVF, d->tl, 0);
             return draw_tl(d, pt, &t, nv, idx, ni);
@@ -638,14 +785,16 @@ HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *s, D
         return D3D_OK;                              /* all outside one plane */
     if (flags & D3DDP_DONOTCLIP || !d->rs[D3DRENDERSTATE_CLIPPING])
         memset(d->clipc, 0, nv * sizeof *d->clipc);
-    return draw_tlv(d, pt, nv, idx, ni);
+    return draw_tlv(d, pt, nv, idx, ni, 1);
 }
 
 HRESULT pipe_draw_processed(struct device *d, D3DPRIMITIVETYPE pt, DWORD nv, const WORD *idx, DWORD ni)
 {
     if (targets_lost(d))
         return DDERR_SURFACELOST;
-    before_draw(d);
-    return draw_tlv(d, pt, nv, idx, ni);
+    HRESULT hr = before_draw(d);
+    if (FAILED(hr))
+        return hr;
+    return draw_tlv(d, pt, nv, idx, ni, 1);
 }
 

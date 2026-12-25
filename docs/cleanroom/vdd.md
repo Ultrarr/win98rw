@@ -879,11 +879,14 @@ Committed GART pages are the second source. On SE the driver's
 translation of its `GARTAddress` gives the aperture address of the
 first page (E6000000h on 86Box's P3B-F). So each committed page of a
 [GART reservation](gart.md#5-win98rw) appears in the view as its
-aperture address, present and read-only; uncommitting removes it. Up to
-16 tables (64 MiB) serve these ranges.
+aperture address, present and read-only; uncommitting removes it. 
+What VxDs get from `_PageAllocate` in one piece is the third source, as
+BASE for the Rage Pro keeps its [bus master's descriptors](d3dhal.md#bases-bus-master-and-the-page-directory)
+there. The entries hold the physical address, read-only, until the block
+is freed. Up to 20 tables (80 MiB) serve both kinds of range.
 
 Only a successful display registration lock on pages of one ordinary
-shared allocation can supply the other entries. Each frame must be writable user
+shared allocation can supply the entries in the shared range. Each frame must be writable user
 RAM and pinned. The entries carry just the frame address and read-only
 present/user flags. The lock counts remain in the kernel. Overlapping
 locks keep an entry until the last unlock. Decommit or free clears all
