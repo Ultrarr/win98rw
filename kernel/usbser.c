@@ -209,7 +209,7 @@ void usbser_tick(void)
     log_pos = pos - (n - w);
 }
 
-void usbser_panic(const char *msg)
+void usbser_panic_(const char *msg)
 {
     struct ser *s = ports[0];
     if (!s || in_panic)

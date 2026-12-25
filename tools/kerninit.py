@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Checks the linked kernel: nothing that stays in memory uses what is freed
 when VM 1 starts (INIT and INITBSS, common/init.h; mm_init_free in
-kernel/mm.c).
+kernel/mm.c), and what stays uses the USB stack, which goes when there is
+no controller, only through the functions ending in _ (kernel/usbgate.c).
 
     kerninit.py kernel.elf      (linked with --emit-relocs)
 
@@ -19,7 +20,7 @@ SHT_SYMTAB, SHT_NOBITS, SHT_REL = 2, 8, 9
 STT_FUNC = 2
 # the kernel's start itself, and the borders mm_init_free works with
 START = ('.boot', '.init.text')
-BORDERS = {'_init_end', '_bss_start', '_init_bss_end'}
+BORDERS = {'_init_end', '_usb_end', '_bss_start', '_init_bss_end', '_usb_bss_end'}
 
 
 class Elf:
@@ -56,6 +57,8 @@ def check(elf):
     """The forbidden references: (user, what it uses)."""
     init = next(s for s in elf.sections if s[0] == '.init.text')
     freed = [(init[3], init[3] + init[5]), (elf.symbol('_bss_start'), elf.symbol('_init_bss_end'))]
+    usb = [(elf.symbol('_init_end'), elf.symbol('_usb_end')), (elf.symbol('_init_bss_end'), elf.symbol('_usb_bss_end'))]
+    gates = {v for n, v, _ in elf.symbols if n.endswith('_') and usb[0][0] <= v < usb[0][1]}
     functions = sorted((v, n) for n, v, t in elf.symbols if t == STT_FUNC)
     starts = {v for v, _ in functions}
     addresses = [v for v, _ in functions]
@@ -82,6 +85,8 @@ def check(elf):
                 value = value + at + 4 & 0xFFFFFFFF
             elif kind != R_386_32:
                 raise ValueError(f'relocation type {kind} at {at:x}')
+            if user[0] != '.usb' and any(a <= value < b for a, b in usb) and value not in gates:
+                bad.append((name(at), name(value)))
             if not any(a <= value < b for a, b in freed):
                 continue
             if user[2] & SHF_EXECINSTR:
@@ -97,7 +102,7 @@ def main():
     with open(sys.argv[1], 'rb') as f:
         bad = check(Elf(f.read()))
     for user, used in bad:
-        print(f'{sys.argv[1]}: {user} uses {used}, which is freed when VM 1 starts', file=sys.stderr)
+        print(f'{sys.argv[1]}: {user} uses {used}, which may be freed when VM 1 starts', file=sys.stderr)
     return 1 if bad else 0
 
 

@@ -42,50 +42,6 @@ u32 usbhid_mouse_reports, usbhid_kbd_reports;  /* reports taken (vendor API 450h
 
 int usbhid_mice(void) { return (int)nmice; }
 
-/* --------------------------------------------- the keyboard controller */
-
-BYTEQ(kq, 64);
-static u8 no_kbc;
-
-static void kq_put(u8 b)
-{
-    if (bq_room(&kq))
-        bq_put(&kq, b);
-}
-
-/* scan codes (set 1) from the serial test agent (com.c, vendor 45Ch):
- * typed through the controller like a USB keyboard's; 0 if the queue
- * has no room for all of them */
-int kbd_inject(const u8 *p, u32 n)
-{
-    if (no_kbc || n > bq_room(&kq))
-        return 0;
-    for (u32 i = 0; i < n; i++)
-        kq_put(p[i]);
-    return 1;
-}
-
-/* one byte into the controller's output buffer when it is empty: the VM
- * that takes it ends its IRQ 1 before the next tick */
-static void kq_drain(void)
-{
-    if (!kq.n || no_kbc)
-        return;
-    u8 s = inb(0x64);
-    if (s == 0xFF) {
-        no_kbc = 1;
-        kprintf("usbhid: no keyboard controller: USB keys go nowhere\n");
-        return;
-    }
-    if (s & 3)
-        return;
-    outb(0x64, 0xD2);
-    u32 t = vtd_ms();
-    while ((inb(0x64) & 2) && vtd_ms() - t < 5)
-        ;
-    outb(0x60, bq_get(&kq));
-}
-
 /* usage (07h page) -> set 1 code; 80h flag: after E0h */
 static const u8 set1[0x66] = {
     [0x04] = 0x1E, 0x30, 0x2E, 0x20, 0x12, 0x21, 0x22, 0x23, 0x17, 0x24, 0x25, 0x26, 0x32, 0x31, 0x18, 0x19,
@@ -121,22 +77,22 @@ static void key(u8 usage, int down)
     if (usage == 0x46) {        /* Print Screen */
         static const u8 mk[4] = { 0xE0, 0x2A, 0xE0, 0x37 }, br[4] = { 0xE0, 0xB7, 0xE0, 0xAA };
         for (u32 i = 0; i < 4; i++)
-            kq_put(down ? mk[i] : br[i]);
+            kbd_queue(down ? mk[i] : br[i]);
         return;
     }
     if (usage == 0x48) {        /* Pause: make and break at once, no break later */
         static const u8 mk[6] = { 0xE1, 0x1D, 0x45, 0xE1, 0x9D, 0xC5 };
         if (down)
             for (u32 i = 0; i < 6; i++)
-                kq_put(mk[i]);
+                kbd_queue(mk[i]);
         return;
     }
     u8 c = code_of(usage);
     if (!c)
         return;
     if (c & 0x80)
-        kq_put(0xE0);
-    kq_put((u8)((c & 0x7F) | (down ? 0 : 0x80)));
+        kbd_queue(0xE0);
+    kbd_queue((u8)((c & 0x7F) | (down ? 0 : 0x80)));
 }
 
 static int in_report(const u8 *r, u8 u)
@@ -403,22 +359,16 @@ static void gone(struct usb_dev *d, void *priv)
 
 const struct usb_driver usb_hid_driver = { "HID", probe, gone };
 
-/* the timer, without USB controllers too: injected keys go on */
-void kbd_inject_tick(void)
-{
-    kq_drain();
-}
-
 void usbhid_tick(void)
 {
-    if (!nkbd && !kq.n)
+    if (!nkbd && !kbd_queued())
         return;
     u32 now = vtd_ms();
     for (u32 i = 0; i < 4; i++) {
         struct hid *h = kbds[i];
         if (!h)
             continue;
-        if (h->held && (s32)(now - h->held_at) >= 0 && kq.n < 8) {
+        if (h->held && (s32)(now - h->held_at) >= 0 && kbd_queued() < 8) {
             key(h->held, 1);
             h->held_at = now + 92;  /* 10.9 a second, the PS/2 default */
         }
@@ -431,5 +381,5 @@ void usbhid_tick(void)
             }
         }
     }
-    kq_drain();
+    kbd_inject_tick();
 }

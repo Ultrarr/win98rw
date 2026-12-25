@@ -7,6 +7,7 @@
  *   0xC0000000-...         all physical memory; kernel image at 0xC0100000
  */
 #include "kernel.h"
+#include "usb.h"
 #include "bootinfo.h"
 
 #define MAX_FRAMES (512u * 1024 * 1024 / 4096)
@@ -22,7 +23,7 @@ static u32 lin2phys(uptr lin, int pin);
 
 u32 boot_pd[1024] __attribute__((aligned(4096), section(".bss.init.page")));
 u32 boot_pt0[1024] __attribute__((aligned(4096), section(".bss.init.page")));
-extern char _init_end[], _text_end[], _bss_start[], _init_bss_end[], _kernel_end[];
+extern char _init_end[], _text_end[], _bss_start[], _usb_end[], _init_bss_end[], _usb_bss_end[], _kernel_end[];
 
 static void mark(u32 f, int used)
 {
@@ -1149,8 +1150,10 @@ static u32 give_back(u32 from, u32 to)
  * needed any more (common/init.h) */
 void mm_init_free(void)
 {
-    text_start = (u32)_init_end;
-    u32 n = give_back(KBASE + 0x100000, (u32)_init_end) + give_back((u32)_bss_start, (u32)_init_bss_end);
+    /* without a USB controller also the stack for it (usbgate.c) */
+    text_start = (u32)(usb_nhc ? _init_end : _usb_end);
+    u32 n = give_back(KBASE + 0x100000, text_start) +
+            give_back((u32)_bss_start, (u32)(usb_nhc ? _init_bss_end : _usb_bss_end));
     kprintf("mm: %u KiB of the kernel's start freed, %u KiB free\n", n * 4, nfree * 4);
 }
 

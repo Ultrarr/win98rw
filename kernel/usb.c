@@ -11,8 +11,8 @@
  * mouse, keyboard or serial adapter is attached. The root ports are looked
  * at four times a second, hubs when their change pipe says so.
  *
- * Without a USB controller (the 486 laptops) nothing is allocated and
- * usb_tick returns at once. SET W98RW_USB=OFF leaves the controllers to
+ * Without a USB controller (the 486 laptops) nothing is allocated and the
+ * stack's code goes when VM 1 starts (usbgate.c). SET W98RW_USB=OFF leaves the controllers to
  * the BIOS (its legacy keyboard and disk emulation keep working). */
 #include "kernel.h"
 #include "vmmint.h"
@@ -21,9 +21,7 @@
 
 struct usb_dev usb_devs[USB_MAX_DEV];
 struct usb_hc usb_hcs[USB_MAX_HC];
-u32 usb_nhc;
 u32 usb_log;
-u32 usb_period;
 static struct usb_pipe pipes[USB_MAX_PIPE];
 static u32 fast_users;
 static u32 last_scan;
@@ -42,7 +40,7 @@ void usb_delay(u32 ms)
         io_wait();
 }
 
-INIT void *usb_dma_page(u32 *phys)
+void *usb_dma_page(u32 *phys)
 {
     u32 f = frame_alloc();
     if (!f)
@@ -52,7 +50,7 @@ INIT void *usb_dma_page(u32 *phys)
     return P2V(f);
 }
 
-INIT u8 *usb_bounce(u32 *phys)
+u8 *usb_bounce(u32 *phys)
 {
     static u8 *b;
     static u32 bp;
@@ -451,7 +449,7 @@ const struct usb_driver usb_hub_driver = { "hub", hub_probe, hub_gone };
 /* EHCI (USB 2.0): the BIOS gives it up, then every port goes to the
  * companion UHCI/OHCI controllers (CONFIGFLAG 0), where this stack drives
  * all devices at full or low speed */
-static INIT void usb_release_ehci(u32 bus, u32 dev, u32 fn)
+static void usb_release_ehci(u32 bus, u32 dev, u32 fn)
 {
     u32 bar = pci_read(bus, dev, fn, 0x10);
     if (bar & 1 || !(bar & ~0xFFu))
@@ -483,14 +481,14 @@ static INIT void usb_release_ehci(u32 bus, u32 dev, u32 fn)
     kprintf("usb: EHCI at %u:%u.%u: its ports go to the USB 1.1 controllers\n", bus, dev, fn);
 }
 
-INIT void usb_hc_add(const struct usb_hc_ops *ops, void *priv, u32 nports, u32 bus, u32 dev, u32 fn, u32 type)
+void usb_hc_add(const struct usb_hc_ops *ops, void *priv, u32 nports, u32 bus, u32 dev, u32 fn, u32 type)
 {
     usb_hcs[usb_nhc++] = (struct usb_hc){
         .ops = ops, .priv = priv, .nports = nports, .bus = (u8)bus, .dev = (u8)dev, .fn = (u8)fn, .type = (u8)type
     };
 }
 
-INIT void usb_init(void)
+void usb_init(void)
 {
     if (setting_is_off(vmm_getenv("W98RW_USB"))) {
         kprintf("usb: left with the BIOS (W98RW_USB=OFF)\n");
@@ -526,10 +524,8 @@ INIT void usb_init(void)
     last_scan = vtd_ms();
 }
 
-void usb_tick(void)
+void usb_tick_(void)
 {
-    if (!usb_nhc)
-        return;
     for (u32 h = 0; h < usb_nhc; h++)
         if (usb_hcs[h].open_pipes)
             poll(&usb_hcs[h]);
@@ -564,7 +560,7 @@ void usb_tick(void)
  *         u8 drivers (1 hub, 2 HID, 4 mass storage, 8 serial), 3 zero
  *         bytes -> ECX = entries
  *   452h-457h  serial adapters (usbser.c) */
-void usb_vendor_call(struct regs *r)
+void usb_vendor_call_(struct regs *r)
 {
     if (r->eax >= W98RW_USBSER_STATUS) {
         usbser_vendor_call(r);

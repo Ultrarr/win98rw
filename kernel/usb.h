@@ -119,8 +119,6 @@ extern u32 usb_log;                 /* W98RW_USBLOG=1: every transfer's result *
 
 /* usb.c */
 void usb_init(void);                /* kfs_init: before the disks are mounted */
-void usb_tick(void);                /* IRQ 0 (vm.c) */
-void usb_vendor_call(struct regs *r);   /* vendor API 450h-45Fh */
 void usb_delay(u32 ms);
 int usb_control(struct usb_dev *d, u8 rt, u8 req, u16 val, u16 idx, u16 len, void *buf);
 int usb_bulk(struct usb_dev *d, u8 ep, void *buf, u32 len, u32 ms);
@@ -150,5 +148,25 @@ int usbhid_mice(void);              /* USB mice attached */
 extern u32 usbhid_mouse_reports, usbhid_kbd_reports;
 void usbser_tick(void);             /* the kernel log out of the serial adapter */
 void usbser_vendor_call(struct regs *r);
+
+/* usbgate.c: what the rest of the kernel calls at any time. Without a
+ * controller the stack itself is not in memory any more */
+void usb_tick(void);                /* IRQ 0 (vm.c) */
+void usb_vendor_call(struct regs *r);   /* vendor API 450h-45Fh */
 void usbser_panic(const char *s);   /* panic(): the message, waited for */
+
+/* the stack's own functions behind those and kfs.h's usbmsd_*; only
+ * usbgate.c calls them */
+void usb_tick_(void);
+void usb_vendor_call_(struct regs *r);
+void usbser_panic_(const char *s);
+int usbmsd_rw_(u32 i, u64 lba, u32 n, void *buf, int write);
+int usbmsd_flush_(u32 i);
+u32 usbmsd_quiet_(u32 i);
+u64 usbmsd_sectors_(u32 i);
+int usbmsd_removable_(u32 i);
+const char *usbmsd_name_(u32 i);
+int usbmsd_changed_(u32 i);
+int usbmsd_ready_(u32 i);
+u32 usbmsd_seen_(u32 i);
 #endif

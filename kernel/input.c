@@ -69,6 +69,7 @@
 #include "../common/joy.h"
 #include "usb.h"
 #include "bootinfo.h"
+#include "byteq.h"
 #include "../common/vendor/drivers.h"
 
 
@@ -523,4 +524,51 @@ void input_client_gone(void)
     input_cad_armed = 0;            /* Ctrl+Alt+Del is the BIOS's again */
     cad_test_at = 0;
     mouse_stop();
+}
+
+/* ---------------------------- keys typed through the keyboard controller
+ * by a USB keyboard (usbhid.c) and the serial test agent (com.c) */
+
+BYTEQ(kq, 64);
+static u8 no_kbc;
+
+u32 kbd_queued(void) { return kq.n; }
+
+void kbd_queue(u8 b)
+{
+    if (bq_room(&kq))
+        bq_put(&kq, b);
+}
+
+/* scan codes (set 1) from the serial test agent (com.c, vendor 45Ch):
+ * typed through the controller like a USB keyboard's; 0 if the queue
+ * has no room for all of them */
+int kbd_inject(const u8 *p, u32 n)
+{
+    if (no_kbc || n > bq_room(&kq))
+        return 0;
+    for (u32 i = 0; i < n; i++)
+        kbd_queue(p[i]);
+    return 1;
+}
+
+/* one byte into the controller's output buffer when it is empty: the VM
+ * that takes it ends its IRQ 1 before the next tick */
+void kbd_inject_tick(void)
+{
+    if (!kq.n || no_kbc)
+        return;
+    u8 s = inb(0x64);
+    if (s == 0xFF) {
+        no_kbc = 1;
+        kprintf("input: no keyboard controller: USB keys go nowhere\n");
+        return;
+    }
+    if (s & 3)
+        return;
+    outb(0x64, 0xD2);
+    u32 t = vtd_ms();
+    while ((inb(0x64) & 2) && vtd_ms() - t < 5)
+        ;
+    outb(0x60, bq_get(&kq));
 }

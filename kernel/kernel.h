@@ -739,8 +739,10 @@ int com_irq(u32 irq);                       /* 1 if it is the port's IRQ */
 void com_tick(void);                        /* from the timer: the log out, the port served */
 void com_panic(void);                       /* panic(): the log out, polled */
 void com_vendor_call(struct regs *r);       /* vendor API 458h-45Dh */
-int kbd_inject(const u8 *p, u32 n);         /* scan codes through the 8042 (usbhid.c) */
-void kbd_inject_tick(void);
+int kbd_inject(const u8 *p, u32 n);         /* scan codes through the 8042 (input.c): 0, no room */
+void kbd_queue(u8 b);                       /* one of them */
+u32 kbd_queued(void);                       /* those that wait */
+void kbd_inject_tick(void);                 /* the timer: the next one goes to the controller */
 void input_mouse(s32 dx, s32 dy, s32 dz, u8 buttons);   /* input.c */
 extern u16 ata_lines;                       /* the IRQs ata.c took */
 extern volatile u8 ata_waiting;             /* a disk request waits with interrupts on */
