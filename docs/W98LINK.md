@@ -338,12 +338,17 @@ all of it passed on NTFS and on FAT32, with 1 MB free for a 3 MB file.
 The whole link was tried in QEMU on 2026-12-25 with a program between
 COM1 and the clients that passes bytes at the line's speed and loses,
 doubles or damages 62-byte USB packets, or drops everything for a while.
-The Pentium MMX and 486 builds (32 and 20 MB) passed with both clients:
-`put` and `get` with up to 2% of the packets lost and 2% doubled, the cable
-out for 3 s in a `put` and for 15 s in a `sync`, the cable plugged in after
-the start, 57600 baud, a panic, three breaks, and a sync of the whole
-system disk. QEMU does not check that both ends have the same speed, and no
-real cable was tried. @@WIN@@
+The Pentium MMX build (32 MB) passed: `put` and `get` with up to 2% of the
+packets lost and 2% doubled, the cable out for 3 s in a `put` and for 15 s
+in a `sync`, the cable plugged in after the start, 57600 baud, a panic,
+three breaks, and a sync of the whole system disk. The 486 build (20 MB)
+passed all but the last and the late cable. QEMU does not check that both
+ends have the same speed, and no real cable was tried.
+
+On Windows Server 2022 both clients moved files through a pair of com0com's
+virtual ports, with all wires and with CTS never up. Before this change
+`w98link.exe` hung forever without CTS
+([the run](https://github.com/Ultrarr/win98rw/actions/runs/51762816758)).
 
 ### Serial integration
 
