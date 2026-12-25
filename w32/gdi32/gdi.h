@@ -375,6 +375,7 @@ int tt_system(void);                                    /* TrueType stands in fo
 #define TT_NAMED (-0x7FFFFFFF)
 const struct face *tt_match(const LOGFONTA *lf, int *score);   /* NULL: no TrueType font */
 int tt_available(void);
+int tt_made(const struct face *f, const u8 *s, int n);  /* the glyphs of s are there */
 const struct gtab *tt_table(const struct face *f);       /* face_glyphs of a TrueType face */
 void tt_prep(const struct face *f, const u8 *s, int n);  /* make the glyphs of s */
 static inline void face_prep(const struct face *f, const char *s, int n)

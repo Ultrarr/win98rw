@@ -1331,6 +1331,7 @@ void __stdcall start(void)
         test_other_colours(sdc);
         test_dib_words(sdc);
         test_copy_around();
+        test_screen_copies();
         test_rounded_shapes(sdc);
         test_stretch16(sdc);
         test_stretch8(sdc);

@@ -141,5 +141,6 @@ void test_inverting(HDC screen);
 void test_other_colours(HDC screen);
 void test_dib_words(HDC screen);
 void test_copy_around(void);
+void test_screen_copies(void);
 
 #endif

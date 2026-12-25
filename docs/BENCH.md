@@ -8285,9 +8285,34 @@ half a minute, the same numbers every time; on SE from StartUp):
 - The pixels are the same: STRINGS ([strings.c](../tests/strings.c)), 600 random
   strings on the screen at 8, 16, 24 bits, with the chip, with the older chips' subset
   and without, and on bitmaps.
-- **Still behind SE:** short strings, whose cost is the call itself, a picture in
-  memory of 320x200 (11.8 ms, SE 7.4) and a scroll (42 us, SE 26).
-  `GetTickCount` reads the chip; SE has a counter in memory.
+- `GetTickCount` reads the chip; SE has a counter in memory.
+
+What was still behind then, the same way:
+
+| | before | now | Windows 98 SE |
+|---|---:|---:|---:|
+| `picture`: an 8-bit DIB of 320x200 with its own colours, SetDIBitsToDevice | 11.8 ms | 6.2 ms | 7.4 ms |
+| `zoom`: the same twice as large, StretchDIBits | 22.6 ms | 16.9 ms | not measured |
+| `scroll`: BitBlt from the screen to the screen, 640x464 | 42 us | 24 us | 26 us |
+| `text-ok`: two characters | 64.4 us | 39.4 us | 32.5 us |
+| a line of 62 characters: fixed, Arial, GUI font | 193, 220, 186 us | 176, 196, 166 us | 184, 213, 184 us |
+
+- **8-bit pictures.** Every pixel goes through a table of 256 entries. GCC's
+  loop takes 5.6 instructions a pixel; `map_16s`
+  ([blit.inc](../w32/gdi32/draw/blit.inc)) puts the four bytes of a dword together in
+  AL and AH and takes 2.5. The P2 build keeps the C loop: there a processor waits
+  when it reads a register whose parts were written apart.
+- **Scrolls.** A copy within the screen in one rectangle asks only what it needs
+  (`blit_scroll`) and goes to the chip; the limits of the chip are checked once, not four times.
+- **Short strings.** `text_plain` ([textrows.inc](../w32/gdi32/draw/textrows.inc))
+  draws text that lies wholly in one visible rectangle, with no
+  extra spacing, alignment or underline. All other text goes the way it went.
+  A division for every call to the chip (40 clocks on a 486) is gone.
+  What is left is mostly the chip's registers, two dozen port writes, and
+  looking up the font and the colours.
+- The pixels are the same: GUITEST 299 compares 500 random copies and pictures with an
+  array, STRINGS the text; both also with `W98RW_ACCEL=0` and `compat`, at 16 and
+  24 bits and with a display driver.
 
 ## The reference image
 

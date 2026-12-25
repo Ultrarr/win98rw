@@ -169,12 +169,50 @@ void pal_pixels(const struct dc *d, struct surf *src, u32 *v, int n)
     }
 }
 
+#ifndef __i686__                /* there a dword read after its bytes were written one by one waits */
+/* k times 16 pixels of 8 bits by a table: 2.5 instructions a pixel, where GCC
+ * has 5.6. EBX and EDX keep their upper bytes 0. */
+static __attribute__((noinline)) void map_16s(u8 *q, const u8 *p, int k, const u32 *map)
+{
+    u32 a, b, d;
+    __asm__ volatile(
+        "xorl %%ebx,%%ebx\n\t"
+        "xorl %%edx,%%edx\n"
+        "1:\n\t"
+        ".irp i, 0, 4, 8, 12\n\t"
+        "movb \\i+2(%%esi),%%bl\n\t"
+        "movb \\i+3(%%esi),%%dl\n\t"
+        "movb (%%ecx,%%ebx,4),%%al\n\t"
+        "movb (%%ecx,%%edx,4),%%ah\n\t"
+        "shll $16,%%eax\n\t"
+        "movb \\i(%%esi),%%bl\n\t"
+        "movb \\i+1(%%esi),%%dl\n\t"
+        "movb (%%ecx,%%ebx,4),%%al\n\t"
+        "movb (%%ecx,%%edx,4),%%ah\n\t"
+        "movl %%eax,\\i(%%edi)\n\t"
+        ".endr\n\t"
+        "addl $16,%%esi\n\t"
+        "addl $16,%%edi\n\t"
+        "decl %[k]\n\t"
+        "jne 1b"
+        : "=&a"(a), "=&b"(b), "=&d"(d), "+S"(p), "+D"(q), [k]"+m"(k) : "c"(map) : "cc", "memory");
+}
+#endif
+
 /* n pixels of 8 bits by a table, whole dwords to a surface that may be video
  * memory */
 static void map_row(u8 *q, const u8 *p, int n, const u32 *map)
 {
     for (; n > 0 && ((u32)q & 3); n--)
         *q++ = (u8)map[*p++];
+#ifndef __i686__
+    if (n >= 16) {
+        map_16s(q, p, n >> 4, map);
+        q += n & ~15;
+        p += n & ~15;
+        n &= 15;
+    }
+#endif
     for (; n >= 4; n -= 4, p += 4, q += 4)
         *(dword_ *)q = map[p[0]] | map[p[1]] << 8 | map[p[2]] << 16 | map[p[3]] << 24;
     for (; n > 0; n--)
@@ -3034,12 +3072,33 @@ static int blit_again(struct dc *d, int x, int y, int w, int h, struct dc *s, in
     return drv_blt_again(s->s, &at, from_x, from_y, rop >> 16 & 0xFF);
 }
 
-/* One of the two, if the picture is for them */
+/* A scroll: the chip copies one rectangle of the screen to another place */
+static int blit_scroll(struct dc *d, int x, int y, int w, int h, struct dc *s, int sx, int sy, DWORD rop)
+{
+    if (d->s != s->s || drv_on || !accel_on || (rop >> 16 & 0xFF) != 0xCC || d->mf || d->eff.n != 1 ||
+        w <= 0 || h <= 0 || scaled(d) || scaled(s))
+        return 0;
+    RECT at, there;                     /* there: where the source has pixels */
+    x = lx(d, x), y = ly(d, y);
+    sx = lx(s, sx) - x;
+    sy = ly(s, sy) - y;
+    blit_over(d, x, y, w, h);
+    rc_set(&at, x, y, x + w, y + h);
+    rc_set(&there, -sx, -sy, d->s->w - sx, d->s->h - sy);
+    if (!rc_and(&at, &at, &d->eff.r[0]) || !rc_and(&at, &at, &there))
+        return 1;
+    gdi_chip(d->s);
+    return accel_copy(at.left, at.top, at.left + sx, at.top + sy, at.right - at.left, at.bottom - at.top);
+}
+
+/* One of the three, if the picture is for them */
 static int blit_quick(HDC hd, int x, int y, int w, int h, HDC hs, int sx, int sy, DWORD rop)
 {
     struct dc *s = dc_get(hs), *d;
     if (!s)
         return 0;
+    if (s->s->is_screen)
+        return (d = dc_get(hd)) && blit_scroll(d, x, y, w, h, s, sx, sy, rop);
     if (s->s->dev)
         return (d = dc_get(hd)) && blit_again(d, x, y, w, h, s, sx, sy, rop);
     return s->s->bpp == 8 && !s->s->pal_is_screen && (u32)(w - 1) < SMALL - 1 && (u32)(h - 1) < SMALL - 1 && (d = dc_get(hd)) && d->s->bpp >= 16 &&

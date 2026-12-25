@@ -1105,6 +1105,13 @@ static int made(const u8 *rd, const u8 *s, int n)
     return k;
 }
 
+/* whether all have; they are used now */
+int tt_made(const struct face *f, const u8 *s, int n)
+{
+    f->tt->stamp = ++tt_clock;
+    return made(f->tt->ready, s, n) == n;
+}
+
 #define AHEAD_CODES 64                  /* different characters at once: a line of text */
 int tt_ahead(const struct face *cf, const u8 *s, int n)
 {
