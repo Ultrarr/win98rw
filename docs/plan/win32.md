@@ -789,7 +789,7 @@ does for pictures. Not started:
 - [x] Done (#795). `GetFileTime` gives the creation time and the last use,
   not the last write three times, `SetFileTime` sets them, and closing a file
   makes its last use today, [as on SE](../testing/win32.md#the-times-of-a-file).
-  Done (#PRNUM): the same for [DOS and Win16 programs](../cleanroom/lfn.md#the-times-of-an-open-file)
+  Done (#798): the same for [DOS and Win16 programs](../cleanroom/lfn.md#the-times-of-an-open-file)
   (INT 21h AX=5704h to 5707h), compared with SE call by call (TIMEPROB).
   Left: files on diskettes, which DOS serves, have the last write only
 - [ ] The Winamp browser window stays empty (it hosts Internet Explorer)
