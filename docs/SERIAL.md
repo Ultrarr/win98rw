@@ -71,7 +71,8 @@ end in CR LF, so a plain terminal shows them right. `W98RW_COMLOG=OFF`
 keeps the log off the port. A program can stop and restart it with
 vendor call 45Bh.
 
-`panic()` sends the transmit buffer, the rest of the log and the panic's
+`panic()` sends the transmit buffer, the rest of the log (its last 2 KiB
+while a program, such as the test agent, has stopped it) and the panic's
 message by polling, with interrupts off, before it writes
 `C:\W98RW.LOG` and the screen. If the panic comes before the kernel has
 read its settings, it tries COM1 at 115200 baud.
@@ -95,9 +96,11 @@ A machine that is tested from another computer must come back by itself.
   turn the watchdog off (0) before such a test.
 - **Breaks.** Three breaks on the line within 3 seconds (the other
   computer holds its TX line at 0 for 300 ms, three times: `w98link
-  reset`) restart the machine from the port's interrupt, also when no
+  reset`) restart the machine from the timer interrupt, also when no
   program runs any more. One break alone (a cable pulled out) does
-  nothing. `W98RW_COMBREAK=OFF` turns it off.
+  nothing. A break counts only with 200 ms of silence before and after it:
+  a far end that sends at a lower speed than the port's makes breaks in
+  the middle of its data. `W98RW_COMBREAK=OFF` turns it off.
 
 A restart of the watchdog or of breaks logs its reason, sends the log out
 of the serial ports and writes the end of `C:\W98RW.LOG` as a panic does;
@@ -158,11 +161,13 @@ these tests. QEMU's COM1 connects to `scripts/serpeer.py` over a socket.
   and writes a line by polling. The kernel gives the port up.
 - `SERTEST /T /G`: the kernel reports no port and refuses to send.
 - Restarts, on copies of `serial.img` on the Pentium III profile, each
-  of which must reset the machine with its reason in the log:
+  of which must reset the machine with its reason in the log and out of
+  COM1, although SERTEST has stopped the log there as the agent does:
   `SERTEST /T /W` arms the watchdog for 2 s and stops calling it,
   `SERTEST /T /P` makes a test panic (vendor 45Bh EBX=6, test mode only)
   with `W98RW_PANICREBOOT=1`, `SERTEST /T /B` waits while
-  `scripts/serbreak.py` sends three telnet breaks (QEMU's
+  `scripts/serbreak.py` sends four telnet breaks with other bytes next to
+  them, which must not count, and then three alone (QEMU's
   `-chardev socket,telnet=on`).
 
 The script checks the debug console and what came out of COM1: the

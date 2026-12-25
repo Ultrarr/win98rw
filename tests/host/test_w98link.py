@@ -159,9 +159,9 @@ class FilesTest(unittest.TestCase):
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             show = w98link.Text()
-            for part in b"\xa5\x5aab\x00c", b"\x80PAN", b"IC: a t", b"est\r\n\xff12\x01":
+            for part in b"\xa5\x5aab\x00c", b"\x80PAN", b"IC: a test ", b"panic\r\n\xff12\x01":
                 show(part)
-        self.assertEqual(err.getvalue(), "PANIC: a test\r\n")
+        self.assertEqual(err.getvalue(), "PANIC: a test panic\r\n")
 
     def test_follow_restart(self):
         """log --follow: a broken link goes on where it was, a restarted

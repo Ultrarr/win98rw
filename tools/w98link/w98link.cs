@@ -222,7 +222,7 @@ static class Lz4
 }
 
 // text between frames to the console, without the bytes of damaged frames:
-// those seldom have 8 printable ones in a row
+// those seldom have 16 printable ones in a row
 class Text
 {
     StringBuilder run = new StringBuilder();    // printable, too few so far
@@ -238,7 +238,7 @@ class Text
                 continue;
             }
             run.Append((char)c);
-            if (on || run.Length >= 8) {
+            if (on || run.Length >= 16) {
                 o.Append(run);
                 run.Clear();
                 on = true;

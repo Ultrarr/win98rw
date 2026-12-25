@@ -17,20 +17,27 @@ read the kernel log and restart it. This is how the laptops without USB
 
 1. Connect the two computers with a null-modem cable (TX-RX, RX-TX,
    RTS-CTS, CTS-RTS, DTR-DSR, GND; a USB serial adapter on the other
-   computer is fine). The win98rw side needs a real serial port: COM1 is
-   found by itself ([SERIAL.md](SERIAL.md#which-port)).
+   computer is fine). A cable without the RTS and CTS wires works too. The
+   win98rw side needs a real serial port: COM1 is found by itself
+   ([SERIAL.md](SERIAL.md#which-port)). Some laptops need more:
+   [Laptops](#laptops).
 2. On the other computer, build `w98link.exe` once: run
    `tools\w98link\build.cmd`. It uses the C# compiler of .NET Framework 4
    that comes with Windows; nothing to install.
 3. Boot the win98rw system disk. The agent starts with the desktop
    (`W98AGENT.INF` puts it in the Run key). Check:
-   `w98link COM3 hello`.
+   `w98link COM3 hello`. The cable may be plugged in at any time. During
+   the start `hello` can reach the disk updater instead ("win98rw sync
+   loader", [Updating the disk](#updating-the-disk)), which then holds up
+   the start for up to 5 seconds. Repeat `hello` until the agent answers.
 
 Until the agent runs, the kernel log comes out of the port as plain
 text: `w98link COM3 term` shows it (so does PuTTY with RTS/CTS flow
 control). Once the agent runs, the log no longer goes out as text;
-`w98link COM3 log /follow` reads it through the agent. A panic's message
-always goes out as text, also while the agent runs; `w98link` prints any
+`w98link COM3 log /follow` reads it through the agent, and goes on by
+itself after a restart or a broken cable. The message of a panic, or the
+reason of a restart by the kernel, always goes out as text with the last
+2 KiB of the log, also while the agent runs; `w98link` prints any
 such text it meets between frames. For a lab machine, set "Restart after
 a crash" and "Restart when the test agent stops" on the win98rw settings
 page ([SERIAL.md](SERIAL.md#restarts)): it then comes back by itself.
@@ -38,6 +45,41 @@ page ([SERIAL.md](SERIAL.md#restarts)): it then comes back by itself.
 `W98RW_COMAGENT=OFF` (setting "Test agent on the serial port" on the
 win98rw settings page) keeps the agent from starting. Without a serial
 port it ends at once.
+
+### Laptops
+
+- **Libretto 20CT, 70CT.** The serial connector is on the I/O adapter, not
+  on the laptop.
+- **Libretto 20CT.** Its factory setting gives COM1 to the infrared port,
+  and the connector stays silent. Switch COM1 from IrDA to RS-232C in the
+  BIOS setup: hold Esc at power on, then press F1
+  ([Libretto FAQ](https://www.fnf.jp/libfaq.htm), 2-1 and 3-15). win98rw
+  probably reports a COM1 either way, because the infrared port's UART
+  should pass the same test. This was not tried on the laptop.
+
+### A lower speed
+
+If transfers at 115200 baud keep stopping for a second or more, set both
+ends to 57600. Over the link itself:
+
+```
+REGEDIT4
+
+[HKEY_LOCAL_MACHINE\Software\win98rw\Settings]
+"COMBAUD"="57600"
+```
+
+Save this as `slow.reg`, then:
+
+```
+w98link COM3 put slow.reg C:\SLOW.REG
+w98link COM3 run "C:\WINDOWS\REGEDIT.EXE /S C:\SLOW.REG" /wait 20
+w98link COM3 reboot
+w98link COM3:57600 hello
+```
+
+The same setting is "Serial port speed" on the win98rw settings page. The
+disk updater listens at both speeds and needs no change.
 
 ## w98link commands
 
@@ -56,7 +98,7 @@ w98link PORT COMMAND [ARGS]       PORT: COM3, COM3:57600, tcp:host:port
   type TEXT                       type on the keyboard (\n: Enter)
   keys HEX...                     scan codes (set 1), e.g. 1C 9C
   mouse DX DY [BUTTONS]           move the mouse (buttons: 1 left, 2 right)
-  log [/follow]                   the kernel log
+  log [/follow]                   the kernel log; /follow goes on through restarts
   reboot [/hard] | quit
   watchdog SECONDS                the kernel restarts the machine when the
                                   agent stops for that long (0: off)
@@ -80,7 +122,9 @@ w98link COM3 shot after.png
 
 `tcp:host:port` talks to an emulator's serial port on a TCP socket
 (QEMU `-serial tcp:127.0.0.1:4555,server=on,wait=off`; 86Box can do the
-same). `/noflow` turns RTS/CTS off on the other computer's side.
+same). `w98link` uses RTS/CTS only while the win98rw side holds CTS up, so
+a cable without these wires or a machine that is off does not stop it.
+`/noflow` never uses it.
 
 `cabletest` checks a cable on one computer with two USB serial adapters,
 one at each end: blocks of random data both ways, compared, and the
@@ -103,8 +147,10 @@ kernel and the agent can be replaced too:
 
 1. `FDCONFIG.SYS` of the system disk starts `C:\WINDOWS\W98SYNC.EXE`
    (`tools/w98sync/w98sync.c`, a DOS program) before `W98RW.COM`. It
-   listens on COM1 for one second (`/W:ms`; `/P:port`, `/B:baud`) and,
-   when nobody calls, DOS goes on as usual.
+   listens on COM1 for one second, half of it at 115200 baud and half at
+   57600 (`/W:ms`; `/P:port`; `/B:baud` for one speed only), and,
+   when nobody calls, DOS goes on as usual. Only HELLO counts as a call.
+   A caller who then does not ask for the list is dropped after 5 seconds.
 2. `w98link sync` calls it with HELLO every quarter second, up to
    `/wait` minutes (10). If the agent answers instead, w98link asks it to
    reboot and goes on calling: one command does the whole round.
@@ -123,11 +169,15 @@ Names must be 8.3 (others are skipped with a note). Left out unless
 the registry `WINDOWS\SYSTEM.DAT` and `WINDOWS\USER.DAT`, which the
 machine changes itself. Files on the machine that the source does not
 have are left alone. At 115200 baud the first round, with an empty
-list, takes about as long as the data (system.img, 11 MB: 10 to 20
-minutes, packed); later rounds move only what was rebuilt.
+list, takes about as long as the data (system.img, 193 files of 13 MB: 24
+minutes in QEMU at the line's speed, packed); later rounds move only what
+was rebuilt.
 
-If the link breaks during a sync, each file on the machine is the old or the
-new one, never a part. They may not fit each other, so repeat the sync.
+If the link breaks during a sync, both sides wait: the sync goes on when the
+cable is back within about 45 seconds. After a minute, or when somebody
+presses a key on the win98rw machine, W98SYNC lets the start go on. Each
+file there is then the old or the new one, never a part. They may not fit
+each other, so repeat the sync: it sends only what is still missing.
 
 ## Replacing a file
 
@@ -195,13 +245,18 @@ Little-endian. A frame:
 
 The other computer sends one request and waits for its answer, with the
 same sequence number. With no answer in time (one second plus twice the
-frame's time on the line), it sends the same frame again, up to 8 times.
+frame's time on the line), it sends the same frame again, up to 8 times
+(40 during a sync, 60 to 120 for requests that can take long).
 The agent keeps its last answer: a request with the sequence number and
 type it just answered gets that answer again, without being carried out
 a second time (a lost answer to `RUN` does not start the program twice).
 The next request has the next sequence number. Either side skips bytes
 until a frame whose CRC is right; bytes that are not part of a frame are
-text (the kernel log, a panic).
+text (the kernel log, a panic). A frame can also lose its end, or have a
+damaged length. The agent and W98SYNC stop waiting for the rest when
+nothing has come for 300 ms, the clients when they repeat the request.
+Without that, one transfer that broke off made the agent deaf to the next
+80 HELLOs.
 
 An error answer's payload is a Win32 error code (u32). After a REPLACE that
 could not give the old file its name back, the name it has now follows (0).
@@ -277,6 +332,18 @@ skips it. On Windows run
 set to a folder on a disk with less than 3 MB free it also tries a real
 full disk. [On Windows Server 2025](https://github.com/Ultrarr/win98rw/actions/runs/51666624176)
 all of it passed on NTFS and on FAT32, with 1 MB free for a 3 MB file.
+
+### Faulty cables
+
+The whole link was tried in QEMU on 2026-12-25 with a program between
+COM1 and the clients that passes bytes at the line's speed and loses,
+doubles or damages 62-byte USB packets, or drops everything for a while.
+The Pentium MMX and 486 builds (32 and 20 MB) passed with both clients:
+`put` and `get` with up to 2% of the packets lost and 2% doubled, the cable
+out for 3 s in a `put` and for 15 s in a `sync`, the cable plugged in after
+the start, 57600 baud, a panic, three breaks, and a sync of the whole
+system disk. QEMU does not check that both ends have the same speed, and no
+real cable was tried. @@WIN@@
 
 ### Serial integration
 

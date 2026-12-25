@@ -60,7 +60,7 @@ class Differs(AgentError):
 
 class Text:
     """text between frames to stderr, without the bytes of damaged frames:
-    those seldom have 8 printable ones in a row"""
+    those seldom have 16 printable ones in a row"""
     def __init__(self):
         self.run = b''                  # printable, too few so far
         self.on = False                 # in a text
@@ -72,7 +72,7 @@ class Text:
                 self.run, self.on = b'', False
                 continue
             self.run += bytes([c])
-            if self.on or len(self.run) >= 8:
+            if self.on or len(self.run) >= 16:
                 out += self.run
                 self.run, self.on = b'', True
         sys.stderr.write(out.decode('ascii'))
