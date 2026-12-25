@@ -5,6 +5,7 @@
 #include "gdi.h"
 #include "pix16.h"
 #include "pix24.h"
+#include "../lib/ahead.h"
 
 /* --------------------------------------------------------------- pixels */
 
@@ -459,7 +460,15 @@ u32 px_get(struct surf *s, int x, int y)
     }
 }
 
-void px_put(struct surf *s, int x, int y, u32 v)
+/* What text needs besides text8 and textw: the pixels of a surface of 1 or
+ * 4 bits, and of a character that is cut off. The desktop draws
+ * neither, so the linker keeps this together behind FRAME_CODE and the first
+ * text brings it in (text_code_ahead). At most 4 KiB, wherever it begins. */
+#define PIXEL_TEXT_ENTRY __attribute__((section(".text$fr_za")))
+#define PIXEL_TEXT __attribute__((section(".text$fr_zm")))
+#define PIXEL_TEXT_PAGES 2
+
+PIXEL_TEXT_ENTRY void px_put(struct surf *s, int x, int y, u32 v)
 {
     u8 *p = row(s, y);
     switch (s->bpp) {
@@ -696,7 +705,7 @@ static void combine24(struct surf *s, const RECT *r, u32 a, u32 v)
 
 /* A visible rectangle under one pixel value and an operation without a
  * source, which is q & a ^ v then. */
-static void combine_rect(struct surf *s, const RECT *r, u32 solid, const struct rop *rop)
+PIXEL_TEXT static void combine_rect(struct surf *s, const RECT *r, u32 solid, const struct rop *rop)
 {
     u32 p = solid;
     switch (s->bpp) {

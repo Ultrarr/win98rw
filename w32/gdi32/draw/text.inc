@@ -314,7 +314,7 @@ static inline int text_vram(const struct surf *sf) { return drv_on && on_chip(sf
 /* The rows r0..r1 of one glyph at (gx, y), cut to the columns e->left to
  * e->right: where the surface is 8 bits per pixel and the eight pixels of
  * a glyph byte lie on it, glyph8; elsewhere pixel by pixel. */
-static void glyph_rows(struct dc *d, const u8 *g, int w, int h, int gx, int y, int r0, int r1,
+PIXEL_TEXT static void glyph_rows(struct dc *d, const u8 *g, int w, int h, int gx, int y, int r0, int r1,
                        const RECT *e, u32 fg, int fast)
 {
     struct surf *sf = d->s;
@@ -997,8 +997,20 @@ static BOOL crowded(struct dc *d, const struct face *fc, int x, const char *s, i
     return left != -0x7FFFFFFF || right != 0x7FFFFFFF;
 }
 
+/* In a call the program's own code made, before anything is looked at */
+static void text_code_ahead(void)
+{
+    static int done;
+    if (done)
+        return;
+    code_ahead((const void *)px_put, PIXEL_TEXT_PAGES);
+    done = 1;                           /* not before: another thread may have come here meanwhile */
+}
+
 static BOOL text_out(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UINT n, const INT *dx, int wait)
 {
+    if (wait)
+        text_code_ahead();
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;

@@ -21,7 +21,7 @@ void area_init(struct area *a)
     rc_set(&a->box, 0, 0, 0, 0);
 }
 
-void area_free(struct area *a)
+FRAME_CODE void area_free(struct area *a)
 {
     if (a->r != a->own)
         mem_free(a->r);
@@ -343,7 +343,7 @@ struct area *rgn(HRGN h)
 }
 
 /* a new region without rectangles */
-static HRGN rgn_new(struct area **a)
+FRAME_CODE static HRGN rgn_new(struct area **a)
 {
     HGDIOBJ h = obj_new(O_RGN);
     if (!h)
@@ -367,7 +367,7 @@ static HRGN rgn_done(HRGN h, int ok)
     return NULL;
 }
 
-EXPORT HRGN WINAPI CreateRectRgn(int l, int t, int r, int b)
+FRAME_CODE EXPORT HRGN WINAPI CreateRectRgn(int l, int t, int r, int b)
 {
     struct area *a;
     HRGN h = rgn_new(&a);
@@ -377,7 +377,7 @@ EXPORT HRGN WINAPI CreateRectRgn(int l, int t, int r, int b)
 }
 EXPORT HRGN WINAPI CreateRectRgnIndirect(const RECT *r) { return CreateRectRgn(r->left, r->top, r->right, r->bottom); }
 
-EXPORT BOOL WINAPI SetRectRgn(HRGN h, int l, int t, int r, int b)
+FRAME_CODE EXPORT BOOL WINAPI SetRectRgn(HRGN h, int l, int t, int r, int b)
 {
     struct area *a = rgn(h);
     if (!a)

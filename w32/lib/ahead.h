@@ -47,8 +47,8 @@ static __attribute__((unused, noinline)) void driver_ahead(const char *file)
 
 /* pages of this DLL's code or data from the one that holds p on: they are in memory
  * afterwards. A function that goes on where no wait is possible need not
- * read them there. */
-static __attribute__((unused, noinline)) void code_ahead(const void *p, DWORD pages)
+ * read them there. Not noinline: alone on a page it would be read itself. */
+static __attribute__((unused)) void code_ahead(const void *p, DWORD pages)
 {
     static void (WINAPI *f)(const void *, DWORD);
     if (!f)
