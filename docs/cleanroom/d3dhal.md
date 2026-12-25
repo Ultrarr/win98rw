@@ -100,6 +100,13 @@ round, so a different order shows in pixels.
 
 win98rw does not clip vertices with rhw <= 0.
 
+- `D3DDP_DONOTCLIP` leaves these triangles alone.
+- An indexed draw looks only at the vertices that its indices name. A vertex
+  buffer may hold rubbish elsewhere (Rally, 3DMark2000).
+- `ProcessVertices` with `D3DVOP_CLIP` keeps the clip codes with the buffer.
+  Vertices outside the frustum are written as they are, and a draw from the
+  buffer clips by the untransformed position.
+
 ## Filters
 
 | `D3DTEXTUREFILTER` | Minification | Mipmaps |
@@ -113,6 +120,10 @@ The runtime sends all the driver's states once after the context is made, then
 only changes. The source blend `BOTHSRCALPHA` goes out after the
 destination blend. `LASTPIXEL` matters for lines. ATIR3 draws only the first
 record of a point instruction, so each run of points is one record.
+
+Before the first draw of a scene the runtime waits until the last flip
+has taken place. ATIR3 draws into the page as it is, and without the wait the lower part
+of the picture was drawn on the page still shown (Tomb Raider II).
 
 Texture stage states become one `TEXTUREMAPBLEND`. The last pair that can be
 expressed stays when a later one cannot:
@@ -143,7 +154,12 @@ and 32 bits, except for:
 
 - `DDCAPS2_CERTIFIED` and `ddsCaps` bit 40000000h, which win98rw does not report;
 - a texture stage filter set to the value that SE still remembers from before an
-  old render state changed it. SE ignores the call; win98rw takes it.
+  old render state changed it. SE ignores the call; win98rw takes it;
+- the last bit of some colours where a triangle is cut at the front plane
+  (`D3DPROBE /B`, "plain behind", "buffer behind").
+
+Of its own, `IDirect3DDevice7::Load` copies level by level through the driver's Blt. SE
+queues it as `D3DDP2OP_TEXBLT`; the time is the same once something is drawn.
 
 Depth in (65535/65536, 1] goes to a display driver as 65535/65536, because the
 Rage Pro takes 1.0 as nearer than 0.9 ([Porsche menu](../GAMES.md)).

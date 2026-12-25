@@ -36,7 +36,9 @@ static u32 d9_put(u32 ax, u32 vm, const void *p, u32 n)
  * buffer, mapped to a scratch page while a DOS VM has the screen. */
 EXPORT BOOL WINAPI W98RW_DisplayOwner(BOOL on, void *fb, DWORD size)
 {
-    return !d9(0xD909, 0, on ? 1 : 0, (u32)fb, fb ? size : 0, NULL, NULL, NULL, NULL);
+    BOOL ok = !d9(0xD909, 0, on ? 1 : 0, (u32)fb, fb ? size : 0, NULL, NULL, NULL, NULL);
+    con_display(on);
+    return ok;
 }
 
 /* Select the depth returned by VDD to a Win16 display driver. */

@@ -244,6 +244,21 @@ EXPORT HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void **out)
 
 EXPORT HRESULT WINAPI DllCanUnloadNow(void) { return all_dd ? S_FALSE : S_OK; }
 
+/* The program ends, maybe without releasing: it gets the desktop back, and
+ * no overlay of its stays on the screen. KERNEL32 calls it before any DLL
+ * is detached. */
+EXPORT void WINAPI W98RW_ProcessLeaves(void)
+{
+    DD_LOCK();
+    if (dd_detaching)
+        return;
+    dd_detaching = 1;
+    fc_end();
+    ovl_hide_all();
+    for (struct ddraw *d = all_dd; d; d = d->next)
+        dd_restore_mode(d);
+}
+
 BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
 {
     if (why == DLL_PROCESS_ATTACH) {
@@ -253,13 +268,8 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
         fps_init();
         blt_init();
     } else if (why == DLL_PROCESS_DETACH) {
-        /* a program that ends without releasing gets the desktop back */
+        W98RW_ProcessLeaves();
         DD_LOCK();
-        dd_detaching = 1;
-        fc_end();
-        ovl_hide_all();                 /* and no overlay of its left on the screen */
-        for (struct ddraw *d = all_dd; d; d = d->next)
-            dd_restore_mode(d);
         dd_unhook_all();
         if (hal_name())
             dbgout("ddraw: %s did %u copies and %u fills\n", hal_name(), hal_blts, hal_fills);

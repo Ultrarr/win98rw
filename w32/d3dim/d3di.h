@@ -162,6 +162,7 @@ HRESULT hal_validate(struct device *d, DWORD *passes);
 HRESULT legacy_create(struct device *d);
 void legacy_surface_gone(LPDDRAWI_DDRAWSURFACE_LCL s);
 void legacy_destroy(struct device *d);
+void legacy_new_scene(struct device *d);
 HRESULT legacy_validate(struct device *d);
 HRESULT legacy_draw(struct device *d, D3DPRIMITIVETYPE pt, const WORD *ix, DWORD np, DWORD nv);
 struct viewport;
@@ -228,7 +229,7 @@ struct vbuf {
     DWORD stride;
     BYTE *data;
     int locked;
-    int processed;                      /* holds D3DFVF_XYZRHW vertices made by ProcessVertices */
+    WORD *codes;                        /* clip codes that ProcessVertices left with D3DVOP_CLIP, or NULL */
 };
 struct vbuf *vb_from(void *iface);
 
@@ -290,6 +291,8 @@ struct stateblock {
  * vertices both end up here) */
 struct vsrc {
     DWORD fvf;
+    const WORD *codes;                  /* clip codes of a vertex buffer, or NULL */
+    int buffer;                         /* a vertex buffer: clipped by the codes alone */
     const BYTE *pos, *normal, *diffuse, *specular, *tex[8];
     DWORD pos_s, normal_s, diffuse_s, specular_s, tex_s[8];
     int tex_dim[8];
@@ -440,6 +443,8 @@ struct device {
     DWORD tl_max;
     WORD *idx;
     DWORD idx_max;
+    WORD *ridx;                         /* pipe_draw: indices from the first vertex in use */
+    DWORD ridx_max;
 };
 
 #define DIRTY_XFORM 1
@@ -490,6 +495,7 @@ void geom_update(struct device *d);
  * of the clip codes (non-zero: all outside one plane) */
 DWORD geom_process(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *out, WORD *codes,
                    int light);
+void geom_to_screen(struct device *d, struct tlv *t);
 WORD geom_screen_code(const struct tlv *t, float x0, float y0, float x1, float y1, int depth);
 int geom_clip_tri(struct device *d, struct tlv *in[3], const WORD codes[3], struct tlv *out, int max);
 void geom_clip_line(struct device *d, struct tlv *a, struct tlv *b, WORD ca, WORD cb, struct tlv *out, int *n);

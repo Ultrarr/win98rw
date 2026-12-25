@@ -1051,6 +1051,8 @@ static HRESULT draw_vb(struct device *d, D3DPRIMITIVETYPE pt, void *vbi, DWORD s
         return D3DERR_VERTEXBUFFERLOCKED;
     struct vsrc s;
     vsrc_from_fvf(&s, b->desc.dwFVF, b->data + start * b->stride, b->stride);
+    s.buffer = 1;
+    s.codes = b->codes ? b->codes + start : NULL;
     return pipe_draw(d, pt, &s, nv, idx, ni, flags);
 }
 

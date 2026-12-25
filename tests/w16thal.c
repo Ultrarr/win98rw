@@ -20,7 +20,7 @@
  * fills, copies, locks, vertical blank waits, status queries */
 static DWORD calls, n_fill, n_copy, n_lock, n_vb, n_status;
 static DWORD driver_context;
-static DWORD made, destroyed;
+static DWORD made, destroyed, last_caps2;
 static FLATPTR first;
 static FLATPTR visible;
 static int flip_busy;
@@ -219,6 +219,7 @@ static DWORD WINAPI create_surface(LPDDHAL_CREATESURFACEDATA d)
         d->ddRVal = DDERR_INVALIDPIXELFORMAT;
         return HANDLED;
     }
+    last_caps2 = d->lplpSList[0]->lpSurfMore->ddsCapsEx.dwCaps2;
     DWORD w = d->lpDDSurfaceDesc->dwWidth;
     int yuv = (d->lpDDSurfaceDesc->ddpfPixelFormat.dwFlags & DDPF_FOURCC) != 0;
     int z = (d->lpDDSurfaceDesc->ddsCaps.dwCaps & DDSCAPS_ZBUFFER) != 0;
@@ -304,6 +305,9 @@ static DWORD WINAPI destroy_surface(LPDDHAL_DESTROYSURFACEDATA d)
     d->ddRVal = DD_OK;
     return HANDLED;
 }
+
+/* dwCaps2 of the last surface that the driver was asked to make */
+__declspec(dllexport) DWORD WINAPI W16THAL_Caps2(void) { return last_caps2; }
 
 __declspec(dllexport) DWORD WINAPI W16THAL_Allocations(void) { return made | (destroyed << 16); }
 

@@ -70,7 +70,7 @@ QEMU's Cirrus VGA BIOS puts bits 17-18 of the start address in the wrong
 place, so pages past 512 KiB (the second back buffer of a 640x480x16
 triple-buffered chain) showed the wrong memory.
 
-`GetDeviceIdentifier` names the chip. `HKLM\Software\Microsoft\DirectDraw`
+`GetDeviceIdentifier` names the chip ([a display driver's answers](ddraw.md#the-device-identifier)). `HKLM\Software\Microsoft\DirectDraw`
 `EmulationOnly` = 1 (as on Windows 98) or `W98RW_DDHAL=0` leaves the chip
 driver out of DirectDraw (GDI still uses the blitter); `W98RW_ACCEL=0`
 leaves it out of the whole system. The choice is made once per process;

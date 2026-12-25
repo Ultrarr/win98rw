@@ -93,8 +93,15 @@ the same way and writes the same report, to compare a game on both systems:
 The stand-in passes every call on to the system's `DDRAW.DLL`. Where Windows
 gives it itself instead, as it loads one module of a name into a process, it
 copies the system's DLL next to itself as `DDRAW_.DLL`. The folder must be
-writable then. For a fair comparison use the stand-in on win98rw too, or `W98RW_FPS=2`: both write only the
-report. Do not use both at once, or every frame is written twice.
+writable then. For a fair comparison use the stand-in on win98rw too, or
+`W98RW_FPS=2`: both write only the report. Do not use both at once, or every
+frame is written twice.
+
+The system's own DLLs import from `DDRAW.DLL` too: `DSOUND.DLL` of DirectX 6.1
+on Windows 95 its `VidMem` functions, Direct3D and `DDRAWEX.DLL` others. Windows
+may bind them to the stand-in, so it exports every function that Windows 98 SE's
+`DDRAW.DLL` does and passes the calls on. Without them such a game does not
+start ("linked to missing export DDRAW.DLL:VidMemFini").
 
 It wraps DirectDraw's objects as the [call logger](dxlog.md) does and has
 its limits: a DLL that the game loads later may be bound to the system's
@@ -104,7 +111,9 @@ callback are not seen. A game that is not counted leaves no report.
 On Windows 98 SE (QEMU, Pentium MMX, Cirrus) `DXTEST /T /F` passes next to it:
 the reported rates are within 6 % of the test's own count over 2.5 seconds.
 Without the stand-in the test finds no report and fails. D3DTEST gives the same
-results with and without it. It has not been run on Windows 95 yet.
+results with and without it. On Windows 95 with DirectX 6.1
+(86Box) X-COM: UFO Defense starts and its page flips are counted. One earlier run
+there left no report, for a reason not found.
 
 ## Code and tests
 

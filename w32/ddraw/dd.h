@@ -145,6 +145,7 @@ void agp_free(FLATPTR p);
 DWORD agp_total(void);
 DWORD agp_free_bytes(void);
 int native_init(void);                  /* native.c: the display driver's own HAL, if any */
+const char *native_dll(void);           /* the DLL of that HAL, NULL without one */
 int native_active(void);                /* the driver's heap is on screen */
 int native_connected(void);             /* the display driver has a HAL, usable in this mode or not */
 int native_overlays(void);              /* driver owns overlay storage and callbacks */
@@ -214,6 +215,8 @@ struct ddraw {
     DWORD coop;
     int coop_ver;                   /* interface used to acquire exclusive mode */
     HWND hwnd;
+    HWND focus;                     /* SetCooperativeLevel's focus window */
+    int own_window;                 /* hwnd is DirectDraw's own, made for the focus window */
     int set_mode;                   /* this object changed the display mode */
     int away;                       /* exclusive, but deactivated (Alt+Tab): the desktop is back */
     DWORD away_mode;                /* the mode index to set again on reactivation */
@@ -296,6 +299,7 @@ struct surface {
     int pointer_off;                /* a Lock or GetDC keeps GDI's pointer off the screen */
     HDC dc;
     HBITMAP dc_bmp, dc_old;
+    int dc_open;                    /* the DC draws on what the driver's Lock gave */
     struct palette *pal;
     struct clipper *clip;
     DWORD uniq;
@@ -399,6 +403,8 @@ static inline int key_range(const DDCOLORKEY *k)
     return k && k->dwColorSpaceLowValue != k->dwColorSpaceHighValue;
 }
 
+int pixels_open(struct surface *s, struct bsurf *b);    /* 1: b is the driver's Lock, pixels_close ends it */
+void pixels_close(struct surface *s);
 HRESULT hel_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT *sr, DWORD flags,
                 const DDBLTFX *fx, struct blt_keys keys, struct clip_iter *clips);
 

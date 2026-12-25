@@ -352,6 +352,16 @@ EXPORT LPWSTR WINAPI GetCommandLineW(void)
 EXPORT DECLSPEC_NORETURN VOID WINAPI ExitProcess(UINT code)
 {
     end_ahead(K32_WAITS());
+    /* DDRAW gives the screen back while the display driver's own DLLs, which
+     * it loaded and which are detached before it, still work */
+    for (struct module *m = cur->mods; m; m = m->next) {
+        u32 fn = m->sys && !stricmp_(m->name, "DDRAW.DLL") && m->attached
+                     ? pe_export(m, "W98RW_ProcessLeaves", 0) : 0;
+        if (fn) {
+            ((void (WINAPI *)(void))fn)();
+            break;
+        }
+    }
     /* DLL_PROCESS_DETACH, the process's own DLLs in the reverse order of
      * their attach, as Windows does: a DLL is attached after the DLLs it
      * imports, so it is detached while they still work (MechWarrior 2's
@@ -359,6 +369,7 @@ EXPORT DECLSPEC_NORETURN VOID WINAPI ExitProcess(UINT code)
      * attached: the module list is in load order, and a DLL is loaded
      * before its imports. The shared ones (attached once, by whoever
      * loaded them first) only when the first process ends, with all */
+    cur->detaching++;                   /* none is unmapped from here on */
     for (;;) {
         struct module *last = NULL;
         for (struct module *m = cur->mods; m; m = m->next)

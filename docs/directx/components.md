@@ -88,7 +88,8 @@ The 2D API and the surface manager under Direct3D 1 to 7.
   change the mode and flip). `DDSCL_ALLOWMODEX` allows the VGA Mode X
   modes (320x200, 320x240 planar, also 320x400 and 360x...) that many DX1
   to DX3 games use. `DDSCL_ALLOWREBOOT`, `DDSCL_NOWINDOWCHANGES`,
-  `DDSCL_SETFOCUSWINDOW`/`SETDEVICEWINDOW` (multi-monitor, 6+),
+  `DDSCL_SETFOCUSWINDOW`/`SETDEVICEWINDOW` (multi-monitor, 6+;
+  [rules](ddraw.md#focus-and-device-windows)),
   `DDSCL_FPUSETUP`/`FPUPRESERVE` (7: whether Direct3D may switch the FPU
   to single precision).
 - *Display modes.* 320x200, 320x240, 640x400, 640x480, 800x600 and

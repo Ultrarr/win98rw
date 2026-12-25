@@ -139,6 +139,7 @@ struct module {
     u32 end_fn;         /* shared: its export for a process's end, 0 if none (proc.c end_fn) */
     u8 end_known, end_first;    /* end_fn was looked up; it is USER32's, which goes first */
     int pinned;         /* another module's export is a forwarder into it: FreeLibrary keeps it */
+    int drop;           /* its last reference went during a detach: it goes after that */
     int imp;            /* of refs, those held by the imports of other modules */
     u32 seq;            /* a process's own: when it was loaded (pe.c) */
     u8 sys;             /* its file is in the Windows folder (2: one of ours) or the system folder (1) */
@@ -236,6 +237,7 @@ struct proc {
     char cmdline[300];
     WCHAR *cmdline_w;           /* GetCommandLineW's copy, in the process heap; NULL: not asked yet */
     CRITICAL_SECTION loader;    /* held while modules are loaded, unloaded or told about threads */
+    int detaching;              /* DllMain calls with DLL_PROCESS_DETACH that run now, or ExitProcess */
     u8 static_load;             /* loading the program and its imports: DllMain gets a non-NULL lpReserved */
     char cwd[68];               /* its current directory, as DOS names it ("": not asked yet) */
     /* the same as SetCurrentDirectory was given it (long names, case),
@@ -586,6 +588,7 @@ BOOL con_read_file(int obj, void *buf, DWORD n, DWORD *got);
 BOOL con_write_file(int obj, const void *buf, DWORD n, DWORD *put);
 void con_close(int obj);
 void con_exit(void);
+void con_display(int gui);                  /* the GUI takes or leaves the display */
 
 /* entry.S */
 void k32_exit_to_dos(u32 code) __attribute__((noreturn));

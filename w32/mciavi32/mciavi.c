@@ -141,7 +141,8 @@ static MCIERROR do_play(struct avi *a, DWORD f, MCI_DGV_PLAY_PARMS *p)
     a->to = to;
     a->flags = f;
     a->mode = MCI_MODE_PLAY;
-    if (!(f & MCI_MCIAVI_PLAY_FULLSCREEN) && !a->user && a->stage && !IsWindowVisible(a->stage))
+    /* with the video off SE leaves its window hidden */
+    if (!(f & MCI_MCIAVI_PLAY_FULLSCREEN) && a->video_on && !a->user && a->stage && !IsWindowVisible(a->stage))
         ShowWindow(a->stage, SW_SHOWNA);
     if (f & MCI_NOTIFY)
         a->notify = (HWND)p->dwCallback, a->owed = 1;

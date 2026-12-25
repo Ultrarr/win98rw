@@ -203,13 +203,16 @@ static LRESULT CALLBACK dd_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
                 if (shown && !(dd->coop & DDSCL_NOWINDOWCHANGES)) {
                     if (IsIconic(h))
                         ShowWindow(h, SW_RESTORE);
-                    SetWindowPos(h, HWND_TOPMOST, 0, 0, disp.w, disp.h, SWP_NOACTIVATE);
+                    SetWindowPos(dd->own_window ? dd->hwnd : h, HWND_TOPMOST, 0, 0, disp.w, disp.h,
+                                 SWP_NOACTIVATE | (dd->own_window ? SWP_SHOWWINDOW : 0));
                 }
             }
             gamma_resume(dd);
         }
         LeaveCriticalSection(&dd_cs);
         LRESULT r = CallWindowProcA(old, h, m, wp, lp);
+        if (minimize && dd->own_window && IsWindow(dd->hwnd))
+            ShowWindow(dd->hwnd, SW_HIDE);
         if (minimize && IsWindow(h)) {
             SetWindowPos(h, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             ShowWindow(h, SW_SHOWMINNOACTIVE);
@@ -228,7 +231,8 @@ static LRESULT CALLBACK dd_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             if (excl_owner == dd)
                 hold_keys(0);
             gamma_suspend(dd);
-            dd->hwnd = NULL;
+            dd->hwnd = dd->focus = NULL;
+            dd->own_window = 0;         /* it goes with its owner */
         }
     }
     return CallWindowProcA(old, h, m, wp, lp);
@@ -282,6 +286,35 @@ void dd_unhook_all(void)
         }
 }
 
+/* DDSCL_CREATEDEVICEWINDOW: the full screen window that DirectDraw makes.
+ * The focus window owns it and keeps the focus and the messages of the
+ * keyboard (Windows 98 SE, tools/coopwin). */
+#define OWN_CLASS "DirectDrawDeviceWnd"
+
+static HWND own_window(HWND focus)
+{
+    HINSTANCE inst = GetModuleHandleA("DDRAW.DLL");
+    WNDCLASSA wc = { .style = CS_DBLCLKS, .lpfnWndProc = DefWindowProcA, .hInstance = inst,
+                     .hbrBackground = GetStockObject(BLACK_BRUSH), .lpszClassName = OWN_CLASS };
+    RegisterClassA(&wc);                /* it may be there already */
+    HWND h = CreateWindowExA(WS_EX_TOPMOST, OWN_CLASS, OWN_CLASS, WS_POPUP | WS_VISIBLE, 0, 0, disp.w, disp.h, focus,
+                             NULL, inst, NULL);
+    if (h)
+        SetForegroundWindow(focus);
+    return h;
+}
+
+static void own_window_goes(struct ddraw *dd)
+{
+    if (!dd->own_window)
+        return;
+    HWND h = dd->hwnd;
+    dd->own_window = 0;
+    dd->hwnd = NULL;
+    if (IsWindow(h) && !dd_detaching)
+        DestroyWindow(h);
+}
+
 static void dd_destroy(struct ddraw *dd)
 {
     TRACE("DirectDraw object %p goes\n", dd);
@@ -296,6 +329,7 @@ static void dd_destroy(struct ddraw *dd)
     if (dd->d3d && d3d_hooks())
         d3d_hooks()->ddraw_gone(dd->d3d);
     dd_restore_mode(dd);
+    own_window_goes(dd);
     while (dd->surfaces) {
         struct surface *s = dd->surfaces;
         dd->surfaces = s->next;
@@ -577,23 +611,54 @@ void dd_lcl(struct ddraw *dd)
                   DDSCL_EXCLUSIVE | DDSCL_ALLOWMODEX | DDSCL_SETFOCUSWINDOW | DDSCL_SETDEVICEWINDOW | \
                   DDSCL_CREATEDEVICEWINDOW | DDSCL_MULTITHREADED | DDSCL_FPUSETUP | DDSCL_FPUPRESERVE)
 
+/* The flags for a window other than the program's main one, as SE takes
+ * them (tools/coopwin): a focus window is named alone, or together with
+ * exclusive mode and a window of DirectDraw's own; a device window needs
+ * a focus window named before. */
+static HRESULT window_flags(struct ddraw *dd, HWND hwnd, DWORD flags)
+{
+    const DWORD full = DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN;
+    switch (flags & (DDSCL_SETFOCUSWINDOW | DDSCL_SETDEVICEWINDOW | DDSCL_CREATEDEVICEWINDOW)) {
+    case 0:
+        return DD_OK;
+    case DDSCL_SETFOCUSWINDOW:
+        return flags != DDSCL_SETFOCUSWINDOW ? DDERR_INVALIDPARAMS : excl_owner == dd ? DDERR_HWNDALREADYSET : DD_OK;
+    case DDSCL_SETDEVICEWINDOW:
+        return !(flags & DDSCL_NORMAL) && (flags & full) != full ? DDERR_INVALIDPARAMS :
+               dd->focus ? DD_OK : DDERR_NOFOCUSWINDOW;
+    case DDSCL_CREATEDEVICEWINDOW:
+        return (flags & full) != full || hwnd ? DDERR_INVALIDPARAMS : dd->focus ? DD_OK : DDERR_NOFOCUSWINDOW;
+    case DDSCL_SETFOCUSWINDOW | DDSCL_CREATEDEVICEWINDOW:
+        return (flags & full) != full || !hwnd ? DDERR_INVALIDPARAMS : DD_OK;
+    default:
+        return DDERR_INVALIDPARAMS;
+    }
+}
+
 static HRESULT WINAPI dd_SetCooperativeLevel(void *This, HWND hwnd, DWORD flags)
 {
     DD_METHOD();
     TRACE("SetCooperativeLevel %p %x\n", hwnd, flags);
     if (flags & ~COOP_ALL)
         return DDERR_INVALIDPARAMS;
+    if (hwnd && !IsWindow(hwnd))
+        return DDERR_INVALIDPARAMS;
+    HRESULT hr = window_flags(dd, hwnd, flags);
+    if (FAILED(hr))
+        return hr;
+    if (flags == DDSCL_SETFOCUSWINDOW) {
+        dd->focus = hwnd;
+        return DD_OK;
+    }
     /* Windows 98 accepts NORMAL together with FULLSCREEN or EXCLUSIVE:
      * EXCLUSIVE wins, FULLSCREEN alone is NORMAL */
     if (flags & DDSCL_EXCLUSIVE)
         flags &= ~DDSCL_NORMAL;
     else if (flags & DDSCL_NORMAL)
         flags &= ~DDSCL_FULLSCREEN;
-    if (hwnd && !IsWindow(hwnd))
-        return DDERR_INVALIDPARAMS;
-    int entering = 0;
+    int entering = 0, make = (flags & DDSCL_CREATEDEVICEWINDOW) != 0;
     if (flags & DDSCL_EXCLUSIVE) {
-        if (!(flags & DDSCL_FULLSCREEN) || !hwnd)
+        if (!(flags & DDSCL_FULLSCREEN) || (!hwnd && !make))
             return DDERR_INVALIDPARAMS;
         if (excl_owner && excl_owner != dd)
             return DDERR_EXCLUSIVEMODEALREADYSET;
@@ -601,9 +666,22 @@ static HRESULT WINAPI dd_SetCooperativeLevel(void *This, HWND hwnd, DWORD flags)
          * window is refused, with or without surfaces, palettes or
          * clippers and even when the first window is gone, until the
          * object goes back to NORMAL. The mode and window stay as they
-         * were (Worms starts a match this way and goes on). */
-        if (excl_owner == dd && dd->hwnd != hwnd)
+         * were (Worms starts a match this way and goes on). DirectDraw's
+         * own window gives way to its focus window. */
+        if (excl_owner == dd && (make ? !dd->own_window : dd->hwnd != hwnd && !(dd->own_window && dd->focus == hwnd)))
             return DDERR_HWNDALREADYSET;
+        if (make && !dd->own_window) {
+            HWND focus = hwnd ? hwnd : dd->focus, own = own_window(focus);
+            if (!own)
+                return DDERR_GENERIC;
+            dd->focus = focus;
+            dd->own_window = 1;
+            hwnd = own;
+        } else if (make)
+            hwnd = dd->hwnd;
+        else if (dd->own_window) {
+            own_window_goes(dd);
+        }
         entering = excl_owner != dd;
         if (entering)
             surf_lose_vram(dd);
@@ -611,7 +689,7 @@ static HRESULT WINAPI dd_SetCooperativeLevel(void *This, HWND hwnd, DWORD flags)
         dd_tell_driver();
         dd->coop_ver = ver;
         dd->hwnd = hwnd;
-        if (dd_hook(dd, hwnd) && !dd->away)
+        if (dd_hook(dd, make ? dd->focus : hwnd) && !dd->away)
             hold_keys(1);
         gamma_resume(dd);
     } else if (flags & DDSCL_NORMAL) {
@@ -621,19 +699,17 @@ static HRESULT WINAPI dd_SetCooperativeLevel(void *This, HWND hwnd, DWORD flags)
             dd_tell_driver();
             hold_keys(0);
             /* SE takes the window out of the topmost band (FSPROBE) */
-            if (dd->hwnd && IsWindow(dd->hwnd) && !(dd->coop & DDSCL_NOWINDOWCHANGES))
+            if (dd->hwnd && !dd->own_window && IsWindow(dd->hwnd) && !(dd->coop & DDSCL_NOWINDOWCHANGES))
                 SetWindowPos(dd->hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             /* On Windows 98, an IDirectDraw (v1) cooperative level
              * transition leaves the mode for RestoreDisplayMode or
              * final Release. SetDisplayMode's interface is immaterial. */
             leave_display(dd, (dd->coop_ver != DD1 && ver != DD1) || hel_desktop_kept());
             dd_unhook(dd);
+            own_window_goes(dd);
         }
         dd->hwnd = hwnd;
-    } else if (flags & (DDSCL_SETFOCUSWINDOW | DDSCL_SETDEVICEWINDOW | DDSCL_CREATEDEVICEWINDOW)) {
-        if (!dd->hwnd)
-            dd->hwnd = hwnd;
-        return DD_OK;
+        dd->focus = NULL;
     } else
         return DDERR_INVALIDPARAMS;
     dd->coop = flags;
@@ -648,7 +724,7 @@ static HRESULT WINAPI dd_SetCooperativeLevel(void *This, HWND hwnd, DWORD flags)
             if (!entering)
                 SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
-        if (entering)
+        if (entering && !make)
             SetForegroundWindow(hwnd);
     }
     return DD_OK;
@@ -973,6 +1049,67 @@ static HRESULT WINAPI dd_TestCooperativeLevel(void *This)
     return DD_OK;
 }
 
+/* the hex number after what in a PCI hardware ID */
+static DWORD id_number(const char *id, const char *what)
+{
+    for (; *id; id++) {
+        size_t n = 0;
+        while (what[n] && id[n] == what[n])
+            n++;
+        if (what[n])
+            continue;
+        DWORD v = 0;
+        for (id += n;; id++) {
+            int c = *id >= 'a' ? *id - 32 : *id;
+            if (c >= '0' && c <= '9')
+                v = v << 4 | (DWORD)(c - '0');
+            else if (c >= 'A' && c <= 'F')
+                v = v << 4 | (DWORD)(c - 'A' + 10);
+            else
+                return v;
+        }
+    }
+    return 0;
+}
+
+/* A display driver's HAL: its DLL and the file's version, the card's name
+ * and PCI numbers. The GUID is made of those numbers, as on Windows 98 SE:
+ * two cards or two versions of a driver never share one. */
+static void identify_driver(DDDEVICEIDENTIFIER2 *d, const char *dll)
+{
+    static const GUID base = { 0xD7B70EE0, 0x4340, 0x11CF, { 0xB0, 0x63, 0x00, 0x20, 0xAF, 0xC2, 0xCD, 0x35 } };
+    strncpy_(d->szDriver, dll, sizeof d->szDriver);
+    for (char *p = d->szDriver; *p; p++)
+        if (*p >= 'A' && *p <= 'Z')
+            *p += 32;
+    DISPLAY_DEVICEA card = { .cb = sizeof card };
+    if (EnumDisplayDevicesA(NULL, 0, &card, 0)) {
+        strncpy_(d->szDescription, card.DeviceString, sizeof d->szDescription);
+        const char *id = (const char *)card.DeviceID;
+        d->dwVendorId = id_number(id, "VEN_");
+        d->dwDeviceId = id_number(id, "DEV_");
+        d->dwSubSysId = id_number(id, "SUBSYS_");
+        d->dwRevision = id_number(id, "REV_");
+    }
+    HMODULE m = GetModuleHandleA(dll);
+    HRSRC r = m ? FindResourceA(m, MAKEINTRESOURCEA(VS_VERSION_INFO), (LPCSTR)RT_VERSION) : NULL;
+    const DWORD *v = r ? LoadResource(m, r) : NULL;
+    for (DWORD i = 0; v && i + sizeof(VS_FIXEDFILEINFO) / 4 <= SizeofResource(m, r) / 4; i++)
+        if (v[i] == VS_FFI_SIGNATURE) {
+            const VS_FIXEDFILEINFO *f = (const void *)(v + i);
+            d->liDriverVersion.u.HighPart = (LONG)f->dwFileVersionMS;
+            d->liDriverVersion.u.LowPart = f->dwFileVersionLS;
+            break;
+        }
+    DWORD g[4];
+    memcpy(g, &base, sizeof g);
+    g[0] ^= d->dwVendorId;
+    g[1] ^= d->dwDeviceId;
+    g[2] ^= d->dwSubSysId ^ d->liDriverVersion.u.LowPart;
+    g[3] ^= d->dwRevision ^ (DWORD)d->liDriverVersion.u.HighPart;
+    memcpy(&d->guidDeviceIdentifier, g, sizeof g);
+}
+
 static HRESULT WINAPI dd_GetDeviceIdentifier(void *This, void *id, DWORD flags)
 {
     DD_METHOD();
@@ -980,9 +1117,14 @@ static HRESULT WINAPI dd_GetDeviceIdentifier(void *This, void *id, DWORD flags)
         return DDERR_INVALIDPARAMS;
     DDDEVICEIDENTIFIER2 d;
     memset(&d, 0, sizeof d);
-    strncpy_(d.szDriver, "display", sizeof d.szDriver);
-    strncpy_(d.szDescription, hal_name() ? hal_name() : "win98rw DirectDraw HEL", sizeof d.szDescription);
-    d.liDriverVersion.QuadPart = ((u64)4 << 48) | ((u64)10 << 32) | 1;
+    const char *dll = native_dll();
+    if (dll) {
+        identify_driver(&d, dll);
+    } else {
+        strncpy_(d.szDriver, "display", sizeof d.szDriver);
+        strncpy_(d.szDescription, hal_name() ? hal_name() : "win98rw DirectDraw HEL", sizeof d.szDescription);
+        d.liDriverVersion.QuadPart = ((u64)4 << 48) | ((u64)10 << 32) | 1;
+    }
     d.dwWHQLLevel = 1;              /* same compatibility answer as GetCaps */
     memcpy(id, &d, ver == DD7 ? sizeof(DDDEVICEIDENTIFIER2) : sizeof(DDDEVICEIDENTIFIER));
     return DD_OK;

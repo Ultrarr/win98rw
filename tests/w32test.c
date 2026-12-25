@@ -1131,7 +1131,16 @@ static void loader_test(void)
     c = h ? (count_t)GetProcAddress(h, "TdllCount") : NULL;
     if (!c || c() != 1)
         fail(71, "a DLL loaded again starts fresh");
-    FreeLibrary(h);
+    /* a DLL that frees another one while it is detached can still call it,
+     * and it goes after that (Windows 98 SE) */
+    void (*free_later)(HMODULE) = h ? (void *)GetProcAddress(h, "TdllFreeLater") : NULL;
+    char kept[4] = "";
+    if (free_later)
+        free_later(LoadLibraryA("W32TMIX.DLL"));
+    if (!FreeLibrary(h) || !GetEnvironmentVariableA("W32TDLLF", kept, sizeof kept) || kept[0] != '1' ||
+        GetModuleHandleA("W32TMIX.DLL"))
+        fail(162, "FreeLibrary during DLL_PROCESS_DETACH");
+    SetEnvironmentVariableA("W32TDLLF", NULL);
     shared_dll_test();
 }
 
