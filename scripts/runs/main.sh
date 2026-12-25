@@ -17,7 +17,7 @@ main_log() {
         'DPMITEST: a VxD hears when an interrupt of 0300h returns'
     never 'DPMITEST: no watchpoint hit'
     # DOS programs: full screen, in a window, and Windows programs from DOS
-    has 'DOSWTEST: PASS' 'DOSWTEST: a key left in the keyboard controller still comes' 'DRUNTEST: PASS' 'dosrun: the desktop is back' \
+    has 'DOSWTEST: PASS' 'DOSWTEST: a key left in the keyboard controller still comes' 'DRUNTEST: PASS' 'DRUNTEST: a DOS window ended from outside took its machine along' 'dosrun: the desktop is back' \
         'MOUSTEST: PASS' 'MOUSTEST: 00h/21h 5 buttons, 11h unchanged: PASS' 'MOUSTEST: BACK 1E58 6158 1E58' 'GFXTEST: PASS' \
         'WINXTEST: PASS' 'WINXTEST: PASS (without the desktop)' 'winexec: VM 1 has no desktop: ' 'CLIPTEST: PASS' \
         'DOSPRMPT: PASS' 'DOSPRMPT: graphics full screen and back' 'DOSPRMPT: a DOS/4GW program ran in the window' \

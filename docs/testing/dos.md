@@ -26,6 +26,36 @@ one is inside the ROM BIOS (`in_bios` in `kernel/vm.c`). To check
 again, boot the sequence repeatedly:
 `REPEAT=30 PROFILES=pentium3 TEST_GROUPS=main make CPU=p2 test`.
 
+## A DOS window ended from outside
+
+When the program that shows a DOS window ends, by `TerminateProcess` or
+on its own, KERNEL32 ends the DOS machines it created (INT 2Fh AX=D918h,
+BX = the machine, only for the machine that created it). The same happens
+when the desktop leaves. Until #826 the machine stayed: it kept its memory
+and one of the eight places, and `DOSRUN` never handed the computer over.
+
+DOS keeps one table of open files for all machines, so the kernel does
+not just drop the machine. It lets DOS end the running program and each
+of its parents (function 4Ch, `close_programs` in `kernel/vm.c`), which
+closes their files; none of them runs its own code again. This starts
+where the machine gave way, also while it waits for a key inside DOS, or
+at a timer tick outside DOS. A machine that is in the middle of another
+DOS call finishes it first. If DOS takes longer than five seconds, the
+machine goes anyway and its files stay open. XMS blocks its programs left
+are freed when any DOS machine ends.
+
+`make test-dosloop` (DOSCYCLE) ends 19 such windows, more than there are
+machines. `DOSHANG.COM` in them never ends: it waits for a key, loops,
+loops in a graphics mode in the window or full screen, loops as a DPMI
+client, is its own parent, or runs under COMMAND.COM. It holds 256 KiB of
+XMS memory and a file nobody else may open. On QEMU, with the P-MMX build
+in 32 MiB and the 486 build in 8 MiB, each machine was gone 10 ms after
+the call, the file could be deleted and no memory was missing at the end.
+`DRUNTEST /T` ends one before its handovers.
+
+A DOS program that loops with interrupts off (`CLI`) still stops the whole
+computer, window or not: V86 code runs with IOPL 3.
+
 ## EMS and upper memory
 
 Every DOS VM gets expanded memory and upper memory blocks of its own

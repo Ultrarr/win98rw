@@ -153,6 +153,7 @@ void api_proc_end(struct proc *p)
 {
     if (cwd_owner == p)
         cwd_owner = NULL;           /* DOS stays in a directory nobody claims */
+    dosvm_proc_end(p);
     map_proc_end(p);
     mem_proc_end(p);
     thunk_proc_end(p);
@@ -1060,6 +1061,7 @@ void k32_exit_to_dos(u32 code)
     for (u32 i = h_top; i-- > 4;)
         if (handles[i].type == H_FILE && handles[i].code == WDM)
             CloseHandle((HANDLE)(i * 4));
+    dosvm_proc_end(NULL);
     k32_break_restore();
     k32_unwind(code);
 }
