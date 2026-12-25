@@ -16,12 +16,14 @@ static void vbank_call(const u8 *code, u32 bank)
 }
 #include "vflatbank.h"
 #include "../common/vidmode.h"
+#include "../common/monitor.h"
 
 #define NMINI 62                    /* dispatch entries of a Windows 98 mini-VDD */
 enum {
     MV_REGISTER_DISPLAY_DRIVER = 0, MV_GET_VDD_BANK = 1, MV_SAVE_REGISTERS = 8,
     MV_DISPLAY_DRIVER_DISABLING = 26, MV_PRE_CRTC_MODE_CHANGE = 28,
     MV_POST_CRTC_MODE_CHANGE = 29, MV_GET_TOTAL_VRAM_SIZE = 36, MV_GET_CHIP_ID = 42,
+    MV_GET_MONITOR_INFO = 56,
 };
 
 static u32 mini[NMINI];             /* the mini-VDD's routines, 0 = none */
@@ -75,6 +77,24 @@ static int mini_call(u32 fn, struct cregs *c, u32 *eflags)
         kprintf("vdd: mini-VDD %s -> eax=%x ecx=%x edx=%x cf=%u\n", mini_names[fn],
                 c->eax, c->ecx, c->edx, fl & EFL_CF);
     return 1;
+}
+
+/* The monitor's EDID: Windows 98 asks the mini-VDD first (a C call: the
+ * display devnode, 1 = the EDID, the buffer; 0 = done), then the video
+ * BIOS. W98RW_DDC=0 asks nobody. */
+int vdd_read_edid(u32 display_node, u8 *edid)
+{
+    const char *s = vmm_getenv("W98RW_DDC");
+    if (s && s[0] == '0' && !s[1])
+        return 0;
+    memset(edid, 0, EDID_SIZE);
+    if (mini[MV_GET_MONITOR_INFO] &&
+        vmm_ccall5(mini[MV_GET_MONITOR_INFO], display_node, 1, (u32)edid, 0, 0) == 0 && monitor_edid_ok(edid)) {
+        kprintf("vdd: EDID from the mini-VDD\n");
+        return 1;
+    }
+    memset(edid, 0, EDID_SIZE);
+    return vmm_bios_edid(edid) && monitor_edid_ok(edid);
 }
 
 /* ------------------------------------------------------------- services */
@@ -184,10 +204,6 @@ enum {
     DI_DESKTOP = sizeof(struct displayinfo)
 };
 
-#define DI_REFRESH_MAX_ONLY 0x200
-#define DI_MONITOR_NOT_VALID 0x080
-#define DI_MONITOR_NOT_ACTIVE 0x040     /* no monitor devnode, no refresh data */
-
 /* Both VDD interfaces echo the requested length and write only complete
  * groups of fields. Even the 32-byte mode group needs a 34-byte request. */
 static u32 displayinfo_bytes(u32 size)
@@ -199,15 +215,13 @@ static u32 displayinfo_bytes(u32 size)
     return size < DI_DESKTOP ? DI_MONITOR : DI_DESKTOP;
 }
 
-static void fill_displayinfo(void *buf, u32 size, u16 hdr_size)
+/* any_rate: the monitor's data even when the user's settings are not to
+ * use them (8085h) */
+static void fill_displayinfo(void *buf, u32 size, u16 hdr_size, int any_rate)
 {
     struct displayinfo d;
     memset(&d, 0, sizeof d);
     d.hdr_size = hdr_size;
-    /* We have no monitor devnode. Windows 98 SE then sets both monitor
-     * flags and leaves the refresh bounds zero (vdd.md, "DISPLAYINFO
-     * without a monitor"). */
-    d.info_flags = DI_MONITOR_NOT_ACTIVE | DI_MONITOR_NOT_VALID;
     d.devnode = configmg_display_node(d.driver, sizeof d.driver);
     int width = 640, height = 480, depth = 8;
     const char *mode = vmm_getenv("W98RW_VIDEO");
@@ -228,6 +242,19 @@ static void fill_displayinfo(void *buf, u32 size, u16 hdr_size)
     d.bpp = (u8)depth;
     d.desktop_x = d.xres;
     d.desktop_y = d.yres;
+    /* Without a monitor devnode Windows 98 SE sets both monitor flags and
+     * leaves the refresh bounds zero (vdd.md, "Monitor data"). */
+    struct monitor_info m = { .flags = MON_NOT_ACTIVE | MON_NOT_VALID };
+    d.monitor_devnode = configmg_monitor(&m, d.xres, d.yres, any_rate);
+    d.info_flags = m.flags;
+    d.refresh_max = m.refresh_max;
+    d.refresh_min = m.refresh_min;
+    d.low_horz = m.low_horz;
+    d.high_horz = m.high_horz;
+    d.low_vert = m.low_vert;
+    d.high_vert = m.high_vert;
+    d.hsync_pol = m.hsync_pol;
+    d.vsync_pol = m.vsync_pol;
     memcpy(buf, &d, size);
 }
 
@@ -241,7 +268,7 @@ static void s_get_displayinfo(struct sregs *f)
         f->eflags |= EFL_CF;
         return;
     }
-    fill_displayinfo((void *)f->eax, bytes, (u16)f->ecx);
+    fill_displayinfo((void *)f->eax, bytes, (u16)f->ecx, 0);
     f->eax = 0;
     f->eflags &= ~EFL_CF;
 }
@@ -349,7 +376,7 @@ void vdd_pm_api(struct regs *r)
             kprintf("vdd: client after 83: eax=%x ebx=%x ecx=%x edx=%x esi=%x edi=%x\n", r->eax, r->ebx, r->ecx, r->edx, r->esi, r->edi);
         break;
     }
-    case 0x85: {                    /* VDD_GET_DISPLAY_CONFIG: ES:DI, ECX */
+    case 0x85: case 0x8085: {       /* VDD_GET_DISPLAY_CONFIG, _CONFIG2: ES:DI, ECX */
         /* Our only display is in the system VM. */
         u32 n = displayinfo_bytes(r->ecx);
         r->eax = 0xFFFFFFFFu;
@@ -359,7 +386,7 @@ void vdd_pm_api(struct regs *r)
         void *buf = dpmi_pm_output(r, n);
         if (!buf)
             break;
-        fill_displayinfo(buf, n, (u16)r->ecx);
+        fill_displayinfo(buf, n, (u16)r->ecx, fn == 0x8085);
         r->eax = 0;
         break;
     }

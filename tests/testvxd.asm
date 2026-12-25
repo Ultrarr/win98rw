@@ -908,11 +908,22 @@ pci_tests:
         je      .bad
         cmp     byte [display_info + 23], 0
         jne     .bad
-        ; no monitor devnode: both monitor flags and no refresh bounds
-        cmp     word [display_info + 2], 0C0h
+        ; no monitor devnode: both monitor flags and no refresh bounds. With
+        ; one, but no RefreshRate from a driver: not valid, disabled by the
+        ; user (180h, or 380h without sync ranges) and no bounds either
+        mov     ax, [display_info + 2]
+        cmp     dword [display_info + 44], 0
+        jne     .mon
+        cmp     ax, 0C0h
         jne     .bad
-        cmp     dword [display_info + 32], 0
+        jmp     .rates
+.mon:   test    ax, 80h
+        jz      .mode                   ; valid: a driver with RefreshRate -1
+        test    ax, 40h
+        jnz     .bad
+.rates: cmp     word [display_info + 34], 0
         jne     .bad
+.mode:
         cmp     dword [display_info + 4], 0
         je      .ok
         ; VDD_EnableDevice(display node, FFh) returns the mask

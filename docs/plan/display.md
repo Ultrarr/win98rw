@@ -17,7 +17,7 @@ also differ in board, CPU and video memory.
 | C03 | Done (#482) | XL PCI `1002:4752` passed the same checks as C02, including Jazz 2. |
 | C04 | Done (#434) | The [host bridge selects the miniport](../cleanroom/gart.md) through `GARTMiniports`. Registration and loading of `PCIMP.PCI` are covered. |
 | C05 | Done on 440BX (#434) | Both [GARTTEST runs](../testing/gart.md) passed on 86Box, including reads and writes through the aperture. QEMU uses `TESTMP.PCI`. |
-| C06 | Done (#439, #465, #467, #476, #486, #487) | C06a passed with a 1 MiB test heap. [C06b](#c06-nonlocal-video-memory) is measured. C06d Done (#467, #476, #486): BASE on AGP lists SE's 28 MiB nonlocal heap. C06c Done (#487): driver blit caps per direction, textures placed in the nonlocal heap first as on SE. |
+| C06 | Done (#439, #465, #467, #476, #486, #487, #791) | C06a passed with a 1 MiB test heap. [C06b](#c06-nonlocal-video-memory) is measured. C06d Done (#467, #476, #486): BASE on AGP lists SE's 28 MiB nonlocal heap. C06c Done (#487): driver blit caps per direction, textures placed in the nonlocal heap first as on SE. DISPLAYINFO has the monitor's data as on SE (#791). Open: [the second start on AGP](#second-start-on-agp). |
 | C07 | Done (#464, #483) | The kernel offers the display node to the installed mini-VDD at every boot, as SE; `W98RW_VDD_PNP=0` turns it off. BASE and ATIR3 on Rage Pro, and BASE on LT Pro AGP and XL PCI (C02, C03), pass with it. On [QEMU RV100](../testing/radeon.md) the default boot gives the same `CR 0, CF 1` and 20 registered functions as SE; EnableDevice stays with D04. |
 | C08 | Done (#446, #464, #478) | `W98RW_W16PTR` was removed and display PnP is the default. Without `W98RW_DDRAW_WC=0` and `W98RW_VDD_PNP` (build 0a1e53a): BASE passes `DISPCHK /D` on AGP (Pentium II) and PCI, HALTEST `/V` and `/T` on PCI; ATIR3 passes on PCI and, after #478 (DDRAW.VXD service 1 pops its arguments as on SE), on AGP (`/D`, HALTEST `/V`, `/T` 109,093 copies/s). `W98RW_DDRAW_WC=0` stays a diagnostic. |
 
@@ -125,8 +125,11 @@ the 32-bit driver's registry reads (`W98RW_REGTRACE=1`: only
 [ati-base.md](../cleanroom/ati-base.md#local-and-nonlocal-video-memory)).
 VDD API BFh, which the driver calls once per mode, is not provided on
 SE either ([VDDPROBE](../cleanroom/vdd.md#displayinfo-on-windows-98-se)).
-Left: the monitor data SE gives in DISPLAYINFO and the mini-VDD's 83h
-replies before `DDHAL_SetInfo` on SE.
+The two answers left then are now compared too (#791): win98rw finds
+the monitor by DDC and gives [its data](../cleanroom/vdd.md#monitor-data)
+in DISPLAYINFO as SE, and the mini-VDD's
+[83h replies before `DDHAL_SetInfo`](../cleanroom/vdd.md#bases-queries-before-ddhal_setinfo)
+are the same on both systems.
 
 Also ruled out (#476): the escapes the ATI DLLs send before SetInfo (the
 read escapes 7302h, 73F0h, 7306h, 7313h give SE's replies apart from
@@ -157,6 +160,16 @@ matched. Two differences were fixed: win98rw reported the HEL's
 SVB/VSB/SSB caps instead of the driver's, and placed textures with no
 memory kind in local memory where SE uses the nonlocal heap first
 ([ddraw.md](../directx/ddraw.md#video-memory-heap)). HALTEST /N checks both.
+
+#### Second start on AGP
+
+Found while checking C06 on 86Box (P3B-F, Rage Pro AGP, BASE): the first
+program that uses DirectDraw works, but a second one started later in the
+same boot stops in `DirectDrawCreate` (NLPROBE then DISPCHK, or DISPCHK
+twice). The last thing seen is the mini-VDD's `_PageFree` after its 83h
+query 15h. It is older than the monitor's data: `W98RW_DDC=0` and the
+binaries of 4cc9859 do the same. On PCI two programs in a row work. Find
+what differs from SE in the driver's second Enable.
 
 ## D. Radeon and Mobility
 

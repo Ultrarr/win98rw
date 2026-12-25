@@ -3204,6 +3204,39 @@ static void s_exec_vxd_int_must(struct sregs *f)
     vmm_leave_must();
 }
 
+/* The monitor's EDID from the video BIOS (VBE/DDC, INT 10h AX=4F15h) at
+ * boot, through the loader's buffer. The BIOS is asked for the block only
+ * when it says that it has the service. 1 if it gave one. */
+int vmm_bios_edid(u8 *edid)
+{
+    struct regs *r = v86_client("INT 10h");
+    if (!r || !boot.temp_seg || !boot_io)
+        return 0;
+    struct regs save = *r;
+    u8 *xb = (u8 *)((uptr)boot.temp_seg << 4);
+    int ok = 1;
+    memset(xb, 0, 128);
+    for (u32 bl = 0; bl < 2 && ok; bl++) {
+        r->eax = 0x4F15;
+        r->ebx = bl;                /* 0 capabilities, 1 read the block */
+        r->ecx = r->edx = 0;        /* the first controller, block 0 */
+        r->edi = 0;
+        r->v86_es = bl ? boot.temp_seg : 0;
+        r->v86_ds = boot.temp_seg;
+        r->cs = nest_seg;
+        r->eip = nest_off;
+        if (!vmm_v86_int(r, 0x10)) {
+            v86_reflect(r, 0x10);
+            resume_exec();
+        }
+        ok = (r->eax & 0xFFFF) == 0x004F;
+    }
+    *r = save;
+    if (ok)
+        memcpy(edid, xb, 128);
+    return ok;
+}
+
 /* INT 21h in VM 1 with the given registers, DS = ds and ES = the
  * loader's buffer; the registers back (ES in *es). CF -> 1, -1 if DOS
  * cannot be called now. */

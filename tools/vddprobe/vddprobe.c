@@ -1,14 +1,18 @@
 /* VDDPROBE.EXE - a Windows 3.1/9x program (Win16) that calls the VDD's
  * protected-mode API (INT 2Fh AX=1684h BX=000Ah) the way ATI's BASE
  * display driver does on a Rage Pro, and logs the registers it gets back
- * to C:\VDDPROBE.LOG: function 85h (VDD_GET_DISPLAY_CONFIG, ECX = 4Ah)
- * and function BFh with the register values the driver leaves (EBX = 1,
- * ECX = 4Ah, EDX = 0 or 25Fh). ES:DI points at a buffer filled with
- * A5h; the log lists the bytes that changed. For comparing Windows 98 SE
+ * to C:\VDDPROBE.LOG: function 85h (VDD_GET_DISPLAY_CONFIG, ECX = 4Ah),
+ * 8085h (the same with the monitor's data in any case) and function BFh
+ * with the register values the driver leaves (EBX = 1, ECX = 4Ah, EDX = 0
+ * or 25Fh). ES:DI points at a buffer filled with A5h; the log lists the bytes that changed. For comparing Windows 98 SE
  * with win98rw (docs/plan/display.md, C06d).
  * VDDPROBE /A also replays the mini-VDD queries (API 83h) that BASE makes
  * on AGP before DDHAL_SetInfo, with the display devnode from the 85h
  * reply, and logs each reply (C06d: what the mini-VDD tells the driver).
+ * Some of them change the mini-VDD's state: on a Rage Pro the replay can
+ * stop the machine, Windows 98 SE too. Use it on a throwaway disk.
+ * VDDPROBE /M TEXT only logs TEXT and the monitor's fields of 85h and 8085h,
+ * one line each, for series over registry values and modes.
  * Built with Open Watcom (mk/win16.mk).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
@@ -140,6 +144,20 @@ static void replay(void)
     }
 }
 
+/* mode and monitor fields of 85h (or 8085h), after what */
+static void monitor(unsigned long fn, const char *what)
+{
+    unsigned short far *w = (unsigned short far *)buf;
+    int i;
+    for (i = 0; i < sizeof buf; i++)
+        buf[i] = 0;
+    vdd_call(fn, 1, 0x4A, 0);
+    wsprintf(line, "VDDPROBE: %s: %lxh eax=%lx flags %x %ux%ux%u refresh %u-%u h %u-%u v %u-%u pol %02x %02x node %d",
+             (LPSTR)what, fn, ra, w[1], w[12], w[13], buf[30] * buf[31], w[17], w[16], w[18], w[19], w[20], w[21],
+             buf[48], buf[49], (int)(*(unsigned long far *)(buf + 44) != 0));
+    note();
+}
+
 int PASCAL WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
 {
     OFSTRUCT of;
@@ -152,8 +170,12 @@ int PASCAL WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     entry = vdd_entry();
     wsprintf(line, "VDDPROBE: VDD entry %04x:%04x", (unsigned)(entry >> 16), (unsigned)entry);
     note();
-    if (entry) {
+    if (entry && cmd && (cmd[0] == '/' || cmd[0] == '-') && (cmd[1] == 'M' || cmd[1] == 'm')) {
+        monitor(0x85, cmd + 2);
+        monitor(0x8085, cmd + 2);
+    } else if (entry) {
         one("85h", 0x85, 1, 0x4A, 0);
+        one("8085h", 0x8085, 1, 0x4A, 0);
         one("BFh", 0xBF, 1, 0x4A, 0);
         one("BFh", 0xBF, 1, 0x4A, 0x25F);
         one("BFh", 0xBF, 1, 0, 0);

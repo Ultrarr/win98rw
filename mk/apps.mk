@@ -24,7 +24,7 @@ $(eval $(call app,W98AGENT.EXE,common/lz4.c apps/w98agent/agent.c))
 # Driver installer: a MinGW C program on our MSVCRT.DLL, and the same code
 # for the host (unit tests; the test images' SYSTEM.REG is made with it)
 APPFLAGS := -Os $(ARCH) -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation
-DRVSRC := tools/drvinst/main.c tools/drvinst/inf.c tools/drvinst/install.c tools/drvinst/dosedit.c tools/drvinst/szdd.c tools/drvinst/match.c tools/drvinst/hwscan.c tools/drvinst/dirlist.c common/reg.c common/stdvga.c common/ini.c common/creg.c common/regstore.c
+DRVSRC := tools/drvinst/main.c tools/drvinst/inf.c tools/drvinst/install.c tools/drvinst/dosedit.c tools/drvinst/szdd.c tools/drvinst/match.c tools/drvinst/hwscan.c tools/drvinst/dirlist.c common/reg.c common/stdvga.c common/monitor.c common/ini.c common/creg.c common/regstore.c
 DRVHDR := $(wildcard tools/drvinst/*.h common/*.h)
 
 $(eval $(call pe_objects,DRVINST,$(DRVSRC) w32/lib/vendor.c,$(APPFLAGS)))
@@ -33,7 +33,7 @@ $(B)/DRVINST.EXE: $(DRVINST_OBJS)
 		$(OSVER) -Wl,--disable-dynamicbase -Wl,--subsystem,console:4.0 -o $@ $(DRVINST_OBJS)
 
 # Control panel: a Win32 GUI program with the settings and installer code
-CPLSRC := tools/control/control.c tools/control/settings.c tools/drvinst/inf.c tools/drvinst/install.c tools/drvinst/dosedit.c tools/drvinst/szdd.c tools/drvinst/match.c tools/drvinst/hwscan.c tools/drvinst/dirlist.c common/reg.c common/stdvga.c common/ini.c common/creg.c common/regstore.c common/joymap.c w32/lib/vendor.c
+CPLSRC := tools/control/control.c tools/control/settings.c tools/drvinst/inf.c tools/drvinst/install.c tools/drvinst/dosedit.c tools/drvinst/szdd.c tools/drvinst/match.c tools/drvinst/hwscan.c tools/drvinst/dirlist.c common/reg.c common/stdvga.c common/monitor.c common/ini.c common/creg.c common/regstore.c common/joymap.c w32/lib/vendor.c
 $(eval $(call resource,control,tools/control/control.rc tools/control/cplres.h $(ICONS)))
 
 $(eval $(call pe_objects,CONTROL,$(CPLSRC),$(APPFLAGS) -Wno-cast-function-type))

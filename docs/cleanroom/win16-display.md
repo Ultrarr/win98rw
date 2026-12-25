@@ -671,7 +671,7 @@ numbers from `minivdd.h` (base 80h):
 | 82h | VDD_SAVE_DRIVER_STATE | after a mode set, the VDD records the register state |
 | 83h | VDD_REGISTER_DISPLAY_DRIVER_INFO | |
 | 84h | VDD_REGISTER_SSB_FLAGS | |
-| 85h | VDD_GET_DISPLAY_CONFIG | fills a `DISPLAYINFO` (layout in `minivdd.h`: resolution, DPI, bpp, refresh range, monitor limits, flags) |
+| 85h | VDD_GET_DISPLAY_CONFIG | fills a `DISPLAYINFO` (layout in `minivdd.h`: resolution, DPI, bpp, refresh range, [monitor limits](vdd.md#monitor-data), flags). While `ValidateMode` runs it describes the mode being validated |
 | 86h, 87h | VDD_PRE_MODE_CHANGE, VDD_POST_MODE_CHANGE | around a mode set |
 | 88h | VDD_SET_USER_FLAGS | |
 | 89h | VDD_SET_BUSY_FLAG_ADDR | where the driver keeps its busy flag |

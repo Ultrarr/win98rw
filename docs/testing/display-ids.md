@@ -47,13 +47,31 @@ it by hardware id (`DRVINST BOXV9X.INF PCI\VEN_1234&DEV_1111`) gives the
 same keys. The host check is `make check-drivers` (`test_stdvga` in
 [cfgtest.c](../../tests/host/cfgtest.c)).
 
+### The monitor
+
+Compared on 25 December 2026 on 86Box, Rage Pro PCI and AGP with BASE:
+the monitor's node, its hardware and driver key and `EnumDisplayDevices`
+are those of SE except for `DriverDate`, `InfPath`, `InfSection`,
+`ProviderName`, `Installer` and `SilentInstall`, which come from an INF
+([configmg.md](../cleanroom/configmg.md#the-monitors-devnode)). The numbers
+in DISPLAYINFO were read on both systems with `VDDPROBE` for each case:
+`RefreshRate` values, `MonitorRanges`, `MODES` keys and EDID blocks with and
+without ranges, at 640x480 to 1600x1200. They are equal except where SE
+reads a malformed range string
+([vdd.md](../cleanroom/vdd.md#monitor-data)). With DDC off in 86Box both
+keep the monitor found before.
+
+The rules are checked by `test_monitor` in `make check-drivers`. `W16TEST`
+checks 85h against 8085h, and the main run of `make test` the node of QEMU's
+monitor.
+
 ### Running it
 
 `DEVPROBE.EXE` (`make images`, or `make B=dir dir/DEVPROBE.EXE`) writes
 `C:\DEVPROBE.LOG` and the debug console (port E9h): `EnumDisplayDevices`,
 every hardware key below `HKLM\Enum` of class `Display` (or with a
 display class code among its ids), the `Display` class key with its
-driver keys, and the `HKEY_DYN_DATA` node of the display adapter. Values
+driver keys, the same for the monitor, and the `HKEY_DYN_DATA` nodes. Values
 are sorted by name, so the logs of both systems compare with `diff`.
 
 For SE in the cloud: the QuickInstall ISO into a 2000 MB raw disk
