@@ -344,10 +344,27 @@ came back ([#827](https://github.com/Ultrarr/win98rw/pull/827)). Unrounded:
 [`base-20261225-pmmx.json`](bench/base-20261225-pmmx.json) and
 [`base-20261225-p2.json`](bench/base-20261225-p2.json). Compare later builds
 with these. "Before" is `main` at `194c1f8` (full CI run 51783007515),
-"now" the same with the change (run @RUN@), both on QEMU 11.1.0 with the
+"now" the same with the change (run 51789720006), both on QEMU 11.1.0 with the
 pinned tools.
 
-@TABLE@
+| Metric, before → now | 486-20m | pentium-32m | pentium3-64m |
+|---|---:|---:|---:|
+| Boot to desktop (power-on to StartUp) | 2,943 → 2,874 ms (-2 %) | 2,286 → 2,240 ms (-2 %) | 2,040 → 2,029 ms (-1 %) |
+| Memory used at the desktop | 5,628 → 5,036 KB (-11 %) | 5,972 → 5,416 KB (-9 %) | 6,824 → 5,712 KB (-16 %) |
+| CPU taken by the idle system | 0.53 → 0.56 % (+0.02 pp) | 0.28 → 0.33 % (+0.05 pp) | 0.20 → 0.28 % (+0.08 pp) |
+| Start and exit of a Win32 program | 6.23 → 5.20 ms (-17 %) | 1.57 → 1.33 ms (-15 %) | 0.39 → 0.33 ms (-15 %) |
+| Start of a program that opens a window | 11.42 → 9.37 ms (-18 %) | 2.90 → 2.65 ms (-9 %) | 0.71 → 0.65 ms (-8 %) |
+| Start of FM.EXE until it is ready for input | 49.4 → 47.8 ms (-3 %) | 12.4 → 12.0 ms (-3 %) | 3.0 → 3.0 ms (-3 %) |
+| Create, paint and close a window | 3.15 → 3.13 ms (-1 %) | 0.79 → 0.80 ms (+1 %) | 0.20 → 0.20 ms (+0 %) |
+| PostMessage + GetMessage round trip | 32.5 → 32.2 µs (-1 %) | 7.9 → 7.9 µs (+0 %) | 1.9 → 1.9 µs (+0 %) |
+| SendMessage to the shell (another process) | 85.4 → 85.6 µs (+0 %) | 21.5 → 21.5 µs (+0 %) | 5.3 → 5.3 µs (+0 %) |
+| Open and close a file by name | 353 → 344 µs (-3 %) | 87 → 87 µs (+0 %) | 22 → 22 µs (+0 %) |
+| List a folder of 32 files (FindFirstFile/FindNextFile) | 3,056 → 2,873 µs (-6 %) | 767 → 713 µs (-7 %) | 188 → 174 µs (-8 %) |
+| Create, write 1 KB, close and delete a file | 919 → 903 µs (-2 %) | 231 → 232 µs (+0 %) | 56 → 57 µs (+0 %) |
+| Write 256 KB to a new file | 9.90 → 9.87 ms (+0 %) | 2.56 → 2.54 ms (-1 %) | 0.62 → 0.62 ms (-1 %) |
+| Read 256 KB from a file | 8.03 → 8.02 ms (+0 %) | 2.09 → 2.10 ms (+0 %) | 0.51 → 0.52 ms (+0 %) |
+| System Win32 DLLs in memory | 1,716 → 1,676 KB (-2 %) | 1,692 → 1,652 KB (-2 %) | 1,684 → 1,648 KB (-2 %) |
+| Kernel image | 809 → 773 KB (-4 %) | 773 → 741 KB (-4 %) | 796 → 757 KB (-5 %) |
 
 Where it came from (`qprof.sh`, and a list of who holds each page of memory):
 
@@ -368,6 +385,10 @@ Where it came from (`qprof.sh`, and a list of who holds each page of memory):
   32 KiB. The kernel's code is never paged out.
 - **Dates.** The times of a listed file are converted without the general
   divisions.
+
+The idle row moves by itself: whether the kernel's periodic work falls into the
+probe's 2 s decides it. Two local pairs of the Pentium III build gave 0.30 before and 0.21 %
+now, then no difference, the other way round from the table.
 
 What stays: opening a file and reading 256 KB cost 5 to 8 % more on the 486
 than on 23 December, in small steps of the file calls.

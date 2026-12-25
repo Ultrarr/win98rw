@@ -1,0 +1,35 @@
+{
+ "commit": "3b4f612",
+ "cpu": "486",
+ "dlls": [
+  "GDI32.DLL",
+  "KERNEL32.DLL",
+  "USER32.DLL"
+ ],
+ "profiles": {
+  "486-20m": {
+   "boot_ms": 2874.24,
+   "dll_kb": 1676,
+   "file_find_us": 2872.7,
+   "file_open_us": 344.0,
+   "file_read_ms": 8.024,
+   "file_small_us": 903.3,
+   "file_write_ms": 9.873,
+   "free_kb": 15444,
+   "icount_shift": 5,
+   "idle_cpu_pct": 0.555,
+   "kernel_kb": 773,
+   "launch_exit_ms": 5.2,
+   "launch_fm_ready_ms": 47.847,
+   "launch_window_ms": 9.371,
+   "ram_mb": 20,
+   "ui_post_us": 32.2,
+   "ui_send_us": 85.6,
+   "ui_window_ms": 3.128,
+   "used_kb": 5036
+  }
+ },
+ "qemu": "QEMU emulator version 11.1.0",
+ "source": "3b4f612 (#827 on main up to #823, 2026-12-25), full CI run 51789720006",
+ "system": "win98rw"
+}
