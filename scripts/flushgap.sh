@@ -10,6 +10,7 @@
 # the second boot out, KEEP=file appends the whole log. PROBE=WRITESPD runs that
 # probe instead (the same document, "Writing files"), on a disk with 48 MiB
 # free, ARGS= its arguments (quick, memory). ARGS=dos: a DOS program writes and commits.
+# ARGS=dirs: calls that read directories nobody has read before; no second boot.
 # PROBE=FSDWAIT: callers that wait for a file system driver, ARGS=restart: a restart in the middle.
 # DISK=usb, usbfsd or fsd: the files go to D:, a USB disk, a removable one behind
 # IFSMgr or an IDE disk behind IFSMgr, and that is the slow disk. With VFAT=path/of/VFAT.VXD
@@ -25,7 +26,7 @@ probe_disk
 [[ $probe == FLUSHGAP ]] || probe_room 48
 put "${EXE:-$b/$probe.EXE}" "::/$probe.EXE"
 put "$b/WINMM.DLL" ::/
-[[ " ${ARGS:-} " != *' dos '* && $probe != FSDWAIT ]] || put "$b/FLUSHDOS.COM" "$b/DOSPRMPT.EXE" ::/
+[[ " ${ARGS:-} " != *' dos '* && " ${ARGS:-} " != *' dirs '* && $probe != FSDWAIT ]] || put "$b/FLUSHDOS.COM" "$b/DOSPRMPT.EXE" ::/
 other=${DISK:-} args=${ARGS:-} vxd=
 slowed=$img
 if [[ $other ]]; then
@@ -39,6 +40,16 @@ if [[ $other ]]; then
         # shellcheck disable=SC2086
         put $IOSUBSYS ::/SYSTEM/IOSUBSYS/
     fi
+fi
+if [[ " $args " == *' dirs '* ]]; then     # the directories' clusters lie among each other
+    mkdir "$tmp/one" "$tmp/tree"
+    for k in {00..47}; do echo "$k" > "$tmp/one/A file with a longer name $k.txt"; done
+    for d in {0..9} A B; do mkdir "$tmp/tree/T$d"; done
+    mcopy -s -i "$slowed@@32256" "$tmp"/tree/T? ::/ || exit 1
+    for k in {00..47}; do
+        for d in {0..9}; do mcopy -i "$slowed@@32256" "$tmp/one/A file with a longer name $k.txt" "::/T$d/"; done
+        for d in A B; do mcopy -i "$slowed@@32256" "$tmp/one/A file with a longer name $k.txt" "::/T$d/AFIL00$k.TXT"; done
+    done || exit 1
 fi
 probe_autoexec "$vxd"
 
@@ -78,5 +89,5 @@ with open(sys.argv[1], 'r+b') as f:
 PY
 fi
 fsck.fat -nv "$tmp/part.img" > "$tmp/fsck.log" || { echo "$probe fsck.fat FAIL"; tail -n +20 "$tmp/fsck.log"; exit 1; }
-[[ $probe == FLUSHGAP ]] || exit 0
+[[ $probe == FLUSHGAP && " $args " != *' dirs '* ]] || exit 0
 run 0 0 'verify done' "$probe.EXE verify $args"

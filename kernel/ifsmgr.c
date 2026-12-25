@@ -357,7 +357,7 @@ static u32 hook_base(u32 fn, int id, int drive, int res, int cp, struct ioreq *i
 
 /* ir_pid, the program a request is from: a VM (its number + 1) or, for
  * what KERNEL32 opens, the Win32 process */
-static u32 pid_of(int who) { return who == IFS_W32 ? range_win32() : range_dos(); }
+static u32 pid_of(int who) { return fsd_pid(who == IFS_W32); }
 
 u8 fsd_used;                        /* a volume was mounted by a driver that is not the kernel's */
 static u32 calls;                   /* an FSD is at work (it may be waiting) */
@@ -483,6 +483,7 @@ static void vol_none(u32 d, struct vrp *vr)
  * volume back. The old volume goes when nothing of it is open. */
 static int mount(u32 d, int empty)
 {
+    fsd_settle();                   /* it may be mounting this drive */
     struct ivol *v = &ivol[d];
     struct fsvol *old = v->v, *n = NULL;
     if (!nprov || kfs_vol(d))
@@ -493,7 +494,6 @@ static int mount(u32 d, int empty)
     v->removable = kind == 2;
     if (!v->removable && v->tried && vtd_ms() - v->tried < 2000)
         return 0;
-    fsd_settle();
     struct vrp *vr = ios_get_vrp(d);
     if (!vr)
         return 0;
@@ -587,6 +587,10 @@ static int ready(u32 d)
     u32 *fl = v->v ? &v->v->vrp->event_flags : NULL;
     if (fl && !(*fl & VRP_ef_media_uncertain) && vtd_ms() - v->checked < (ios_drive_cd(d) ? CHECK_MS : DISK_MS))
         return 1;
+    if (fsd_parked()) {             /* a call that may be asking the same */
+        fsd_settle();
+        return ready(d);
+    }
     v->checked = vtd_ms();
     u32 st = v->removable ? ios_media_check(d, v->v ? v->v->vrp : NULL) : IORS_SUCCESS;
     if (fl && st == IORS_SUCCESS && !(*fl & VRP_ef_media_changed)) {
@@ -673,7 +677,7 @@ static struct ih *ih_new(u32 d)
             ihs[i].drive = (u8)d;
             ihs[i].refs = 1;
             ihs[i].opened = ++opens;
-            ihs[i].vm = (u8)range_dos();
+            ihs[i].vm = (u8)fsd_pid(0);
             ihs[i].who = IFS_DOS;
             return &ihs[i];
         }
@@ -701,6 +705,7 @@ static u32 ih_num(struct ih *h) { return IFS_HANDLE0 + (u32)(h - ihs); }
 static int start(const char *full, int lfn, struct rq **out, u32 *flags, int *dp)
 {
     char on[SUBST_PATH];
+    fsd_settle();                   /* its volume, handle and buffers are its own until it ends */
     full = subst_path(full, on, NULL);
     int d = drive_of(full);
     if (d < 0 || !ifs_drive((u32)d))
@@ -771,6 +776,7 @@ int ifs_open(const char *full, u32 mode, u32 action, u32 attr, int who, u32 *h, 
 
 void ifs_vol_flush(u32 d)
 {
+    fsd_settle();
     struct rq *q = rq_new(d);
     if (!q)
         return;
@@ -1046,6 +1052,25 @@ int ifs_driver(u32 h)
 {
     struct ih *ih = file_get(h);
     return ih && !fatfsd_node(ih->hf.read, ih->fh) && !isofs_reads(ih->hf.read);
+}
+
+int ifs_job_driver(const struct fsd_job *j)
+{
+    struct volfunc *vf;
+    if (!fsd_used || j->op == JOB_FLUSH)
+        return fsd_used;
+    if (j->op == JOB_NEXT) {
+        struct ih *ih = ih_get(j->h);
+        if (!ih || ih->kind != 2)
+            return 0;
+        vf = ih->v->vf;
+    } else {
+        u32 d = subst_drive(j->op == JOB_SPACE || j->op == JOB_VOLUME ? j->arg[0] : (u32)drive_of(j->a));
+        if (!ifs_drive(d) || !ready(d))
+            return 0;
+        vf = ivol[d].v->vf;
+    }
+    return !fatfsd_is(vf) && !isofs_is(vf);
 }
 
 u32 ifs_opened(u32 h)
@@ -1544,6 +1569,7 @@ int ifs_rename(const char *from, const char *to, int lfn)
 
 int ifs_space(u32 d, u32 *spc, u32 *bps, u32 *total, u32 *freec)
 {
+    fsd_settle();
     d = subst_drive(d);
     if (!ifs_drive(d) || !ready(d))
         return 0x0F;                /* an empty drive too, as on Windows 98 */
@@ -1646,6 +1672,7 @@ int ifs_label(u32 d, u8 *label11, u32 *serial)
 
 int ifs_volinfo(u32 d, u32 *flags, u32 *lengths)
 {
+    fsd_settle();
     d = subst_drive(d);
     if (!ifs_drive(d))
         return 0x0F;
@@ -1670,10 +1697,30 @@ int ifs_volinfo(u32 d, u32 *flags, u32 *lengths)
     return 0;
 }
 
+u32 ifs_driver_drives(void)
+{
+    u32 m = 0;
+    for (u32 d = 0; fsd_used && d < 26; d++)
+        if (ivol[d].v && !fatfsd_is(ivol[d].v->vf) && !isofs_is(ivol[d].v->vf))
+            m |= 1u << d;
+    return m;
+}
+
+/* those of the kernel's own drivers */
+void ifs_flush_own(void)
+{
+    u32 others = ifs_driver_drives();
+    for (u32 d = 0; d < 26; d++)
+        if (ivol[d].v && !(others >> d & 1))
+            ifs_vol_flush(d);
+}
+
 void ifs_flush(void)
 {
+    u32 others = ifs_driver_drives();
+    ifs_flush_own();
     for (u32 d = 0; d < 26; d++)
-        if (ivol[d].v && (fatfsd_is(ivol[d].v->vf) || isofs_is(ivol[d].v->vf) || !fsd_flush_soon(d)))
+        if (others >> d & 1 && !fsd_flush_soon(d))
             ifs_vol_flush(d);
 }
 

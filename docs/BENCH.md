@@ -4416,8 +4416,7 @@ Milliseconds, the longer of the two gaps and the mean of the times.
 - **On IDE a flush did nothing.** The data were in the kernel's cache when VFAT heard that they were written, and FlushFileBuffers
   returned. Now it waits for the disk, as on SE.
 - **The time next to a busy program grows** for big writes, since that program now computes during them. Before it stood still.
-- **Next to a DOS program** the kernel holds nobody for longer than 25 ms, but the other programs share what the DOS
-  program leaves, so one of them waits up to 0.24 s for its turn.
+- **Next to a DOS program** one of the other programs still waited up to 0.24 s for its turn, [corrected since](#directories-and-dos-programs-behind-vfatvxd).
 - **Order.** [FSDWAIT](testing/win32.md#callers-that-wait-for-a-file-system-driver) starts six threads that flush, two of them of higher priority. On USB
   they end by priority, then in the order they came, after the one or two that had begun. SE does the same. On main each held the others, so they
   ended in the order they started.
@@ -4431,6 +4430,39 @@ Milliseconds, the longer of the two gaps and the mean of the times.
 - **Starts that stopped.** With ESDI_506.PDR, DISKTSD and VOLTRACK 7 of 9 starts on main and 6 of 9 with the change stopped after the CD-ROM drive on a busy host.
   The cause was an older mistake, [corrected since](#boots-that-stopped-after-the-cd-rom-drive).
 - Not run: a physical disk or stick.
+
+### Directories and DOS programs behind VFAT.VXD
+
+What the [change above](#a-driver-that-waits-vfatvxd) had left. Calls that read directories held everybody until the driver was done. And
+next to a DOS program the others often had their turn for less than a millisecond, for two reasons: a wakeup put
+the DOS program in front of them at the next tick, and a tick that came late, after a long call in the kernel, was counted against the VM that had just got the CPU.
+Same machine and disk, main `afa42c8` and the change, two runs each, 25 December 2026.
+[All numbers](bench/vfat-directories.json). `ARGS=dirs` reads directories of 48 files that nobody had read before. Milliseconds: the
+longest gap of the busy peer, and how late a thread of the highest priority woke, the longer of two runs; the mean of the times.
+
+| | USB: gap, main | Now | Late, main | Now | Time, main | Now | IDE: gap, main | Now | Time, main | Now |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Two directories searched | 53 | 64 | 43 | 19 | 308 | 268 | 51 | 7 | 237 | 202 |
+| Attributes of 9 names | 56 | 25 | 52 | 20 | 144 | 166 | 53 | 6 | 142 | 129 |
+| 8 files opened | 59 | 26 | 50 | 15 | 149 | 170 | 50 | 4 | 134 | 122 |
+| 8 files created | 53 | 22 | 43 | 21 | 356 | 372 | 52 | 12 | 69 | 71 |
+| 4 renamed, 4 deleted | 94 | 22 | 84 | 15 | 560 | 596 | 67 | 7 | 87 | 88 |
+| DOS: two directories searched | 149 | 24 | 148 | 23 | 648 | 905 | 123 | 22 | 638 | 875 |
+| DOS: 8 files opened | 40 | 22 | 39 | 20 | 560 | 662 | 24 | 5 | 544 | 564 |
+| DOS: four times 256 KiB and a commit | 189 | 33 | 182 | 36 | 3192 | 5146 | 20 | 21 | 1644 | 1721 |
+| DOS: 20 times 512 bytes and a commit | 68 | 24 | 58 | 18 | 1580 | 2487 | 6 | 8 | 1182 | 1210 |
+| DOS: 1 MiB and a disk reset | 144 | 38 | 195 | 38 | 3128 | 5112 | 16 | 15 | 1302 | 1370 |
+
+- **A DOS program that writes to a USB disk takes 60% longer next to a busy program.** Requests to a USB disk keep the CPU, and now
+  the busy program gets its whole time slices of 20 ms between them.
+- **The peer's gap in a search on USB stays.** The searching thread has used less of the CPU than the peer and may go first for
+  a while, as after any wait. A thread of a higher priority runs after each request.
+- **Writes and flushes of Win32 programs** take as long as before, alone and next to the peer (one run each).
+- **A disk reset lost data on IDE.** Since #812 the driver's volume was written out after the kernel's cache, so a machine that was
+  stopped right after INT 21h AH=0Dh lost it: `fatvol.sh` with VFAT.VXD ended with lost clusters on main. The order is right again.
+- **Checks** with VFAT.VXD: `fatvol.sh` (FAT12, FAT16, FAT32 with 20 MiB, FAT12 with 8), `volswap.sh` (all three), FSDWAIT on both disks, and all
+  parts of `diskfault.sh` on the kernel's drivers. 4 boots with SE's disk drivers at once reached the desktop.
+- Not run: a physical disk, SE's own gaps for these calls, the ordinary [bench](#results).
 
 ### Boots that stopped after the CD-ROM drive
 

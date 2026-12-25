@@ -464,7 +464,7 @@ after IFSW32's own process ends with a file and a search open.
 VFAT.VXD waits inside its calls: it sends requests to IOS and blocks with
 `IFSMgr_Block` until they are done. On Windows 98 SE every thread has a ring-0
 stack, so others run meanwhile. Our kernel has one stack. A read, write
-or commit that a driver of someone else serves therefore runs on a second one
+or commit that a driver of someone else serves, and a call that reads directories, therefore runs on a second one
 ([fsdcall.c](../../kernel/fsdcall.c)) when its caller may wait: KERNEL32 called by
 the program itself, or a DOS program's INT 2Fh AH=11h
 ([who may](disk.md#10-waiting-for-the-disk-without-stopping-the-others)). The FSDs in
@@ -480,10 +480,16 @@ the kernel do not use it. `W98RW_DISKWAIT=OFF` turns it off.
   for 200 ms (it is suspended) loses its place.
 - **A caller that may not wait** (a system DLL's own call, an event, the end of a
   program, a restart) has the parked call go on to its end first, everybody waiting.
+- **Calls with directories** (`struct fsd_job`): open and create, attributes by name, delete, make, remove and
+  change directory, rename, search, free space, label. All that such a call is given is copied when it begins,
+  with the program and VM it is for, and its results reach the caller's registers and memory when the caller is back. A new disk in the drive is
+  mounted before that, with everybody waiting. If the caller ended meanwhile, a file or search that the call opened is closed.
+- **Turns.** A caller that lets the others in between two requests, or after 10 ms of short calls (our choice), waits
+  for nothing. No wakeup puts it in front of them (`KIO_TURN`), else their turn would end at the next tick.
 - **Memory.** The data go through a copy of at most 64 KiB, since another program's
   memory may be mapped when the call goes on. The stack has 8 KiB. It is
   allocated for the first call, freed after half a second without one, and checked
-  after every step. The log tells the deepest use; VFAT took 1.4 to 1.9 KiB. Without
+  after every step. The log tells the deepest use; VFAT took 1.4 to 2.6 KiB. Without
   memory for either the call is made the old way.
 - **Ends.** When a thread or program ends during its call, the timer takes the call to its
   end and the result is dropped. A file is closed after that. A DOS VM
@@ -497,10 +503,13 @@ the kernel do not use it. `W98RW_DISKWAIT=OFF` turns it off.
 - **Commit.** To VFAT a request to one of the kernel's IDE disks is done when the block cache
   has the data. A commit goes on until the disk has them. Before, FlushFileBuffers
   returned at once and the data were lost when the machine stopped.
+- **Disk reset** (INT 21h AH=0Dh). The drivers' volumes are written out first and the kernel's block cache after them,
+  since on an IDE disk what a driver writes goes to that cache.
 - **Removable disks.** A new, closed, deleted or renamed file is written out by a volume
   flush before the call returns. The others run during that flush too. The call
   is not made twice: its registers are kept with the flush. KERNEL32's calls that may not wait leave the
   flush to the next tick, and the API waits for it at its end (42Dh with EBX = 0, EDX = 1).
 
-What still holds everybody: opening a file, searching and other calls that read a
-directory, 15 to 25 ms on the slow disk of the [measurement](../BENCH.md#a-driver-that-waits-vfatvxd).
+What still holds everybody: the last close of a file, setting its times, locks, the long name calls of DOS
+programs (INT 21h AH=71h) and mounting. On a USB disk one request, about 20 ms on the slow disk of the
+[measurement](../BENCH.md#directories-and-dos-programs-behind-vfatvxd).

@@ -214,9 +214,8 @@ u32 k32_kio_handle(HANDLE h) { return kio_of(h); }   /* mapping.c */
 /* a path call (428h with op), or -1 when DOS is to answer */
 LOCALCALL int kio_pathop(LPCSTR name, u32 op, u32 *ecx, u32 *edx, u32 *edi, u32 wait)
 {
-    char full[KIO_PATH];
-    static struct k32_lname ln;
-    static char nw[MAX_PATH];
+    char full[KIO_PATH], nw[MAX_PATH];
+    struct k32_lname ln;        /* its own: others may run during the call */
     u32 di = 0;
     if (op == 3 && lfn_new(name, nw, sizeof nw, &ln)) {
         name = nw;                  /* a directory with a long name */
@@ -226,7 +225,7 @@ LOCALCALL int kio_pathop(LPCSTR name, u32 op, u32 *ecx, u32 *edx, u32 *edi, u32 
         return -1;
     u32 b = op, c = ecx ? *ecx : 0, d = 0;
     u32 si = (u32)full;
-    u32 e = k32_vcall(W98RW_FS_PATH | (di ? 0 : wait), &b, &c, &d, &si, &di);
+    u32 e = k32_vcall(W98RW_FS_PATH | wait, &b, &c, &d, &si, &di);
     if (e == 0x0F) {
         kio_drives(1);
         return -1;

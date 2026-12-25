@@ -64,6 +64,7 @@ void vm_set_slice_ms(u32 ms) { slice_ms = ms < 1 ? 1 : ms > 1000 ? 1000 : ms; }
 #define INST_PAGES 2
 #define INST_MAX (INST_PAGES * 4096)
 static s32 slice_used;              /* below 0: a slice made longer */
+static u32 slice_at;                /* vtd_ms() when the running VM got the CPU */
 int vm_trace;                         /* log every VM switch */
 static u32 scratch;                 /* background VMs' graphics memory */
 static struct vm *fpu_owner;
@@ -488,6 +489,7 @@ static void vm_switch(struct regs *r, struct vm *next)
     *r = next->regs;
     next->state = VM_READY;
     slice_used = -next->slice_adj;
+    slice_at = vtd_ms();
     next->slice_adj = 0;
     if (fpu_present)
         write_cr0(read_cr0() | 8);  /* TS: the FPU follows on first use */
@@ -618,7 +620,7 @@ void vm_io_wake(struct regs *r)
         return;
     for (u32 i = 0; i < MAX_VMS; i++) {
         struct vm *w = &vms[i];
-        if (w != vm_cur && (w->io_wait ? w->io_gen != kio_gen : !i && dpmi_host0_io_done()) && eligible(w)) {
+        if (w != vm_cur && (w->io_wait ? kio_due(w->io_gen) : !i && dpmi_host0_io_done()) && eligible(w)) {
             struct vm *v = vm_cur;
             u8 computes = v->computes;
             vm_switch(r, w);
@@ -856,8 +858,12 @@ void vm_irq0(struct regs *r)
         due = 0;                    /* the other lines first (vm_deliver_pending) */
     if (due)
         v->tick_pending--;
-    if (slice_used < (s32)SLICE * 64)
-        slice_used += (s32)vtd_tick_counts;
+    /* a tick that came late, after a long call in the kernel, stands for time
+     * that the VM before this one had */
+    if (slice_used < (s32)SLICE * 64) {
+        u32 had = vtd_ms_seen() - slice_at + 1;
+        slice_used += had < 55 && had * 1193 < vtd_tick_counts ? (s32)(had * 1193) : (s32)vtd_tick_counts;
+    }
     if (vm_count > 1 && slice_used >= (s32)SLICE) {
         struct vm *n = vm_switchable(0) ? pick_next() : NULL;
         if (n) {

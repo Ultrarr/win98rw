@@ -17,11 +17,12 @@ void ifs_boot(void);                /* after the static VxDs' init: mount the vo
 void ifs_timer(void);               /* scheduled FSD events, removable media */
 /* fsdcall.c: reads, writes and commits of other people's file system
  * drivers on a stack of their own */
-enum { FSD_READ, FSD_WRITE, FSD_COMMIT, FSD_FLUSH, FSD_REST };    /* _REST: requests nobody waits for */
+enum { FSD_READ, FSD_WRITE, FSD_COMMIT, FSD_FLUSH, FSD_REST, FSD_JOB };    /* _REST: requests nobody waits for */
 enum { FSD_TURN, FSD_WAIT, FSD_DISK };
 struct regs;
 int fsd_call(struct regs *r, u32 op, u32 h, u32 pos, void *buf, u32 n, u32 *got, int *k, int *ran);
 int fsd_has(u32 op, u32 h);         /* the caller made this call before and has not taken its result */
+u32 fsd_pid(int win32);              /* the caller's range_win32 or range_dos */
 int fsd_gate(struct regs *r);       /* a call may be made now; 1: r is someone else */
 extern u8 fsd_used;                 /* else the calls here have nothing to do */
 void fsd_flush_begin(int win32);    /* around a call that may change a removable disk */
@@ -135,12 +136,39 @@ int ifs_dir(const char *full, int op, int lfn);     /* 0 make, 1 remove, 2 is it
 int ifs_rename(const char *from, const char *to, int lfn);
 int ifs_find_first(const char *full, u32 attr, u32 *h, struct ifs_found *f);
 int ifs_find_next(u32 h, struct ifs_found *f);
+/* A call that reads directories, with all that it is given and all that it
+ * gives back (fsdcall.c): made on the second stack when a driver of someone
+ * else serves it and its caller may wait. Fill in what the call has,
+ * the rest by fsd_job_init. */
+enum { JOB_OPEN,            /* a: arg = access, action, attributes -> h, out[0] = taken */
+       JOB_GETATTR,         /* a -> f: attr, size, datetime */
+       JOB_SETATTR,         /* a: arg[0] */
+       JOB_DELETE, JOB_DIR, /* a; a, arg[0] = ifs_dir's op */
+       JOB_RENAME,          /* a to b */
+       JOB_FIRST, JOB_NEXT, /* a, arg[0] = attributes -> h, f; h -> f */
+       JOB_SPACE,           /* arg[0] = drive -> out: ifs_space's */
+       JOB_VOLUME,          /* arg[0] = drive -> out = serial, flags, lengths; f.name83 = label */
+       JOB_FLUSH };         /* arg[0] = drives (bits) whose volume is written out */
+struct fsd_job {
+    u32 op, who, h, arg[3];
+    u8 match, pat[11];      /* JOB_FIRST, JOB_NEXT: only entries of this FCB pattern, with DOS's attributes */
+    u8 want;
+    int k;                  /* the result, 0 or a DOS error */
+    u32 out[4];
+    char a[260], b[260];
+    struct ifs_found f;
+};
+void fsd_job_init(struct fsd_job *j, u32 op, u32 who);
+int fsd_job(struct regs *r, struct fsd_job *j);     /* 1: r is someone else now, and the call is made again */
+int ifs_job_driver(const struct fsd_job *j);        /* its volume is there and not one of the kernel's drivers' */
 int ifs_space(u32 d, u32 *spc, u32 *bps, u32 *total, u32 *freec);
 int ifs_label(u32 d, u8 *label11, u32 *serial);
 /* the file system's flags (FS_*) and its longest name (low word) and path
  * (high word), as GetVolumeInformation gives them */
 int ifs_volinfo(u32 d, u32 *flags, u32 *lengths);
 void ifs_flush(void);
+void ifs_flush_own(void);
+u32 ifs_driver_drives(void);        /* drives (bits) with a volume of someone else's driver */
 /* the OEM code page and FILETIMEs, for the long name API of DOS (lfn.c) */
 u16 ifs_oem_to_uni(u8 b);
 u32 ifs_oemcp(void);
