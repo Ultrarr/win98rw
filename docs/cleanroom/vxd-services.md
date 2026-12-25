@@ -1613,6 +1613,20 @@ time); nothing runs inside the scheduling call, so the Call_ services always ret
 time-outs of priority events are not needed (the callback sees CF
 clear); `Time_Slice_Sleep` runs what is due and returns.
 
+A VxD may work with interrupts on, and VFAT.VXD does. On Windows 98 SE
+only asynchronous time-outs come in between then: in 200 ms of such work
+global and VM time-outs of 20 ms and a global event did not run, and a
+register service and a C one gave the interrupt flag back as it was
+(SVCTEST, on SE and here). So a timer interrupt in a VxD's own code runs
+the asynchronous time-outs only (IOS's too); the rest waits until the VxD
+returns or blocks. The kernel's own code runs with interrupts off except
+where it waits. They go off when a VxD calls a service or returns to the
+kernel, and `csvc_common` (`kernel/vxdcall.asm`) does that for services
+with C's calling convention, for up to 16 arguments. Before that, filling
+a FAT32 disk through VFAT failed in about half of the runs: IRQ 14 came
+while a disk write was being set up, which then waited for ever, or a
+time-out entered VFAT in the middle of its work and damaged its lists.
+
 #### How exact time-outs are
 
 Measured on Windows 98 SE on QEMU's Pentium and 486 with an idle desktop

@@ -336,14 +336,14 @@ static int parse(const char *full, u8 *pp, u16 *ufn, u16 *up, int lfn, int oem, 
 /* --------------------------------------------------------- FSD calls */
 
 static u32 hook_base(u32 fn, int id, int drive, int res, int cp, struct ioreq *ir);
-static u32 hook_top = (u32)hook_base;
+static u32 hook_top;                /* set in ifs_services: hook_base as VxDs call it */
 #define MAX_HOOK 16
 static struct { u32 fn, prev; } hooks[MAX_HOOK];
 
 static u32 ccall1(u32 fn, u32 a)
 {
     u32 r = ((u32 (*)(u32))fn)(a);
-    __asm__ volatile("cld");
+    __asm__ volatile("cli; cld");
     return r;
 }
 
@@ -371,8 +371,8 @@ static int call(u32 fn, int id, u32 drive, struct ioreq *ir)
     calls++;
     u32 r = ((u32 (*)(u32, int, int, int, int, struct ioreq *))hook_top)(fn, id, (int)drive + 1,
             IFSFH_RES_LOCAL, BCS_WANSI, ir);
+    __asm__ volatile("cli; cld");
     calls--;
-    __asm__ volatile("cld");
     if (ifs_log)
         kprintf("ifs: fn %u on %c: -> %d (error %d, length %x, pos %x)\n", id, 'A' + drive, (int)r, ir->error,
                 ir->length, ir->pos);
@@ -1559,15 +1559,21 @@ void ifs_flush(void)
 
 #define MAX_WAKE 16
 static u32 wakes[MAX_WAKE];
-static u32 nwake;
+static u32 nwake;                   /* the oldest first */
 
 static void run_events(void);
+
+static void wake_out(u32 i)
+{
+    for (nwake--; i < nwake; i++)
+        wakes[i] = wakes[i + 1];
+}
 
 static int woken(u32 key)
 {
     for (u32 i = 0; i < nwake; i++)
         if (wakes[i] == key) {
-            wakes[i] = wakes[--nwake];
+            wake_out(i);
             return 1;
         }
     return 0;
@@ -1610,8 +1616,9 @@ static void c_wakeup(u32 key)
     for (u32 i = 0; i < nwake; i++)
         if (wakes[i] == key)
             return;
-    if (nwake < MAX_WAKE)
-        wakes[nwake++] = key;
+    if (nwake == MAX_WAKE)
+        wake_out(0);                /* nobody waited for the oldest */
+    wakes[nwake++] = key;
 }
 static void c_yield(void) { ios_poll(); }
 
@@ -1673,7 +1680,7 @@ static void run_events(void)
         evq[k].used = 1;
         evq[k].ir.pid = range_dos();
         ((void (*)(u32, u32))e->func)((u32)e, (u32)&evq[k].ir);
-        __asm__ volatile("cld");
+        __asm__ volatile("cli; cld");
     }
     running = 0;
 }
@@ -2555,6 +2562,7 @@ void ifs_services(void)
         if (l && l[0] == '2' && !l[1])
             ifs_log = 2;
     }
+    hook_top = vmm_centry((u32)hook_base);
     vmm_builtin(&ifs_ddb, ifs_tab, NSVC, s, NELEM(s));
     ifs_ddb.init_order = 0x10100000;    /* after IOS */
     ifs_ddb.major = 4;

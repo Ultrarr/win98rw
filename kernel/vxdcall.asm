@@ -1,10 +1,15 @@
 ; Calls between the kernel and VxD code (both run in ring 0, flat).
+; VxD code may run with interrupts on, the kernel's may not (cpu.c): they
+; go off where a VxD calls in or returns, and a service gives its caller
+; the flag back. An interrupt may come right after that, still in here:
+; between vxdcall_text and vxdcall_end it is the VxD that is interrupted.
 ; SPDX-License-Identifier: GPL-2.0-or-later
 
         bits    32
         section .text
-        global  vxd_call, vxd_call_f, regsvc_common, regsvc_common4, k_setjmp, k_longjmp, k_stack_switch, nt_ret_tab, k_localize_stack
+        global  vxd_call, vxd_call_f, regsvc_common, regsvc_common4, csvc_common, vxdcall_text, vxdcall_end, k_setjmp, k_longjmp, k_stack_switch, nt_ret_tab, k_localize_stack
 
+vxdcall_text:
 ; u32 vxd_call(u32 proc, struct cregs *c)
 ; Calls a VxD procedure with EAX, EBX, ECX, EDX, ESI, EDI, EBP from *c and
 ; stores them back afterwards. Returns EFLAGS as the procedure left them.
@@ -26,6 +31,7 @@ vxd_call:
         mov     ecx, [ecx + 8]
         call    [esp]
         pushfd
+        cli
         push    ecx
         mov     ecx, [esp + 12]         ; ecx, flags, proc, c
         mov     [ecx], eax
@@ -69,6 +75,7 @@ vxd_call_f:
         popfd
         call    [esp]
         pushfd
+        cli
         push    ecx
         mov     ecx, [esp + 12]         ; ecx, flags, proc, c
         mov     [ecx], eax
@@ -95,6 +102,7 @@ vxd_call_f:
 ; caller gets back.
 regsvc_common:
         pushfd
+        cli
         pushad
         cld
         mov     eax, [esp + 36]
@@ -110,6 +118,7 @@ regsvc_common:
 ; (Exec_VxD_Int).
 regsvc_common4:
         pushfd
+        cli
         pushad
         cld
         mov     eax, [esp + 36]
@@ -120,6 +129,33 @@ regsvc_common4:
         popfd
         lea     esp, [esp + 8]
         ret     4
+
+; Services with C's calling convention. The thunk (vmm_centry in vmm.c) is
+;       push function ; jmp csvc_common
+; With interrupts off the function is entered as if called directly. Else
+; it gets a copy of its arguments and the flag is given back afterwards;
+; the function's registers are what the caller sees.
+CSVC_ARGS equ 16
+csvc_common:
+        pushfd
+        test    byte [esp + 1], 2       ; IF
+        jnz     .open
+        popfd
+        ret                             ; to the function
+.open:  cli
+        push    ebp
+        mov     ebp, esp                ; EBP, flags, function, return address, arguments
+%assign i CSVC_ARGS
+%rep CSVC_ARGS
+%assign i i - 1
+        push    dword [ebp + 16 + i * 4]
+%endrep
+        call    [ebp + 8]
+        mov     esp, ebp
+        pop     ebp
+        popfd
+        lea     esp, [esp + 4]
+        ret
 
 ; int k_setjmp(struct jbuf *j): 0 now, the value given to k_longjmp later
 k_setjmp:
@@ -225,3 +261,6 @@ k_localize_stack:
         mov     ebp, [ebp]
         pop     edx
         ret
+
+        section .text
+vxdcall_end:

@@ -36,6 +36,7 @@ void *vmm_guard_swap(void *g);              /* another kernel stack runs: its ca
 int vmm_in_failed(u32 addr);                /* code of a mini-VDD that failed */
 int vmm_mini_failed(void);                  /* the display driver's mini-VDD is not called any more */
 u32 vmm_thunk(u32 id, void (*h)(struct sregs *));
+u32 vmm_centry(u32 fn);
 int vmm_hook_v86_int(u32 vec, u32 proc);    /* Hook_V86_Int_Chain: 0 if there is no memory */
 int vmm_v86_callback(u32 proc, u32 ref, u32 *addr);  /* Allocate_V86_Call_Back: 0 if none is left */
 
@@ -159,6 +160,7 @@ extern struct ddb ios_ddb, ifs_ddb, vcache_ddb, vcdfsd_ddb;
 void ios_services(void);
 void ios_boot(void);
 void ios_timer(void);
+void ios_poll_async(void);
 int ios_next_timeout(u32 *due);              /* when its first time-out is due, 0: none */
 void vmm_signal_semaphore(u32 h);
 /* Names (8.3) of the files matching a DOS wildcard path, at most max. */

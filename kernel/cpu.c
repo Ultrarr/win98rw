@@ -161,7 +161,7 @@ void wake_input_waiters(void)
 static struct jbuf client_jb;
 static struct regs *client_armed;
 static u32 client_cr2, client_err, client_keip;
-extern char _kernel_end[];
+extern char _kernel_end[], vxdcall_text[], vxdcall_end[], iosent_text[], iosent_end[];
 
 /* A page fault with a cause the kernel knows: 1 if it is dealt with. The
  * code that made it is V86 code, the protected-mode client or (neither)
@@ -204,6 +204,14 @@ static int page_fault(struct regs *r, int from_v86, int from_client)
         return 1;
     return vmmv86_fault(at) ||      /* a V86 page a VxD fills in */
            vmm_invalid_page(r, at); /* a VxD's Hook_Invalid_Page_Fault */
+}
+
+/* A VxD's own code, or the end of a service it called, when interrupts
+ * are on for it again */
+static int in_vxd(u32 eip)
+{
+    return eip >= (u32)_kernel_end || (eip >= (u32)vxdcall_text && eip < (u32)vxdcall_end) ||
+           (eip >= (u32)iosent_text && eip < (u32)iosent_end);
 }
 
 /* Hardware interrupt irq */
@@ -250,7 +258,7 @@ static void hw_irq(struct regs *r, u32 irq, int from_v86, int from_client)
         return;
     }
     if (from_client && !dpmi_vif(r)) {
-        vm_irq_kernel(irq);     /* a DOS VM's client with interrupts off: held */
+        vm_irq_kernel(irq, 0);  /* a DOS VM's client with interrupts off: held */
         return;
     }
     if (from_client) {
@@ -258,9 +266,9 @@ static void hw_irq(struct regs *r, u32 irq, int from_v86, int from_client)
         dpmi_irq(r, vpic_vector(irq));
         return;
     }
-    /* Ring 0 runs with interrupts off, except while a VxD waits for
-     * a semaphore (vmm.c). */
-    vm_irq_kernel(irq);
+    /* The kernel runs with interrupts off, except where it waits; a VxD
+     * may have them on (vxdcall.asm) */
+    vm_irq_kernel(irq, in_vxd(r->eip));
 }
 
 static void dispatch(struct regs *r)
