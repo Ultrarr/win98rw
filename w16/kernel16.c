@@ -372,6 +372,8 @@ static u32 GetModuleHandle16(struct w16frame *f)  /* (name) */
     struct w16mod *m = w16_find(name);
     if (!m && w16_builtin(name))    /* ours are always loaded */
         m = w16_open(name);
+    if (!m && !stricmp_(file, "KRNL386.EXE"))   /* KERNEL by its file */
+        m = w16_open("KERNEL");
     /* MGAXDD.DRV asks for "mgapdx64.drv", whose module is called DISPLAY */
     if (!m && *file)
         m = w16_find_file(file);
@@ -387,7 +389,7 @@ static u32 GetModuleFileName16(struct w16frame *f)    /* (h, buf, n) */
     u16 n = A(f, 0);
     if (!m || !b || !n)
         return 0;
-    strncpy_(b, m->builtin ? m->name : m->path, n);
+    strncpy_(b, m->path, n);
     return (u32)strlen(b);
 }
 

@@ -8,7 +8,8 @@
  * "\StringFileInfo\<lang><cp>\<name>"; strings are handed out in ANSI,
  * converted into the spare room after the block (GetFileVersionInfoSize
  * asks for twice the resource size, as Windows does). A 16-bit (NE) file
- * reports no version information.
+ * hands out its own block as it is, as on Windows 98 SE: no type word,
+ * ANSI keys and strings (docs/cleanroom/file-versions.md).
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "../lib/szddfile.h"
@@ -48,13 +49,46 @@ static int f_read(struct vfile *v, u32 pos, void *d, u32 n)
     return SetFilePointer(h, (LONG)pos, NULL, FILE_BEGIN) == pos && ReadFile(h, d, n, &got, NULL) && got == n;
 }
 
+/* the RT_VERSION resource of an NE file, whose header is at ne; its size is
+ * the block's own length, as SE gives it */
+static int ne_version(struct vfile *h, u32 ne, u32 *off, u32 *size)
+{
+    u16 tab[2], shift, type[4], res[6], len;
+    if (!f_read(h, ne + 0x24, tab, sizeof tab) || tab[0] == tab[1] ||   /* resources, resident names */
+        !f_read(h, ne + tab[0], &shift, sizeof shift) || shift > 15)
+        return 0;
+    u32 p = ne + tab[0] + 2, end = ne + tab[1];
+    while (p < end && f_read(h, p, type, sizeof type) && type[0]) {
+        p += sizeof type;
+        if (type[0] == (0x8000 | (u16)(ULONG_PTR)RT_VERSION) && type[1]) {
+            if (!f_read(h, p, res, sizeof res))
+                return 0;
+            *off = (u32)res[0] << shift;
+            if (!f_read(h, *off, &len, sizeof len) || len < 6 || len > (u32)res[1] << shift)
+                return 0;
+            *size = len;
+            return 1;
+        }
+        p += type[1] * (u32)sizeof res;
+    }
+    return 0;
+}
+
 /* the RT_VERSION resource: its file offset and size; 0 if none */
-static int find_version(struct vfile *h, u32 *off, u32 *size)
+static int find_version(struct vfile *h, u32 *off, u32 *size, int *narrow)
 {
     IMAGE_DOS_HEADER mz;
     IMAGE_NT_HEADERS32 nt;
+    u16 sig;
+    *narrow = 0;
     if (!f_read(h, 0, &mz, sizeof mz) || mz.e_magic != IMAGE_DOS_SIGNATURE ||
-        !f_read(h, (u32)mz.e_lfanew, &nt, sizeof nt) || nt.Signature != IMAGE_NT_SIGNATURE)
+        !f_read(h, (u32)mz.e_lfanew, &sig, sizeof sig))
+        return 0;
+    if (sig == IMAGE_OS2_SIGNATURE) {
+        *narrow = 1;
+        return ne_version(h, (u32)mz.e_lfanew, off, size);
+    }
+    if (!f_read(h, (u32)mz.e_lfanew, &nt, sizeof nt) || nt.Signature != IMAGE_NT_SIGNATURE)
         return 0;
     IMAGE_DATA_DIRECTORY dd = nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_RESOURCE];
     if (!dd.VirtualAddress)
@@ -111,14 +145,14 @@ static int find_version(struct vfile *h, u32 *off, u32 *size)
 }
 
 /* path's version resource: the open file, where it is and how long */
-static BOOL open_version(struct vfile *v, LPCSTR path, int wait, u32 *off, u32 *size)
+static BOOL open_version(struct vfile *v, LPCSTR path, int wait, u32 *off, u32 *size, int *narrow)
 {
     if (f_open(v, path, wait) == INVALID_HANDLE_VALUE)
         return FALSE;
-    if (find_version(v, off, size))
+    if (find_version(v, off, size, narrow))
         return TRUE;
     CloseHandle(v->h);
-    SetLastError(ERROR_RESOURCE_DATA_NOT_FOUND);
+    SetLastError(*narrow ? ERROR_BAD_PATHNAME : ERROR_RESOURCE_DATA_NOT_FOUND);     /* SE's for an NE file */
     return FALSE;
 }
 
@@ -126,19 +160,21 @@ EXPORT DWORD WINAPI GetFileVersionInfoSizeA(LPCSTR path, LPDWORD handle)
 {
     struct vfile v;
     u32 off, size;
+    int narrow;
     if (handle)
         *handle = 0;
-    if (!open_version(&v, path, DLL_WAITS(), &off, &size))
+    if (!open_version(&v, path, DLL_WAITS(), &off, &size, &narrow))
         return 0;
     CloseHandle(v.h);
-    return size * 2 + 16;
+    return narrow ? size : size * 2 + 16;
 }
 
 EXPORT BOOL WINAPI GetFileVersionInfoA(LPCSTR path, DWORD handle, DWORD len, LPVOID data)
 {
     struct vfile v;
     u32 off, size;
-    if (!open_version(&v, path, DLL_WAITS(), &off, &size))
+    int narrow;
+    if (!open_version(&v, path, DLL_WAITS(), &off, &size, &narrow))
         return FALSE;
     u32 n = size < len ? size : len;
     BOOL ok = f_read(&v, off, data, n);
@@ -168,8 +204,11 @@ EXPORT BOOL WINAPI GetFileVersionInfoW(LPCWSTR path, DWORD handle, DWORD len, LP
 struct node {
     const u8 *p, *value, *kids, *end;
     u16 vlen, type;
-    const WCHAR *key;
+    const void *key;            /* UTF-16, or ANSI in a 16-bit block */
 };
+
+/* a block from an NE file: the root's key is ANSI and follows the two lengths */
+static int is_narrow(const u8 *base) { return !memcmp(base + 4, "VS_VERSION_INFO", 16); }
 
 /* Padding belongs to the resource. Its caller's buffer can start on
  * a WORD boundary, as it does for a Win16 display driver's query. */
@@ -178,7 +217,7 @@ static const u8 *align_node(const u8 *start, const u8 *p)
     return start + (((u32)(p - start) + 3) & ~3u);
 }
 
-static int node_at(const u8 *p, const u8 *limit, struct node *n)
+static int node_at(const u8 *p, const u8 *limit, int narrow, struct node *n)
 {
     if (p + 6 > limit)
         return 0;
@@ -188,34 +227,46 @@ static int node_at(const u8 *p, const u8 *limit, struct node *n)
     n->p = p;
     n->end = p + len;
     n->vlen = ((const u16 *)p)[1];
-    n->type = ((const u16 *)p)[2];
-    n->key = (const WCHAR *)(p + 6);
-    const WCHAR *k = n->key;
-    while ((const u8 *)k < n->end && *k)
-        k++;
-    n->value = align_node(p, (const u8 *)(k + 1));
+    if (narrow) {
+        const u8 *a = p + 4;
+        n->type = 0;                        /* values are bytes, strings too */
+        n->key = a;
+        while (a < n->end && *a)
+            a++;
+        n->value = align_node(p, a + 1);
+    } else {
+        const WCHAR *k = (const WCHAR *)(p + 6);
+        n->type = ((const u16 *)p)[2];
+        n->key = k;
+        while ((const u8 *)k < n->end && *k)
+            k++;
+        n->value = align_node(p, (const u8 *)(k + 1));
+    }
     u32 vbytes = n->type == 1 ? n->vlen * 2u : n->vlen;
     const u8 *kids = align_node(p, n->value + vbytes);
     n->kids = kids < n->end ? kids : n->end;
     return 1;
 }
 
-static int key_is(const WCHAR *k, const char *s, int n)
+static int key_is(const void *key, int narrow, const char *s, int n)
 {
-    for (int i = 0; i < n; i++, k++) {
-        WCHAR a = *k, b = (u8)s[i];
+    for (int i = 0; i <= n; i++) {
+        WCHAR a = narrow ? ((const u8 *)key)[i] : ((const WCHAR *)key)[i], b = i < n ? (u8)s[i] : 0;
         if (a >= 'a' && a <= 'z') a -= 32;
         if (b >= 'a' && b <= 'z') b -= 32;
         if (a != b)
             return 0;
     }
-    return *k == 0;
+    return 1;
 }
 
 /* the node that sub ("\\StringFileInfo\\040904E4\\...") names, from the block's root */
 static int find_node(const u8 *base, const char *s, struct node *n)
 {
-    if (!base || !node_at(base, base + *(const u16 *)base, n))
+    if (!base)
+        return 0;
+    int narrow = is_narrow(base);
+    if (!node_at(base, base + *(const u16 *)base, narrow, n))
         return 0;
     for (;;) {
         while (*s == '\\')
@@ -227,10 +278,10 @@ static int find_node(const u8 *base, const char *s, struct node *n)
             len++;
         const u8 *p = n->kids, *end = n->end;
         do {
-            if (p >= end || !node_at(p, end, n))
+            if (p >= end || !node_at(p, end, narrow, n))
                 return 0;
             p = align_node(n->p, n->end);
-        } while (!key_is(n->key, s, len));
+        } while (!key_is(n->key, narrow, s, len));
         s += len;
     }
 }
@@ -269,6 +320,10 @@ EXPORT BOOL WINAPI VerQueryValueW(LPCVOID block, LPCWSTR sub, LPVOID *out, PUINT
 {
     char a[256];
     a[0] = 0;
+    if (block && is_narrow(block)) {        /* its strings are not UTF-16 */
+        SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+        return FALSE;
+    }
     WideCharToMultiByte(CP_ACP, 0, sub, -1, a, sizeof a, NULL, NULL);
     struct node n;
     if (!find_node(block, a, &n))

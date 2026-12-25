@@ -51,7 +51,9 @@ ttf=(LSANS.TTF LSANSB.TTF LSANSI.TTF LSANSBI.TTF LSERIF.TTF LSERIFB.TTF LSERIFI.
 # some games look for GetSystemDirectory()\DDRAW.DLL before they load it
 # (GTA). KERNEL32 finds DLLs there too (after the program's folder and its own).
 # REGSVR32.EXE is there too: installers name it by that path.
-dx=(REGSVR32.EXE DSOUND.DLL DSDMO.DLL DINPUT.DLL DINPUT8.DLL DMUSIC.DLL DMSYNTH.DLL DMIME.DLL DMLOADER.DLL
+# GDI.EXE, USER.EXE and KRNL386.EXE only tell their version
+# (docs/cleanroom/file-versions.md).
+dx=(REGSVR32.EXE GDI.EXE USER.EXE KRNL386.EXE DSOUND.DLL DSDMO.DLL DINPUT.DLL DINPUT8.DLL DMUSIC.DLL DMSYNTH.DLL DMIME.DLL DMLOADER.DLL
     DDRAW.DLL D3DIM.DLL D3D8.DLL D3D9.DLL D3DRM.DLL D3DXOF.DLL DSETUP.DLL DPLAYX.DLL DPLAY.DLL DPNET.DLL
     QUARTZ.DLL AMSTREAM.DLL)
 # C:\TESTS: what checks the hardware of a laptop (docs/TESTING.md); the

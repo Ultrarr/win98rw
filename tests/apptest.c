@@ -1148,6 +1148,19 @@ static void others(void)
               len == 4 && tr[0] == 0x409 && tr[1] == 1252, "word-aligned translation W", len);
     free(vi);
     CHECK(43, GetFileVersionInfoSizeA("C:\\NOFILE.DLL", &hnd) == 0, "no file, no version", 0);
+    /* a 16-bit file: its own block, ANSI (as on Windows 98 SE) */
+    DWORD n16 = GetFileVersionInfoSizeA("GDI.EXE", &hnd);
+    vi = malloc(n16 + 1);
+    CHECK(43, n16 > sizeof *ff && GetFileVersionInfoA("GDI.EXE", 0, n16, vi) && *(WORD *)vi == n16 &&
+              !memcmp(vi + 4, "VS_VERSION_INFO", 16), "16-bit version block", n16);
+    CHECK(43, VerQueryValueA(vi, "\\", (void **)&ff, &len) && len == sizeof *ff && ff->dwSignature == 0xFEEF04BD &&
+              ff->dwFileVersionMS == MAKELONG(10, 4), "16-bit version root", len);
+    CHECK(43, VerQueryValueA(vi, "\\VarFileInfo\\Translation", (void **)&tr, &len) && len == 4 && tr[0] == 0x409 &&
+              tr[1] == 1252, "16-bit version translation", len);
+    CHECK(43, VerQueryValueA(vi, "\\StringFileInfo\\040904E4\\originalfilename", (void **)&s, &len) && len == 8 &&
+              !strcmp(s, "GDI.EXE"), "16-bit version string", len);
+    CHECK(43, !VerQueryValueA(vi, "\\StringFileInfo\\040904E4\\Original", (void **)&s, &len), "part of a key", 0);
+    free(vi);
     /* a bare name is looked for as LoadLibrary would: the program's directory first */
     char cwd[MAX_PATH];
     GetCurrentDirectoryA(sizeof cwd, cwd);

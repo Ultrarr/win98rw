@@ -43,6 +43,11 @@ $(eval $(call ow,W16APP.EXE,tests/w16app/w16app.c,$(OWWIN),windows,library ddeml
 	import DIGETCLASSDEVS SETUPX.304 import DIBUILDCOMPATDRVLIST SETUPX.300 \
 	import DIBUILDCLASSDRVLIST SETUPX.301 import DICALLCLASSINSTALLER SETUPX.308 \
 	import DIDESTROYDEVICEINFOLIST SETUPX.305))
+# GDI.EXE, USER.EXE, KRNL386.EXE: only a version, for the programs that ask
+# these files for one (docs/cleanroom/file-versions.md), in SYSTEM
+$(addprefix $(B)/,GDI.EXE USER.EXE KRNL386.EXE) &: tools/mksysne.py
+	@mkdir -p $(B)
+	python3 tools/mksysne.py $(addprefix $(B)/,GDI.EXE USER.EXE KRNL386.EXE)
 # W16RUN.EXE: the process of a Win16 task (KERNEL32 starts it for an NE
 # .EXE; w16/task16.c), in C:\WINDOWS
 $(eval $(call window,W16RUN,w32/w16run/w16run.c,$(ARCH)))
