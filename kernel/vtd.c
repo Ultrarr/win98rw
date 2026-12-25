@@ -466,7 +466,7 @@ static void pit_out(u16 port, u32 val, int size)
     }
 }
 
-void vtd_init(void)
+INIT void vtd_init(void)
 {
     struct pit *t = &vm_cur->pit;
     t->period = 65536;              /* what the BIOS set up */

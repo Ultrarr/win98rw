@@ -7,10 +7,13 @@
 
 static int use_e9;
 static u32 panic_restart_s;         /* W98RW_PANICREBOOT: restart this long after a panic */
-static char ring[32768];            /* the boot's log until klog.c opens its file */
-static u32 ring_pos;
+/* The log's last part. All of the boot's until klog.c has opened its file
+ * and VM 1 starts, then only RING_KEPT of it stay (con_ring_shrink). */
+#define RING_KEPT 16384u
+static char ring[32768] __attribute__((aligned(4096)));
+static u32 ring_pos, ring_size = sizeof ring;
 
-void con_init(int debugcon)
+INIT void con_init(int debugcon)
 {
     use_e9 = debugcon;
 }
@@ -18,7 +21,7 @@ void con_init(int debugcon)
 static void emit(const char *s)
 {
     for (; *s; s++) {
-        ring[ring_pos++ % sizeof ring] = *s;
+        ring[ring_pos++ % ring_size] = *s;
         if (use_e9)
             outb(0xE9, (u8)*s);
     }
@@ -26,17 +29,30 @@ static void emit(const char *s)
 
 u32 con_ring_end(void) { return ring_pos; }
 
+/* The log file has the boot's log: the ring keeps its newest RING_KEPT
+ * bytes, moved to its start. What is behind that goes (its pages are
+ * *from to *to). */
+void con_ring_shrink(u32 *from, u32 *to)
+{
+    u32 end = ring_pos % sizeof ring, part = end & ~(RING_KEPT - 1);
+    for (u32 i = 0; i < RING_KEPT; i++)     /* each byte's place in its part stays */
+        ring[i] = ring[((i < end - part ? part : part - RING_KEPT) + i) % sizeof ring];
+    ring_size = RING_KEPT;
+    *from = (u32)ring + RING_KEPT;
+    *to = (u32)ring + sizeof ring;
+}
+
 /* the log from *pos on (at most n bytes, from what the ring still holds);
  * *pos moves past them */
 u32 con_ring_copy(u32 *pos, char *buf, u32 n)
 {
     if (*pos > ring_pos)
         *pos = 0;                   /* a position in the log before a restart */
-    if (ring_pos - *pos > sizeof ring)
-        *pos = ring_pos - sizeof ring;
+    if (ring_pos - *pos > ring_size)
+        *pos = ring_pos - ring_size;
     u32 k = 0;
     while (k < n && *pos != ring_pos)
-        buf[k++] = ring[(*pos)++ % sizeof ring];
+        buf[k++] = ring[(*pos)++ % ring_size];
     return k;
 }
 
@@ -51,7 +67,7 @@ void kprintf(const char *fmt, ...)
 }
 
 /* the settings (after the registry is read, v86.c) */
-void con_settings(void)
+INIT void con_settings(void)
 {
     const char *v = vmm_getenv("W98RW_PANICREBOOT");
     u32 s = 0;

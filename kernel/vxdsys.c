@@ -510,7 +510,7 @@ static u32 dsound_tab[4];
 
 /* ------------------------------------------------------------- tables */
 
-void vxdsys_services(void)
+INIT void vxdsys_services(void)
 {
     static const struct builtin_svc shell[] = {
         { 0x00, svc_version_4 },

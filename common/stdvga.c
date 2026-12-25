@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * The standard display adapter of a PCI display controller without a
  * driver (see stdvga.h). */
+#include "init.h"
 #include "stdvga.h"
 
 #define CLASS_DISPLAY "System\\CurrentControlSet\\Services\\Class\\Display"
@@ -10,7 +11,7 @@ struct pci_id { uint32_t id, sub, rev, c; };
 /* t with the function's numbers in hex: $v vendor, $d device, $s subsystem,
  * $r revision, $h revision in 3 digits, $C class code, $c its first two
  * bytes. Every list below fits. */
-static void set_ids(struct rkey *ek, const char *name, const char *t, const struct pci_id *p)
+static INIT void set_ids(struct rkey *ek, const char *name, const char *t, const struct pci_id *p)
 {
     char b[400];
     uint32_t n = 0;
@@ -41,7 +42,7 @@ static void set_ids(struct rkey *ek, const char *name, const char *t, const stru
 
 #define DEV "PCI\\VEN_$v&DEV_$d"
 
-void stdvga_ids(struct rkey *ek, uint32_t id, uint32_t sub, uint32_t rev, uint32_t c)
+INIT void stdvga_ids(struct rkey *ek, uint32_t id, uint32_t sub, uint32_t rev, uint32_t c)
 {
     struct pci_id p = { id, sub, rev, c };
     if (!ek)
@@ -51,20 +52,20 @@ void stdvga_ids(struct rkey *ek, uint32_t id, uint32_t sub, uint32_t rev, uint32
     set_ids(ek, "HWRevision", "$h", &p);
 }
 
-static struct rkey *class_key(int create)
+static INIT struct rkey *class_key(int create)
 {
     return reg_open(reg_predef(HKEY_LOCAL_MACHINE), CLASS_DISPLAY, create);
 }
 
 /* "Display\NNNN" -> NNNN, or 0 */
-static const char *instance(const char *driver)
+static INIT const char *instance(const char *driver)
 {
     if (!driver || cfg_strnicmp(driver, "Display\\", 8))
         return 0;
     return driver + 8;
 }
 
-int stdvga_is(const char *driver)
+INIT int stdvga_is(const char *driver)
 {
     const char *n = instance(driver);
     struct rkey *k = n ? reg_open(class_key(0), n, 0) : 0;
@@ -73,7 +74,7 @@ int stdvga_is(const char *driver)
     return m && d && !cfg_stricmp(m, STDVGA_MATCH) && !cfg_stricmp(d, STDVGA_DESC) && !reg_str(k, "InfPath");
 }
 
-const char *stdvga_install(struct rkey *ek)
+INIT const char *stdvga_install(struct rkey *ek)
 {
     struct rkey *ck = class_key(1);
     if (!ek || !ck)
@@ -110,7 +111,7 @@ const char *stdvga_install(struct rkey *ek)
 }
 
 /* is driver (a Display\NNNN name) the Driver= of a hardware key below k? */
-static int used(struct rkey *k, const char *driver, int depth)
+static INIT int used(struct rkey *k, const char *driver, int depth)
 {
     const char *d = reg_str(k, "Driver");
     if (d && !cfg_stricmp(d, driver))
@@ -121,7 +122,7 @@ static int used(struct rkey *k, const char *driver, int depth)
     return 0;
 }
 
-void stdvga_drop(const char *old)
+INIT void stdvga_drop(const char *old)
 {
     const char *n = instance(old);
     struct rkey *e = reg_open(reg_predef(HKEY_LOCAL_MACHINE), "Enum", 0);

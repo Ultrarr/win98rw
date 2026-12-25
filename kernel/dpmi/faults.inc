@@ -275,7 +275,7 @@ static void dpmi_exc_back(struct regs *r, int host, u32 n)
  * dispatcher gets it (a Win32 program: its process ends, or its handler
  * goes on), else the client's DPMI exception handler; with neither the
  * client ends with the usual report. */
-static void client_fault(struct regs *r)
+static COLD void client_fault(struct regs *r)
 {
     if (exc_deliver(r) || dpmi_exc_push(r))
         return;
@@ -284,7 +284,7 @@ static void client_fault(struct regs *r)
 
 /* No handler of the client's takes the exception: the report, and the
  * client ends. */
-static void client_fault_end(struct regs *r)
+static COLD void client_fault_end(struct regs *r)
 {
     static const char *const names[] = { "divide error", "debug", "NMI", "breakpoint",
         "overflow", "bound", "invalid opcode", "no FPU", "double fault", "?",

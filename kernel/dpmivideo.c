@@ -214,7 +214,7 @@ void dpmi_video_forget(u32 lin, u32 n)
 }
 
 /* Three ordinary shared pages straddling a directory boundary. */
-int dpmi_video_selftest(u32 lin)
+INIT int dpmi_video_selftest(u32 lin)
 {
     u32 pg = lin >> 12, a = mm_lin2phys(lin), b = mm_lin2phys(lin + 4096);
     /* The third page is committed but has no physical address yet. */

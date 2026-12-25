@@ -24,7 +24,7 @@ static struct set {
     u32 key, as, used;              /* key 0: free; used: when it was last looked at */
     u32 n;                          /* pages noted, the newest at at[(n - 1) % COLD_PAGES] */
     uptr at[COLD_PAGES];
-} sets[COLD_SETS];
+} sets[COLD_SETS] LAZY(sets);
 static u32 looks;
 static int gone;                    /* pages had to go */
 

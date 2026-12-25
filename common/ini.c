@@ -1,11 +1,12 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * INI file lookups and edits (see ini.h). */
+#include "init.h"
 #include "ini.h"
 #include "reg.h"
 
 static int blank(char c) { return c == ' ' || c == '\t'; }
 
-void ini_prepare(char *buf, uint32_t len)
+INIT void ini_prepare(char *buf, uint32_t len)
 {
     for (uint32_t i = 0; i < len; i++)
         if (buf[i] == '\r' || buf[i] == '\n' || buf[i] == 0x1A) {

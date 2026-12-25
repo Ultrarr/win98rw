@@ -146,7 +146,7 @@ static int cmd(struct msd *m, struct udisk *u, u8 lun, const u8 *cdb, u32 cdblen
     return -1;
 }
 
-int usbmsd_rw(u32 i, u64 lba, u32 n, void *buf, int write)
+int usbmsd_rw_(u32 i, u64 lba, u32 n, void *buf, int write)
 {
     struct udisk *u = &udisks[i];
     if (i >= USBD_MAX || !u->used || u->gone || u->changed || lba + n > u->sectors)
@@ -177,7 +177,7 @@ int usbmsd_rw(u32 i, u64 lba, u32 n, void *buf, int write)
  * it is asked, counts as a device without it and is not asked again (our
  * choice), or every flush would fail or wait on it. An error of the
  * medium or the hardware is always one, and after a success any is. */
-int usbmsd_flush(u32 i)
+int usbmsd_flush_(u32 i)
 {
     if (i >= USBD_MAX || !udisks[i].used || udisks[i].nosync)
         return 0;
@@ -218,9 +218,9 @@ int usbmsd_flush(u32 i)
     return -1;
 }
 
-u32 usbmsd_quiet(u32 i) { return i < USBD_MAX && udisks[i].used ? vtd_ms() - udisks[i].wrote : ~0u; }
+u32 usbmsd_quiet_(u32 i) { return i < USBD_MAX && udisks[i].used ? vtd_ms() - udisks[i].wrote : ~0u; }
 
-u64 usbmsd_sectors(u32 i)
+u64 usbmsd_sectors_(u32 i)
 {
     return i < USBD_MAX && udisks[i].used && !udisks[i].gone ? udisks[i].sectors : 0;
 }
@@ -239,15 +239,15 @@ static int capacity(struct msd *m, u8 lun, u64 *sectors, u32 *bs)
     return 0;
 }
 
-int usbmsd_removable(u32 i) { return i < USBD_MAX && udisks[i].used && udisks[i].rmb; }
-const char *usbmsd_name(u32 i) { return i < USBD_MAX ? udisks[i].name : ""; }
-u32 usbmsd_seen(u32 i) { return i < USBD_MAX ? udisks[i].seen : 0; }
-int usbmsd_changed(u32 i) { return i >= USBD_MAX || !udisks[i].used || udisks[i].changed; }
+int usbmsd_removable_(u32 i) { return i < USBD_MAX && udisks[i].used && udisks[i].rmb; }
+const char *usbmsd_name_(u32 i) { return i < USBD_MAX ? udisks[i].name : ""; }
+u32 usbmsd_seen_(u32 i) { return i < USBD_MAX ? udisks[i].seen : 0; }
+int usbmsd_changed_(u32 i) { return i >= USBD_MAX || !udisks[i].used || udisks[i].changed; }
 
 /* The medium of a removable disk: 0 the one the last answer was about,
  * 1 another one may be in since then (said once), 2 none, -1 the device
  * went or does not answer. */
-int usbmsd_ready(u32 i)
+int usbmsd_ready_(u32 i)
 {
     struct udisk *u = &udisks[i];
     if (i >= USBD_MAX || !u->used || u->gone)

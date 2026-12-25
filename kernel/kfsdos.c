@@ -792,7 +792,7 @@ int kfs_int2f(struct regs *r)
 
 /* DOS file handle h of the current program: its SFT entry (linear), 0 if
  * it is not open */
-u32 kfs_lfn_sft(u32 h)
+COLD u32 kfs_lfn_sft(u32 h)
 {
     if (!boot.sda_seg || h > 0xFF)
         return 0;
@@ -819,7 +819,7 @@ u32 kfs_lfn_sft(u32 h)
 
 /* the file behind an SFT entry: 1 the kernel's (FAT), 2 an FSD's (*ih its
  * ifs handle), 0 DOS's */
-int kfs_lfn_file(u32 sft, struct dirent *e, u32 *serial, u32 *index, u32 *ih)
+COLD int kfs_lfn_file(u32 sft, struct dirent *e, u32 *serial, u32 *index, u32 *ih)
 {
     struct fnode *f = sft_node(sft);
     if (f) {
@@ -843,7 +843,7 @@ int kfs_lfn_file(u32 sft, struct dirent *e, u32 *serial, u32 *index, u32 *ih)
 /* INT 21h AH=57h (al) for the file or device of an SFT entry: 0, DOS's
  * error, or -1 for a file of DOS's. *dt: date << 16 | time. A handle that
  * only reads may set them too, as in Windows 98 SE. */
-int kfs_dos_times(u32 sft, u32 al, u32 *dt, u32 *ms)
+COLD int kfs_dos_times(u32 sft, u32 al, u32 *dt, u32 *ms)
 {
     struct fnode *f = sft_node(sft);
     u32 h = f ? 0 : sft_ifs(sft);

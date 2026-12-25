@@ -71,7 +71,7 @@ void tss_set_esp0(u32 esp0)
 
 u32 tss_get_esp0(void) { return tss.esp0; }
 
-void gdt_init(void)
+COLD void gdt_init(void)
 {
     struct { u16 limit; u32 base; } PACKED gdtr;
 
@@ -100,7 +100,7 @@ void gdt_init(void)
         :: "m"(gdtr) : "eax", "memory");
 }
 
-void idt_init(void)
+INIT void idt_init(void)
 {
     struct { u16 limit; u32 base; } PACKED idtr;
     for (int i = 0; i < 256; i++) {
@@ -112,7 +112,7 @@ void idt_init(void)
     }
     idtr.limit = sizeof idt - 1;
     idtr.base = (u32)idt;
-    __asm__ volatile("lidt %0" :: "m"(idtr));
+    __asm__ volatile("lidt %0" :: "m"(idtr) : "memory");
 }
 
 static const char *const exc_name[20] = {
@@ -170,7 +170,7 @@ struct regs *client_disarm(struct regs *r)
     return was;
 }
 static u32 client_cr2, client_err, client_keip;
-extern char _kernel_end[], vxdcall_text[], vxdcall_end[], iosent_text[], iosent_end[];
+extern char vxdcall_text[], vxdcall_end[], iosent_text[], iosent_end[];
 
 /* A page fault with a cause the kernel knows: 1 if it is dealt with. The
  * code that made it is V86 code, the protected-mode client or (neither)
@@ -178,6 +178,8 @@ extern char _kernel_end[], vxdcall_text[], vxdcall_end[], iosent_text[], iosent_
 static int page_fault(struct regs *r, int from_v86, int from_client)
 {
     uptr at = read_cr2();
+    if (!from_v86 && !from_client && mm_lazy_fault(at))
+        return 1;                   /* the kernel's own data, touched for the first time */
     if ((from_v86 || from_client) && dpmi_null_fault(r, at))
         return 1;                   /* the null-pointer page, for code that may read it */
     if (from_client && !(r->err & 1) && (vflat_fault(at) || vbank_fault(at, r)))
@@ -219,7 +221,7 @@ static int page_fault(struct regs *r, int from_v86, int from_client)
  * are on for it again */
 static int in_vxd(u32 eip)
 {
-    return eip >= (u32)_kernel_end || (eip >= (u32)vxdcall_text && eip < (u32)vxdcall_end) ||
+    return !in_kernel_text(eip) || (eip >= (u32)vxdcall_text && eip < (u32)vxdcall_end) ||
            (eip >= (u32)iosent_text && eip < (u32)iosent_end);
 }
 
@@ -316,7 +318,7 @@ static void dispatch(struct regs *r)
     }
     /* a VxD that uses the FPU saves the state it finds: the running VM's
      * (the kernel's own code has no FPU instruction that can come here) */
-    int from_vxd = !from_v86 && !from_client && r->eip >= KBASE && r->eip >= (u32)_kernel_end;
+    int from_vxd = !from_v86 && !from_client && r->eip >= KBASE && !in_kernel_text(r->eip);
     if (r->vec == 7 && (from_v86 || from_client || from_vxd) && vm_nm(r))
         return;
     if (from_client && dpmi_trap(r))
@@ -336,7 +338,7 @@ static void dispatch(struct regs *r)
     if (from_v86 && vm_fault_exit(r, r->vec))
         return;
     if (!from_v86 && !from_client && r->vec == 14 && client_armed && client_armed == vm_frame &&
-        !vmm_nesting() && r->eip >= KBASE && r->eip < (u32)_kernel_end) {
+        !vmm_nesting() && in_kernel_text(r->eip)) {
         client_cr2 = read_cr2();
         client_err = r->err;
         client_keip = r->eip;

@@ -232,11 +232,11 @@ static u32 c_conflict(u32 hard, const struct fmode *want, int (*next)(struct fmo
         int a = !(want->mode & 0x70), b = !(has.mode & 0x70);
         clash = a && b ? 0 : (hard && a != b) || share_clash(fsd_mode(want->mode), fsd_mode(has.mode));
     }
-    __asm__ volatile("cli; cld");
+    __asm__ volatile("cli; cld" ::: "memory");
     return clash ? E_SHARE : 0;
 }
 
-void range_services(u32 *tab)
+INIT void range_services(u32 *tab)
 {
     tab[0x52] = (u32)c_conflict;
     tab[0x53] = (u32)c_lock;

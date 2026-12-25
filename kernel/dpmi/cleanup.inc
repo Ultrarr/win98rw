@@ -55,7 +55,7 @@ static void rm_state_back(void)
         poke16(((uptr)H->cl.psp << 4) + 0x2C, H->cl.env_seg);
 }
 
-static void cleanup(void)
+static COLD void cleanup(void)
 {
     if (H->active)
         vmm_pm_app(0, H->cl.bits32);   /* End_PM_App */

@@ -321,7 +321,7 @@ void apm_vendor_call(struct regs *r)
     r->eax = 87;
 }
 
-void apm_init(void)
+INIT void apm_init(void)
 {
     struct apm_regs a;
     if (!boot.apm_ver)

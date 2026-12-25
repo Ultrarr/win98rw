@@ -449,7 +449,7 @@ int appy_error_box(const u16 *b, const char *caption, const char *text)
     return 0;
 }
 
-void appy_init(void)
+INIT void appy_init(void)
 {
     ring0_proc = vmm_thunk(0x177FFD, ring0_run);
     timeout_proc = vmm_thunk(0x177FFC, timeout_run);

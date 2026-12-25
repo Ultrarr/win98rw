@@ -258,7 +258,7 @@ static int ldt_alloc(u32 n)
 
 /* For VxDs: count contiguous LDT selectors with one descriptor, or with
  * specific the selector named by count; the RPL is the descriptor's DPL */
-u16 dpmi_vxd_ldt_alloc(u64 desc, u32 count, int specific)
+COLD u16 dpmi_vxd_ldt_alloc(u64 desc, u32 count, int specific)
 {
     u16 rpl = (u16)((desc >> 45) & 3);
     if (specific) {
@@ -316,7 +316,7 @@ static u32 desc_limit(u64 d)
 }
 
 /* _GetDescriptor / _SetDescriptor on a GDT or LDT selector */
-int dpmi_vxd_desc(u16 sel, u64 *d, int set)
+COLD int dpmi_vxd_desc(u16 sel, u64 *d, int set)
 {
     if (sel & 4) {
         u32 i = LDT_IDX(sel);
@@ -768,7 +768,7 @@ void dpmi_kernel_fault(struct regs *r, u32 cr2, u32 err, u32 keip)
 
 /* --------------------------------------------- entering protected mode */
 
-static void enter_pm(struct regs *r)
+static COLD void enter_pm(struct regs *r)
 {
     /* A DOS VM's program gets a host. A program that a client started
      * shares it when it is of the same size (client_push), and gets
@@ -863,7 +863,7 @@ static void enter_pm(struct regs *r)
 
 /* Raw switch real -> protected mode: AX=DS, CX=ES, DX=SS, (E)BX=(E)SP,
  * SI=CS, (E)DI=(E)IP, all selectors. */
-static void raw_to_pm(struct regs *r)
+static COLD void raw_to_pm(struct regs *r)
 {
     if (!H->active || !sel_desc((u16)r->esi) || !sel_desc((u16)r->edx)) {
         kprintf("dpmi: bad raw switch to protected mode\n");
@@ -938,7 +938,7 @@ int dpmi_int2f(struct regs *r)
 /* The 16-bit ring-3 stack on which VxDs run the client's protected-mode
  * code nested (Begin_Nest_Exec): a selector for the current client and
  * the top of the stack; 0 if there is none. */
-u16 dpmi_nest_stack(u32 *top)
+COLD u16 dpmi_nest_stack(u32 *top)
 {
     if (!H->active)
         return 0;
@@ -962,7 +962,7 @@ u16 dpmi_nest_ret(u32 *off)
     return sel_host16;
 }
 
-void dpmi_init(void)
+INIT void dpmi_init(void)
 {
     if (!host_reset(&host0))
         panic("dpmi: no memory for the host's tables");
@@ -1149,7 +1149,7 @@ int dpmi_null_fault(struct regs *r, u32 cr2)
 }
 
 /* cpu.c: a debug trap of the client. 1: the end of such an instruction. */
-int dpmi_null_step(struct regs *r)
+COLD int dpmi_null_step(struct regs *r)
 {
     if (!null_step || null_step_ct != H->ct_cur || !null_guarded(r))
         return 0;

@@ -11,8 +11,8 @@
  * mouse, keyboard or serial adapter is attached. The root ports are looked
  * at four times a second, hubs when their change pipe says so.
  *
- * Without a USB controller (the 486 laptops) nothing is allocated and
- * usb_tick returns at once. SET W98RW_USB=OFF leaves the controllers to
+ * Without a USB controller (the 486 laptops) nothing is allocated and the
+ * stack's code goes when VM 1 starts (usbgate.c). SET W98RW_USB=OFF leaves the controllers to
  * the BIOS (its legacy keyboard and disk emulation keep working). */
 #include "kernel.h"
 #include "vmmint.h"
@@ -21,9 +21,7 @@
 
 struct usb_dev usb_devs[USB_MAX_DEV];
 struct usb_hc usb_hcs[USB_MAX_HC];
-u32 usb_nhc;
 u32 usb_log;
-u32 usb_period;
 static struct usb_pipe pipes[USB_MAX_PIPE];
 static u32 fast_users;
 static u32 last_scan;
@@ -526,10 +524,8 @@ void usb_init(void)
     last_scan = vtd_ms();
 }
 
-void usb_tick(void)
+void usb_tick_(void)
 {
-    if (!usb_nhc)
-        return;
     for (u32 h = 0; h < usb_nhc; h++)
         if (usb_hcs[h].open_pipes)
             poll(&usb_hcs[h]);
@@ -564,7 +560,7 @@ void usb_tick(void)
  *         u8 drivers (1 hub, 2 HID, 4 mass storage, 8 serial), 3 zero
  *         bytes -> ECX = entries
  *   452h-457h  serial adapters (usbser.c) */
-void usb_vendor_call(struct regs *r)
+void usb_vendor_call_(struct regs *r)
 {
     if (r->eax >= W98RW_USBSER_STATUS) {
         usbser_vendor_call(r);

@@ -38,7 +38,6 @@ struct vmcb {
 u32 vxd_call(u32 proc, struct cregs *c);
 extern char regsvc_common[], regsvc_common4[], csvc_common[];
 void k_localize_stack(void);
-extern char _kernel_end[];
 
 /* A VM handle is the linear address of the VM's control block. On Windows
  * 98 SE it is 74h into a page, and EAPCI.VXD's interrupt handler relies on
@@ -123,7 +122,7 @@ static struct guard *guard;
 static u32 nest_depth, begin_depth;
 static const struct le_image *mini_img;
 static int mini_dead;
-int vmm_mini_failed(void) { return mini_dead; }
+INIT int vmm_mini_failed(void) { return mini_dead; }
 
 void *vmm_guard_swap(void *g)
 {
@@ -450,7 +449,7 @@ static void s_map_flat(struct sregs *f) { f->eax = map_flat(client_of(vm_cur), f
 /* test mode: a selector a VxD put in Client_ES during a protected-mode
  * client's call is the one Map_Flat maps, and the client gets it back
  * in ES (the Yamaha DS-XG VxD's wave headers) */
-static int map_flat_selftest(void)
+static INIT int map_flat_selftest(void)
 {
     struct regs r;
     memset(&r, 0, sizeof r);
@@ -1205,7 +1204,7 @@ static u64 c_get_free_pages(u32 flags)
 static void reg(u32 n, void (*h)(struct sregs *)) { svc_tab[n] = thunk(0x10000 | n, h); }
 static void creg(u32 n, const void *fn) { svc_tab[n] = (u32)fn; }
 
-static void build_services(void)
+static INIT void build_services(void)
 {
     for (u32 n = 0; n < NSVC; n++)
         svc_tab[n] = thunk(0x10000 | n, svc_unimpl);
@@ -1307,7 +1306,7 @@ void svc_version_4(struct sregs *f)
     f->eflags &= ~EFL_CF;
 }
 
-void vmm_builtin(struct ddb *d, u32 *tab, u32 n, const struct builtin_svc *s, u32 ns)
+INIT void vmm_builtin(struct ddb *d, u32 *tab, u32 n, const struct builtin_svc *s, u32 ns)
 {
     for (u32 i = 0; i < n; i++)
         tab[i] = thunk(((u32)d->req_device << 16) | i, svc_unimpl);
@@ -1391,7 +1390,7 @@ static u32 *slot_of(u32 id)
 static u32 *service_slot(u32 id)
 {
     u32 *slot = slot_of(id);
-    if (*slot >= KBASE && *slot < (u32)_kernel_end && *slot != (u32)k_localize_stack)
+    if (in_kernel_text(*slot) && *slot != (u32)k_localize_stack)
         *slot = vmm_centry(*slot);
     return slot;
 }
@@ -1507,7 +1506,7 @@ u32 vmm_ccall6(u32 proc, u32 a, u32 b, u32 c, u32 d, u32 e, u32 f)
         }
     }
     u32 r = ((u32 (*)(u32, u32, u32, u32, u32, u32))proc)(a, b, c, d, e, f);
-    __asm__ volatile("cli; cld");
+    __asm__ volatile("cli; cld" ::: "memory");
     if (mini)
         guard = g.outer;
     return r;
@@ -1857,8 +1856,8 @@ static void resume_exec(void) { resume_exec_on(client_of(vm_cur)); }
 /* For rminit.c: V86 code of the current VM runs from r, on its own stack,
  * until it reaches the stub that ends nested execution; r is then what it
  * left in the registers. */
-void vmm_run_v86(struct regs *r) { resume_exec_on(r); }
-void vmm_nest_stub(u16 *seg, u16 *off) { *seg = nest_seg; *off = nest_off; }
+INIT void vmm_run_v86(struct regs *r) { resume_exec_on(r); }
+INIT void vmm_nest_stub(u16 *seg, u16 *off) { *seg = nest_seg; *off = nest_off; }
 
 /* The V86 frame Exec_Int runs for a protected-mode client (pm_v86_frame),
  * while it runs: what Call_When_VM_Returns changes then. */
@@ -2420,7 +2419,7 @@ void vmm_wait_irq(void)
     __asm__ volatile("pushfl; popl %0; sti; hlt; cli" : "=r"(fl) :: "memory");
     vmmev_run_blocked();            /* what is waited for may be done by an event */
     if (fl & EFL_IF)
-        __asm__ volatile("sti");
+        sti();
 }
 
 static u32 c_block_on_id(u32 id, u32 flags)
@@ -3000,7 +2999,7 @@ uptr vmm_global_v86(u32 n) { return c_alloc_global_v86(n, 0); }
 
 /* The end of initialisation: what was taken stays resident; the loader
  * reads the length back from its boot information (v86_entry). */
-void vmm_gv86_close(void)
+INIT void vmm_gv86_close(void)
 {
     u32 used = gv86_end ? (u32)(gv86_next - gv86_base) : 0;
     gv86_closed = 1;
@@ -3059,7 +3058,7 @@ static u32 c_phys_info(u32 page, u32 n, u32 flags)
 static char exec_path[128], config_dir[128];
 static u32 exec_dir_len;
 
-static void init_paths(void)
+static INIT void init_paths(void)
 {
     u32 dir = exec_dir_len = boot_path(exec_path, sizeof exec_path);
     memcpy(config_dir, exec_path, dir);
@@ -3257,7 +3256,7 @@ static void s_exec_vxd_int_must(struct sregs *f)
 /* The monitor's EDID from the video BIOS (VBE/DDC, INT 10h AX=4F15h) at
  * boot, through the loader's buffer. The BIOS is asked for the block only
  * when it says that it has the service. 1 if it gave one. */
-int vmm_bios_edid(u8 *edid)
+INIT int vmm_bios_edid(u8 *edid)
 {
     struct regs *r = v86_client("INT 10h");
     if (!r || !boot.temp_seg || !boot_io)
@@ -3290,7 +3289,7 @@ int vmm_bios_edid(u8 *edid)
 /* INT 21h in VM 1 with the given registers, DS = ds and ES = the
  * loader's buffer; the registers back (ES in *es). CF -> 1, -1 if DOS
  * cannot be called now. */
-static int dos_raw(u32 *eax, u32 *ebx, u32 *ecx, u32 *edx, u16 ds, u16 *es)
+static INIT int dos_raw(u32 *eax, u32 *ebx, u32 *ecx, u32 *edx, u16 ds, u16 *es)
 {
     struct regs *r = v86_client("INT 21h");
     if (!r || !boot.temp_seg || !boot_io)
@@ -3315,7 +3314,7 @@ static int dos_raw(u32 *eax, u32 *ebx, u32 *ecx, u32 *edx, u16 ds, u16 *es)
 
 /* DOS find first/next with the DTA in the loader's buffer for the time
  * of the search (the loader's own DTA is put back). */
-u32 vmm_list_files(const char *pattern, char (*names)[13], u32 max)
+INIT u32 vmm_list_files(const char *pattern, char (*names)[13], u32 max)
 {
     u16 seg = boot.temp_seg, old_seg = 0;
     uptr xb = (uptr)seg << 4;
@@ -3539,7 +3538,7 @@ u32 vmm_load_file(const char *path, u32 *len, u32 *err)
 
 /* Small files at boot, through DOS: the display driver's marker
  * (dispdrv.c). 1 if all of it was written. */
-int vmm_write_file(const char *path, const char *data, u32 len)
+INIT int vmm_write_file(const char *path, const char *data, u32 len)
 {
     u32 ax = 0x3C00, bx = 0, cx = 0, dx = (u32)path;
     if (dos21(&ax, &bx, &cx, &dx))
@@ -3551,13 +3550,13 @@ int vmm_write_file(const char *path, const char *data, u32 len)
     return !dos21(&ax, &bx, &cx, &dx) && ok;
 }
 
-void vmm_delete_file(const char *path)
+INIT void vmm_delete_file(const char *path)
 {
     u32 ax = 0x4100, bx = 0, cx = 0, dx = (u32)path;
     dos21(&ax, &bx, &cx, &dx);
 }
 
-u32 vmm_read_file(const char *path, u32 *len) { return vmm_load_file(path, len, NULL); }
+INIT u32 vmm_read_file(const char *path, u32 *len) { return vmm_load_file(path, len, NULL); }
 
 static const char *dev_file[MAX_VXDS];
 static u8 dev_dyn[MAX_VXDS];        /* 1: dynamic (Sys_Dynamic_Device_Init), 2: VXDLDR's */
@@ -3614,7 +3613,7 @@ const char *vmm_windir(void) { return config_dir; }
 
 /* Reads a VxD file: as given, then in the kernel's directory and its
  * SYSTEM, IOSUBSYS and SYSTEM\IOSUBSYS subdirectories. */
-static u32 find_file(const char *name, char *path, u32 cap, u32 *len)
+static INIT u32 find_file(const char *name, char *path, u32 cap, u32 *len)
 {
     static const char *const sub[] = { "", "SYSTEM\\", "IOSUBSYS\\", "SYSTEM\\IOSUBSYS\\" };
     str_add(path, 0, cap, name);
@@ -3660,7 +3659,7 @@ static void s_open_file(struct sregs *f)
     }
 }
 
-static void register_more(void)
+static INIT void register_more(void)
 {
     static u32 pageswap_tab[7];
     static const struct builtin_svc pageswap[] = {
@@ -3810,7 +3809,7 @@ u32 vmm_high_linear(struct vm *v) { return cb(v)->high_linear; }
  * into VMM32 in Windows, so here into the kernel or not needed). */
 struct vxdsrc { u32 phys, size; char name[13]; u8 is_static; };
 
-static u32 add_vxd(struct vxdsrc *src, u32 n, const char *v, const char *from)
+static INIT u32 add_vxd(struct vxdsrc *src, u32 n, const char *v, const char *from)
 {
     const char *bn = file_base(v);
     if (n >= MAX_VXDS)
@@ -3838,7 +3837,7 @@ static u32 add_vxd(struct vxdsrc *src, u32 n, const char *v, const char *from)
 /* Windows 98 loads what SYSTEM.INI and the registry's StaticVxD name as
  * static VxDs, also those marked as dynamically loadable. The command
  * line and the mini-VDD stand in for VXDLDR, so their mark counts. */
-static u32 add_static(struct vxdsrc *src, u32 n, const char *v, const char *from)
+static INIT u32 add_static(struct vxdsrc *src, u32 n, const char *v, const char *from)
 {
     u32 m = add_vxd(src, n, v, from);
     if (m > n)
@@ -3846,7 +3845,7 @@ static u32 add_static(struct vxdsrc *src, u32 n, const char *v, const char *from
     return m;
 }
 
-static u32 ini_vxds(struct vxdsrc *src, u32 n)
+static INIT u32 ini_vxds(struct vxdsrc *src, u32 n)
 {
     for (const char *v = config_profile(NULL, "device", NULL); v && n < MAX_VXDS;
          v = config_profile(NULL, "device", v))
@@ -3856,7 +3855,7 @@ static u32 ini_vxds(struct vxdsrc *src, u32 n)
 }
 
 /* The registry's: StaticVxD of each key under Services\VxD. */
-static u32 reg_vxds(struct vxdsrc *src, u32 n)
+static INIT u32 reg_vxds(struct vxdsrc *src, u32 n)
 {
     struct rkey *k = reg_open(reg_predef(HKEY_LOCAL_MACHINE), "System\\CurrentControlSet\\Services\\VxD", 0);
     for (k = k ? k->child : NULL; k && n < MAX_VXDS; k = k->next) {
@@ -3867,10 +3866,10 @@ static u32 reg_vxds(struct vxdsrc *src, u32 n)
     return n;
 }
 
-void vmm_init(struct regs *init)
+INIT void vmm_init(struct regs *init)
 {
-    static char files[MAX_VXDS][13];
-    static struct vxdsrc src[MAX_VXDS];
+    static char files[MAX_VXDS][13] INITBSS;
+    static struct vxdsrc src[MAX_VXDS] INITBSS;
     u32 n = boot.vxd_count;
     cur_frame = init;
     vmm_trace = boot.testmode || vmm_flag("W98RW_VMMTRACE");

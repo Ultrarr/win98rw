@@ -1,15 +1,16 @@
 /* BLASTER=A220 I5 D1 H5 P330 T6 and W98RW_WSS=A530 I9 D3.
  * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "init.h"
 #include "isasound.h"
 
-static uint32_t digit(char c, uint32_t base)
+static INIT uint32_t digit(char c, uint32_t base)
 {
     uint32_t d = c >= '0' && c <= '9' ? (uint32_t)(c - '0')
                : (c | 0x20) >= 'a' && (c | 0x20) <= 'f' ? (uint32_t)((c | 0x20) - 'a' + 10) : 99;
     return d < base ? d : 99;
 }
 
-struct isa_sound parse_isa_sound(const char *s, enum sound_policy policy)
+INIT struct isa_sound parse_isa_sound(const char *s, enum sound_policy policy)
 {
     struct isa_sound cfg = { 0 };
     unsigned seen = 0;
@@ -44,7 +45,7 @@ struct isa_sound parse_isa_sound(const char *s, enum sound_policy policy)
     return cfg;
 }
 
-static int word_is(const char *s, const char *w)
+static INIT int word_is(const char *s, const char *w)
 {
     for (; *w; s++, w++)
         if ((*s | 0x20) != (*w | 0x20))
@@ -52,7 +53,7 @@ static int word_is(const char *s, const char *w)
     return *s == ' ';
 }
 
-static const char *number(const char *s, uint32_t base, uint32_t *v)
+static INIT const char *number(const char *s, uint32_t base, uint32_t *v)
 {
     const char *start = s;
     for (*v = 0; digit(*s, base) != 99 && *v < 0x100000; s++)
@@ -60,7 +61,7 @@ static const char *number(const char *s, uint32_t base, uint32_t *v)
     return s == start ? 0 : s;
 }
 
-int parse_isa_resources(const char *s, struct isa_res *r)
+INIT int parse_isa_resources(const char *s, struct isa_res *r)
 {
     struct isa_res z = { .irq = 0xFF };
     *r = z;

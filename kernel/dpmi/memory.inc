@@ -126,7 +126,7 @@ u32 dpmi_video_ldt(u32 base, u32 limit)
 }
 
 /* The view shows a page the LDT gets after it was made (test boots). */
-static int video_ldt_selftest(void)
+static INIT int video_ldt_selftest(void)
 {
     u32 view = dpmi_video_ldt((u32)host0.ldt, host0.ldt_n * 8 - 1), i = host0.ldt_n;
     if (!view || view == (u32)host0.ldt || !ldt_grow(&host0, i + 1))
@@ -161,7 +161,7 @@ static u32 lin_take(u32 npages)
  * committed: every page has a frame promised, so the block must fit in
  * free memory; else it is address space whose pages get frames when they
  * are committed (vendor API 305h) or, while memory lasts, touched. */
-static int mem_alloc_at(u32 size, u32 want, int committed, u32 *lin)
+static COLD int mem_alloc_at(u32 size, u32 want, int committed, u32 *lin)
 {
     u32 npages = PAGES(size);
     int b = block_new();
@@ -358,7 +358,7 @@ static int prog_ok(u32 lin, u32 n, int write)
  * not there. */
 static u32 as_copy(u32 a, u32 src, u32 dst, u32 n, int to_other)
 {
-    static u8 buf[4096];
+    static u8 buf[4096] LAZY(move);
     u32 done = 0, mine = H->cur_as;
     while (done < n) {
         u32 s = src + done, d = dst + done, c = n - done;

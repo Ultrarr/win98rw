@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * The registry tree and its REGEDIT4 text form (see reg.h). */
+#include "init.h"
 #include "reg.h"
 
 /* ------------------------------------------------------------ helpers */
@@ -149,7 +150,7 @@ static const struct { const char *name; uint32_t hkey; } roots[] = {
     { "HKEY_DYN_DATA", HKEY_DYN_DATA },
 };
 
-struct rkey *reg_open_path(const char *path, int create)
+INIT struct rkey *reg_open_path(const char *path, int create)
 {
     uint32_t n = 0;
     while (path[n] && path[n] != '\\')
@@ -230,7 +231,7 @@ int reg_set_str(struct rkey *k, const char *name, const char *s)
     return reg_set(k, name, REG_SZ, s, cfg_strlen(s) + 1);
 }
 
-int reg_set_dword(struct rkey *k, const char *name, uint32_t v)
+INIT int reg_set_dword(struct rkey *k, const char *name, uint32_t v)
 {
     uint8_t b[4] = { (uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24) };
     return reg_set(k, name, REG_DWORD, b, 4);
@@ -313,7 +314,7 @@ uint32_t reg_key_path(struct rkey *k, char *buf, uint32_t cap)
 
 /* ------------------------------------------------------ REGEDIT4 text */
 
-static int hexval(char c)
+static INIT int hexval(char c)
 {
     if (c >= '0' && c <= '9') return c - '0';
     c = lower(c);
@@ -322,7 +323,7 @@ static int hexval(char c)
 }
 
 /* hex digits at *p */
-static uint32_t hex_number(char **p)
+static INIT uint32_t hex_number(char **p)
 {
     uint32_t v = 0;
     for (int d; (d = hexval(**p)) >= 0; ++*p)
@@ -340,7 +341,7 @@ static char *skip_blanks(char *p)
 /* The string after a quote at *p, its escapes taken out in place; *p goes
  * past the closing quote, or to the end if there is none. Returns its
  * length. */
-static uint32_t unquote(char **p, int *closed)
+static INIT uint32_t unquote(char **p, int *closed)
 {
     char *s = *p, *o = s, *q = s;
     while (*q && *q != '"') {
@@ -355,7 +356,7 @@ static uint32_t unquote(char **p, int *closed)
 }
 
 /* One logical line (continuations joined) parsed into the tree. */
-static int load_line(char *l, struct rkey **cur)
+static INIT int load_line(char *l, struct rkey **cur)
 {
     l = skip_blanks(l);
     if (!*l || *l == ';' || !cfg_strnicmp(l, "REGEDIT", 7))
@@ -437,7 +438,7 @@ static int load_line(char *l, struct rkey **cur)
     return r;
 }
 
-uint32_t reg_load(const char *text, uint32_t len)
+INIT uint32_t reg_load(const char *text, uint32_t len)
 {
     reg_root();
     struct rkey *cur = 0;

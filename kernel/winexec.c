@@ -48,7 +48,7 @@ static void winx_back(struct regs *r)
     r->eip = v->wx_ret_ip;
 }
 
-void winx_init(void)
+INIT void winx_init(void)
 {
     if (!v86_int_stub(0x21, winx_back, &wx_seg, &wx_off))
         kprintf("winexec: no V86 stub left: DOS programs of DPMI clients run Windows programs' DOS stubs\n");

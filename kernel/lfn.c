@@ -34,7 +34,7 @@
 static u16 stub_seg, stub_off;          /* INT 21h, then lfn_back */
 static void lfn_back(struct regs *r);
 
-void lfn_init(void)
+INIT void lfn_init(void)
 {
     if (!v86_int_stub(0x21, lfn_back, &stub_seg, &stub_off))
         kprintf("lfn: no V86 stub left: long file name opens go to DOS\n");
@@ -242,7 +242,7 @@ static int above;                       /* the last full_path had a ".." in the 
 
 static int full_path(const char *in, char *out, u32 *drive, int wild)
 {
-    static char buf[PMAX * 2];
+    static char buf[PMAX * 2] LAZY(lfn);
     u32 d, o = 0;
     const char *p = in;
     above = 0;
@@ -526,7 +526,7 @@ static int path_of(const struct walk *w, char *out) { return w->kind == 1 ? shor
  * (then the 8.3 name is only a basis), else NULL. 0 or E_PNF */
 static int new_path(const struct walk *w, char *out, const struct lname **ln)
 {
-    static struct lname l;
+    static struct lname l LAZY(lfn);
     u8 fcb[11];
     char nm[13];
     *ln = NULL;
@@ -861,7 +861,7 @@ static int find_begin(struct find *s, const struct walk *w, u32 sattr, u32 mattr
 /* 714Eh */
 static int find_first(struct regs *r, const char *full)
 {
-    static struct walk w;
+    static struct walk w LAZY(lfn);
     int k = walk(full, &w, 0);
     if (k)
         return fail(r, k);
@@ -877,7 +877,7 @@ static int find_first(struct regs *r, const char *full)
     s->vm = vm_cur;
     s->psp = vm_psp();
     s->seq = ++find_seq;
-    static struct ent x;
+    static struct ent x LAZY(lfn);
     if (find_step(s, &x)) {
         find_free(s);
         return fail(r, E_FNF);
@@ -893,7 +893,7 @@ static int find_first(struct regs *r, const char *full)
 /* 7141h */
 static int del(struct regs *r, const char *full)
 {
-    static struct walk w;
+    static struct walk w LAZY(lfn);
     int wild = (r->esi & 0xFFFF) == 1;
     int k = walk(full, &w, !wild);
     if (k)
@@ -911,11 +911,11 @@ static int del(struct regs *r, const char *full)
         k = w.kind == 1 ? kfs_lfn_delete(p) : ifs_delete(p, 1);
         return done(r, k);
     }
-    static struct find s;
+    static struct find s LAZY(lfn);
     if ((k = find_begin(&s, &w, r->ecx & (A_HID | A_SYS), r->ecx >> 8 & 0xFF & ~A_DIR)) != 0)
         return fail(r, k);
     u32 n = 0, denied = 0;
-    static struct ent x;
+    static struct ent x LAZY(lfn);
     while (!find_step(&s, &x)) {
         if (x.attr & (A_DIR | A_VOL))
             continue;
@@ -938,7 +938,7 @@ static int del(struct regs *r, const char *full)
 /* 7139h, 713Ah */
 static int dir_op(struct regs *r, const char *full, int make)
 {
-    static struct walk w;
+    static struct walk w LAZY(lfn);
     int k = walk(full, &w, 1);
     if (k)
         return fail(r, k);
@@ -968,7 +968,7 @@ static int dir_op(struct regs *r, const char *full, int make)
 /* 7143h */
 static int attr_op(struct regs *r, const char *full)
 {
-    static struct walk w;
+    static struct walk w LAZY(lfn);
     int k = walk(full, &w, 1);
     if (k)
         return fail(r, k);
@@ -1026,7 +1026,7 @@ static int ren(struct regs *r, const char *from)
     int k = full_path(b, to, &d2, 0);
     if (k)
         return fail(r, k == E_FNF ? E_ACC : k);
-    static struct walk a, w;
+    static struct walk a LAZY(lfn), w LAZY(lfn);
     if ((k = walk(from, &a, 1)) != 0)
         return fail(r, k);
     if (!a.found)
@@ -1058,7 +1058,7 @@ static int ren(struct regs *r, const char *from)
 /* 716Ch, 71A9h */
 static int open_op(struct regs *r, const char *full)
 {
-    static struct walk w;
+    static struct walk w LAZY(lfn);
     int k = walk(full, &w, 1);
     if (k)
         return fail(r, k);
@@ -1096,7 +1096,7 @@ static int open_op(struct regs *r, const char *full)
     if ((k = ifs_open(p, 2, 0x10, attr, IFS_DOSLFN, &h, &taken)) != 0)
         return fail(r, k);
     ifs_close(h);
-    static struct ent x;
+    static struct ent x LAZY(lfn);
     if (ifs_one(p, &x) || !join(p, sizeof p, w.sp, x.sname))
         return fail(r, E_ACC);
     return via_dos(r, 0x6C, 1, p, 0x01, POST_CREATED_IFS);
@@ -1126,7 +1126,7 @@ static int truename(struct regs *r, const char *full)
     }
     if (cl != 1 && cl != 2)
         return fail(r, E_BADFN);
-    static struct walk w;
+    static struct walk w LAZY(lfn);
     int k = walk(full, &w, 1);
     if (k)
         return fail(r, k);
@@ -1152,7 +1152,7 @@ static int getcwd(struct regs *r, u32 d)
         cwd[n - 1] = 0;
     if (!cwd[3])
         cwd[2] = 0;
-    static struct walk w;
+    static struct walk w LAZY(lfn);
     if (walk(cwd, &w, 1) || !w.found || !long_of(&w, p))
         scpy(p, cwd, sizeof p);
     put_str(LIN(r->v86_ds, r->esi), p[2] && p[3] ? p + 3 : "", 256);
@@ -1300,8 +1300,8 @@ static int shortname(struct regs *r)
  * there. 0, or a DOS error. */
 int lfn_subst(u32 d, const char *path, int w32)
 {
-    static char full[PMAX];
-    static struct walk w;
+    static char full[PMAX] LAZY(lfn);
+    static struct walk w LAZY(lfn);
     char real[PMAX];
     u32 on;
     int k;
@@ -1340,7 +1340,7 @@ int lfn_subst(u32 d, const char *path, int w32)
  * it, 2 the directory it is to DS:DX */
 static int subst_op(struct regs *r)
 {
-    static char b[PMAX];
+    static char b[PMAX] LAZY(lfn);
     u32 bl = r->ebx & 0xFF, d = (bl ? bl - 1 : kfs_lfn_curdrive()), p = LIN(r->v86_ds, r->edx);
     const char *show;
     int k;
@@ -1364,7 +1364,7 @@ static int subst_op(struct regs *r)
  * disk: DOS refuses two letters, Windows 98 renames. 1 if done. */
 static int rename_across(struct regs *r)
 {
-    static char from[PMAX], full[PMAX];
+    static char from[PMAX] LAZY(lfn), full[PMAX] LAZY(lfn);
     char to[4];
     u32 d, e;
     if (!get_str(LIN(r->v86_ds, r->edx), from, sizeof from))
@@ -1385,7 +1385,7 @@ int lfn_int21_subst(struct regs *r)
 {
     if ((r->eax >> 8 & 0xFF) == 0x56)
         return rename_across(r);
-    static char b[PMAX], full[PMAX];
+    static char b[PMAX] LAZY(lfn), full[PMAX] LAZY(lfn);
     char on[SUBST_PATH];
     u32 d;
     if (!get_str(LIN(r->v86_ds, r->esi), b, sizeof b))
@@ -1409,7 +1409,7 @@ int lfn_int21_subst(struct regs *r)
 static int call(struct regs *r)
 {
     u32 fn = r->eax & 0xFF;
-    static char b[PMAX], full[PMAX];
+    static char b[PMAX] LAZY(lfn), full[PMAX] LAZY(lfn);
     u32 d;
     int k;
     if ((r->eax & 0xFF00) == 0x5700)
@@ -1431,7 +1431,7 @@ static int call(struct regs *r)
             find_free(s);
             return ok(r);
         }
-        static struct ent x;
+        static struct ent x LAZY(lfn);
         s->seq = ++find_seq;
         if (find_step(s, &x))
             return fail(r, E_NOMORE);
@@ -1467,7 +1467,7 @@ static int call(struct regs *r)
     case 0x39: return dir_op(r, full, 1);
     case 0x3A: return dir_op(r, full, 0);
     case 0x3B: {
-        static struct walk w;
+        static struct walk w LAZY(lfn);
         char p[PMAX];
         if ((k = walk(full, &w, 1)) != 0)
             return fail(r, k);
@@ -1531,7 +1531,7 @@ int lfn_int21_entry(struct regs *r)
  * here (DOS's drives: floppies). */
 int lfn_full(const char *path, char *out, u32 size)
 {
-    static char full[PMAX];
+    static char full[PMAX] LAZY(lfn);
     u32 drive;
     int k = full_path(path, full, &drive, 0);
     if (k)
@@ -1572,8 +1572,8 @@ int lfn_kread(const char *full, u32 pos, void *buf, u32 n)
  * with attr) when it is not there. 0, or a DOS error. */
 int lfn_kernel_short(const char *path, char *out, u32 size, u8 attr, int make)
 {
-    static char full[PMAX];
-    static struct walk w;
+    static char full[PMAX] LAZY(lfn);
+    static struct walk w LAZY(lfn);
     u32 drive;
     int k;
     if ((k = full_path(path, full, &drive, 0)) != 0)

@@ -60,7 +60,7 @@ static void find_auto(int *mark);
 
 /* ... or one with nothing in it at all: no ROM, nothing of ours. Only
  * with W98RW_UMB set are such pages left. */
-void ems_pages_unused(int mark[UPPER_END])
+INIT void ems_pages_unused(int mark[UPPER_END])
 {
     find_auto(mark);                /* reads all of it, on a real adapter bus slowly: once for all pages */
     for (u32 p = 0; p < UPPER_END; p++)
@@ -82,7 +82,7 @@ static u32 pte_frame(struct vm *v, uptr a)
     return ((u32 *)P2V(v->pt))[a >> 12] & ~0xFFFu;
 }
 
-static u32 hexnum(const char **s)
+static INIT u32 hexnum(const char **s)
 {
     u32 n = 0;
     for (;;) {
@@ -99,7 +99,7 @@ static u32 hexnum(const char **s)
  * option ROM covers whose bytes all read FFh (nothing answers there) or
  * all read 00h (unused RAM the chipset maps there, as QEMU and boards
  * with shadow RAM left on do). */
-static void find_free(int *mark)
+static INIT void find_free(int *mark)
 {
     const char *e = vmm_getenv("W98RW_UMB");
     if (setting_is_off(e))
@@ -125,7 +125,7 @@ static void find_free(int *mark)
     find_auto(mark);
 }
 
-static void find_auto(int *mark)
+static INIT void find_auto(int *mark)
 {
     for (u32 p = UPPER_FIRST; p < UPPER_END; p++) {
         u32 first = peek32(p << 12);
@@ -148,7 +148,7 @@ static void find_auto(int *mark)
  * link block spans each hole between UMBs, and the chain stays unlinked
  * (INT 21h AX=5803h links it). LoL+63h is the link flag, LoL+66h the link
  * block's segment. */
-static int mcb_write(u32 seg, u8 type, u16 owner, u32 size, const char *name)
+static INIT int mcb_write(u32 seg, u8 type, u16 owner, u32 size, const char *name)
 {
     uptr a = seg << 4;
     poke8(a, type);
@@ -161,7 +161,7 @@ static int mcb_write(u32 seg, u8 type, u16 owner, u32 size, const char *name)
     return 1;
 }
 
-static int link_dos(void)
+static INIT int link_dos(void)
 {
     if (!boot.lol_seg)
         return 0;
@@ -840,7 +840,7 @@ void ems_vm_gone(struct vm *v)
 
 /* ------------------------------------------------------- start */
 
-static void device(void)
+static INIT void device(void)
 {
     static const u8 code[] = {
         /* 12h strategy: keep ES:BX */
@@ -873,7 +873,7 @@ static void device(void)
     poke16(0x67 * 4 + 2, emm_seg);
 }
 
-void ems_init(void)
+INIT void ems_init(void)
 {
     int mark[UPPER_END] = {0};
     find_free(mark);

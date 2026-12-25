@@ -800,6 +800,8 @@ static void carry_out(struct iop *iop)
                             : bc_read(dev, (u32)lba, n, buf);
             if (write && (usb || bc_busy()))
                 bc_wrote(dev);
+            if (write && !bc_busy())
+                fat_walk_forget();  /* it may have been a directory's sector */
             if (e) {
                 r->status = usb && usbmsd_changed(dev - DISK_USB0) ? usb_medium(dev - DISK_USB0) : IORS_MEDIA_ERROR;
                 if (r->status == IORS_SUCCESS)
@@ -951,7 +953,7 @@ int ios_vrp_ata(const struct vrp *v)
 /* A new DCB of one of the kernel's own drives, with kport at its bottom:
  * its number for kport, block size (1 << shift) and model. The caller
  * adds what is its own and links it. */
-static struct dcb *own_dcb(u8 type, u32 port, u32 shift, const char *model, u32 flags)
+static INIT struct dcb *own_dcb(u8 type, u32 port, u32 shift, const char *model, u32 flags)
 {
     struct dcb *d = dcb_alloc(DCB_ALLOC);
     if (!d)
@@ -979,7 +981,7 @@ static struct dcb *own_dcb(u8 type, u32 port, u32 shift, const char *model, u32 
     return d;
 }
 
-static void dcb_geometry(struct dcb *d, u64 sectors, u32 cyls, u32 heads, u32 spt)
+static INIT void dcb_geometry(struct dcb *d, u64 sectors, u32 cyls, u32 heads, u32 spt)
 {
     d->actual_sectors[0] = d->bdd.apparent_sectors[0] = (u32)sectors;
     d->actual_sectors[1] = d->bdd.apparent_sectors[1] = (u32)(sectors >> 32);
@@ -989,7 +991,7 @@ static void dcb_geometry(struct dcb *d, u64 sectors, u32 cyls, u32 heads, u32 sp
 }
 
 /* the DCB of a removable USB disk left to a file system driver */
-static void usb_dcbs(void)
+static INIT void usb_dcbs(void)
 {
     for (u32 i = 0; i < USBD_MAX; i++) {
         u32 dev = DISK_USB0 + i;
@@ -1007,7 +1009,7 @@ static void usb_dcbs(void)
     }
 }
 
-static void ata_dcbs(void)
+static INIT void ata_dcbs(void)
 {
     for (u32 i = 0; i < ata_count; i++) {
         struct ata_dev *a = &ata[i];
@@ -2039,7 +2041,7 @@ static void c_requestor(struct irs *p)
  * DCB each, as a type-specific driver would make, so that an installable
  * file system can mount them. Our choice: primary partitions only, and
  * only those no driver gave a DCB already. */
-static int fat_or_ext(u8 t)
+static INIT int fat_or_ext(u8 t)
 {
     static const u8 k[] = { 0x01, 0x04, 0x05, 0x06, 0x0B, 0x0C, 0x0E, 0x0F, 0x11, 0x14, 0x16, 0x1B, 0x1C,
                             0x1E, 0x85 };
@@ -2049,7 +2051,7 @@ static int fat_or_ext(u8 t)
     return 0;
 }
 
-static struct dcb_common *logical(struct dcb *pd, u32 l, u32 start, u8 type)
+static INIT struct dcb_common *logical(struct dcb *pd, u32 l, u32 start, u8 type)
 {
     struct dcb_common *c = l < 26 ? heap_alloc(sizeof *c + 16, 1) : NULL;
     if (!c)
@@ -2072,7 +2074,7 @@ static struct dcb_common *logical(struct dcb *pd, u32 l, u32 start, u8 type)
 }
 
 /* A removable USB disk has one drive, whatever medium is in it */
-static void usb_logical(struct dcb *pd)
+static INIT void usb_logical(struct dcb *pd)
 {
     int l = kfs_fsd_usb(pd->port_specific);
     if (l < 0 || (assoc[l] && assoc[l]->physical_dcb == (u32)pd && assoc[l] != &pd->c))
@@ -2082,7 +2084,7 @@ static void usb_logical(struct dcb *pd)
         kprintf("ios: %c: is removable USB disk %u (DCB %p)\n", 'A' + l, pd->port_specific, c);
 }
 
-static void own_logicals(void)
+static INIT void own_logicals(void)
 {
     for (struct dcb *pd = dcb_head; pd; pd = (struct dcb *)pd->c.next_dcb) {
         if (!ours(pd))
@@ -2301,7 +2303,7 @@ static void c_wait(u32 us)
 }
 static u32 c_zero(void) { return 0; }
 
-void ios_services(void)
+INIT void ios_services(void)
 {
     static const struct builtin_svc s[] = {
         { 0x00, s_version },
@@ -2368,7 +2370,7 @@ void ios_services(void)
 /* Our choice: a partition the kernel gave a letter keeps that letter,
  * whatever letter the TSD gave its logical DCB (the TSD cannot see the
  * real-mode drive map, which is kept empty). */
-static void kfs_letters(void)
+static INIT void kfs_letters(void)
 {
     for (u32 l = 0; l < 32; l++) {
         struct dcb_common *c = assoc[l];
@@ -2399,7 +2401,7 @@ static void kfs_letters(void)
 /* ------------------------------------------------------------ booting */
 
 #define IOSUBSYS "SYSTEM\\IOSUBSYS\\"
-static struct drv *load(const char *file, u32 devnode)
+static INIT struct drv *load(const char *file, u32 devnode)
 {
     char path[128];
     snprintf(path, sizeof path, "%s" IOSUBSYS "%s", vmm_windir(), file);
@@ -2431,7 +2433,7 @@ static struct drv *load(const char *file, u32 devnode)
     return d;
 }
 
-static void unload(struct drv *d)
+static INIT void unload(struct drv *d)
 {
     c_deregister(d->drp);
     d->dead = 1;
@@ -2444,7 +2446,7 @@ static void unload(struct drv *d)
 
 static void atapi_offer(void);
 
-static void boot_drivers(void)
+static INIT void boot_drivers(void)
 {
     if (setting_is_off(vmm_getenv("W98RW_IOS"))) {
         kprintf("ios: W98RW_IOS=OFF: no IOS drivers loaded\n");
@@ -2515,7 +2517,7 @@ static void boot_drivers(void)
 /* The kernel's CD-ROM drives that no port driver took: a physical DCB
  * each. atapi_make runs before AEP_BOOT_COMPLETE, atapi_dcbs after the
  * disks' volumes have their letters. */
-static void atapi_make(void)
+static INIT void atapi_make(void)
 {
     for (u32 i = 0; i < atapi_count; i++) {
         struct atapi_dev *a = &atapi[i];
@@ -2537,7 +2539,7 @@ static void atapi_make(void)
  * where SMARTVSD.VXD lists the drives it can ask (it takes none after
  * AEP_BOOT_COMPLETE). Windows 98's CD-ROM drivers would stay for them, and
  * need a port driver that takes SCSI requests. */
-static void atapi_offer(void)
+static INIT void atapi_offer(void)
 {
     atapi_make();
     for (u32 i = 0; i < atapi_count; i++)
@@ -2547,7 +2549,7 @@ static void atapi_offer(void)
 }
 
 /* a drive letter of its own for each (it has no partitions) */
-static void atapi_dcbs(void)
+static INIT void atapi_dcbs(void)
 {
     atapi_make();
     for (u32 i = 0; i < atapi_count; i++) {
@@ -2567,7 +2569,7 @@ static void atapi_dcbs(void)
     }
 }
 
-void ios_boot(void)
+INIT void ios_boot(void)
 {
     boot_drivers();
     own_logicals();

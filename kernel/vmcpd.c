@@ -62,7 +62,7 @@ static void set_state(struct sregs *f)
 
 struct ddb vmcpd_ddb = { .req_device = 0x11, .name = "VMCPD   " };
 
-void vmcpd_services(void)
+INIT void vmcpd_services(void)
 {
     static u32 vmcpd_tab[13];
     static const struct builtin_svc s[] = {

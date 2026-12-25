@@ -49,7 +49,7 @@ static u32 cd_header(void)
 
 /* Global V86 data can only be had while the system initialises: the
  * header is made then, whether a program asks for it later or not. */
-void kfs_v86_reserve(void) { cd_header(); }
+INIT void kfs_v86_reserve(void) { cd_header(); }
 
 /* a Red Book address (frame, second, minute, 0) of block lba */
 static u32 msf(u32 lba)
@@ -62,7 +62,7 @@ static u32 msf(u32 lba)
  * disc and track IOCTLs: games look at the tracks of their disc (Mortal
  * Kombat 3 checks all 47 before it starts). 0 if the drive cannot say
  * (not the kernel's driver, an error): then one data track is answered. */
-static u8 toc[4 + 100 * 8];
+static u8 toc[4 + 100 * 8] LAZY(cd);
 
 static u32 cd_toc(u32 d)
 {

@@ -381,8 +381,8 @@ Where it came from (`qprof.sh`, and a list of who holds each page of memory):
   page map and VxD images take memory when they are first needed, and so do
   GDI32's notes about bitmaps in video memory (46 KiB that every start touched).
 - **The kernel's size.** Files that run when the machine, a driver or a DOS program
-  starts are compiled with `-Os` (`KERNEL_COLD` in [`mk/kernel.mk`](../mk/kernel.mk)):
-  32 KiB. The kernel's code is never paged out.
+  starts were compiled with `-Os`:
+  32 KiB (now all but `KERNEL_HOT` in [`mk/kernel.mk`](../mk/kernel.mk) are). The kernel's code is never paged out.
 - **Dates.** The times of a listed file are converted without the general
   divisions.
 
@@ -439,6 +439,32 @@ page it is on. Write the lists anew when much code of these DLLs is new, with
 the 486 build and what `qprof.sh` needs:
 
     CPU=486 B=build scripts/codeorder.sh
+
+### A smaller and faster kernel
+
+Four passes over the kernel, measured one after the other on the 486 build
+(local QEMU 8.2, 20 MB, one compiler). [Its memory](structure/kernel.md#memory)
+says how the parts work.
+
+| 486-20m | before | optimized as a whole | start code and USB freed | tables on first use | hot paths |
+|---|---:|---:|---:|---:|---:|
+| Memory used at the desktop | 5,036 KB | 4,880 KB | 4,796 KB | 4,584 KB | 4,596 KB |
+| Kernel image | 760 KB | 605 KB | 606 KB | 607 KB | 607 KB |
+| Open and close a file by name | 317.5 us | 296.2 us | 297.6 us | 297.8 us | 251.0 us |
+| List a folder of 32 files | 2,836 us | 2,569 us | 2,577 us | 2,574 us | 2,513 us |
+| Create, write 1 KB, close and delete | 868 us | 805 us | 807 us | 807 us | 783 us |
+| Read 256 KB | 7.22 ms | 6.71 ms | 6.73 ms | 6.73 ms | 6.72 ms |
+| Write 256 KB | 9.69 ms | 8.89 ms | 8.87 ms | 8.87 ms | 8.86 ms |
+| Start and end a program | 5.28 ms | 5.03 ms | 5.04 ms | 5.05 ms | 4.97 ms |
+| SendMessage to another process | 86.1 us | 84.2 us | 84.2 us | 84.2 us | 77.9 us |
+
+- **Optimized as a whole.** Most of the kernel's functions are called from C
+  only; they now take their arguments in registers, and those called once are
+  inlined. Code and initialised data went from 778 to 620 KB.
+- **Names.** `fat_lookup` remembers the last 64 names, found or not. The
+  gain grows with the directory: a DLL is looked for in several before it is found.
+- **Address spaces.** A switch to another process looked at 22 words of a bit
+  map to find the page tables in use; now it has a list of them.
 
 ### File calls
 

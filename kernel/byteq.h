@@ -6,7 +6,7 @@
 #include "types.h"
 
 struct byteq { u8 *b; u32 size, r, n; };    /* n bytes from r on */
-#define BYTEQ(name, len) static u8 name##_b[len]; static struct byteq name = { name##_b, len, 0, 0 }
+#define BYTEQ(name, len) static u8 name##_b[len] LAZY(queue); static struct byteq name = { name##_b, len, 0, 0 }
 
 static inline u32 bq_room(const struct byteq *q) { return q->size - q->n; }
 

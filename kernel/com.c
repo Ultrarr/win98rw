@@ -246,7 +246,7 @@ static void port_out(u16 port, u32 v, int size)
 
 /* ---------------------------------------------------------------- start */
 
-static u32 num_of(const char *v, u32 def)
+static INIT u32 num_of(const char *v, u32 def)
 {
     u32 n = 0;
     if (!v || *v < '0' || *v > '9')
@@ -256,7 +256,7 @@ static u32 num_of(const char *v, u32 def)
     return n;
 }
 
-static int choose(const char *v)
+static INIT int choose(const char *v)
 {
     if (setting_is_off(v))
         return -1;
@@ -269,7 +269,7 @@ static int choose(const char *v)
     return -1;
 }
 
-void com_init(void)
+INIT void com_init(void)
 {
     if (state != UNSET)
         return;

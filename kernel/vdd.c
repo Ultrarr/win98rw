@@ -82,7 +82,7 @@ static int mini_call(u32 fn, struct cregs *c, u32 *eflags)
 /* The monitor's EDID: Windows 98 asks the mini-VDD first (a C call: the
  * display devnode, 1 = the EDID, the buffer; 0 = done), then the video
  * BIOS. W98RW_DDC=0 asks nobody. */
-int vdd_read_edid(u32 display_node, u8 *edid)
+INIT int vdd_read_edid(u32 display_node, u8 *edid)
 {
     const char *s = vmm_getenv("W98RW_DDC");
     if (s && s[0] == '0' && !s[1])
@@ -217,7 +217,7 @@ static u32 displayinfo_bytes(u32 size)
 
 /* any_rate: the monitor's data even when the user's settings are not to
  * use them (8085h) */
-static void fill_displayinfo(void *buf, u32 size, u16 hdr_size, int any_rate)
+static COLD void fill_displayinfo(void *buf, u32 size, u16 hdr_size, int any_rate)
 {
     struct displayinfo d;
     memset(&d, 0, sizeof d);
@@ -324,7 +324,7 @@ static u32 plane_area(struct regs *r)
 }
 
 /* the display minidriver's call: r = its client registers */
-void vdd_pm_api(struct regs *r)
+COLD void vdd_pm_api(struct regs *r)
 {
     u32 fn = r->eax;
     struct cregs c = { 0 };
@@ -427,7 +427,7 @@ static u32 c_enable_device(u32 devnode, u32 mask)
 struct ddb vdd_ddb = { .req_device = 0x0A, .name = "VDD     " };
 static u32 vdd_tab[0x18];
 
-void vdd_services(void)
+INIT void vdd_services(void)
 {
     static const struct builtin_svc s[] = {
         { 0x00, svc_version_4 },
@@ -449,7 +449,7 @@ void vdd_services(void)
 }
 
 /* after the VxDs' Device_Init: what the mini-VDD gave us */
-void vdd_report(void)
+INIT void vdd_report(void)
 {
     if (!mini_seen)
         return;

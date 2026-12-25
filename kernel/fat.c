@@ -37,7 +37,7 @@ u32 fat_bootsum(const u8 *sector)
     return sum ? sum : 1;
 }
 
-int fat_mount(u32 dev, u32 start, u32 sectors, struct vol *v)
+COLD int fat_mount(u32 dev, u32 start, u32 sectors, struct vol *v)
 {
     fat_walk_forget();
     struct bcb *b = bc_get(dev, start, 0);
@@ -670,6 +670,7 @@ int fat_flush_info(struct vol *v)
 
 /* the k-th cluster of a chain from c; the last walk is remembered */
 static struct { struct vol *v; u32 first, k, c; } walk;
+static u32 chain_unread;            /* times a chain ended only because its FAT could not be read */
 
 static u32 chain_nth(struct vol *v, u32 first, u32 k)
 {
@@ -680,8 +681,10 @@ static u32 chain_nth(struct vol *v, u32 first, u32 k)
     }
     for (; i < k && !fat_is_eoc(v, c); i++)
         c = fat_get(v, c);
-    if (fat_is_eoc(v, c))
+    if (fat_is_eoc(v, c)) {
+        chain_unread += c == FAT_NOREAD;
         return 0;
+    }
     walk.v = v;
     walk.first = first;
     walk.k = k;
@@ -689,7 +692,28 @@ static u32 chain_nth(struct vol *v, u32 first, u32 k)
     return c;
 }
 
-void fat_walk_forget(void) { walk.v = NULL; freecnt.v = NULL; }
+/* Where the last names that fat_lookup was asked for are, or that they are
+ * not: a program's start looks for the same DLLs in the same directories
+ * again and again, and a directory may be long. Whatever adds a name, takes
+ * one away or changes a FAT makes all of it old (names_now). */
+#define NAMES 64
+static struct fname {
+    u32 now;
+    const struct vol *v;
+    u32 dir;
+    u32 name[3];                    /* the 11 characters, the 8th twice */
+    struct dpos pos;                /* sec 0: no such name */
+} known[NAMES];
+static u32 names_now = 1;
+
+static void names_forget(void) { names_now++; }
+
+void fat_walk_forget(void)
+{
+    walk.v = NULL;
+    freecnt.v = NULL;
+    names_forget();
+}
 
 /* where entry idx of directory dir is: 0, 1 past its end, -1 on error */
 static int dir_pos(struct vol *v, u32 dir, u32 idx, struct dpos *p)
@@ -704,13 +728,13 @@ static int dir_pos(struct vol *v, u32 dir, u32 idx, struct dpos *p)
         p->sec = v->root + idx / 16;
         return 0;
     }
-    u32 first = dir_first(v, dir), epc = v->spc * 16;
+    u32 first = dir_first(v, dir);
     if (idx >= 65536)
         return 1;                   /* a directory has at most 65536 entries */
-    u32 c = chain_nth(v, first, idx / epc);
+    u32 c = chain_nth(v, first, idx / 16 >> v->shift);
     if (!c)
         return 1;
-    p->sec = fat_sector(v, c) + (idx % epc) / 16;
+    p->sec = fat_sector(v, c) + (idx / 16 & (v->spc - 1));
     return 0;
 }
 
@@ -718,7 +742,7 @@ static u32 sectors_left(const struct vol *v, const struct dpos *p)
 {
     if (!p->clus && v->type != 32)
         return v->root + (v->rootn + 15) / 16 - p->sec - 1;
-    return v->spc - 1 - (u32)((p->idx / 16) % v->spc);
+    return v->spc - 1 - (p->idx / 16 & (v->spc - 1));
 }
 
 int fat_get_dirent(struct vol *v, const struct dpos *pos, struct dirent *e)
@@ -831,9 +855,37 @@ int fat_dir_next(struct vol *v, u32 dir, u32 *idx, const u8 *pat, u8 attr, struc
 /* an entry by its exact name (any attribute but the volume label) */
 int fat_lookup(struct vol *v, u32 dir, const u8 *name, struct dirent *e, struct dpos *pos)
 {
-    u32 idx = 0;
-    int k = fat_dir_next(v, dir, &idx, name, A_HID | A_SYS | A_DIR, e, pos);
-    return k == E_NOMORE ? E_FNF : k;
+    const u8 any = A_HID | A_SYS | A_DIR;
+    const u32 w0 = rd32(name), w1 = rd32(name + 4), w2 = rd32(name + 7);
+    u32 h = w0 ^ w1 ^ w2 ^ dir;
+    h ^= h >> 16;
+    h ^= h >> 8;
+    struct fname *f = &known[h % NAMES];
+    if (f->now == names_now && f->dir == dir && f->v == v && f->name[0] == w0 && f->name[1] == w1 && f->name[2] == w2) {
+        if (!f->pos.sec)
+            return E_FNF;
+        struct bcb *b = bc_find(v->dev, f->pos.sec);
+        if (b) {
+            memcpy(e, b->data + f->pos.off, 32);
+            bc_put(b);
+            if (e->name[0] == 0x05)
+                e->name[0] = 0xE5;
+            if (fat_attr_ok(e->attr, any) && fat_match(name, e->name, 11)) {
+                *pos = f->pos;
+                return 0;
+            }
+        }
+    }
+    u32 idx = 0, unread = chain_unread;
+    int k = fat_dir_next(v, dir, &idx, name, any, e, pos);
+    if (k == E_NOMORE)
+        k = E_FNF;
+    if (!k || (k == E_FNF && unread == chain_unread)) {
+        *f = (struct fname){ names_now, v, dir, { w0, w1, w2 }, { 0 } };
+        if (!k)
+            f->pos = *pos;
+    }
+    return k;
 }
 
 /* the directory reached through the first depth components of p:
@@ -944,7 +996,7 @@ static u8 sum83(const u8 *n)
 }
 
 /* basis "LONGNAMETXT" -> the first free of "LONGNA~1TXT", "LONGNA~2TXT", ... */
-static int short_tail(struct vol *v, u32 dir, u8 *nm)
+static COLD int short_tail(struct vol *v, u32 dir, u8 *nm)
 {
     u32 bl = 8;
     while (bl && nm[bl - 1] == ' ')
@@ -1020,7 +1072,7 @@ int fat_long_name(struct vol *v, const struct dpos *pos, const struct dirent *e,
 
 /* the entry e (its name chosen by short_tail) with the long name ln in
  * front of it, at a free run of dir; *pos: where e is */
-static int put_long(struct vol *v, u32 dir, const struct lname *ln, const struct dirent *e, struct dpos *pos)
+static COLD int put_long(struct vol *v, u32 dir, const struct lname *ln, const struct dirent *e, struct dpos *pos)
 {
     u32 n = (ln->n + 12) / 13;
     struct dpos p;
@@ -1053,6 +1105,7 @@ static int put_long(struct vol *v, u32 dir, const struct lname *ln, const struct
     }
     if (dir_pos(v, dir, first + n, pos))
         return E_GEN;
+    names_forget();
     pos->lfn = first;
     return fat_put_dirent(v, pos, e);
 }
@@ -1079,12 +1132,14 @@ int fat_create(struct vol *v, u32 dir, const u8 *name, const struct lname *ln, u
     e->attr = attr;
     stamp_new(e);
     dent_set_clus(e, v, clus);
+    names_forget();
     return ln ? put_long(v, dir, ln, e, pos) : fat_put_dirent(v, pos, e);
 }
 
 /* marks the entry and the long-name entries before it free */
-int fat_unlink(struct vol *v, const struct dpos *pos, int free_chain)
+COLD int fat_unlink(struct vol *v, const struct dpos *pos, int free_chain)
 {
+    names_forget();
     for (u32 i = pos->lfn; i <= pos->idx; i++) {
         struct dpos p;
         if (dir_pos(v, pos->clus, i, &p))
@@ -1135,7 +1190,7 @@ static int fat_dir_empty(struct vol *v, u32 clus)
 }
 
 /* tail 0: as fat_create */
-int fat_mkdir(struct vol *v, u32 dir, const u8 *name, const struct lname *ln, int tail)
+COLD int fat_mkdir(struct vol *v, u32 dir, const u8 *name, const struct lname *ln, int tail)
 {
     struct dirent e;
     struct dpos pos;
@@ -1171,7 +1226,7 @@ int fat_mkdir(struct vol *v, u32 dir, const u8 *name, const struct lname *ln, in
     return k == E_DIRFULL ? E_ACC : k;  /* as Windows 98; for a file it is 52h */
 }
 
-int fat_rmdir(struct vol *v, u32 dir, const u8 *name)
+COLD int fat_rmdir(struct vol *v, u32 dir, const u8 *name)
 {
     struct dirent e;
     struct dpos pos;
@@ -1216,7 +1271,7 @@ static int dir_up(struct vol *v, u32 c, struct dpos *p, struct dirent *e)
 }
 
 /* tail 0: as fat_create */
-int fat_rename(struct vol *v, u32 sdir, const u8 *sname, u32 ddir, const u8 *dname, const struct lname *ln,
+COLD int fat_rename(struct vol *v, u32 sdir, const u8 *sname, u32 ddir, const u8 *dname, const struct lname *ln,
                int tail)
 {
     struct dirent e, x;
@@ -1262,14 +1317,17 @@ int fat_rename(struct vol *v, u32 sdir, const u8 *sname, u32 ddir, const u8 *dna
                 return E_GEN;
         }
         memcpy(e.name, dname, 11);
+        names_forget();
         return fat_put_dirent(v, &pos, &e);
     }
     struct dirent n = e;
     memcpy(n.name, dname, 11);
     if (ln)
         k = put_long(v, ddir, ln, &n, &xp);
-    else if (!(k = free_slot(v, ddir, &xp)))
+    else if (!(k = free_slot(v, ddir, &xp))) {
+        names_forget();
         k = fat_put_dirent(v, &xp, &n);
+    }
     if (k)
         return k;
     /* the source may have moved if the slot made the directory grow: look again */
@@ -1298,22 +1356,38 @@ static u8 up(u8 c)
     return c;
 }
 
-/* the characters DOS does not take in a name: below 20h and
- * " * + , / : ; < = > ? [ \ ] |, one bit each (80h and up are good) */
-static const u32 bad_chars[4] = {
-    0xFFFFFFFFu,
-    (1u << ('"' - 32)) | (1u << ('*' - 32)) | (1u << ('+' - 32)) | (1u << (',' - 32)) |
-        (1u << ('/' - 32)) | (1u << (':' - 32)) | (1u << (';' - 32)) | (1u << ('<' - 32)) |
-        (1u << ('=' - 32)) | (1u << ('>' - 32)) | (1u << ('?' - 32)),
-    (1u << ('[' - 64)) | (1u << ('\\' - 64)) | (1u << (']' - 64)),
-    1u << ('|' - 96),
+/* An ASCII character in a name: its upper case. 0: one that ends the part
+ * ('.', '\\', '/', the end), a wildcard, or one that DOS does not take
+ * there: below 20h and " * + , / : ; < = > ? [ \\ ] | */
+static const u8 name_char[128] = {
+    [' '] = ' ', ['!'] = '!', ['#'] = '#', '$', '%', '&', '\'', '(', ')', ['-'] = '-',
+    ['0'] = '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', ['@'] = '@',
+    'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M',
+    'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', ['^'] = '^', '_', '`',
+    'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M',
+    'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', '{', ['}'] = '}', '~', 127,
 };
-
-static int bad_char(u8 c, int wild)
+/* the characters of a name (c up to 8) or of its extension (up to 11) from
+ * q into c[j...]: the first one that is not of it */
+static const u8 *take_name(const u8 *q, u8 *c, u32 *j, u32 end, int wild)
 {
-    if (c >= 0x80 || !(bad_chars[c >> 5] & (1u << (c & 31))))
-        return 0;
-    return !(wild && (c == '*' || c == '?'));
+    u32 n = *j;
+    for (;; q++) {
+        u8 o = *q < 0x80 ? name_char[*q] : up(*q);
+        if (o) {
+            if (n < end)
+                c[n++] = o;
+        } else if (wild && *q == '?') {
+            if (n < end)
+                c[n++] = '?';
+        } else if (wild && *q == '*') {
+            while (n < end)
+                c[n++] = '?';
+        } else
+            break;
+    }
+    *j = n;
+    return q;
 }
 
 /* "DIR\SUB\NAME.EXT" (no drive, no leading backslash) into components;
@@ -1326,59 +1400,43 @@ int fat_parse(const char *s, struct path *p, int wild)
     p->n = 0;
     const u8 *q = (const u8 *)s;
     while (*q) {
-        const u8 *e = q;
-        while (*e && *e != '\\' && *e != '/')
-            e++;
-        int last = !*e;
-        u32 len = (u32)(e - q);
-        if (!len) {
-            if (last)
-                break;              /* a trailing backslash */
-            q = e + 1;              /* "\\": an empty component */
+        if (*q == '\\' || *q == '/') {
+            q++;                    /* "\\": an empty component */
             continue;
         }
-        if (len == 1 && q[0] == '.') {
-            /* this directory */
-        } else if (len == 2 && q[0] == '.' && q[1] == '.') {
-            if (!p->n)
+        u32 dots = q[0] != '.' ? 0 : q[1] != '.' ? 1 : 2;
+        const u8 *e = q + dots;
+        if (dots && (!*e || *e == '\\' || *e == '/')) {
+            if (dots == 2 && !p->n--) {
+                p->n = 0;
                 return E_PNF;
-            p->n--;
+            }
         } else {
             if (p->n >= KFS_DEPTH)
                 return E_PNF;
-            u8 *c = p->c[p->n];
-            memset(c, ' ', 11);
-            u32 i = 0, j = 0;
-            int w = wild && last;
-            while (i < len && q[i] != '.') {
-                if (bad_char(q[i], w))
-                    return last ? E_NAME : E_PNF;
-                if (q[i] == '*') {
-                    while (j < 8)
-                        c[j++] = '?';
-                } else if (j < 8)
-                    c[j++] = up(q[i]);
-                i++;
+            int w = 0;
+            if (wild) {             /* wildcards only in the last part */
+                for (e = q; *e && *e != '\\' && *e != '/'; e++)
+                    ;
+                w = !*e;
             }
-            if (!j)
-                return last ? E_NAME : E_PNF;
-            if (i < len) {
-                i++;                /* the dot */
+            u8 *c = p->c[p->n];
+            u32 j = 0;
+            memset(c, ' ', 11);
+            e = take_name(q, c, &j, 8, w);
+            int ok = j != 0;
+            if (ok && *e == '.') {
                 j = 8;
-                while (i < len) {
-                    if (q[i] == '.' || bad_char(q[i], w))
-                        return last ? E_NAME : E_PNF;
-                    if (q[i] == '*') {
-                        while (j < 11)
-                            c[j++] = '?';
-                    } else if (j < 11)
-                        c[j++] = up(q[i]);
-                    i++;
-                }
+                e = take_name(e + 1, c, &j, 11, w);
+            }
+            if (!ok || (*e && *e != '\\' && *e != '/')) {     /* no name, or a bad character */
+                while (*e && *e != '\\' && *e != '/')
+                    e++;
+                return *e ? E_PNF : E_NAME;
             }
             p->n++;
         }
-        q = last ? e : e + 1;
+        q = *e ? e + 1 : e;
     }
     return 0;
 }

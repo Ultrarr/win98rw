@@ -51,7 +51,7 @@ start1:
         mov     eax, high
         jmp     eax
 
-        section .text
+        section .init.text progbits alloc exec nowrite align=16
 high:
         mov     esp, boot_stack_top
         push    esi                     ; magic

@@ -3,6 +3,7 @@
 #define KERNEL_H
 #include "types.h"
 #include "settings.h"
+#include "../common/init.h"
 #include <stdarg.h>
 
 /* regapi.c: registry hives and the registry for Win32 programs */
@@ -132,6 +133,7 @@ int mm_page_in(uptr lin);                   /* a page of it gets a zeroed frame;
 void mm_page_out(uptr lin);
 u32 mm_total_frames(void);
 u32 mm_top_frame(void);
+int mm_lazy_fault(uptr lin);                /* first touch of the kernel's own LAZY data */
 u32 mm_lin_to_phys(uptr lin);                /* ~0 if not mapped */
 int mm_frame_is_ram(u32 f);
 u32 frame_alloc_contig(u32 n);              /* 0 if no run of n frames */
@@ -184,6 +186,8 @@ void klog_init(void);                       /* klog.c: the log file C:\W98RW.LOG
 void klog_timer(void);
 void klog_sync(void);
 void klog_panic(void);
+int klog_on(void);
+void con_ring_shrink(u32 *from, u32 *to);   /* console.c */
 void klog_vendor_call(struct regs *r);
 int swap_active(void);                      /* the swap file may be used (made or not) */
 int swap_read(u32 slot, u32 frame);         /* a page of the file into frame: 0 or -1 */
@@ -701,6 +705,8 @@ void dpmi_vif_watch(struct regs *r);        /* the timer: a vif left off too lon
 int v86_port_in(u16 port, int size, u32 *v);
 int v86_port_out(u16 port, int size, u32 v);
 int mm_selftest(void);
+void mm_init_free(void);                    /* the start is over: its code and data are freed */
+int in_kernel_text(u32 eip);                /* the kernel's own code, not a VxD's */
 
 /* cpu.c: I/O permission bitmap */
 void io_trap(u16 port, int trap);
@@ -736,8 +742,10 @@ int com_irq(u32 irq);                       /* 1 if it is the port's IRQ */
 void com_tick(void);                        /* from the timer: the log out, the port served */
 void com_panic(void);                       /* panic(): the log out, polled */
 void com_vendor_call(struct regs *r);       /* vendor API 458h-45Dh */
-int kbd_inject(const u8 *p, u32 n);         /* scan codes through the 8042 (usbhid.c) */
-void kbd_inject_tick(void);
+int kbd_inject(const u8 *p, u32 n);         /* scan codes through the 8042 (input.c): 0, no room */
+void kbd_queue(u8 b);                       /* one of them */
+u32 kbd_queued(void);                       /* those that wait */
+void kbd_inject_tick(void);                 /* the timer: the next one goes to the controller */
 void input_mouse(s32 dx, s32 dy, s32 dz, u8 buttons);   /* input.c */
 extern u16 ata_lines;                       /* the IRQs ata.c took */
 extern volatile u8 ata_waiting;             /* a disk request waits with interrupts on */

@@ -591,7 +591,7 @@ static void done_cb(struct regs *r)
 
 /* --------------------------------------------------------------- setup */
 
-void vmouse_init(void)
+INIT void vmouse_init(void)
 {
     u16 s1, s2;
     if (!v86_callback_try(int33_cb, &s1, &int33_off) || !v86_callback_try(done_cb, &s2, &done_off) || s1 != s2) {

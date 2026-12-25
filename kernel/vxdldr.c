@@ -363,7 +363,7 @@ u32 vxdldr_load(const char *file, u32 flags, struct ddb **ddb, u32 *handle)
 
 /* For IOS, which sends Sys_Dynamic_Device_Init itself (once per load
  * group) to a device it loaded with flags 0. */
-int vxdldr_pending(u32 handle)
+INIT int vxdldr_pending(u32 handle)
 {
     struct dyn *d = of_handle(handle);
     return d && d->pending;
@@ -371,7 +371,7 @@ int vxdldr_pending(u32 handle)
 
 /* The device's initialisation is over: it stays, or it goes (no
  * Sys_Dynamic_Device_Exit: it never got going). */
-void vxdldr_init_done(u32 handle, int ok)
+INIT void vxdldr_init_done(u32 handle, int ok)
 {
     struct dyn *d = of_handle(handle);
     if (!d)
@@ -383,7 +383,7 @@ void vxdldr_init_done(u32 handle, int ok)
 }
 
 /* Sys_Dynamic_Device_Exit and out, whatever the load count. */
-void vxdldr_unload_handle(u32 handle)
+INIT void vxdldr_unload_handle(u32 handle)
 {
     reap();
     struct dyn *d = of_handle(handle);
@@ -565,7 +565,7 @@ static void s_v86_api(struct sregs *f)
 
 struct ddb vxdldr_ddb = { .req_device = 0x27, .name = "VXDLDR  " };
 
-void vxdldr_services(void)
+INIT void vxdldr_services(void)
 {
     /* 7-14, 16, 17 are the PE loader's: logged as not implemented */
     static const struct builtin_svc s[] = {

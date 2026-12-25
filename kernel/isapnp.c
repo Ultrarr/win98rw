@@ -78,7 +78,7 @@ static void cards_wait(void) { reg_w(CONFIG_CONTROL, WAIT_FOR_KEY); }
 /* One card out of those without a number: its 9-byte identifier. The
  * cards drive 55h, AAh for a 1 and drop out when they hear another's. 1:
  * a card with a good checksum, 0: none here. */
-static int isolate(u8 id[9])
+static INIT int isolate(u8 id[9])
 {
     u8 sum = 0x6A;
     memset(id, 0, 9);
@@ -102,7 +102,7 @@ static int isolate(u8 id[9])
 
 /* Numbers the cards from 1; returns how many. Read ports are tried until
  * one works: something else may answer there. */
-static u32 find_cards(u8 ids[MAX_CARDS][9])
+static INIT u32 find_cards(u8 ids[MAX_CARDS][9])
 {
     u32 n = 0;
     send_key();
@@ -173,7 +173,7 @@ static void id_text(const u8 *b, char *o)
              b[2], b[3]);
 }
 
-static struct want *want(struct ldev *v, u8 type, u8 func, u8 info)
+static INIT struct want *want(struct ldev *v, u8 type, u8 func, u8 info)
 {
     static struct want none;
     struct want *w = v->n < MAX_WANT ? &v->w[v->n++] : &none;
@@ -189,7 +189,7 @@ static struct want *want(struct ldev *v, u8 type, u8 func, u8 info)
 
 /* The descriptors of the logical device being read. Returns the tag that
  * ended it: the next device's (its five bytes in b), or 0 at the end. */
-static u32 read_device(struct ldev *v, u8 b[64])
+static INIT u32 read_device(struct ldev *v, u8 b[64])
 {
     u8 func = 0;
     for (;;) {
@@ -322,7 +322,7 @@ void isapnp_program(struct devnode *d, int on)
 /* ------------------------------------------------------ configurations */
 
 /* What the BIOS put into the register of the nth resource of its type. */
-static u32 current(const struct want *w, u32 n)
+static INIT u32 current(const struct want *w, u32 n)
 {
     switch (w->type) {
     case ResType_IO: return n < NIO ? (u32)reg_r((u8)IO_BASE(n)) << 8 | reg_r((u8)(IO_BASE(n) + 1)) : 0;
@@ -333,7 +333,7 @@ static u32 current(const struct want *w, u32 n)
 }
 
 /* Is that one of the values the device can have here? */
-static int fits(const struct want *w, u32 v)
+static INIT int fits(const struct want *w, u32 v)
 {
     if (w->type == ResType_IRQ || w->type == ResType_DMA)
         return w->mask >> v & 1;
@@ -342,7 +342,7 @@ static int fits(const struct want *w, u32 v)
 
 /* A descriptor with its possible values and, unless it is ~0, the one it
  * has now. */
-static void add_want(struct logconf *l, const struct want *w, u32 now)
+static INIT void add_want(struct logconf *l, const struct want *w, u32 now)
 {
     if (!l)
         return;
@@ -368,7 +368,7 @@ static void add_want(struct logconf *l, const struct want *w, u32 now)
 }
 
 /* The resources of choice f, in the order of the descriptors. */
-static void add_choice(struct logconf *l, const struct ldev *v, u32 f, int now)
+static INIT void add_choice(struct logconf *l, const struct ldev *v, u32 f, int now)
 {
     u32 n[5] = { 0 };
     for (u32 i = 0; l && i < v->n; i++) {
@@ -384,7 +384,7 @@ static void add_choice(struct logconf *l, const struct ldev *v, u32 f, int now)
 }
 
 /* the choice that has what the BIOS set; ~0 when none does */
-static u32 current_choice(const struct ldev *v)
+static INIT u32 current_choice(const struct ldev *v)
 {
     for (u32 f = v->nfunc ? 1 : 0; f <= v->nfunc; f++) {
         u32 n[5] = { 0 }, i = 0;
@@ -408,7 +408,7 @@ static u32 current_choice(const struct ldev *v)
 
 /* A device whose card was in another machine, or another card of the same
  * kind: the driver installed for one serial number serves them all. */
-static void same_card(const char *type, struct rkey *to)
+static INIT void same_card(const char *type, struct rkey *to)
 {
     struct rkey *tk = reg_open(reg_predef(HKEY_LOCAL_MACHINE), type, 0), *k;
     for (u32 i = 0; to && !reg_str(to, "Driver") && (k = reg_subkey(tk, i)); i++) {
@@ -423,7 +423,7 @@ static void same_card(const char *type, struct rkey *to)
 
 /* The node of logical device ldn of card csn. id: the device's own id.
  * The card is awake and ldn selected. */
-static void add_node(const u8 card[9], u32 csn, u32 ldn, const u8 *id, const struct ldev *v, const char *card_name)
+static INIT void add_node(const u8 card[9], u32 csn, u32 ldn, const u8 *id, const struct ldev *v, const char *card_name)
 {
     static const u8 caps[4] = { 0x14 };
     static const u16 prio[] = { LCPRI_DESIRED, LCPRI_NORMAL, LCPRI_SUBOPTIMAL };
@@ -473,7 +473,7 @@ static void add_node(const u8 card[9], u32 csn, u32 ldn, const u8 *id, const str
 
 /* The port the cards are read through, as Windows 98 has it: a node, so
  * that nobody else is given it. */
-static void port_node(void)
+static INIT void port_node(void)
 {
     struct devnode *d = cm_node_new("ISAPNP\\READDATAPORT\\0");
     struct want w = { .type = ResType_IO, .info = 1, .align = 4, .len = 4 };
@@ -490,10 +490,10 @@ static void port_node(void)
     cm_dyn_key(d);
 }
 
-void isapnp_scan(void)
+INIT void isapnp_scan(void)
 {
-    static u8 ids[MAX_CARDS][9];
-    static struct ldev v;
+    static u8 ids[MAX_CARDS][9] INITBSS;
+    static struct ldev v INITBSS;
     if (setting_is_off(vmm_getenv("W98RW_ISAPNP")))
         return;
     u32 n = find_cards(ids);

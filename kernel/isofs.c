@@ -50,7 +50,7 @@ struct ivol {
     u32 start[MAX_TRACKS + 1];      /* where they start: blocks from 00:02:00 */
     u8 num[MAX_TRACKS], data[MAX_TRACKS];
 };
-static struct ivol discs[MAX_VOL];
+static struct ivol discs[MAX_VOL] LAZY(cd);
 static u32 gen_next = 1;
 
 static struct cblk {
@@ -79,7 +79,7 @@ static int rd(struct ivol *v, u32 lba, u32 n, void *buf)
 {
     for (u32 t = 0; t < 3; t++) {
         if (v->used && (v->vrp->event_flags & VRP_ef_media_uncertain)) {
-            static u8 d[BLK];
+            static u8 d[BLK] LAZY(cd);
             u32 s[2];
             v->vrp->event_flags &= ~(VRP_ef_media_changed | VRP_ef_media_uncertain);
             if (ios_vrp_io(v->vrp, v->desc, 1, d, 0) && ios_vrp_io(v->vrp, v->desc, 1, d, 0))
@@ -266,7 +266,7 @@ static int ueq(const u16 *a, const u16 *b)
 /* the drive's table of contents (READ TOC, Red Book addresses): 0, or -1 */
 static int read_toc(struct ivol *v)
 {
-    static u8 b[4 + 8 * (MAX_TRACKS + 1)];
+    static u8 b[4 + 8 * (MAX_TRACKS + 1)] LAZY(cd);
     int i = ios_drive_atapi(v->drive);
     if (i < 0 || atapi_toc((u32)i, b, sizeof b))
         return -1;
@@ -348,7 +348,7 @@ static int walk_dir(struct ivol *v, u32 extent, u32 size, visit_fn fn, void *ctx
     if (v->ntr)
         return walk_tracks(v, fn, ctx);
     /* aliases: the earlier names' bases in this directory */
-    static struct { u16 b6[7], ext[4]; } seen[256];
+    static struct { u16 b6[7], ext[4]; } seen[256] LAZY(cd);
     u32 nseen = 0;
     for (u32 off = 0; off < size; off += BLK) {
         const u8 *b = block_of(v, extent + off / BLK, (size - off - 1) / BLK);
@@ -607,7 +607,7 @@ u64 isodisk_sectors(u32 i)
 
 int isodisk_rw(u32 i, u64 lba, u32 n, void *buf, int write)
 {
-    static u8 one[BLK];             /* a block of which only some sectors are wanted */
+    static u8 one[BLK] LAZY(cd);             /* a block of which only some sectors are wanted */
     if (write || lba + n > isodisk_sectors(i))
         return -1;
     struct ivol *v = &discs[i];
@@ -1102,7 +1102,7 @@ u32 iso_serial(struct vrp *vr)
     return sum[0];
 }
 
-void isofs_init(void)
+INIT void isofs_init(void)
 {
     ifs_add_fsd((u32)iso_mount, 0x20);
 }

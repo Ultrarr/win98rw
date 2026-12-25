@@ -110,7 +110,7 @@ static u32 cd_mount(u32 ir)
         return 1;
     }
     u32 r = ((u32 (*)(u32))t->mount)(ir);
-    __asm__ volatile("cli; cld");
+    __asm__ volatile("cli; cld" ::: "memory");
     return r;
 }
 
@@ -164,7 +164,7 @@ static u32 c_vcdfsd_register(struct cdfuncs *t)
     if (!t || t->size < sizeof *t || t->version != CDF_VERSION || funcs())
         return 1;
     u32 r = ((u32 (*)(u32, struct cdfuncs *))t->query)(0, t);
-    __asm__ volatile("cli; cld");
+    __asm__ volatile("cli; cld" ::: "memory");
     if (r)
         return r;
     if (!hooked) {
@@ -192,7 +192,7 @@ static u32 c_vcdfsd_deregister(struct cdfuncs *t)
     return 0;
 }
 
-void vcdfsd_services(void)
+INIT void vcdfsd_services(void)
 {
     static const struct builtin_svc s[] = { { 0, s_vcdfsd_version }, { 1, s_vcdfsd_info } };
     vmm_builtin(&vcdfsd_ddb, vcdfsd_tab, 4, s, 2);

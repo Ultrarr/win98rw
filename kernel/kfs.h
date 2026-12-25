@@ -115,6 +115,7 @@ struct bcb *bc_get(u32 dev, u32 lba, u32 ahead);   /* pinned; NULL on a read err
 int bc_cached(u32 dev, u32 lba);
 struct bcb *bc_new(u32 dev, u32 lba);              /* pinned, contents not read (to be overwritten) */
 struct bcb *bc_find(u32 dev, u32 lba);             /* pinned; NULL when it is not in the cache */
+const u8 *bc_panic_find(u32 dev, u32 lba);         /* for klog.c at a panic */
 struct bcb *bc_new_table(u32 dev, u32 lba);        /* as bc_new for one that bc_find does not find, never in borrowed memory */
 void bc_put(struct bcb *b);
 void bc_dirty(struct bcb *b);

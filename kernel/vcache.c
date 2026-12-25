@@ -491,7 +491,7 @@ static u32 c_update_lookup(u32 h, u32 klen, const void *key, u32 dlen, const voi
     return 0;
 }
 
-void vcache_services(void)
+INIT void vcache_services(void)
 {
     static const struct builtin_svc s[] = {
         { 0, s_get_version }, { 1, s_register }, { 2, s_get_size }, { 3, s_check_avail },

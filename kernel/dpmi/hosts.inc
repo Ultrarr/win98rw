@@ -65,7 +65,7 @@ void host_tabs_free(struct dpmi_host *h)
 /* h's tables become copies of their own (dosrun: the desktop's are kept
  * apart while a DOS program has the machine); 0 if there is no memory:
  * the caller sets h back to what it was */
-int host_tabs_dup(struct dpmi_host *h)
+COLD int host_tabs_dup(struct dpmi_host *h)
 {
     u32 nb = h->blocks_cap * sizeof *h->blocks, na = h->as_cap * sizeof *h->as_tab, nc = h->ct_cap * sizeof *h->cts;
     void *b = nb ? heap_alloc(nb, 0) : NULL, *a = heap_alloc(na, 0), *c = heap_alloc(nc, 0);
@@ -255,7 +255,7 @@ static struct dpmi_host *host_new(struct vm *v)
 
 /* The running DOS VM's client has ended: its host goes, with the page
  * tables of its range; the VM goes on in V86 mode. */
-static void host_end(void)
+static COLD void host_end(void)
 {
     if (!DOSHOST || H->active)
         return;
@@ -341,7 +341,7 @@ u64 dpmi_vm_pages(const struct vm *v)
  * VM 1 never goes to the swap file. */
 int dpmi_swap_possible(void) { return !handed_over() && host0.blocks; }
 
-u32 *dpmi_swap_victim(uptr *lin, int *live)
+COLD u32 *dpmi_swap_victim(uptr *lin, int *live)
 {
     static int hb;
     static u32 hp;

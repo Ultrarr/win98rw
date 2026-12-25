@@ -235,7 +235,7 @@ void vmmv86_vm_created(struct vm *v, const struct vm *parent)
             set_pte(v, p, hooks[p] ? 0 : p << 12 | P_PRES | P_WRITE | P_USER);
 }
 
-void vmmv86_services(void (*creg)(u32, const void *), void (*reg)(u32, void (*)(struct sregs *)))
+INIT void vmmv86_services(void (*creg)(u32, const void *), void (*reg)(u32, void (*)(struct sregs *)))
 {
     /* What is taken in every VM: video memory, ROMs, the kernel's upper
      * memory and EMS page frame, and the HMA */

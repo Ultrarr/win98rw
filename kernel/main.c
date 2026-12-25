@@ -6,7 +6,7 @@
 struct bootinfo boot;
 struct bootinfo *boot_src;
 
-void kmain(struct bootinfo *bi, u32 magic)
+INIT void kmain(struct bootinfo *bi, u32 magic)
 {
     if (magic != BOOTINFO_MAGIC || bi->magic != BOOTINFO_MAGIC)
         for (;;)

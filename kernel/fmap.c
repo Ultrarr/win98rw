@@ -284,7 +284,7 @@ int fmap_read(u32 id, uptr lin, void *dst)
             /* not on a sector: the sectors into the frame's tail, then moved
              * (a page has room: at most 9 sectors, the data less than 4 KiB
              * after the first one's start) */
-            static u8 tmp[4608];
+            static u8 tmp[4608] LAZY(fmap);
             if (file_sectors(f, first, last - first + 1, tmp)) {
                 st_fail++;
                 return -1;
@@ -319,9 +319,9 @@ static int kio_probe_sectors(struct ffile *f, u32 fsec, u32 ahead)
 
 /* kio.c's probe of fmap_read: the sectors file_sectors would read, over
  * the cache in probe mode (a miss is noted, nothing is read) */
-void fmap_probe(u32 id, uptr lin)
+COLD void fmap_probe(u32 id, uptr lin)
 {
-    static u8 page[4608];
+    static u8 page[4608] LAZY(fmap);
     struct fseg *s = seg_of(id);
     struct ffile *f = &files[s->file - 1];
     if (bc_busy() || ata_sync_busy() || !file_readable(f) || f->h || f->on)

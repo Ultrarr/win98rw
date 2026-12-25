@@ -106,7 +106,7 @@ void vm_add_instance(uptr a, u32 len)
         kprintf("vm: instance data at %x asked for with %u VMs, shared\n", a, vm_count);
 }
 
-static void inst_init(void)
+static INIT void inst_init(void)
 {
     inst_add(0x000, 0x400);         /* interrupt vectors */
     inst_add(0x417, 0x27);          /* keyboard flags and buffer */
@@ -441,7 +441,7 @@ static void apply_traps(void)
 static uptr ebda_lin;
 static u32 ebda_len;
 
-static void ebda_init(void)
+static INIT void ebda_init(void)
 {
     uptr a = (uptr)peek16(0x40E) << 4;
     u32 kb = a ? peek8(a) : 0;
@@ -677,7 +677,7 @@ static struct vm *io_holder(struct vm *v)
 
 /* INT 21h or another DOS entry: 1 if the VM has to wait; then r is another
  * VM. rewind = bytes to step back so the VM retries the call. */
-int vm_dos_gate(struct regs *r, u32 rewind)
+COLD int vm_dos_gate(struct regs *r, u32 rewind)
 {
     struct vm *v = vm_cur;
     if (vm_count < 2 || in_dos(v) || !vm_switchable(0xFF))
@@ -1012,7 +1012,7 @@ static void fpu_get(const struct vm *v)
         fpu_fresh();
 }
 
-static void fpu_init(void)
+static INIT void fpu_init(void)
 {
     u16 sw = 0xFFFF;
     write_cr0(read_cr0() & ~0xCu);
@@ -1424,7 +1424,7 @@ static int text_mode(struct vm *v)
 
 /* Initialise mode 3 without touching the desktop's VGA. INT 10h AH=00h
  * resets the page and cursor even when AL bit 7 preserves video memory. */
-static void text_reset(struct vm *v, int clear)
+static COLD void text_reset(struct vm *v, int clear)
 {
     static const u8 bda[0x1E] = {
         0x03, 80, 0, 0x00, 0x10, 0, 0,      /* 449 mode, 44A columns, 44C page size 4 KiB, 44E start */
@@ -1510,7 +1510,7 @@ static void lfb_fence(int on)
         mm_remap(lfb_lin + i * 4096, on ? scratch : lfb_phys + i * 4096, lfb_flags);
 }
 
-static int set_focus(struct vm *n, int force)
+static COLD int set_focus(struct vm *n, int force)
 {
     struct vm *o = vm_focus;
     if (!n || n == o || (!force && !vm_alive(n)))
@@ -1633,7 +1633,7 @@ static void kbd_out(u16 port, u32 val, int size)
     outb(port, (u8)val);
 }
 
-static int hotkey(u8 b)
+static COLD int hotkey(u8 b)
 {
     u8 make = b & 0x7F;
     mod_key(b);
@@ -1784,7 +1784,7 @@ void vm_irq1(struct regs *r)
 
 /* The instance data page and the screen copy of a VM that shares the
  * CPU with others; 0 (and nothing kept) if there is no memory. */
-static int ensure_extra(struct vm *v)
+static COLD int ensure_extra(struct vm *v)
 {
     if (v->inst && v->shadow[0])
         return 1;
@@ -2013,7 +2013,7 @@ static void reap(void)
     }
 }
 
-static void vm_exit(struct regs *r)
+static COLD void vm_exit(struct regs *r)
 {
     struct vm *v = vm_cur;
     if (v->id == 1) { api_fail(r, 1); return; }
@@ -2094,7 +2094,7 @@ int vm_suspend(struct vm *v, int on)
 #define CLOSE_BUSY_MS 2000          /* our choice: so long an interrupt handler or the BIOS may finish */
 #define CLOSE_MAX_MS 5000           /* our choice: so long DOS may take to end the programs */
 
-int vm_close(struct vm *v)
+COLD int vm_close(struct vm *v)
 {
     if (!vm_alive(v) || v->id == 1)
         return 0;
@@ -2124,7 +2124,7 @@ static void psp_code(u16 psp, int root)
     memcpy(low(((uptr)psp << 4) + PSP_END), root ? last : child, sizeof child);
 }
 
-static void close_programs(struct regs *r)
+static COLD void close_programs(struct regs *r)
 {
     struct vm *v = vm_cur;
     kprintf("vm: VM %u is closed: its programs end\n", v->id);
@@ -2675,7 +2675,7 @@ int vga_mode_int10(struct regs *r)
     return 1;
 }
 
-static void vbe_init(void)
+static INIT void vbe_init(void)
 {
     u16 s1, s2, s3;
     if (!v86_int_stub(0x10, mode_back, &mode_seg, &mode_off))
@@ -2719,7 +2719,7 @@ static int skip_int(struct regs *r)
 /* INT 10h from a VM in a DOS window: a graphics mode needs the real
  * screen. The VM waits (retrying the INT) until the GUI has made it full
  * screen, as 9x suspends a windowed DOS box that cannot run in a window. */
-int vm_int10(struct regs *r)
+COLD int vm_int10(struct regs *r)
 {
     struct vm *v = vm_cur;
     if (!owner || v == vm_focus || !v->dosbox)
@@ -2792,7 +2792,7 @@ int vm_int10(struct regs *r)
  * from ES:DI, DX=1 set the VM's title, DX=2 and 3 read them into ES:DI,
  * CX bytes; AX=1 done, 0 not), in the VM as in Windows 98's DOS boxes.
  * es: ES's base, di: DI or EDI. 1 if done here. */
-static int title_call(struct regs *r, uptr es, u32 di)
+static COLD int title_call(struct regs *r, uptr es, u32 di)
 {
     struct vm *v = vm_cur;
     u32 fn = r->edx & 0xFFFF, cx = r->ecx & 0xFFFF;
@@ -3037,7 +3037,7 @@ void vm_api_pm(struct regs *r, uptr es_base, uptr ds_base)
 
 /* --------------------------------------------------------------- init */
 
-void vm_init(void)
+INIT void vm_init(void)
 {
     for (u32 i = 0; i < MAX_VMS; i++)
         vms[i].id = i + 1;
