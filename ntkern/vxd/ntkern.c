@@ -475,18 +475,12 @@ u32 CC ntk_pdo_to_devnode(u32 pdo)
 
 /* MEMORY_CACHING_TYPE: MmNonCached 0, MmCached 1, MmWriteCombined 2,
  * MmHardwareCoherentCached 3, MmNonCachedUnordered 4, MmUSWCCached 5.
- * Write combining needs a free variable MTRR (the kernel's); the default
- * types need nothing. */
+ * The kernel sets the first three through the variable MTRRs and refuses
+ * the rest, as Windows 98 SE. */
 u32 SC ntk_set_cache_type(u32 lo, u32 hi, u32 len, u32 type)
 {
     said(10, "_NtKernSetPhysicalCacheTypeRange");
-    if (hi || !len || len - 1 > ~lo || type > 5)
-        return STATUS_INVALID_PARAMETER;
-    if (type == 2 || type == 5)
-        return k && k->cache_range(lo, len, 1) ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
-    if (type == 0 || type == 1 || type == 3 || type == 4)
-        return STATUS_SUCCESS;          /* device memory is uncached, RAM write-back */
-    return STATUS_NOT_SUPPORTED;
+    return k ? k->cache_range(lo, hi, len, type) : STATUS_NOT_SUPPORTED;
 }
 
 /* VMM threads and VPICD handles do not stand behind NTOSKRNL's worker

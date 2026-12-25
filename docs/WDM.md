@@ -192,7 +192,7 @@ What each service does:
 | 7 `_NtKernLoadDriver` (1) | `STATUS_NOT_SUPPORTED` | `ZwLoadDriver`: the service key's `ImagePath`, else `NAME.SYS`; only while the system starts |
 | 8 `_NtKernQueueWorkItem` (2) | the routine runs at once, in the caller | `ExQueueWorkItem`: the worker thread runs it |
 | 9 `_NtKernPhysicalDeviceObjectToDevNode` (C) | 0 | the CONFIGMG device node of one of our PDOs, 0 for any other pointer |
-| 10 `_NtKernSetPhysicalCacheTypeRange` (4) | write combining (`MmWriteCombined`, `MmUSWCCached`) through a free variable MTRR, `STATUS_UNSUCCESSFUL` without one; the other types `STATUS_SUCCESS` with no change; above 4 GB `STATUS_INVALID_PARAMETER` | the same |
+| 10 `_NtKernSetPhysicalCacheTypeRange` (4) | uncached, write back or write combining through the variable MTRRs, [as Windows 98 SE](cleanroom/vxd-services.md#caching-of-a-physical-range); `STATUS_NOT_SUPPORTED` without MTRRs | the same |
 | 6 `_NtKernGetWorkerThread`, 13 `_NtKernGetVPICDHandleFromInterruptObj` (C) | 0: there are no VMM threads or VPICD handles behind them | the same |
 | 11 `_NtKernWin9XLoadDriver` (C) | 0, not loaded: its arguments are not in our sources | the same |
 

@@ -12,7 +12,7 @@
 #define NTKAPI_H
 #include <stdint.h>
 
-#define NTK_API_VERSION 1
+#define NTK_API_VERSION 2
 
 /* System_Control message (private range): EDX = struct ntk_kapi *,
  * ESI = struct ntk_devs *. NTKERN loads the WDM modules and starts the
@@ -110,9 +110,9 @@ struct ntk_kapi {
     int (*reg_delete_key)(void *k);
     /* a ring-0 data selector for base..base+limit (the KPCR's FS) */
     unsigned short (*pcr_selector)(unsigned base, unsigned limit);
-    /* [phys, phys + len) gets caching type `type` (1: write combining)
-     * through a variable MTRR: 1 done, 0 not possible */
-    int (*cache_range)(unsigned phys, unsigned len, unsigned type);
+    /* the MEMORY_CACHING_TYPE of a physical range, through the variable
+     * MTRRs: an NTSTATUS (STATUS_NOT_SUPPORTED without MTRRs) */
+    unsigned (*cache_range)(unsigned lo, unsigned hi, unsigned len, unsigned type);
     /* PCI.DLL for GART miniports (kernel/gart.c): the bus and device/
      * function of a handle the kernel gave the miniport, 0 if it is not
      * one; pages for the miniport (PCIPAGE* flags of the DDK's pci.h) */

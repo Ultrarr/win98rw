@@ -42,8 +42,8 @@
  *         uncached, 1 write combining where the CPU can (else uncached),
  *         2 as DPMI 0800h. EBX = linear address, ECX = the caching it got
  *         (0, 1, 2). Write combining: the PAT (Pentium III, Pentium M and
- *         later: entry 1, chosen by PWT, becomes WC on first use), else a free
- *         variable MTRR (Pentium Pro, II; a power of two, aligned).
+ *         later: entry 1, chosen by PWT, becomes WC on first use), else the
+ *         variable MTRRs (Pentium Pro, II), one per aligned power of two.
  *   40Dh  ECX bytes of physically contiguous memory, below EDX (0: 4 GiB),
  *         for a bus master or ISA DMA: EBX = linear address in the shared
  *         area, ECX = physical address. EAX = 8 if there is none.
@@ -150,8 +150,9 @@ static inline u32 read_cr3(void) { u32 v; __asm__ volatile("mov %%cr3,%0" : "=r"
 #define MSR_MTRR_BASE 0x200
 #define MSR_MTRR_DEFTYPE 0x2FF
 #define MSR_PAT 0x277
+#define MTRR_MAX 16                 /* more are left alone */
 
-static int mtrr_wc(u32 phys, u32 size);
+static int mtrr_set(u32 from, u32 to, u32 type);
 static u32 mtrr_count(void);
 
 static int wc_how = -1;             /* 0 none, 1 PAT entry 1 is WC, 2 MTRRs */
@@ -207,7 +208,7 @@ static u32 wc_range(u32 phys, u32 size, u32 *cache)
     }
     if (wc_how != 2)
         return 0;
-    if (!mtrr_wc(phys, size))
+    if (phys & 0xFFF || !size || !mtrr_set(phys >> 12, (phys >> 12) + ((size - 1) >> 12) + 1, 1))
         return 0;
     *cache = 0;                     /* the MTRR decides */
     return 1;
@@ -232,7 +233,7 @@ static u32 mtrr_count(void)
         if (boot.has_cpuid && (boot.cpu_features & CPUID_MTRR)) {
             u64 cap = rdmsr(MSR_MTRRCAP);
             if (cap & 0x400)        /* WC is a supported type */
-                n = (int)(cap & 0xFF);
+                n = (cap & 0xFF) < MTRR_MAX ? (int)(cap & 0xFF) : MTRR_MAX;
         }
     }
     return (u32)n;
@@ -241,53 +242,123 @@ static u32 mtrr_count(void)
 /* A service for physical ranges cannot use the per-mapping PAT path. */
 int kdrv_has_wc_ranges(void) { return mtrr_count() != 0; }
 
-/* [phys, phys + size) write combining through a free variable MTRR (one
- * aligned power of two covers it): 1 if it is (or was already) */
-static int mtrr_wc(u32 phys, u32 size)
+/* The variable MTRRs as a sorted list of ranges, in pages (36 address
+ * bits, so 24 for a page). Those of the BIOS may overlap (an uncached
+ * hole in the memory): only the ones a request touches are cut. */
+#define PAGES_END 0x1000000u
+
+struct mrange { u32 from, to, type; };
+
+static u32 pow2_below(u32 n) { return 0x80000000u >> __builtin_clz(n); }
+
+/* the largest aligned power of two that [from, to) starts with */
+static u32 block_at(u32 from, u32 to)
 {
-    u32 nvars = mtrr_count();
-    if (!nvars)
-        return 0;
-    u64 len = 4096;
-    while (len < size)
-        len <<= 1;
-    if (phys & (len - 1))
-        return 0;                   /* an MTRR covers an aligned power of two */
-    u64 mask = 0xFFFFFFFFFull;      /* 36 address bits (Pentium Pro, II) */
-    int free_i = -1;
+    u32 n = pow2_below(to - from), align = from & -from;
+    return from && align < n ? align : n;
+}
+
+static u32 mtrr_read(struct mrange *r, u32 nvars)
+{
+    u32 n = 0;
     for (u32 i = 0; i < nvars; i++) {
         u64 b = rdmsr(MSR_MTRR_BASE + 2 * i), m = rdmsr(MSR_MTRR_BASE + 2 * i + 1);
-        if (!(m & 0x800)) {
-            if (free_i < 0)
-                free_i = (int)i;
+        if (!(m & 0x800))
             continue;
-        }
-        u64 rm = m & mask & ~0xFFFull, rb = b & mask & ~0xFFFull, rsize = (~rm & mask) + 1;
-        if (rb < (u64)phys + len && (u64)phys < rb + rsize)
-            /* already write combining, or another type that wins or mixes */
-            return (b & 0xFF) == 1 && rb <= phys && (u64)phys + len <= rb + rsize;
+        u32 from = (u32)(b >> 12) & (PAGES_END - 1), mask = (u32)(m >> 12) & (PAGES_END - 1);
+        r[n++] = (struct mrange){ from, from + PAGES_END - mask, (u32)b & 0xFF };
     }
-    if (free_i < 0)
-        return 0;
+    return n;
+}
+
+static void mtrr_write(const struct mrange *r, u32 n, u32 nvars)
+{
     u32 fl = types_begin();
     u64 def = rdmsr(MSR_MTRR_DEFTYPE);
     wrmsr(MSR_MTRR_DEFTYPE, def & ~0x800ull);
-    wrmsr(MSR_MTRR_BASE + 2 * (u32)free_i, (u64)phys | 1);
-    wrmsr(MSR_MTRR_BASE + 2 * (u32)free_i + 1, (~(len - 1) & mask & ~0xFFFull) | 0x800);
+    for (u32 i = 0; i < nvars; i++) {
+        u64 base = 0, mask = 0;
+        if (i < n) {
+            base = (u64)r[i].from << 12 | r[i].type;
+            mask = (u64)(PAGES_END - (r[i].to - r[i].from)) << 12 | 0x800;
+        }
+        wrmsr(MSR_MTRR_BASE + 2 * i, base);
+        wrmsr(MSR_MTRR_BASE + 2 * i + 1, mask);
+    }
     wrmsr(MSR_MTRR_DEFTYPE, def);
     types_end(fl);
+}
+
+/* Pages [from, to) get MTRR type `type`, whatever they had. As Windows 98
+ * SE does it (docs/cleanroom/vxd-services.md, section 17): the ranges in
+ * the way are cut, neighbours of one type join, and each range takes one
+ * MTRR per aligned power of two in it. 0 if there are not enough of them;
+ * then nothing changes. */
+static int mtrr_set(u32 from, u32 to, u32 type)
+{
+    struct mrange old[MTRR_MAX], cut[2 * MTRR_MAX + 1], now[MTRR_MAX];
+    u32 nvars = mtrr_count(), nold = mtrr_read(old, nvars), n = 0, nnow = 0;
+
+    for (u32 i = 0; i < nold; i++) {
+        struct mrange o = old[i];
+        if (o.to <= from || o.from >= to) {
+            cut[n++] = o;
+            continue;
+        }
+        if (o.from < from)
+            cut[n++] = (struct mrange){ o.from, from, o.type };
+        if (o.to > to)
+            cut[n++] = (struct mrange){ to, o.to, o.type };
+    }
+    cut[n++] = (struct mrange){ from, to, type };
+    for (u32 i = 1; i < n; i++) {
+        struct mrange x = cut[i];
+        u32 j = i;
+        for (; j && cut[j - 1].from > x.from; j--)
+            cut[j] = cut[j - 1];
+        cut[j] = x;
+    }
+    for (u32 i = 0; i < n; i++) {
+        struct mrange x = cut[i];
+        while (i + 1 < n && cut[i + 1].from == x.to && cut[i + 1].type == x.type)
+            x.to = cut[++i].to;
+        while (x.from < x.to) {
+            u32 len = block_at(x.from, x.to);
+            if (nnow == nvars)
+                return 0;
+            now[nnow++] = (struct mrange){ x.from, x.from + len, x.type };
+            x.from += len;
+        }
+    }
+    int same = nnow == nold;
+    for (u32 i = 0; same && i < nnow; i++)
+        same = now[i].from == old[i].from && now[i].to == old[i].to && now[i].type == old[i].type;
+    if (!same)
+        mtrr_write(now, nnow, nvars);
     return 1;
 }
 
-/* NTKERN's _NtKernSetPhysicalCacheTypeRange (ntk.c): type 1 is write
- * combining, the only one that changes anything */
-int kdrv_cache_range(u32 phys, u32 size, u32 type)
+/* The caching of a physical range by its MEMORY_CACHING_TYPE, for DDRAW's
+ * service 1, NTKERN's service 10 and PCI.DLL: an NTSTATUS, the same as
+ * Windows 98 SE gives in each case. */
+u32 kdrv_cache_range(u32 lo, u32 hi, u32 len, u32 type)
 {
-    if (type != 1 || !size)
-        return 0;
-    int ok = mtrr_wc(phys, size);
-    kprintf("kdrv: %x, %u KiB write combining: %s\n", phys, size / 1024, ok ? "MTRR" : "not possible");
-    return ok;
+    static const char *const names[] = { "uncached", "write back", "write combining" };
+    static const u8 mtrr_type[] = { 0, 6, 1 };
+
+    if (!mtrr_count())
+        return STATUS_NOT_SUPPORTED;
+    if (type == 6)
+        return STATUS_SUCCESS;          /* changes nothing */
+    if (type > 2)
+        return STATUS_INVALID_PARAMETER;
+    if (hi || (lo | len) & 0xFFF)
+        return STATUS_NOT_SUPPORTED;
+    if (!len)
+        return STATUS_SUCCESS;
+    int ok = mtrr_set(lo >> 12, (lo >> 12) + (len >> 12), mtrr_type[type]);
+    kprintf("kdrv: %x, %u KiB %s: %s\n", lo, len / 1024, names[type], ok ? "MTRR" : "not possible");
+    return ok ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
 }
 
 void kdrv_vendor_call(struct regs *r)

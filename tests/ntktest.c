@@ -91,9 +91,12 @@ void ntktest_init(void)
     work_ran = 0;
     got = ntk_queue_work_item(&w, 1);
     CHECK(boot, NB_WORK, got == STATUS_SUCCESS && work_ran == 0x5A);
-    CHECK(boot, NB_CACHE, ntk_set_cache_type(0xA0000, 0, 0x20000, 0) == STATUS_SUCCESS &&
-                          ntk_set_cache_type(0, 1, 0x1000, 2) == STATUS_INVALID_PARAMETER &&
-                          ntk_set_cache_type(0xA0000, 0, 0x20000, 9) == STATUS_INVALID_PARAMETER);
+    /* type 6 changes nothing; without MTRRs every request is refused */
+    u32 none = ntk_set_cache_type(0xA0000, 0, 0x20000, 6);
+    CHECK(boot, NB_CACHE, (none == STATUS_SUCCESS || none == STATUS_NOT_SUPPORTED) &&
+                          ntk_set_cache_type(0, 1, 0x1000, 2) == STATUS_NOT_SUPPORTED &&
+                          ntk_set_cache_type(0xA0000, 0, 0x20000, 9) ==
+                              (none ? none : STATUS_INVALID_PARAMETER));
     report("at Device_Init, without NTOSKRNL", boot_pass, boot_fail);
 }
 

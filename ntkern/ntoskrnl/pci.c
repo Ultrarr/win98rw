@@ -55,12 +55,12 @@ ULONG __cdecl PCILinToPhys(PVOID lin)
     return mm_phys(lin);
 }
 
-/* MEMORY_CACHING_TYPE as for MmMapIoSpace: write combining (2, 5) through
- * a variable MTRR, the others need nothing. 0 or STATUS_UNSUCCESSFUL. */
+/* MEMORY_CACHING_TYPE as for MmMapIoSpace, set as NTKERN's service 10
+ * does. Without MTRRs only write combining is refused (our choice): the
+ * miniport's uncached half of the aperture is uncached anyway. */
 ULONG __cdecl PCISetPhysicalCacheTypeRange(PVOID phys, ULONG len, ULONG type)
 {
     ntk_log("pci: PCISetPhysicalCacheTypeRange(%p, %x, %u)\n", phys, len, type);
-    if (type == 2 || type == 5)
-        return kapi->cache_range((unsigned)phys, len, 1) ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
-    return STATUS_SUCCESS;
+    ULONG st = kapi->cache_range((unsigned)phys, 0, len, type);
+    return st == STATUS_NOT_SUPPORTED && type != 2 ? STATUS_SUCCESS : st;
 }

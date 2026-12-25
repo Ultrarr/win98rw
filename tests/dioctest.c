@@ -35,25 +35,156 @@ static HANDLE open_vxd(const char *name, DWORD flags)
     return CreateFileA(name, 0, 0, NULL, OPEN_EXISTING, flags, NULL);
 }
 
+static DWORD pci_read(DWORD devfn, DWORD reg)
+{
+    DWORD v;
+    __asm__ volatile("outl %0, %w1" :: "a"(0x80000000u | devfn << 8 | reg), "d"(0xCF8));
+    __asm__ volatile("inl %w1, %0" : "=a"(v) : "d"(0xCFC));
+    return v;
+}
+
+/* the physical address of the VGA adapter's first memory range on PCI
+ * buses 0 and 1, 0 without one */
+static DWORD frame_buffer(void)
+{
+    for (DWORD d = 0; d < 0x200; d += 8) {
+        if (pci_read(d, 0) == 0xFFFFFFFFu || pci_read(d, 8) >> 16 != 0x0300)
+            continue;
+        for (DWORD r = 0x10; r < 0x28; r += 4) {
+            DWORD bar = pci_read(d, r);
+            if (bar && !(bar & 1))
+                return bar & ~0xFu;
+        }
+    }
+    return 0;
+}
+
+/* Service 1 once (type -1: not called; type 100h + t: NTKERN's service
+ * 10 with type t) and the MTRRs then, those in use as base/mask */
+static void wc_step(HANDLE h, const char *what, DWORD at, DWORD len, DWORD type)
+{
+    DWORD in[4] = { at, len, type & 0xFF, type >> 8 }, o[20], n = 0;
+    char m[200] = "";
+    if (!DeviceIoControl(h, 13, in, type == ~0u ? 0 : sizeof in, o, sizeof o, &n, NULL)) {
+        note("DeviceIoControl 13 failed, error %lu", GetLastError());
+        return;
+    }
+    for (int i = 0; i < 8; i++)
+        if (o[5 + 2 * i] & 0x800)
+            wsprintfA(m + lstrlenA(m), " %lx/%lx", o[4 + 2 * i], o[5 + 2 * i] & ~0x800u);
+    if (type == ~0u)
+        note("%s: MTRRCAP %lx, default type %lx; MTRRs%s", what, o[2], o[3], m);
+    else if (o[1] == ~0u)
+        note("%s: the device has no such service", what);
+    else
+        note("%s: %lx + %lx type %lx -> %lx, %lu bytes left; MTRRs%s", what, at, len, type, o[0], o[1], m);
+}
+
+/* Which requests service 1 takes: the frame buffer (what the display
+ * driver asked for shows in the MTRRs before), then ranges at 3 GiB,
+ * where these boards have nothing. A start of the system has room for a
+ * few ranges only, so /O asks for the overlapping ones, /N NTKERN's. */
+static void probe_wc(HANDLE h, char part)
+{
+    DWORD fb = frame_buffer(), at = 0xC0000000u, mb = 0x100000, nt = 0x100;
+    wc_step(h, "at the start", 0, 0, ~0u);
+    if (part == 'n') {
+        wc_step(h, "frame buffer", fb, 2 * mb, nt + 2);
+        for (DWORD t = 0; t < 8; t++)
+            wc_step(h, "a type", at, 2 * mb, nt + t);
+        wc_step(h, "no length", at, 0, nt + 2);
+        wc_step(h, "100 bytes", at, 100, nt + 2);
+        return;
+    }
+    if (part == 'o') {
+        wc_step(h, "2 MiB", at, 2 * mb, 2);
+        wc_step(h, "4 MiB there", at, 4 * mb, 2);
+        wc_step(h, "2 MiB next to it", at + 4 * mb, 2 * mb, 2);
+        wc_step(h, "its middle uncached", at + mb, mb, 0);
+        wc_step(h, "all write combining", at, 4 * mb, 2);
+        wc_step(h, "1 MiB cached", at, mb, 1);
+        wc_step(h, "all uncached", at, 6 * mb, 0);
+        wc_step(h, "half of 64 MiB of memory", 32 * mb, 32 * mb, 2);
+        return;
+    }
+    if (fb) {
+        wc_step(h, "frame buffer", fb, 2 * mb, 2);
+        wc_step(h, "half of it", fb, mb, 2);
+        wc_step(h, "uncached", fb, 2 * mb, 0);
+    }
+    for (DWORD t = 1; t < 8; t++)
+        if (t != 2)
+            wc_step(h, "a type", at, 2 * mb, t);
+    wc_step(h, "no length", at, 0, 2);
+    wc_step(h, "100 bytes", at, 100, 2);
+    wc_step(h, "off a page", at + 100, 0x1000, 2);
+    wc_step(h, "2 MiB at an odd MiB", at + 3 * mb, 2 * mb, 2);
+    wc_step(h, "15 pages", at + 16 * mb, 0xF000, 2);
+}
+
+/* Service 1's answer and how many MTRRs of `type` lie in the 4 MiB at `at` */
+static DWORD wc_ask(HANDLE h, DWORD at, DWORD len, DWORD type, DWORD where, DWORD look, int *count)
+{
+    DWORD in[4] = { at, len, type, 0 }, o[20], n = 0;
+    *count = -1;
+    if (!DeviceIoControl(h, 13, in, sizeof in, o, sizeof o, &n, NULL))
+        return ~0u;
+    *count = 0;
+    for (int i = 0; i < 8; i++)
+        if ((o[5 + 2 * i] & 0x800) && o[4 + 2 * i] - where < 0x400000 && (o[4 + 2 * i] & 0xFF) == look)
+            ++*count;
+    return o[0];
+}
+
+/* A range changes its type as a whole and in part, as on SE */
+static void check_wc(HANDLE h)
+{
+    DWORD at = 0xB0000000u, mb = 0x100000, st;
+    int k;
+    st = wc_ask(h, at, 4 * mb, 2, at, 1, &k);
+    CHECK(st == 0 && k == 1, "4 MiB write combining: %lx, %d MTRR(s)", st, k);
+    st = wc_ask(h, at + mb, mb, 0, at, 1, &k);
+    CHECK(st == 0 && k == 2, "its second MiB uncached: %lx, %d for the rest", st, k);
+    st = wc_ask(h, at, 3 * mb, 2, at, 1, &k);
+    CHECK(st == 0 && k == 1, "3 MiB write combining join the last: %lx, %d", st, k);
+    st = wc_ask(h, at, 4 * mb, 0, at, 0, &k);
+    CHECK(st == 0 && k == 1, "all uncached: %lx, %d", st, k);
+    st = wc_ask(h, at, 4 * mb, 5, at, 0, &k);
+    CHECK(st == 0xC000000Du && k == 1, "type 5: %lx, %d", st, k);
+    st = wc_ask(h, at + 100, 0x1000, 2, at, 0, &k);
+    CHECK(st == 0xC00000BBu && k == 1, "not at a page: %lx, %d", st, k);
+}
+
 /* DIOCTEST /P: only the DirectDraw device's results, for a comparison
  * on Windows 98 (the other checks are win98rw's), also written to
  * C:\DIOCTEST.LOG; ends with "DIOCTEST: done". DIOCTEST.VXD next to the
- * program or in C:\. */
-static void probe_ddraw(void)
+ * program or in C:\. /P /D: with a DirectDraw object; /P /O and /P /N:
+ * see probe_wc. */
+static void probe_ddraw(const char *part)
 {
     test_log = CreateFileA("C:\\DIOCTEST.LOG", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
     HANDLE h = open_vxd("\\\\.\\DIOCTEST.VXD", FILE_FLAG_DELETE_ON_CLOSE);
     if (h == INVALID_HANDLE_VALUE)
         h = open_vxd("\\\\.\\C:\\DIOCTEST.VXD", FILE_FLAG_DELETE_ON_CLOSE);
     DWORD dd[6] = { 0 }, n = 0;
+    void *obj = NULL;
+    if ((*part | 32) == 'd') {
+        long (__stdcall *create)(void *, void **, void *) =
+            (void *)GetProcAddress(LoadLibraryA("DDRAW.DLL"), "DirectDrawCreate");
+        note("DirectDrawCreate -> %lx", create ? create(NULL, &obj, NULL) : -1);
+    }
     if (h == INVALID_HANDLE_VALUE)
         note("cannot load DIOCTEST.VXD, error %lu", GetLastError());
+    else if ((*part | 32) == 'o' || (*part | 32) == 'n')
+        ;                               /* its uncached range would take an MTRR */
     else if (!DeviceIoControl(h, 5, NULL, 0, dd, sizeof dd, &n, NULL))
         note("DeviceIoControl 5 failed, error %lu", GetLastError());
     else
         note("DDRAW Get_Version %lx carry %lu; service 1 uncached %lx, above 4 GB %lx; MTRR WC %lu; "
              "argument bytes left after service 1: %lu (%lu bytes returned)",
              dd[0], dd[1], dd[2], dd[3], dd[4], dd[5], n);
+    if (h != INVALID_HANDLE_VALUE)
+        probe_wc(h, *part | 32);
     if (h != INVALID_HANDLE_VALUE)
         CloseHandle(h);
     note("done");
@@ -153,7 +284,7 @@ void __stdcall start(void)
 
     for (const char *cl = GetCommandLineA(); *cl; cl++)
         if (cl[0] == '/' && (cl[1] | 32) == 'p')
-            probe_ddraw();
+            probe_ddraw(cl[2] == ' ' && cl[3] == '/' ? cl + 4 : "");
         else if (cl[0] == '/' && (cl[1] | 32) == 'i') {
             /* the IRQ part alone, as a later program than the one that
              * did it first: the kernel's stack for 16-bit handlers must
@@ -263,8 +394,10 @@ void __stdcall start(void)
     BOOL advertised = dd[4] && !disabled;
     CHECK(dd[0] == (advertised ? 0x101u : 0u) && dd[1] == (DWORD)!advertised,
           "DDRAW version %lx, carry %lu, physical WC %lu, disabled %d", dd[0], dd[1], dd[4], disabled);
-    CHECK(dd[2] == 0 && dd[3] == 0xC00000BBu, "uncached range %lx, above 4 GB %lx", dd[2], dd[3]);
+    CHECK(dd[2] == (advertised ? 0 : 0xC00000BBu) && dd[3] == 0xC00000BBu, "uncached range %lx, above 4 GB %lx", dd[2], dd[3]);
     CHECK(dd[5] == 0, "DDRAW service 1 pops its arguments: %lu bytes left", dd[5]);
+    if (advertised)
+        check_wc(b);
 
     /* VMM, VMD, V86MMGR and VTD services display VxDs link to */
     DWORD v[12] = { 0 };
