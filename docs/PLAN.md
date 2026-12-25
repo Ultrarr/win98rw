@@ -43,7 +43,7 @@ damage, preserve the [H01 test order](testing/win32.md#wine-sequence-through-d3d
 | Order | Task | What to verify |
 |---|---|---|
 | 1 | [DOS windows](plan/shell.md#h-desktop-tools) | A DOS window ended from outside (`TerminateProcess`) leaves its DOS machine behind. End the machine too, then check that its memory returns and that `DOSRUN` still gets the machine to itself. |
-| 2 | [G · storage](plan/vxd.md#g-storage-and-driver-packs) | Done (#824): the [boot with ESDI_506.PDR](BENCH.md#boots-that-stopped-after-the-cd-rom-drive) no longer stops on a loaded host. Done (#NNN): [VFAT.VXD's directory calls](BENCH.md#directories-and-dos-programs-behind-vfatvxd) and DOS programs that use it hold the others for 4 to 38 ms, before up to 195. |
+| 2 | [G · storage](plan/vxd.md#g-storage-and-driver-packs) | Done (#824): the [boot with ESDI_506.PDR](BENCH.md#boots-that-stopped-after-the-cd-rom-drive) no longer stops on a loaded host. Done (#828): [VFAT.VXD's directory calls](BENCH.md#directories-and-dos-programs-behind-vfatvxd) and DOS programs that use it hold the others for 4 to 38 ms, before up to 195. |
 | 3 | [B18, B19 · installers](plan/games.md#b-games) | Tomb Raider II's `D:\DATA\SETUP.EXE` stops with "Error 106". Repeat LEGO Rock Raiders' own setup since WININIT.INI is served (#677), and compare its loading time with SE. |
 | 4 | [Control Panel](plan/shell.md#h-desktop-tools) | Tab and the arrow keys do not move between the controls of its pages. |
 | 5 | [I · speed on the 486](plan/hardware.md#i-performance) | What is still slower than SE: `GetTickCount` and very short strings. Compare each change with the [I09 reference](BENCH.md#i09-on-the-pinned-qemu). |

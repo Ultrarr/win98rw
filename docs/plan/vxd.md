@@ -151,7 +151,7 @@ An interrupt handler can signal a waiter but must never sleep.
 waits in reads, writes and commits, for up to 0.7 s on a slow USB disk and 2.3 s
 next to a DOS program. Done ([#812](https://github.com/Ultrarr/win98rw/pull/812)): ordinary builds run these calls on
 [a stack of their own](../cleanroom/ifsmgr.md#11-a-drivers-calls-on-a-stack-of-their-own),
-one call at a time. [Calls that read directories](../BENCH.md#directories-and-dos-programs-behind-vfatvxd) followed (#NNN). The conditions, with the [results](../BENCH.md#a-driver-that-waits-vfatvxd):
+one call at a time. [Calls that read directories](../BENCH.md#directories-and-dos-programs-behind-vfatvxd) followed (#828). The conditions, with the [results](../BENCH.md#a-driver-that-waits-vfatvxd):
 
 | Condition | Checked |
 |---|---|
