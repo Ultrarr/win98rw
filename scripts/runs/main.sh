@@ -51,6 +51,7 @@ main_log() {
     never '^DSTEST: FAIL'
     has 'DXTEST: PASS' 'DXTEST: video memory heap: [0-9]* surfaces: PASS' 'DXTEST: blitters forced by W98RW_DDCPU=pentium: PASS' \
         'DXTEST: windowed 16 bpp: PASS'
+        'DXTEST: frame counter: PASS'
     # HALTEST runs on W16DISP and twice on W16RECT, the second time in a
     # program that did not start the driver. All must pass, and only the
     # W16RECT runs check the return to the desktop

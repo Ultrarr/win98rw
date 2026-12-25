@@ -436,6 +436,18 @@ HRESULT ovl_changed(struct surface *s, int flipped); /* its pixels changed (flip
 void ovl_gone(struct surface *s);                   /* destroyed: hidden */
 void ovl_hide_all(void);                            /* a mode change */
 
+/* fps.c: the frame counter. Callers test dd_fps first. */
+#define FPS_SHOW 1
+#define FPS_REPORT 2
+extern int dd_fps;                                  /* 0: off */
+void fps_init(void);
+void fps_before_flip(struct surface *front, struct surface *back);
+void fps_flipped(struct surface *front);
+void fps_locked(struct surface *s, const RECT *r);  /* NULL: all */
+enum fps_how { FPS_DRAWN, FPS_BY_DC, FPS_CLEARED };
+void fps_updated(struct surface *s, const RECT *r, enum fps_how how);   /* NULL: what was locked */
+void fps_end(void);
+
 /* palette.c */
 #define DD_PAL_SIZES (DDPCAPS_1BIT | DDPCAPS_2BIT | DDPCAPS_4BIT | DDPCAPS_8BIT)
 HRESULT pal_create(struct ddraw *dd, int ver, DWORD flags, const PALETTEENTRY *e, IDirectDrawPalette **out);

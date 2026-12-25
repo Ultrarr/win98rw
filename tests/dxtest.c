@@ -9,7 +9,8 @@
  * too, for comparison: there it writes DXTEST.LOG instead of the debug
  * console. "DXTEST /T" runs the checks and exits; without /T it also
  * shows a few seconds of moving sprites at 640x480x16. Add /W to /T
- * for just the windowed primary checks at the current desktop depth.
+ * for just the windowed primary checks at the current desktop depth, or
+ * /F for the frame counter, which needs W98RW_FPS=3.
  * The exit code is the failed check, 0 = pass.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define COBJMACROS
@@ -127,6 +128,7 @@ static void fill(IDirectDrawSurface *s, RECT *r, DWORD c)
 #include "dxtest/clip.inc"
 #include "dxtest/flip.inc"
 #include "dxtest/palette.inc"
+#include "dxtest/framerate.inc"
 #include "dxtest/vram.inc"
 /* -------------------------------------------------------------- the demo */
 
@@ -488,6 +490,13 @@ void __stdcall start(void)
         DestroyWindow(win);
         if (!first_fail)
             note("windowed %d bpp: PASS", depth);
+        finish(first_fail);
+    }
+    if (test_mode && has(cmd, 'f')) {
+        t_framerate();
+        DestroyWindow(win);
+        if (!first_fail)
+            note("frame counter: PASS");
         finish(first_fail);
     }
     if (on_w98rw)

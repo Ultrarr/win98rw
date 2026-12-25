@@ -36,6 +36,7 @@ Tools:
 | Document | Tool |
 |---|---|
 | [dxlog.md](dxlog.md) | the call logger: stand-in DDRAW, DSOUND, DINPUT, DINPUT8 that log what a game asks of DirectX, on Windows 98 or win98rw |
+| [framerate.md](framerate.md) | the frame counter of full-screen programs: what counts as a frame, the report, the cost |
 | [ddraw-games.md](ddraw-games.md) | which DirectDraw features the tested games use (from call logs and their executables), and what that means for the next checks |
 | [winetest.md](winetest.md) | Wine's conformance tests for ddraw, dsound, d3d8 and d3d9: building them, the runner and its records, Windows 98 runs, what they find |
 
