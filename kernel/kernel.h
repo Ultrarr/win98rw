@@ -851,7 +851,12 @@ int input_irq12(void);                      /* 1 if the kernel's mouse driver to
 int input_mouse_on(void);
 u16 kdrv_lines(void);                       /* the IRQs ring-3 drivers took */
 int kdrv_has_wc_ranges(void);
-int kdrv_cache_range(u32 phys, u32 size, u32 type);   /* 1: write combining by MTRR */
+/* NTSTATUS values of the services that return one */
+#define STATUS_SUCCESS 0u
+#define STATUS_UNSUCCESSFUL 0xC0000001u
+#define STATUS_INVALID_PARAMETER 0xC000000Du
+#define STATUS_NOT_SUPPORTED 0xC00000BBu
+u32 kdrv_cache_range(u32 lo, u32 hi, u32 len, u32 type);   /* MEMORY_CACHING_TYPE by MTRR: an NTSTATUS */
 u32 kdrv_wc_bits(void);                     /* PTE bits for write-combined RAM (else uncached) */
 
 /* gart.c: AGP's GART through the chipset's miniport (docs/cleanroom/gart.md) */

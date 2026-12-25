@@ -405,14 +405,8 @@ static u32 vmd_tab[12];
 /* Display VxDs and AGP miniports ask the DirectDraw device for write
  * combining on their frame buffer: service 0 tells them it is there,
  * service 1 (C: PHYSICAL_ADDRESS low, high, length, MEMORY_CACHING_TYPE)
- * sets the caching of a physical range and returns an NTSTATUS. Write
- * combining (MmWriteCombined 2, MmUSWCCached 5) takes a free variable
- * MTRR; the other types keep what the range has (device memory is
- * uncached, RAM write-back), as NTKERN's service 10 does. */
-#define STATUS_SUCCESS 0u
-#define STATUS_UNSUCCESSFUL 0xC0000001u
-#define STATUS_NOT_SUPPORTED 0xC00000BBu
-#define STATUS_INVALID_PARAMETER 0xC000000Du
+ * sets the caching of a physical range through the variable MTRRs and
+ * returns an NTSTATUS (kdrv.c), as NTKERN's service 10 does. */
 
 static int dd_wc_enabled(void)
 {
@@ -421,7 +415,7 @@ static int dd_wc_enabled(void)
 }
 
 /* Service 0 is the mini-VDD's probe for physical write combining.
- * Keep the entry points linkable on older CPUs. Some callers check
+ * Service 1 stays linkable on older CPUs, where SE has none. Some callers check
  * carry, others check AX, before deciding whether to call service 1. */
 static void dd_version(struct sregs *f)
 {
@@ -441,13 +435,7 @@ static void dd_version(struct sregs *f)
  * restore ESP from their frame. */
 static u32 __attribute__((stdcall)) dd_cache_type(u32 lo, u32 hi, u32 len, u32 type)
 {
-    if (hi)
-        return STATUS_NOT_SUPPORTED;    /* above 4 GB, as SE */
-    if (!len || len - 1 > ~lo || type > 5)
-        return STATUS_INVALID_PARAMETER;
-    if (type == 2 || type == 5)
-        return dd_wc_enabled() && kdrv_cache_range(lo, len, 1) ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
-    return STATUS_SUCCESS;
+    return dd_wc_enabled() ? kdrv_cache_range(lo, hi, len, type) : STATUS_NOT_SUPPORTED;
 }
 
 struct ddb ddraw_ddb = { .req_device = 0x4A, .name = "DDRAW   " };

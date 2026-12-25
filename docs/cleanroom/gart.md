@@ -143,9 +143,9 @@ The kernel takes `PCI.VXD`'s part.
   as `GARTPhysAddress` (SE: E6000000h for the first page).
 - **PCI.DLL.** `PCIAllocatePages` gives physically contiguous zeroed
   pages, mapped uncached for `PCIPAGECACHEDISABLE` (the alignment is
-  taken as a page count). `PCISetPhysicalCacheTypeRange` sets write
-  combining through a variable MTRR for types 2 and 5 and accepts the
-  others.
+  taken as a page count). `PCISetPhysicalCacheTypeRange` follows
+  [SE's rules for a physical range](vxd-services.md#caching-of-a-physical-range).
+  Without MTRRs it refuses only write combining (our choice).
 - **Services.** `_GARTReserve` takes linear space from the VMM's
   reservation range and calls `GARTReserve`. `_GARTCommit` commits zeroed
   pages, user-writable, uncached (or write combining through the PAT for a

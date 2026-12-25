@@ -1813,8 +1813,7 @@ Our choices: EAX = 0410h for the version; the requests are synchronous
 (an event is set when the request is over, APC routines are not called,
 cancel has nothing to do); without NTOSKRNL there are no names or handles,
 and a work item runs in the caller; services 6, 11 and 13 return 0;
-`MmWriteCombined` (2) and `MmUSWCCached` (5) take a free variable MTRR,
-the other types succeed without a change.
+service 10 follows [section 17](#caching-of-a-physical-range).
 
 ### 16.1 Kernel functions by number (INT 2Eh in ring 0)
 
@@ -1907,19 +1906,54 @@ argument) as return address, EIP = CR2 = E2000000h. The Pentium MMX PCI
 profile has no MTRRs, so service 0 said no and the call never came.
 
 Our diagnostic override `W98RW_DDRAW_WC=0` withholds this optional
-capability independently of the CPU. Service 0 reports EAX = 0 and
-carry set. Service 1 still validates its arguments and rejects valid
-write-combining requests with STATUS_UNSUCCESSFUL.
+capability independently of the CPU: both services answer as on a
+processor without MTRRs.
 
 | Service | Ours |
 |---|---|
-| 0 `Get_Version` | EAX = 0101h (as SE), CF clear if the processor supports variable write-combining MTRRs. Otherwise EAX = 0, CF set (our choice; SE without MTRRs not measured). |
-| 1 (low, high, length, type) | type 2 or 5 (`MmUSWCCached`): write combining through a free variable MTRR (aligned power of two, as for NTKERN), `STATUS_SUCCESS`, else `STATUS_UNSUCCESSFUL` (no MTRRs: 486, Pentium, Pentium MMX); types 0, 1, 3, 4: `STATUS_SUCCESS`, nothing changes (device memory stays uncached, RAM write-back; our choice, as NTKERN); a high dword other than 0: `STATUS_NOT_SUPPORTED` (C00000BBh, as SE); a length of 0, a range past 4 GB or a type above 5: `STATUS_INVALID_PARAMETER` (C000000Dh, our choice). Pops its arguments. |
+| 0 `Get_Version` | EAX = 0101h, CF clear if the processor supports variable write-combining MTRRs. Otherwise EAX = 0, CF set. Both as SE. |
+| 1 (low, high, length, type) | [the rules below](#caching-of-a-physical-range). Without MTRRs `STATUS_NOT_SUPPORTED`. Pops its arguments. |
 
 The rest of the table logs "not implemented" with carry set. DIOCTEST
 checks both results of service 0 against the processor and still calls
 service 1 on a CPU without MTRRs. That entry stays linkable. A PAT
 entry for one mapping cannot change a physical range for every mapping.
+
+#### Caching of a physical range
+
+Measured on Windows 98 SE with `DIOCTEST /P`, `/P /O` and `/P /N` on
+25 December 2026 (S3 Trio64V2/DX PCI in 86Box, the [three
+boards](../testing/s3.md#write-combining-with-and-without-mtrrs-e01)):
+the NTSTATUS of each call and the variable MTRRs after it. DDRAW's
+service 1 and NTKERN's service 10 give the same answers and the same
+MTRRs on the Pentium II. win98rw does the same in `kdrv_cache_range`
+(`kernel/kdrv.c`).
+
+| Request | Answer | MTRRs |
+|---|---|---|
+| type 0 `MmNonCached` | success | the range becomes uncached (type 0), also when it was write combining |
+| type 1 `MmCached` | success | write back (6) |
+| type 2 `MmWriteCombined` | success | write combining (1) |
+| types 3, 4, 5, 7 | `STATUS_INVALID_PARAMETER` (C000000Dh) | unchanged |
+| type 6 | success | unchanged |
+| length 0 | success | unchanged |
+| address or length not a multiple of 4 KiB, a high dword | `STATUS_NOT_SUPPORTED` (C00000BBh) | unchanged |
+| more MTRRs needed than there are | `STATUS_UNSUCCESSFUL` (C0000001h) | unchanged |
+| any, without MTRRs (486, Pentium MMX) | NTKERN: `STATUS_NOT_SUPPORTED`; DDRAW has no service 1 | none |
+
+- The request replaces what the range had. Ranges in its way are cut,
+  the BIOS's range for the memory too, and neighbours of one type join.
+- Each range takes one MTRR per aligned power of two in it: 3 MiB take
+  two, 2 MiB at an odd MiB two, 1 MiB uncached inside 4 MiB write
+  combining makes 1 + 1 + 2 MiB. The MTRRs are sorted by address.
+- Which error wins when several apply was not measured, except that
+  without MTRRs type 7 also gives C00000BBh.
+
+Without MTRRs service 0 on SE returns EAX = 0 with carry set, also while
+a program holds a DirectDraw object, and a call of service 1 stops the
+system with "Invalid VxD dynamic link call ... to device 004A, service
+1". Display VxDs ask service 0 first. Our service 1 stays linkable there
+and refuses (our choice).
 
 On the [86Box 486 PCI control](../testing/s3.md)
 S3.VXD queried service 0 before asking for type 2 on the 2 MiB frame

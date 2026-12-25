@@ -42,6 +42,14 @@
 ;      selector); after that the page may be a DeviceIoControl buffer
 ;   11 wait for a global time-out to signal a semaphore, return the
 ;      number of signals since this load (one dword)
+;   13 one call of the DirectDraw device's service 1 and the variable
+;      MTRRs after it. Input: address, length, type and 0 (4 dwords; 1 in
+;      the last asks NTKERN's service 10 instead), or nothing for the
+;      MTRRs alone. Output (20 dwords): the NTSTATUS, the
+;      argument bytes left on the stack (-1: the device has no such
+;      service, as DDRAW on Windows 98 SE without MTRRs), MTRRCAP and MTRRdefType (0 on a
+;      processor without MTRRs), then the low dwords of eight base and
+;      mask pairs
 ;   else EAX = 1 (ERROR_INVALID_FUNCTION)
 ; The counters live in the VxD, so they start again at every load.
 ; Built with NASM -f elf32 and tools/mkvxd.py --dynamic.
@@ -73,6 +81,7 @@ SHELL_ID                equ 17h
 VWIN32_ID               equ 2Ah
 VTD_ID                  equ 05h
 DDRAW_ID                equ 4Ah
+NTKERN_ID               equ 4Bh
 VMD_ID                  equ 0Ch
 V86MMGR_ID              equ 06h
 VMM_ID                  equ 01h
@@ -165,6 +174,8 @@ dioc:
         je      waitsvc
         cmp     eax, 12
         je      .regs
+        cmp     eax, 13
+        je      wcsvc
         mov     eax, 1                  ; ERROR_INVALID_FUNCTION
         jmp     .out
 .open:
@@ -269,6 +280,13 @@ dioc:
         neg     eax
         mov     [edi + 4], eax
         push    esi
+        mov     dword [edi + 8], -1     ; no service 1 (SE without MTRRs)
+        mov     dword [edi + 12], -1
+        mov     dword [edi + 20], 0
+        mov     eax, DDRAW_ID
+        call    services
+        cmp     eax, 1
+        jbe     .ddcap
         ; ESP is kept aside around each call, so the result holds both
         ; when the service pops its arguments and when the caller must
         mov     [ddesp], esp
@@ -289,31 +307,9 @@ dioc:
         VxDCall DDRAW_ID, 1
         mov     esp, [ddesp]
         mov     [edi + 12], eax
-        ; Independently determine whether a variable WC range is possible.
+.ddcap: ; Independently determine whether a variable WC range is possible.
         mov     dword [edi + 16], 0
-        pushfd
-        pop     eax
-        mov     ecx, eax
-        xor     eax, 1 << 21            ; can the ID flag change on this 486?
-        push    eax
-        popfd
-        pushfd
-        pop     eax
-        push    ecx
-        popfd
-        xor     eax, ecx
-        test    eax, 1 << 21
-        jz      .dddone
-        xor     eax, eax
-        cpuid
-        test    eax, eax
-        jz      .dddone
-        mov     eax, 1
-        cpuid
-        test    edx, 1 << 12            ; MTRR
-        jz      .dddone
-        mov     ecx, 0FEh               ; MTRRCAP
-        rdmsr
+        call    mtrrcap
         test    eax, 400h               ; WC type
         jz      .dddone
         test    al, al                  ; variable ranges
@@ -353,6 +349,121 @@ dioc:
         pop     ebx
         clc
         ret
+
+; EAX = MTRRCAP, 0 on a processor without MTRRs; EBX, ECX, EDX change
+mtrrcap:
+        pushfd
+        pop     eax
+        mov     ecx, eax
+        xor     eax, 1 << 21            ; can the ID flag change on this 486?
+        push    eax
+        popfd
+        pushfd
+        pop     eax
+        push    ecx
+        popfd
+        xor     eax, ecx
+        test    eax, 1 << 21
+        jz      .none
+        xor     eax, eax
+        cpuid
+        test    eax, eax
+        jz      .none
+        mov     eax, 1
+        cpuid
+        test    edx, 1 << 12            ; MTRR
+        jz      .none
+        mov     ecx, 0FEh               ; MTRRCAP
+        rdmsr
+        ret
+.none:  xor     eax, eax
+        ret
+
+; EAX = how many services device EAX has, 0 without the device
+services:
+        push    ecx
+        push    edi
+        xor     edi, edi
+        VxDCall VMM_ID, 146h            ; Get_DDB: ECX = the DDB or 0
+        xor     eax, eax
+        jecxz   .no
+        mov     eax, [ecx + 34h]        ; DDB_Service_Table_Size
+.no:    pop     edi
+        pop     ecx
+        ret
+
+; code 13 (ESI = DIOCParams; ends at dioc.out)
+wcsvc:
+        mov     eax, 122
+        cmp     dword [esi + DP_cbOutBuffer], 80
+        jb      dioc.out
+        push    esi
+        mov     edi, [esi + DP_lpvOutBuffer]
+        xor     eax, eax
+        mov     ecx, 20
+        push    edi
+        rep stosd
+        pop     edi
+        cmp     dword [esi + DP_cbInBuffer], 16
+        jb      .mtrrs
+        dec     dword [edi + 4]
+        mov     ebx, [esi + DP_lpvInBuffer]
+        cmp     dword [ebx + 12], 0
+        jne     .ntkern
+        mov     eax, DDRAW_ID
+        call    services
+        cmp     eax, 1
+        jbe     .mtrrs
+        mov     [ddesp], esp
+        push    dword [ebx + 8]         ; the type
+        push    dword [ebx + 4]         ; the length
+        push    dword 0
+        push    dword [ebx + 0]         ; the address
+        VxDCall DDRAW_ID, 1
+        jmp     .called
+.ntkern:
+        mov     eax, NTKERN_ID
+        call    services
+        cmp     eax, 10
+        jbe     .mtrrs
+        mov     [ddesp], esp
+        push    dword [ebx + 8]
+        push    dword [ebx + 4]
+        push    dword 0
+        push    dword [ebx + 0]
+        VxDCall NTKERN_ID, 10           ; _NtKernSetPhysicalCacheTypeRange
+.called:
+        mov     ecx, [ddesp]
+        sub     ecx, esp
+        mov     esp, [ddesp]
+        mov     [edi + 0], eax
+        mov     [edi + 4], ecx
+.mtrrs: call    mtrrcap
+        mov     [edi + 8], eax
+        test    eax, eax
+        jz      .done
+        movzx   ebx, al                 ; the variable ranges, at most 8
+        cmp     ebx, 8
+        jbe     .def
+        mov     ebx, 8
+.def:   mov     ecx, 2FFh               ; MTRRdefType
+        rdmsr
+        mov     [edi + 12], eax
+        add     ebx, ebx
+        mov     esi, 0
+.next:  cmp     esi, ebx
+        jae     .done
+        lea     ecx, [esi + 200h]       ; MTRRphysBase0, Mask0, Base1, ...
+        rdmsr
+        mov     [edi + esi*4 + 16], eax
+        inc     esi
+        jmp     .next
+.done:
+        pop     esi
+        mov     ebx, [esi + DP_lpcbBytesReturned]
+        mov     dword [ebx], 80
+        xor     eax, eax
+        jmp     dioc.out
 
 ; code 6 (ESI = DIOCParams; ends at dioc.out)
 vmmsvc:

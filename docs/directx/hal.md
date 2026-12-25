@@ -327,9 +327,9 @@ vendor entry of INT 2Fh AX=168Ah "W98RW") for what it cannot do there:
 Write combining uses the PAT where the CPU has one (Pentium III, Pentium M
 and later): the kernel makes entry 1 write combining the first time a
 driver asks, so only pages asked for it get it. Without a PAT (Pentium
-Pro, Pentium II) it takes a free variable MTRR for the range rounded up to
-a power of two, which the start must be aligned to (frame buffers are).
-With neither (486, Pentium, Pentium MMX), or with no free MTRR, the memory
+Pro, Pentium II) it takes variable MTRRs, one for each aligned power of two
+in the range. With neither (486, Pentium, Pentium MMX), or with too few
+free MTRRs, the memory
 is mapped uncached and 40Ch says so.
 
 KDRVTEST checks all of it in CI: the Cirrus card's frame buffer in the
