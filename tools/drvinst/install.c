@@ -29,6 +29,7 @@
 #include "dosedit.h"
 #include "../../common/reg.h"
 #include "../../common/stdvga.h"
+#include "../../common/monitor.h"
 #include "../../common/dispdrv.h"
 #include "../../common/ini.h"
 #include "../../common/regstore.h"
@@ -1107,9 +1108,10 @@ const char *drv_install(struct drv_ctx *c, const struct drv_model *m, const char
     }
     char full[200];
     snprintf(full, sizeof full, CLASS_KEY "\\%s", dk);
-    /* the kernel's standard display adapter (stdvga.h) leaves nothing
-     * behind in the key the new driver takes over */
-    if (drv && stdvga_is(drv) && reg_open(hklm, full, 0))
+    /* the kernel's standard display adapter (stdvga.h) and generic
+     * monitor (monitor.h) leave nothing behind in the key the new driver
+     * takes over */
+    if (drv && (stdvga_is(drv) || monitor_is_generic(drv)) && reg_open(hklm, full, 0))
         reg_delete_key(reg_open(hklm, full, 0));
     struct rkey *hkr = reg_open(hklm, full, 1);
     if (!ek || !hkr)
@@ -1145,8 +1147,11 @@ const char *drv_install(struct drv_ctx *c, const struct drv_model *m, const char
     reg_set_str(ek, "Driver", dk);
     /* what an enumerator (ISA Plug and Play, a driver with nodes of its
      * own) says the device is stays */
-    if (!c->instance || !reg_str(ek, "HardwareID"))
+    int monitor = ieq(cls, "Monitor");
+    if (!c->instance || !reg_str(ek, "HardwareID") || monitor)
         reg_set_str(ek, "HardwareID", hwid);
+    if (monitor)                        /* the EDID's name is for a generic monitor only, as on Windows 98 SE */
+        reg_delete_value(ek, "FriendlyName");
     reg_set_str(ek, "DeviceDesc", m->desc);
     reg_set_str(ek, "Mfg", m->mfg);
     legacy_resources(c, ek, m->section, hwid);

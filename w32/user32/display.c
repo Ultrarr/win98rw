@@ -162,11 +162,12 @@ EXPORT BOOL WINAPI EnumDisplaySettingsExA(LPCSTR dev, DWORD mode, DEVMODEA *dm, 
     return EnumDisplaySettingsA(dev, mode, dm);
 }
 
-/* The display adapter's hardware key (below HKLM\Enum) and driver key
- * (below Services\Class): the Configuration Manager node whose hardware
- * key is of class Display, as the kernel writes it (docs/cleanroom/
- * configmg.md). 0 if there is none. */
-static int display_keys(char *hw, DWORD nhw, char *drv, DWORD ndrv)
+/* The hardware key (below HKLM\Enum) and driver key (below
+ * Services\Class) of the display adapter or its monitor: the
+ * Configuration Manager node whose hardware key is of class Display or
+ * Monitor, as the kernel writes it (docs/cleanroom/configmg.md). 0 if
+ * there is none. */
+static int device_keys(const char *what, char *hw, DWORD nhw, char *drv, DWORD ndrv)
 {
     static const char nodes[] = "Config Manager\\Enum";
     char node[32], path[300], cls[16];
@@ -176,7 +177,7 @@ static int display_keys(char *hw, DWORD nhw, char *drv, DWORD ndrv)
         if (!reg_str(HKEY_DYN_DATA, path, "HardWareKey", hw, nhw) || strlen(hw) + 6 >= sizeof path)
             continue;
         snprintf_(path, sizeof path, "Enum\\%s", hw);
-        found = reg_str(HKEY_LOCAL_MACHINE, path, "Class", cls, sizeof cls) && !stricmp_(cls, "Display") &&
+        found = reg_str(HKEY_LOCAL_MACHINE, path, "Class", cls, sizeof cls) && !stricmp_(cls, what) &&
                 reg_str(HKEY_LOCAL_MACHINE, path, "Driver", drv, ndrv);
     }
     return found;
@@ -185,18 +186,31 @@ static int display_keys(char *hw, DWORD nhw, char *drv, DWORD ndrv)
 /* The one display adapter. As on Windows 98 SE, DeviceString is its
  * driver's description, DeviceID its hardware key and DeviceKey its driver
  * key, and the adapter is VGA compatible (docs/cleanroom/configmg.md). With the
- * adapter's name the call describes its monitor instead: the one Windows 98
- * SE has when none was recognised, "Default Monitor". */
-#define MONITOR_KEY "System\\CurrentControlSet\\Services\\Class\\Monitor\\0001"
+ * adapter's name the call describes its monitor instead: the name from
+ * its EDID, or its driver's; "Default Monitor" when there is none. */
 static void monitor_device(LPCSTR adapter, PDISPLAY_DEVICEA d)
 {
+    char hw[200] = "MONITOR\\DEFAULT_MONITOR\\0001", drv[64] = "Monitor\\0001", name[128] = "", path[212];
+    HMODULE a = reg_begin();
+    if (a) {
+        char h[200], v[64];
+        if (device_keys("Monitor", h, sizeof h, v, sizeof v)) {
+            strncpy_(hw, h, sizeof hw);
+            strncpy_(drv, v, sizeof drv);
+            snprintf_(path, sizeof path, "Enum\\%s", hw);
+            if (!reg_str(HKEY_LOCAL_MACHINE, path, "FriendlyName", name, sizeof name) &&
+                !reg_str(HKEY_LOCAL_MACHINE, path, "DeviceDesc", name, sizeof name))
+                name[0] = 0;
+        }
+        reg_end(a);
+    }
     strncpy_(d->DeviceName, adapter, sizeof d->DeviceName);
     strncpy_(d->DeviceName + strlen(d->DeviceName), "\\Monitor1", sizeof d->DeviceName - strlen(d->DeviceName));
-    strncpy_(d->DeviceString, "Default Monitor", sizeof d->DeviceString);
+    strncpy_(d->DeviceString, name[0] ? name : "Default Monitor", sizeof d->DeviceString);
     d->StateFlags = DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE | DISPLAY_DEVICE_VGA_COMPATIBLE;
     if (d->cb >= sizeof *d) {
-        strncpy_(d->DeviceID, "MONITOR\\DEFAULT_MONITOR\\0001", sizeof d->DeviceID);
-        strncpy_(d->DeviceKey, MONITOR_KEY, sizeof d->DeviceKey);
+        strncpy_(d->DeviceID, hw, sizeof d->DeviceID);
+        snprintf_(d->DeviceKey, sizeof d->DeviceKey, "System\\CurrentControlSet\\Services\\Class\\%s", drv);
     }
 }
 
@@ -218,7 +232,7 @@ EXPORT BOOL WINAPI EnumDisplayDevicesA(LPCSTR device, DWORD i, PDISPLAY_DEVICEA 
     HMODULE a = reg_begin();
     if (!a)
         return TRUE;
-    int found = display_keys(hw, sizeof hw, drv, sizeof drv);
+    int found = device_keys("Display", hw, sizeof hw, drv, sizeof drv);
     if (found) {
         snprintf_(key, sizeof key, "System\\CurrentControlSet\\Services\\Class\\%s", drv);
         if (reg_str(HKEY_LOCAL_MACHINE, key, "DriverDesc", desc, sizeof desc))

@@ -237,10 +237,13 @@ returned in BX). Functions (numbers in `minivdd.h`):
 | 82h | VDD_SAVE_DRIVER_STATE | after the driver set its mode: the VDD records the hardware state (mini-VDD SAVE_REGISTERS (8)) |
 | 83h | VDD_REGISTER_DISPLAY_DRIVER_INFO | forwarded to the mini-VDD's REGISTER_DISPLAY_DRIVER (0) with the caller's client registers; what goes in and out is agreed between the two vendor pieces |
 | 84h | VDD_REGISTER_SSB_FLAGS | |
-| 85h | VDD_GET_DISPLAY_CONFIG | ES:DI = `DISPLAYINFO` buffer, ECX = its size, EBX = 1 for the primary. Returns the [mode, monitor and desktop fields](#displayinfo-on-windows-98-se) that fit. `diInfoFlags` marks invalid fields. |
+| 85h | VDD_GET_DISPLAY_CONFIG | ES:DI = `DISPLAYINFO` buffer, ECX = its size, EBX = 1 for the primary. Returns the [mode, monitor and desktop fields](#displayinfo-on-windows-98-se) that fit. `diInfoFlags` marks invalid fields. The monitor's numbers follow the adapter's `RefreshRate`, see [Monitor data](#monitor-data). |
 | 86h, 87h | VDD_PRE_MODE_CHANGE, VDD_POST_MODE_CHANGE | around the driver's own mode set: the mini-VDD gets PRE/POST_CRTC_MODE_CHANGE (28, 29) |
 | 88h | VDD_SET_USER_FLAGS | |
 | 89h | VDD_SET_BUSY_FLAG_ADDR | where the driver's busy flag lives, so the VDD waits for the accelerator before saving the screen |
+| 8085h | VDD_GET_DISPLAY_CONFIG2 | Windows 98: as 85h, but the [monitor's numbers](#monitor-data) are given whatever `RefreshRate` says |
+| 8Dh | VDD_OPEN | Windows 98: ES:EDI = a name, EDX = 1 (must exist) or 2 (enumerate). See [Observed](#5-observed) for the forms display drivers use |
+| 8Ah, 8Bh, 8Ch, 8Eh, 8Fh, 90h, 91h | VDD_VBE_PM, VDD_ENABLE, VDD_GETMEMBASE, VDD_CLOSE, VDD_OPEN_KEY, VDD_SET_POWER_STATE, VDD_GET_POWER_STATE_CAPS | Windows 98 names from the DDK's `minivdd.h`. From 8Bh on EAX = 0 is success, -1 failure and the function number "not supported" |
 
 Unknown functions return with EAX unchanged (the driver treats "EAX =
 function" as failure, see 80h).
@@ -337,8 +340,11 @@ block stays untouched (a VRAM dump after LOSTPROBE).
   it go on (our choice: 1). `ATIR3.DRV` calls it too. With EAX = n > 1
   it then calls API **8Bh** with EBX = n and EDX = FFh, so 8Dh reports a
   count of something and 8Bh asks about the units after the first; 1
-  means one unit and no 8Bh call. The exact meaning is still to be found
-  (**(verify)**: Windows 98 DDK `minivdd.h`).
+  means one unit and no 8Bh call. `minivdd.h` names them VDD_OPEN and
+  VDD_ENABLE. On SE (Rage Pro AGP) the 16-bit display code outside the
+  ATI driver calls 8Dh with ECX = 20h, EDX = 2 and gets 1, and then 8Fh
+  (VDD_OPEN_KEY) with ECX = 4 and EDX = 0 or 1, which gives 0; win98rw's
+  own 16-bit code makes no such calls.
 - API 85h with ECX = 4Ah occurs on both ATI and Cirrus. The earlier
   50-byte limit avoided a fault on return. See the stack test below.
   `diDevNodeHandle` must be the display adapter's devnode. The ATI
@@ -415,8 +421,7 @@ BASE, zero padded in both cases. Each matched `DEFAULT\drv` under
 the adapter's display class key. Both win98rw entry points now read
 that value for the enabled display node, even before mini-VDD PnP.
 Missing, empty or oversized names and disabled or absent adapters
-retain `DISPLAY`. We use the mode dimensions for the desktop and
-still mark monitor data invalid.
+retain `DISPLAY`. We use the mode dimensions for the desktop.
 
 On the BASE installation the monitor limits were 30–115 kHz and
 45–125 Hz, with refresh bounds 59–125 Hz and positive sync polarities.
@@ -430,8 +435,9 @@ the DAL queries. This only tests the contents of the 85h reply.
 `VDDPROBE.EXE` (`tools/vddprobe`, Win16) repeats the call on the AGP
 board and adds the functions BASE calls around `DDHAL_SetInfo`. On SE
 the 85h reply with ECX = 4Ah matched the PCI result above (flags 0,
-refresh 59–125 Hz, monitor node, `++` polarities); win98rw returns
-flags C0h and no monitor data. Function BFh, which BASE calls once per
+refresh 59–125 Hz, monitor node, `++` polarities), and so does
+win98rw's with the [monitor's devnode](configmg.md#the-monitors-devnode).
+Function BFh, which BASE calls once per
 mode with EBX = 1 and ECX = 4Ah, is not provided by the SE VDD either:
 all registers come back unchanged with carry clear and the buffer is
 untouched, as on win98rw (and C0h behaves the same). 8Dh from a
@@ -455,6 +461,133 @@ this layout and read the last DWORD immediately on return. It was
 480 including a zero high word. In win98rw the DPMI host now takes
 the return from the client frame before writing an overlapping
 reply. For other buffers the stub still returns with RETF.
+
+#### The mode fields
+
+On SE the mode fields come from `HKCC\Display\Settings` at every call,
+not from the mode on the screen. While a program shows a temporary mode
+(`ChangeDisplaySettings` with `CDS_FULLSCREEN`), 85h still describes the
+mode of the registry. Values missing there give:
+
+| Missing | EAX | Reply |
+|---|---|---|
+| `Resolution` | FFFFFFFFh | flag 10h, size 0x0 |
+| `BitsPerPixel` | FFFFFFFFh | flag 8, depth 0 |
+| `DPILogicalX` or `DPILogicalY` | 0 | flag 20h |
+
+While the driver's `ValidateMode` runs, the settings hold the mode being
+validated: BASE calls 85h once for each mode and reads that mode's size
+and refresh limits (720x480, 768x576 and so on).
+
+Ours: the kernel keeps the mode in its own [override](#7-our-choices-for-the-first-version),
+not in the registry, so 85h always has a mode and gives the one GDI32 is
+setting. GDI32 names the mode with vendor call 17h around each
+`ValidateMode`, so the driver sees the same limits as on SE.
+
+### Monitor data
+
+Measured on 25 December 2026 on 86Box (Rage Pro PCI and AGP, BASE and
+ATIR3) with chosen registry values and EDID blocks; each case is a
+restart and a read of 85h and 8085h with [VDDPROBE](../testing/display-ids.md#the-monitor).
+The code is `common/monitor.c`, its host test `test_monitor` in
+[cfgtest.c](../../tests/host/cfgtest.c).
+
+The fields of `DISPLAYINFO` (`minivdd.h`) and the flags for them:
+
+| Offset | Field |
+|---|---|
+| 32, 34 | highest and lowest refresh rate at this resolution, Hz |
+| 36, 38 | lowest and highest horizontal rate, kHz |
+| 40, 42 | lowest and highest vertical rate, Hz |
+| 44 | the monitor's devnode |
+| 48, 49 | horizontal and vertical sync polarity, `+` or `-` |
+
+| Flag | Meaning |
+|---|---|
+| 40h | there is no monitor devnode |
+| 80h | the monitor's ranges are not valid |
+| 100h | the adapter's `RefreshRate` turns the monitor's numbers off |
+| 200h | only the highest refresh rate (offset 32) is valid |
+
+The devnode is given whenever there is one, whatever the flags.
+
+**RefreshRate.** 85h first reads `DEFAULT\RefreshRate` below the
+adapter's driver key. BASE's INF writes `-1`, ATIR3's `0`.
+
+| `RefreshRate` | Reply |
+|---|---|
+| a number above 0 (`075` is 75) | flags 280h, highest refresh = the number, the rest 0 |
+| `-1` | the monitor's data |
+| `0`, missing, below -1, or not just a number (`60,72`, `75.5`, ` 75`, `optimal`) | flags 180h if the monitor has valid ranges, else 380h; the numbers are 0 |
+
+8085h acts as if the value were `-1`.
+
+**The monitor's data.** With valid ranges the flags are 0 and all fields
+are set. Without them, but with an EDID, the flags are 280h and the
+highest refresh is the highest [EDID timing](#edid-timings) at the
+resolution, or 0 if it has none. With neither the flags are 80h and all
+numbers 0.
+
+**Which ranges.** The monitor's driver key may have
+`MODES\width,height` keys with `Mode1`, `Mode2` and so on. Its key with
+the width nearest to the mode's is used: the height does not matter, and
+the first key wins a tie. The values are read from `Mode1` until one is
+missing. If there are no such keys, or the chosen one has no `Mode1`,
+`MonitorRanges` in the monitor's hardware key is used.
+
+**The range string** is `hlo-hhi,vlo-vhi,hpol,vpol` in kHz and Hz, such as
+`30-115,45-125,+,+`. Fractions are cut off (`61.9` is 61). A part with a
+single number sets only the upper limit; the lower one is 0. The
+polarity is the character itself.
+
+**The refresh limits.** `lines` is the height times 1.05 up to 600 lines,
+and times 1.08 above:
+
+- lowest = the larger of `hlo * 1000 / lines` and `vlo`,
+- highest = the smaller of `hhi * 1000 / lines` and `vhi`,
+
+both rounded down. With several `ModeN` the lowest and highest of all are
+taken, while the ranges and polarities are those of the last one. The EDID
+timings of exactly this resolution then widen the limits. Finally, if the
+lowest is above the highest it becomes the highest: `30-35,50-90` at
+1024x768 gives 42-42, and 50-60 with a 60 Hz timing in the EDID.
+
+#### EDID timings
+
+- Bytes 35 to 37, the established timings; 1024x768 interlaced counts as
+  43 Hz.
+- The standard timings: width `(b + 31) * 8`, height by the aspect bits,
+  refresh 60 + the low five bits.
+- The detailed timings: pixel clock / (total width * total height),
+  rounded down. The interlace flag is not looked at.
+
+The checksum is not checked. The range descriptor (FDh) is not read here:
+it becomes `MonitorRanges` when the monitor is
+[found](configmg.md#the-monitors-devnode).
+
+Ours: on SE a malformed range string gives numbers from memory, and one
+with spaces hung the test. We ignore a malformed string as if it were
+missing, allow blanks, and give 0 for a missing polarity.
+
+### BASE's queries before DDHAL_SetInfo
+
+On SE with BASE on the Rage Pro AGP (P3B-F, the C06b profile) every call
+of the VDD's entry was logged by a patched 86Box, which reads only the
+registers at the entry and at the return. After its 85h call the driver
+makes these 83h queries, n standing for ECX = 475C0000h + n:
+
+0, 1, 2, 3, 15h, (85h), 5, (85h), 18h (EAX = 0), 11h (EDI 5 becomes 1),
+(80h with 4B000h), 4, (86h), 0Ah, 13h (EDI 0 becomes 1), 13h with
+EBX = 800000h (EAX = the driver's DS), (87h), 16h (ECX = 3).
+
+win98rw makes the same calls in the same order with the same results,
+apart from selectors, devnode handles and linear addresses. Query 5 also
+returns the LDT's limit, 2FFFh on SE and 1FFFh here, and after query 4
+carry is set on SE and clear here; neither changed what the driver did
+next. The monitor's fields of 85h were the only other difference. BASE does
+not call 8085h.
+
+### 8Dh on a running desktop
 
 API 8Dh returned zero on this already running desktop. Returning
 zero at startup in win98rw stopped BASE before its first 85h call.
@@ -541,7 +674,10 @@ info flags C0h, that is MONITOR_DEVNODE_NOT_ACTIVE (40h) and
 MONITOR_INFO_NOT_VALID (80h) in the DDK's `minivdd.h` names, and both
 refresh limits zero. The driver name was `ATI2DRAG.DRV`, the mode
 640×480×8 and the desktop 280h × 1E0h. win98rw
-now gives the same flags and zero limits when it has no monitor data.
+gives the same flags and zero limits without a monitor node, which it
+only lacks when there is no display adapter or no registry: otherwise a
+silent monitor is the [Default Monitor](configmg.md#the-monitors-devnode)
+with flags 80h, or 380h, as on SE after its monitor detection.
 
 With the six answers above, the mini-VDD's PNP_NEW_DEVNODE work
 (registry, PCI reads at 2 and 1Ah, the MMLIB block, PLL reads and the

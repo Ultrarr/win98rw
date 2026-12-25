@@ -41,7 +41,7 @@ elif [[ $tests == *R* ]]; then
     cd="driver=raw,file.driver=blkdebug,file.config=$tmp/blkdebug,file.image.filename=$tmp/discs/a.iso"
 fi
 timed "$machine_cpu" "$machine_ram" '' "$log" -monitor "unix:$tmp/mon,server,nowait" \
-    -drive "$ide,file=$img,index=0" -drive "$cd,if=ide,index=2,media=cdrom,readonly=on"
+    -drive "$disk,index=0" -drive "$cd,if=ide,index=2,media=cdrom,readonly=on"
 until [[ -S $tmp/mon ]]; do sleep 0.1; done
 python3 "$root/tools/cdswap/cddrive.py" "$log" "$tmp/discs" "$tmp/mon" --qemu ide1-cd0 \
     --limit "${LIMIT:-600}" --stall "${STALL:-12}" > "$tmp/drive.log"

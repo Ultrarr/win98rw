@@ -466,6 +466,21 @@ static int vdd_mode(int w, int h, int bpp)
     return display_depth && display_depth((DWORD)bpp);
 }
 
+/* The mode ValidateMode is about: the driver may ask the VDD for the
+ * monitor's data at it (ATI2DRAE.DRV does). Windows 98 SE has the mode in
+ * the registry then. w 0: back to the desktop's. */
+void disp_ask_mode(int w, int h, int bpp)
+{
+    if (!display_mode)
+        return;
+    if (w)
+        display_mode((DWORD)w, (DWORD)h, (DWORD)bpp);
+    else if (asked_w)
+        display_mode((DWORD)asked_w, (DWORD)asked_h, (DWORD)asked_bpp);
+    else
+        display_depth(0);
+}
+
 static void clear_screen(void) { memset(screen.bits, 0, (unsigned)(screen.pitch * screen.h)); }
 
 void disp_init(void)

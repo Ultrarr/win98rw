@@ -1086,6 +1086,12 @@ Keep the ordinary desktop disk for W32PROBE. For DISKBG prepare a
 second disk with room for over 18 MiB of test data. Use a fresh output
 directory for every series.
 
+`diskbg.sh`, `cdpage.sh` and `wndgap.sh` start QEMU with `cache=unsafe`, so that a FLUSH CACHE of the
+guest does not [wait for the host's disk](../BENCH.md#the-host-behind-a-flush). A probe started
+in another way needs it too, on a disk that is thrown away afterwards. To see what the host adds, let `QEMU=` point to a script that
+runs `strace -D -f -T -e trace=fdatasync -o FILE qemu-system-i386 "$@"`. strace slows
+the disk down, so take only the times of `fdatasync` from such a run.
+
 ```sh
 set -e
 b=build/waits
@@ -1501,7 +1507,8 @@ timer. Then another thread closes the file, uses its handle again, writes
 on or ends the caller during a flush (`during=1` says that it got to run). The script stops
 the machine without a shutdown, runs `fsck.fat` and lets a second boot read all files (`VERIFY=0` leaves that out).
 Require `FLUSHGAP verify done` and no `FAIL`. `B=` picks the build, `EXE=` the probe for an older one and `RAM=` the MiB.
-Compare the sums of write and flush in pairs of runs. The probe also runs on
+Compare the sums of write and flush in pairs of runs. `ARGS=small VERIFY=0` only writes one file of 32 KiB and
+flushes it, 100 times alone and 100 times next to the peer, and prints the median, the 90th percentile and the longest flush. The probe also runs on
 Windows 98 from the StartUp group, its lines go to port E9h. [Results](../BENCH.md#h02b-flush-in-the-background).
 
 ### Writing files

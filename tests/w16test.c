@@ -994,6 +994,27 @@ void __stdcall start(void)
     /* DISPLAYINFO: size, flags, devnode (2 words), name (8), x, y, dpi, planes/bpp */
     if (dinfo[0] < 50 || dinfo[12] == 0 || dinfo[13] == 0 || (dinfo[15] >> 8) == 0)
         fail(13, "VDD_GET_DISPLAY_CONFIG", dinfo[12] | (u32)dinfo[13] << 16);
+    /* the monitor (docs/cleanroom/vdd.md, "Monitor data"): with a node 85h
+     * has its rates or says why not, and 8085h does not look at the
+     * driver's RefreshRate, which QEMU's card without one has not */
+    if (dinfo[22] | dinfo[23]) {
+        if ((dinfo[1] & 0x40) || (!(dinfo[1] & 0x80) && (!dinfo[16] || dinfo[17] > dinfo[16])))
+            fail(129, "VDD_GET_DISPLAY_CONFIG with a monitor", dinfo[1]);
+        u16 was = dinfo[1];
+        rg = (struct w16regs){ 0x8085, 1, 50, 0, 0, 0, 0, 0 };
+        rg.es = (u16)(W16_MapLS(dinfo, sizeof dinfo) >> 16);
+        W16_CallProc((es << 16) | (di & 0xFFFF), 0, 0, &rg);
+        if (dinfo[0] != 50 || (dinfo[1] & 0x140) || dinfo[17] > dinfo[16] || (!(was & 0x280) && dinfo[1]))
+            fail(129, "VDD_GET_DISPLAY_CONFIG2 flags", dinfo[1]);
+        say("W16TEST: monitor data ");
+        hex(dinfo[1]);
+        say(", refresh and kHz ");
+        hex(dinfo[17] | (u32)dinfo[16] << 16);
+        hex(dinfo[18] | (u32)dinfo[19] << 16);
+        say("\r\n");
+    } else if (dinfo[1] != 0xC0 || dinfo[16] || dinfo[17]) {
+        fail(129, "VDD_GET_DISPLAY_CONFIG without a monitor", dinfo[1]);
+    }
     /* the built-in DIB engine on a 16x8 32 bpp bottom-up memory DIB:
      * CreateDIBPDevice, ColorInfo, RealizeObject (brush), Output
      * (rectangle), BitBlt (SRCCOPY within the surface) */

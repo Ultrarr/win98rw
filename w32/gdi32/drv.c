@@ -931,7 +931,10 @@ int drv_validate(int w, int h, int bpp)
     vm[3] = (u16)h;
     u16 a[2] = { FAR16(vm16) };
     drv_sync();
-    return (u16)drv16(fn_validate, a, 2);
+    disp_ask_mode(w, h, bpp);
+    int r = (u16)drv16(fn_validate, a, 2);
+    disp_ask_mode(0, 0, 0);
+    return r;
 }
 
 int drv_can_resume(void) { return fn_reenable != 0; }

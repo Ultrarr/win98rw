@@ -42,6 +42,9 @@ main_log() {
     has -F '"Standard PCI Graphics Adapter (VGA)" flags 15 id "PCI\VEN_1234&DEV_1111&SUBSYS_11001AF4&REV_02\BUS_00&DEV_02&FUNC_00" key "System\CurrentControlSet\Services\Class\Display\0002"' \
         'Class\Display\0002\MatchingDeviceId = "PCI\CC_0300"' \
         '\CompatibleIDs = "PCI\VEN_1234&DEV_1111&REV_02,PCI\VEN_1234&DEV_1111,PCI\VEN_1234&CC_030000,PCI\VEN_1234&CC_0300,PCI\VEN_1234,PCI\CC_030000,PCI\CC_0300"'
+    # its monitor, from the EDID the video BIOS reads
+    has 'configmg: MONITOR\\RHT1234\\PCI_VEN_1234&DEV_1111&' 'W16TEST: monitor data 0x00000000'
+    has -F '"QEMU Monitor" flags 15 id "MONITOR\RHT1234\PCI_VEN_1234&DEV_1111&SUBSYS_11001AF4&REV_02_BUS_00&DEV_02&FUNC_00" key "System\CurrentControlSet\Services\Class\Monitor\0000"'
     # sound and input; the forced Pentium mixer must not hide a failure on the default path
     has 'SNDTEST: PASS' 'DSTEST: mixer forced by W98RW_DSCPU=pentium: PASS' 'RECTEST: PASS' 'DITEST: PASS' 'AVITEST: PASS' 'QZTEST: PASS'
     times 2 '^DSTEST: PASS'

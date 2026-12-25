@@ -348,10 +348,9 @@ static void adapters(void)
             e = err();
             say("API adapters \"%s\" %lu: %d %s, flags %lx, name \"%s\"", names[i] ? names[i] : "null", k, r != 0, e, d->StateFlags,
                 r ? d->DeviceName : "");
-            /* the adapter's own depend on the card */
+            /* these depend on the card and on the monitor */
             if (r)
-                say("%s adapters \"%s\", id \"%s\", key \"%s\"", names[i] ? "API" : "INFO", d->DeviceString, d->DeviceID,
-                    d->DeviceKey);
+                say("INFO adapters \"%s\", id \"%s\", key \"%s\"", d->DeviceString, d->DeviceID, d->DeviceKey);
         }
     for (int m = 0; m < 2; m++)
         for (int i = 0; i < (int)(sizeof sizes / sizeof *sizes); i++) {
