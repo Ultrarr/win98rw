@@ -131,11 +131,10 @@ static DWORD create_primary(LPDDHAL_CREATESURFACEDATA d)
         front->lpGbl->fpVidMem = 0;
     for (DWORD i = 1; i < d->dwSCnt; i++) {
         LPDDRAWI_DDRAWSURFACE_LCL b = d->lplpSList[i];
-        if (b->lpGbl->fpVidMem || b->lpGbl->lPitch ||
+        if (b->lpGbl->fpVidMem || b->lpGbl->lPitch != 640 ||     /* the bytes of a row */
             !(b->dwFlags & DDRAWISURF_PARTOFPRIMARYCHAIN) || !(b->ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY))
             return HANDLED;
-        if (runtime_pages != 2)         /* CIRRUSMM.DRV leaves the pitch 0 as well */
-            b->lpGbl->lPitch = 640;
+        b->lpGbl->lPitch = runtime_pages == 2 ? 0 : 640;         /* CIRRUSMM.DRV leaves the pitch too */
         if (!runtime_pages) {
             FLATPTR base = alloc(d->lpDD, 0, 640 * 480 + 64, 1);
             if (!base) {
@@ -183,8 +182,11 @@ static DWORD WINAPI can_create(LPDDHAL_CANCREATESURFACEDATA d)
         return HANDLED;
     }
     if (d->lpDDSurfaceDesc->ddsCaps.dwCaps & DDSCAPS_ZBUFFER) {
-        d->ddRVal = (s->dwFlags & DDSD_ZBUFFERBITDEPTH) && !(s->dwFlags & DDSD_PIXELFORMAT) &&
-                    s->dwZBufferBitDepth == 16 ? DD_OK : DDERR_UNSUPPORTED;
+        /* the format, and the old field too; the old flag only for DD1 to 3 */
+        d->ddRVal = (s->dwFlags & DDSD_PIXELFORMAT) && s->ddpfPixelFormat.dwFlags == DDPF_ZBUFFER &&
+                    !(s->dwFlags & DDSD_ZBUFFERBITDEPTH) == (s->dwSize != sizeof *s) &&
+                    s->ddpfPixelFormat.dwZBufferBitDepth == 16 && s->dwZBufferBitDepth == 16 &&
+                    !d->bIsDifferentPixelFormat ? DD_OK : DDERR_UNSUPPORTED;
         return HANDLED;
     }
     if ((s->dwFlags & DDSD_PIXELFORMAT) && (s->ddpfPixelFormat.dwFlags & DDPF_RGB) && s->dwWidth == 65) {
@@ -250,7 +252,7 @@ static DWORD WINAPI create_surface(LPDDHAL_CREATESURFACEDATA d)
             DWORD role = i == 0 ? DDSCAPS_FRONTBUFFER : i == 1 ? DDSCAPS_BACKBUFFER : 0;
             if ((l->ddsCaps.dwCaps & (DDSCAPS_FRONTBUFFER | DDSCAPS_BACKBUFFER)) != role ||
                 !l->lpAttachList || l->lpAttachList->lpAttached != d->lplpSList[(i + 1) % d->dwSCnt] ||
-                l->lpGbl->fpVidMem || l->lpGbl->lPitch)
+                l->lpGbl->fpVidMem || l->lpGbl->lPitch != -1)
                 return HANDLED;
             FLATPTR p = alloc(d->lpDD, 0, 128 * 32 + 64, 1);
             if (!p || d->dwSCnt == 4) {  /* leave a partial allocation */

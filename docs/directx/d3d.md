@@ -89,9 +89,10 @@ repeats a call that answers `DDERR_WASSTILLDRAWING` for up to 5 seconds.
 and callback tables before offering IID_IDirect3DHALDevice, and uses the execute-buffer
 interface in the [DDK callback table](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dhal/ns-d3dhal-_d3dhal_callbacks)
 and [public d3dhal.h declarations](https://github.com/tpn/winsdk-10/blob/master/Include/10.0.14393.0/um/d3dhal.h).
-The tested driver, ATIR3, supplies RenderState and RenderPrimitive and
-returns 36 bytes for GUID_D3DExtendedCaps. It declines the two newer
-callback tables. COM and the CPU geometry pipeline stay in D3DIM.
+ATIR3 and the Verite 1000's driver supply RenderState and RenderPrimitive only.
+The drivers of the ViRGE and the Mystique have DirectX 5's
+[DrawPrimitives](../cleanroom/d3dhal.md#directx-5s-drawprimitives), and
+`legacy.c` draws by it. COM and the CPU geometry pipeline stay in D3DIM.
 The driver receives DDRAWI surface interfaces for the target, optional
 depth surface, instruction data and packed D3DTLVERTEX stream. Texture
 handles belong to the context. DDRAW publishes the attached palette
@@ -102,15 +103,15 @@ The rules of Windows 98 SE that both follow are in
 [A display driver's Direct3D HAL](../cleanroom/d3dhal.md).
 
 This is a subset of the [hardware stage](plan.md#dx-7-hardware-3d).
-It was compared on a Rage Pro only, with targets of 16 and 32 bits, a
-16-bit Z buffer and local textures. On an execute-buffer driver, switching
-to another render target requires a new device. Managed texture upload
-remains open. A successful HAL enumeration alone says nothing about the
+It was compared on [ten cards and drivers](../cleanroom/d3dhal.md#cards-compared) in 86Box, with targets
+of 16 and 32 bits. On a driver before `DrawPrimitives2`, switching
+to another render target makes a new driver context. A successful HAL enumeration alone says nothing about the
 pixels. `D3DPROBE.EXE` lists the devices with all their caps and draws
-small scenes; its log is compared with Windows 98 SE line by line. BASE and
-ATIR3 on Rage Pro AGP and PCI give SE's lines except for
+small scenes; its log is compared with Windows 98 SE line by line. They
+give SE's lines except for
 [known differences](../cleanroom/d3dhal.md#what-still-differs). `/B` draws only
-the scenes with clipped vertices and vertex buffers.
+the scenes with clipped vertices and vertex buffers, `/W` waits before it reads a picture, `/V` validates
+one texture stage (the Banshee's driver crashes SE on the second).
 [Games](../GAMES.md#direct3d-games-on-the-rage-pro-pci) run on both drivers.
 
 Run `D3DTEST /H` on a 16-bit desktop. It requests the HAL by GUID,
@@ -123,7 +124,7 @@ On win98rw this mode rejects the software HAL.
 
 On the PMMX Rage Pro, with LESSEQUAL, a panel at Z=1 hid another at
 Z=0.9. The green pixel at (64,64) and the red pixel at (240,64) both
-read 83E0. Both driver paths cap the driver's copy of valid
+read 83E0. For a driver that does not list its depth formats both paths cap the driver's copy of valid
 vertex depths at 65535/65536 when a Z buffer is attached. The same
 readback now gives 83E0 and FC00. With clipping on, a panel of transformed
 vertices at Z=1 is not drawn at all, as on Windows 98. Depth clipping, depth clears and software

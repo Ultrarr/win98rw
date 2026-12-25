@@ -10,7 +10,8 @@
  * volumes) are folded into one more matrix after the projection, so the
  * rest is the DirectX 7 pipeline.
  *
- * Only the software rasterizer uses an expanded guard band for x and y.
+ * x and y are clipped at a guard band: a wide one for the software
+ * rasterizer, a display driver's own if it has one.
  * The execute-buffer HAL gets viewport-clipped geometry. Both clip z
  * exactly. Lighting is in camera space.
  *
@@ -115,6 +116,48 @@ static void lights_update(struct device *d)
     }
 }
 
+/* Windows 98 SE computes with the FPU in single precision, and the last
+ * digits decide about colours and edges (D3DPROBE, "plain side"). A device
+ * sets that mode for the program (fpu_for_device), but it can come back
+ * from it, or draw in another thread. */
+static WORD fpu_single(void)
+{
+    WORD cw, now;
+    __asm__ volatile("fnstcw %0" : "=m"(cw));
+    if (cw & 0x300) {
+        now = cw & ~0x300;
+        __asm__ volatile("fldcw %0" :: "m"(now));
+    }
+    return cw;
+}
+
+static void fpu_back(WORD cw)
+{
+    if (cw & 0x300)
+        __asm__ volatile("fldcw %0" :: "m"(cw));
+}
+
+/* CreateDevice leaves the thread's FPU in single precision, unless the
+ * program asked for DDSCL_FPUPRESERVE. It does not with a driver from
+ * before DrawPrimitives2, and such a driver may need the digits: in single
+ * precision Matrox's MGAXDD32.DLL has every vertex at 0,0. */
+void fpu_for_device(const struct device *d)
+{
+    if (d->legacy)
+        return;
+    LPDDRAWI_DIRECTDRAW_LCL dd = d->rt->lpSurfMore ? d->rt->lpSurfMore->lpDD_lcl : NULL;
+    if (!dd || !(dd->dwLocalFlags & DDRAWILCL_FPUPRESERVE))
+        fpu_single();
+}
+
+/* the guard band of a display driver, in pixels; 0: it has none */
+int geom_guard(const struct device *d, struct rectf *r)
+{
+    const D3DDEVICEDESC7 *c = &d->drv->caps;
+    *r = (struct rectf){ c->dvGuardBandLeft, c->dvGuardBandTop, c->dvGuardBandRight, c->dvGuardBandBottom };
+    return d->drv->native && r->left < r->right && r->top < r->bottom;
+}
+
 void geom_update(struct device *d)
 {
     if (d->dirty & (DIRTY_XFORM | DIRTY_VP)) {
@@ -165,18 +208,26 @@ void geom_update(struct device *d)
         d->vp_off[0] = d->vp.dwX + hw;
         d->vp_scale[1] = -hh;
         d->vp_off[1] = d->vp.dwY + hh;
+        /* x and y are taken from the left and the bottom, 0 to 2w, as SE
+         * does: the last digits differ from those from the centre */
+        d->vp_low[0] = d->vp_off[0] - d->vp_scale[0];
+        d->vp_low[1] = d->vp_off[1] - d->vp_scale[1];
         d->vp_scale[2] = d->vp.dvMaxZ - d->vp.dvMinZ;
         d->vp_off[2] = d->vp.dvMinZ;
-        float big = hw > hh ? hw : hh;
-        /* A display driver gets no guard band contract from us. Clip
-         * to the viewport before projecting. Adding
-         * the viewport centre to an 8000-pixel guard can even overflow
-         * the Rage Pro's signed quarter-pixel coordinates. */
-        d->guard = d->drv->display || big <= 0 ? 1 : 8000.0f / big;
-        if (d->guard > 64)
-            d->guard = 64;
-        if (d->guard < 1)
-            d->guard = 1;
+        /* The software rasterizer clips x and y far outside, a display
+         * driver at the guard band that it names (Savage4), else at the
+         * viewport: adding the viewport centre to a wide guard can
+         * overflow the Rage Pro's signed quarter-pixel coordinates. */
+        struct rectf r;
+        float big = hw > hh ? hw : hh, wide = big > 0 ? clampf(8000.0f / big, 1, 64) : 1;
+        d->edge[0] = d->edge[2] = d->drv->display ? -1 : -wide;
+        d->edge[1] = d->edge[3] = d->drv->display ? 1 : wide;
+        if (big > 0 && geom_guard(d, &r)) {
+            d->edge[0] = (r.left - d->vp_off[0]) / d->vp_scale[0];
+            d->edge[1] = (r.right - d->vp_off[0]) / d->vp_scale[0];
+            d->edge[2] = (r.bottom - d->vp_off[1]) / d->vp_scale[1];
+            d->edge[3] = (r.top - d->vp_off[1]) / d->vp_scale[1];
+        }
     }
     if (d->dirty & (DIRTY_LIGHTS | DIRTY_XFORM))
         lights_update(d);
@@ -196,6 +247,7 @@ static inline void unpack(DWORD c, float o[4])
 
 static float as_float(DWORD v) { float f; memcpy(&f, &v, 4); return f; }
 
+
 /* what one texture stage's coordinates are made of (stages 0 and 1, the
  * two our vertices carry) */
 struct texout {
@@ -208,6 +260,7 @@ struct texout {
 static int texout_setup(struct device *d, const struct vsrc *s, struct texout to[2])
 {
     int need = 0;                       /* 1: camera-space position, 2: and the normal */
+    d->sets_given = d->drv->native;     /* unless a stage's are generated or transformed */
     for (int st = 0; st < 2; st++) {
         struct texout *o = &to[st];
         DWORD tci = d->tss[st][D3DTSS_TEXCOORDINDEX];
@@ -223,6 +276,8 @@ static int texout_setup(struct device *d, const struct vsrc *s, struct texout to
             need |= 1;
         else if (o->gen == D3DTSS_TCI_CAMERASPACENORMAL || o->gen == D3DTSS_TCI_CAMERASPACEREFLECTIONVECTOR)
             need |= 3;
+        if (o->gen || o->m || (tci & 0xFFFF) > 1)
+            d->sets_given = 0;
     }
     return need;
 }
@@ -276,17 +331,17 @@ static void texout_vertex(const struct texout *o, const struct vsrc *s, DWORD k,
     }
 }
 
-DWORD geom_process(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *out, WORD *codes, int light)
+static DWORD process_single(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *out, WORD *codes, int light)
 {
     const float (*m)[4] = (const float (*)[4])&d->m_clip;
     const float (*wv)[4] = (const float (*)[4])&d->m_wv;
     const DWORD *rs = d->rs;
-    float g = d->guard;
+    const float *e = d->edge;
     DWORD and_ = 0xFFFF;
     struct texout to[2];
     int tneed = texout_setup(d, s, to);
     int plain_tex = 1;                  /* stage n takes set n as it is */
-    for (int st = 0; st < 2; st++)
+    for (int st = 0; st < 2 && !d->sets_given; st++)
         if (to[st].gen || to[st].m || (d->tss[st][D3DTSS_TEXCOORDINDEX] & 0xFFFF) != (DWORD)st)
             plain_tex = 0;
     int nb = d->nblend;
@@ -351,11 +406,10 @@ DWORD geom_process(struct device *d, const struct vsrc *s, DWORD first, DWORD n,
             if (cx * pl[0] + cy * pl[1] + cz * pl[2] + cw * pl[3] < 0)
                 c |= (WORD)(C_USER0 << u);
         }
-        float gw = g * cw;
-        if (cx < -gw) c |= C_LEFT;
-        if (cx > gw) c |= C_RIGHT;
-        if (cy > gw) c |= C_TOP;
-        if (cy < -gw) c |= C_BOTTOM;
+        if (cx < e[0] * cw) c |= C_LEFT;
+        if (cx > e[1] * cw) c |= C_RIGHT;
+        if (cy > e[3] * cw) c |= C_TOP;
+        if (cy < e[2] * cw) c |= C_BOTTOM;
         if (cz < 0) c |= C_FRONT;
         if (cz > cw) c |= C_BACK;
         codes[i] = c;
@@ -455,7 +509,7 @@ DWORD geom_process(struct device *d, const struct vsrc *s, DWORD first, DWORD n,
             vd = rgba_to_d3dcolor(r, gg, b, md[3]);
             vs = spec_on ? rgba_to_d3dcolor(ms[0] * as[0], ms[1] * as[1], ms[2] * as[2], 1) : 0xFF000000;
         } else if (!s->specular)
-            vs = 0xFF000000;            /* no specular, no fog yet */
+            vs = 0;                     /* also where the fog is not from here */
         if (fog) {
             float dist = range_fog ? sqrtf_(dot3(pc, pc)) : pc[2];
             vs = (vs & 0xFFFFFF) | (DWORD)f2i(fog_factor(rs[D3DRENDERSTATE_FOGVERTEXMODE], fog_start, fog_end, fog_dens, dist) * 255.0f) << 24;
@@ -470,13 +524,21 @@ DWORD geom_process(struct device *d, const struct vsrc *s, DWORD first, DWORD n,
         }
         if (!c) {
             float iw = 1.0f / cw;
-            t->x = cx * iw * d->vp_scale[0] + d->vp_off[0];
-            t->y = cy * iw * d->vp_scale[1] + d->vp_off[1];
+            t->x = (cx + cw) * iw * d->vp_scale[0] + d->vp_low[0];
+            t->y = (cy + cw) * iw * d->vp_scale[1] + d->vp_low[1];
             t->z = cz * iw * d->vp_scale[2] + d->vp_off[2];
             t->rhw = iw;
         }
     }
     return n ? and_ : 0;
+}
+
+DWORD geom_process(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *out, WORD *codes, int light)
+{
+    WORD cw = fpu_single();
+    DWORD r = process_single(d, s, first, n, out, codes, light);
+    fpu_back(cw);
+    return r;
 }
 
 /* ------------------------------------------------------------ clipping */
@@ -489,32 +551,39 @@ struct cv {
 };
 
 /* a vertex that geom_process left in clip space, wherever it lands */
-void geom_to_screen(struct device *d, struct tlv *t)
+static void to_screen_single(struct device *d, struct tlv *t)
 {
-    float iw = 1.0f / t->rhw;
-    t->x = t->x * iw * d->vp_scale[0] + d->vp_off[0];
-    t->y = t->y * iw * d->vp_scale[1] + d->vp_off[1];
+    float iw = t->rhw != 0 ? 1.0f / t->rhw : 2097152.0f;        /* in the eye's plane 2^21, as SE */
+    t->x = (t->x + t->rhw) * iw * d->vp_scale[0] + d->vp_low[0];
+    t->y = (t->y + t->rhw) * iw * d->vp_scale[1] + d->vp_low[1];
     t->z = t->z * iw * d->vp_scale[2] + d->vp_off[2];
     t->rhw = iw;
 }
 
-/* the clip codes of a vertex on the screen; depth: with a depth buffer */
-WORD geom_screen_code(const struct tlv *t, float x0, float y0, float x1, float y1, int depth)
+void geom_to_screen(struct device *d, struct tlv *t)
 {
-    return (WORD)((t->x < x0 ? C_LEFT : 0) | (t->x > x1 ? C_RIGHT : 0) | (t->y < y0 ? C_TOP : 0) |
-                  (t->y > y1 ? C_BOTTOM : 0) | (depth && t->z < 0 ? C_FRONT : 0) | (depth && t->z >= 1 ? C_BACK : 0));
+    WORD cw = fpu_single();
+    to_screen_single(d, t);
+    fpu_back(cw);
+}
+
+/* the clip codes of a vertex on the screen; depth: with a depth buffer */
+WORD geom_screen_code(const struct tlv *t, const struct rectf *r, int depth)
+{
+    return (WORD)((t->x < r->left ? C_LEFT : 0) | (t->x > r->right ? C_RIGHT : 0) | (t->y < r->top ? C_TOP : 0) |
+                  (t->y > r->bottom ? C_BOTTOM : 0) | (depth && t->z < 0 ? C_FRONT : 0) | (depth && t->z >= 1 ? C_BACK : 0));
 }
 
 static void to_cv(struct device *d, const struct tlv *t, WORD code, struct cv *o)
 {
     if (code && !d->tl_screen) {
-        o->x = t->x; o->y = t->y; o->z = t->z; o->w = t->rhw;
+        o->x = t->x + t->rhw; o->y = t->y + t->rhw; o->z = t->z; o->w = t->rhw;
     } else {
         /* back from the screen to clip space */
         float w = 1.0f / t->rhw;
         o->w = w;
-        o->x = (t->x - d->vp_off[0]) / d->vp_scale[0] * w;
-        o->y = (t->y - d->vp_off[1]) / d->vp_scale[1] * w;
+        o->x = (t->x - d->vp_low[0]) / d->vp_scale[0] * w;
+        o->y = (t->y - d->vp_low[1]) / d->vp_scale[1] * w;
         o->z = d->vp_scale[2] ? (t->z - d->vp_off[2]) / d->vp_scale[2] * w : 0;
     }
     for (int i = 0; i < 4; i++) {
@@ -527,8 +596,15 @@ static void to_cv(struct device *d, const struct tlv *t, WORD code, struct cv *o
 static void from_cv(struct device *d, const struct cv *c, struct tlv *t)
 {
     float iw = c->w > 1e-20f ? 1.0f / c->w : 1e20f;
-    t->x = c->x * iw * d->vp_scale[0] + d->vp_off[0];
-    t->y = c->y * iw * d->vp_scale[1] + d->vp_off[1];
+    t->x = c->x * iw * d->vp_scale[0] + d->vp_low[0];
+    t->y = c->y * iw * d->vp_scale[1] + d->vp_low[1];
+    if (d->drv->display) {
+        /* A program can write over the vertices of a buffer, and their clip
+         * codes stay: what is still outside then is drawn at the edge
+         * (D3DPROBE, "buffer written outside"). */
+        t->x = clampf(t->x, d->edge[0] * d->vp_scale[0] + d->vp_off[0], d->edge[1] * d->vp_scale[0] + d->vp_off[0]);
+        t->y = clampf(t->y, d->edge[3] * d->vp_scale[1] + d->vp_off[1], d->edge[2] * d->vp_scale[1] + d->vp_off[1]);
+    }
     t->z = (d->tl_screen ? c->z * iw : clampf(c->z * iw, 0, 1)) * d->vp_scale[2] + d->vp_off[2];
     t->rhw = iw;
     DWORD a = 0, b = 0;
@@ -542,17 +618,17 @@ static void from_cv(struct device *d, const struct cv *c, struct tlv *t)
     t->u0 = c->u0; t->v0 = c->v0; t->u1 = c->u1; t->v1 = c->v1;
 }
 
-static float plane_dist(const struct device *d, const struct cv *v, int p, float g)
+static float plane_dist(const struct device *d, const struct cv *v, int p)
 {
     if (p >= 6) {
         const float *pl = d->uplane[p - 6];
-        return v->x * pl[0] + v->y * pl[1] + v->z * pl[2] + v->w * pl[3];
+        return (v->x - v->w) * pl[0] + (v->y - v->w) * pl[1] + v->z * pl[2] + v->w * pl[3];
     }
     switch (p) {
-    case 0: return v->x + g * v->w;         /* left */
-    case 1: return g * v->w - v->x;         /* right */
-    case 2: return g * v->w - v->y;         /* top */
-    case 3: return v->y + g * v->w;         /* bottom */
+    case 0: return v->x - (d->edge[0] + 1) * v->w;    /* left */
+    case 1: return (d->edge[1] + 1) * v->w - v->x;    /* right */
+    case 2: return (d->edge[3] + 1) * v->w - v->y;    /* top */
+    case 3: return v->y - (d->edge[2] + 1) * v->w;    /* bottom */
     case 4: return v->z;                    /* front */
     default: return v->w - v->z;            /* back */
     }
@@ -576,7 +652,7 @@ static void lerp(struct cv *o, const struct cv *a, const struct cv *b, float t)
  * the plane and the end of the edge; the next plane, and the result,
  * begin with the last two of these vertices. A plane that has nothing
  * beyond it any more is left out: it does not turn the order. */
-int geom_clip_tri(struct device *d, struct tlv *in[3], const WORD codes[3], struct tlv *out, int max)
+static int clip_tri_single(struct device *d, struct tlv *in[3], const WORD codes[3], struct tlv *out, int max)
 {
     static const BYTE order[6] = { 4, 5, 0, 1, 3, 2 };  /* front, back, left, right, bottom, top */
     struct cv buf[2][20];                /* 3 vertices, one more per plane */
@@ -590,27 +666,32 @@ int geom_clip_tri(struct device *d, struct tlv *in[3], const WORD codes[3], stru
             continue;
         struct cv *src = buf[cur], *dst = buf[cur ^ 1];
         int m = 0, beyond = 0;
-        for (int i = 0; i < n; i++)
-            beyond |= plane_dist(d, &src[i], p, d->guard) < 0;
+        for (int i = 0; i < n; i++) {
+            float dist = plane_dist(d, &src[i], p);
+            /* on the screen z = 1 is outside, as in geom_screen_code */
+            beyond |= dist < 0 || (dist == 0 && p == 5 && d->tl_screen);
+        }
         if (!beyond)
             continue;
         for (int i = 0; i < n && m < 19; i++) {
             struct cv *a = &src[(first + i) % n], *b = &src[(first + i + 1) % n];
-            float da = plane_dist(d, a, p, d->guard), db = plane_dist(d, b, p, d->guard);
+            float da = plane_dist(d, a, p), db = plane_dist(d, b, p);
             if ((da >= 0) != (db >= 0)) {
                 struct cv *c = &dst[m++];
-                /* from the vertex outside to the one inside, as SE: the
+                /* from the vertex inside to the one outside, as SE: the
                  * other way the colour can be cut one step lower */
                 if (da >= 0)
-                    lerp(c, b, a, db / (db - da));
-                else
                     lerp(c, a, b, da / (da - db));
+                else
+                    lerp(c, b, a, db / (db - da));
                 /* on the plane, not a rounding beside it */
                 switch (p) {
-                case 0: c->x = -d->guard * c->w; break;
-                case 1: c->x = d->guard * c->w; break;
-                case 2: c->y = d->guard * c->w; break;
-                case 3: c->y = -d->guard * c->w; break;
+                case 0: c->x = (d->edge[0] + 1) * c->w; break;
+                case 1: c->x = (d->edge[1] + 1) * c->w; break;
+                case 2: c->y = (d->edge[3] + 1) * c->w; break;
+                case 3: c->y = (d->edge[2] + 1) * c->w; break;
+                case 4: c->z = 0; break;
+                case 5: c->z = c->w; break;
                 }
             }
             if (db >= 0)
@@ -627,7 +708,15 @@ int geom_clip_tri(struct device *d, struct tlv *in[3], const WORD codes[3], stru
     return n;
 }
 
-void geom_clip_line(struct device *d, struct tlv *ta, struct tlv *tb, WORD ca, WORD cb, struct tlv *out, int *n)
+int geom_clip_tri(struct device *d, struct tlv *in[3], const WORD codes[3], struct tlv *out, int max)
+{
+    WORD cw = fpu_single();
+    int r = clip_tri_single(d, in, codes, out, max);
+    fpu_back(cw);
+    return r;
+}
+
+static void clip_line_single(struct device *d, struct tlv *ta, struct tlv *tb, WORD ca, WORD cb, struct tlv *out, int *n)
 {
     struct cv a, b;
     to_cv(d, ta, ca, &a);
@@ -636,7 +725,7 @@ void geom_clip_line(struct device *d, struct tlv *ta, struct tlv *tb, WORD ca, W
     for (int p = 0; p < 6 + d->nuplanes; p++) {
         if (!((ca | cb) & (1 << p)))
             continue;
-        float da = plane_dist(d, &a, p, d->guard), db = plane_dist(d, &b, p, d->guard);
+        float da = plane_dist(d, &a, p), db = plane_dist(d, &b, p);
         if (da < 0 && db < 0) {
             *n = 0;
             return;
@@ -659,4 +748,11 @@ void geom_clip_line(struct device *d, struct tlv *ta, struct tlv *tb, WORD ca, W
     from_cv(d, &a2, &out[0]);
     from_cv(d, &b2, &out[1]);
     *n = 2;
+}
+
+void geom_clip_line(struct device *d, struct tlv *ta, struct tlv *tb, WORD ca, WORD cb, struct tlv *out, int *n)
+{
+    WORD cw = fpu_single();
+    clip_line_single(d, ta, tb, ca, cb, out, n);
+    fpu_back(cw);
 }

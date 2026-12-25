@@ -143,6 +143,11 @@ Windows 98.
 Keep the [ATIR3 execute-buffer comparison in 86Box](../GAMES.md#rage-pro-direct3d-on-pentium-mmx)
 as the control for the [implemented subset](../directx/d3d.md#display-driver-hal).
 
+Done (#835): ten cards and drivers [compared with SE](../cleanroom/d3dhal.md#cards-compared) in
+86Box: Rage Pro, XL and 128, Savage4, Banshee, Voodoo 3, ViRGE, Verite 1000 and
+Mystique draw the same scenes, except for the
+[differences left on purpose](../cleanroom/d3dhal.md#what-still-differs).
+
 After [laptop validation](hardware.md#j-laptop-preparation), compare
 [advertised Direct3D callbacks](../directx/plan.md#dx-7-hardware-3d)
 with software rendering and SE on the same scenes. Start with Rage/M1,

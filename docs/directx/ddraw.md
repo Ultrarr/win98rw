@@ -505,7 +505,8 @@ and before the pixel format, a missing nonlocal heap or the free memory count:
    without a location, unless the driver has `DDCAPS2_WIDESURFACES`. An
    emulation-only object has no driver, so the limit always holds there.
 2. `TEXTURE` in video memory without `DDSCAPS_TEXTURE` in the driver's surface
-   caps: `DDERR_NOTEXTUREHW`. `ZBUFFER` without `DDSCAPS_ZBUFFER`:
+   caps: `DDERR_NOTEXTUREHW`. `MIPMAP` without `DDSCAPS_MIPMAP`:
+   `DDERR_NOMIPMAPHW` (Mystique). `ZBUFFER` without `DDSCAPS_ZBUFFER`:
    `DDERR_NOZBUFFERHW`. With hardware-only creation a location is not needed.
 
 Heights have no such limit. `driver_takes` in `surface.c` does this. The HEL and our

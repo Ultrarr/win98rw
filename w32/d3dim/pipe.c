@@ -9,7 +9,8 @@
  *
  * - transformed vertices (D3DFVF_XYZRHW) go to the driver as they are, in
  *   the program's memory (D3DHALDP2_USERMEMVERTICES), with the program's
- *   primitive; indexed strips and fans become indexed triangle lists;
+ *   primitive; indexed strips and fans become indexed triangle lists (but
+ *   not for a display driver);
  * - untransformed vertices go through the geometry pipeline (geom.c) into
  *   our transformed vertices; triangles crossing the clip volume are
  *   clipped, the rest are sent as INDEXEDTRIANGLELIST2 (lines as
@@ -41,6 +42,7 @@ void pipe_free(struct device *d)
 {
     mem_free(d->cmd);
     mem_free(d->tl);
+    mem_free(d->vout);
     mem_free(d->clipc);
     mem_free(d->idx);
     mem_free(d->ridx);
@@ -94,12 +96,15 @@ static void append_record(struct device *d, BYTE op, const void *data, DWORD len
 }
 
 /* A display driver hears only of the states it can act upon: not of
- * numbers without a meaning, those that became texture stage states
- * (dev_set_rs), and those of the transformation and lighting done here. */
+ * numbers without a meaning and those of the transformation and lighting done here. */
 static int rs_for_driver(DWORD rs)
 {
     static const BYTE range[][2] = {
-        { D3DRENDERSTATE_ANTIALIAS, D3DRENDERSTATE_ANTIALIAS },
+        { D3DRENDERSTATE_TEXTUREHANDLE, D3DRENDERSTATE_TEXTUREADDRESS },
+        { D3DRENDERSTATE_TEXTUREMAG, D3DRENDERSTATE_TEXTUREMIN },
+        { D3DRENDERSTATE_TEXTUREMAPBLEND, D3DRENDERSTATE_TEXTUREMAPBLEND },
+        { D3DRENDERSTATE_BORDERCOLOR, D3DRENDERSTATE_MIPMAPLODBIAS },
+        { D3DRENDERSTATE_ANISOTROPY, D3DRENDERSTATE_ANISOTROPY },
         { D3DRENDERSTATE_TEXTUREPERSPECTIVE, D3DRENDERSTATE_TEXTUREPERSPECTIVE },
         { D3DRENDERSTATE_ZENABLE, D3DRENDERSTATE_LASTPIXEL },
         { D3DRENDERSTATE_SRCBLEND, D3DRENDERSTATE_DESTBLEND },
@@ -406,6 +411,26 @@ static HRESULT draw_indexed(struct device *d, D3DPRIMITIVETYPE pt, const WORD *i
         return pipe_flush(d, base, fvf, nv);
     }
 
+    /* a strip or a fan as one, as Windows 98 SE sends it */
+    if (d->drv->native && (pt == D3DPT_TRIANGLESTRIP || pt == D3DPT_TRIANGLEFAN)) {
+        DWORD len = sizeof(D3DHAL_DP2STARTVERTEX) + (np + 2) * sizeof(WORD);
+        if (np && sizeof(D3DHAL_DP2COMMAND) + len <= CMD_MAX) {
+            if (d->cmd_max - d->cmd_len < sizeof(D3DHAL_DP2COMMAND) + len) {
+                HRESULT hr = pipe_flush(d, base, fvf, nv);
+                if (FAILED(hr))
+                    return hr;
+            }
+            D3DHAL_DP2COMMAND *c = begin_cmd(d, pt == D3DPT_TRIANGLESTRIP ? D3DDP2OP_INDEXEDTRIANGLESTRIP
+                                                                          : D3DDP2OP_INDEXEDTRIANGLEFAN, (WORD)np, len);
+            if (!c)
+                return DDERR_OUTOFMEMORY;
+            D3DHAL_DP2STARTVERTEX *s = (D3DHAL_DP2STARTVERTEX *)(c + 1);
+            s->wVStart = 0;
+            memcpy(s + 1, ix, (np + 2) * sizeof(WORD));
+            return pipe_flush(d, base, fvf, nv);
+        }
+    }
+
     int lines = pt == D3DPT_LINELIST || pt == D3DPT_LINESTRIP;
     BYTE op = lines ? D3DDP2OP_INDEXEDLINELIST : D3DDP2OP_INDEXEDTRIANGLELIST2;
     DWORD prefix = lines ? 0 : sizeof(D3DHAL_DP2STARTVERTEX);
@@ -499,24 +524,17 @@ static HRESULT before_draw(struct device *d)
 /* ------------------------------------------------------------- drawing */
 
 /* TEXCOORDINDEX for the driver: the program's own for its transformed
- * vertices; for ours, stage n's coordinates are set n (geom.c made them) */
+ * vertices and where we only pass its sets on; for ours, stage n's coordinates are set n (geom.c made them) */
 static void route_tci(struct device *d, int ours)
 {
     for (DWORD st = 0; st < 2; st++)
-        pipe_tss(d, st, D3DTSS_TEXCOORDINDEX, ours ? st : d->tss[st][D3DTSS_TEXCOORDINDEX]);
+        pipe_tss(d, st, D3DTSS_TEXCOORDINDEX, ours && !d->sets_given ? st : d->tss[st][D3DTSS_TEXCOORDINDEX]);
 }
 
-static HRESULT draw_tl(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *s, DWORD nv,
-                       const WORD *idx, DWORD ni)
+/* vertices for the driver, with the program's primitive */
+static HRESULT draw_whole(struct device *d, D3DPRIMITIVETYPE pt, const WORD *idx, DWORD np,
+                          const void *base, DWORD fvf, DWORD nv)
 {
-    route_tci(d, 0);
-    DWORD np = prim_count(pt, idx ? ni : nv);
-    if (!np)
-        return D3D_OK;
-    if (d->legacy)
-        return legacy_draw(d, pt, idx, np, nv);
-    DWORD fvf = s->fvf;
-    const void *base = s->pos;
     if (idx)
         return draw_indexed(d, pt, idx, np, base, fvf, nv);
     if (pt == D3DPT_POINTLIST) {
@@ -538,26 +556,45 @@ static HRESULT draw_tl(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc 
     return pipe_flush(d, base, fvf, nv);
 }
 
-/* the polygon of a triangle cut by the clip volume, as a fan of new
- * vertices at the end of d->tl; for flat shading they all get the colour
- * of the first vertex */
-static DWORD clip_tri(struct device *d, DWORD v[3], DWORD *ntl, WORD *out)
+static HRESULT draw_tl(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *s, DWORD nv,
+                       const WORD *idx, DWORD ni)
 {
-    struct tlv poly[20];
+    route_tci(d, 0);
+    DWORD np = prim_count(pt, idx ? ni : nv);
+    if (!np)
+        return D3D_OK;
+    if (d->legacy)
+        return legacy_draw(d, pt, idx, np, nv);
+    return draw_whole(d, pt, idx, np, s->pos, s->fvf, nv);
+}
+
+#define POLY_MAX 20
+
+/* the polygon of a triangle cut by the clip volume, a fan; for flat
+ * shading all its vertices get the colour of the triangle's first one */
+static int clip_polygon(struct device *d, const DWORD v[3], struct tlv *poly)
+{
     struct tlv *in[3] = { &d->tl[v[0]], &d->tl[v[1]], &d->tl[v[2]] };
     WORD codes[3] = { d->clipc[v[0]], d->clipc[v[1]], d->clipc[v[2]] };
-    int n = geom_clip_tri(d, in, codes, poly, 20);
-    DWORD fd = in[0]->diffuse, fs = in[0]->specular;
+    int n = geom_clip_tri(d, in, codes, poly, POLY_MAX);
+    if (d->rs[D3DRENDERSTATE_SHADEMODE] == D3DSHADE_FLAT)
+        for (int i = 0; i < n; i++) {
+            poly[i].diffuse = in[0]->diffuse;
+            poly[i].specular = in[0]->specular;
+        }
+    return n;
+}
+
+/* the same as triangles of new vertices at the end of d->tl */
+static DWORD clip_tri(struct device *d, DWORD v[3], DWORD *ntl, WORD *out)
+{
+    struct tlv poly[POLY_MAX];
+    int n = clip_polygon(d, v, poly);
     if (n < 3 || *ntl + (DWORD)n > 65535 || !pipe_tl_reserve(d, *ntl + (DWORD)n))
         return 0;
-    int flat = d->rs[D3DRENDERSTATE_SHADEMODE] == D3DSHADE_FLAT;
     DWORD base = *ntl;
     for (int i = 0; i < n; i++) {
         d->tl[base + i] = poly[i];
-        if (flat) {
-            d->tl[base + i].diffuse = fd;
-            d->tl[base + i].specular = fs;
-        }
         d->clipc[base + i] = 0;
     }
     *ntl += (DWORD)n;
@@ -569,25 +606,169 @@ static DWORD clip_tri(struct device *d, DWORD v[3], DWORD *ntl, WORD *out)
     return (DWORD)n - 2;
 }
 
-/* Rage Pro takes z = 1 for nearer than 0.9. For a display driver the far
+/* Rage Pro takes z = 1 for nearer than 0.9. For its drivers the far
  * plane is the last step of a 16-bit depth buffer, in our copy of the
- * vertices, after clipping (GAMES.md, "Porsche menu depth"). */
+ * vertices, after clipping (GAMES.md, "Porsche menu depth"). A driver
+ * that lists its depth formats is for a newer card and gets z as it is,
+ * as Windows 98 SE sends it to all. */
 #define FAR_Z (65535.0f / 65536.0f)
 
+static int near_far(const struct device *d) { return d->drv->display && !d->drv->far_is_far && d->zb; }
 static int at_far(float z) { return z > FAR_Z && z <= 1.0f; }
 
 static void bound_far(struct device *d, DWORD nv)
 {
-    if (d->drv->display && d->zb)
+    if (near_far(d))
         for (DWORD i = 0; i < nv; i++)
             if (at_far(d->tl[i].z))
                 d->tl[i].z = FAR_Z;
 }
 
-static HRESULT draw_ours(struct device *d, D3DPRIMITIVETYPE pt, DWORD np, DWORD nv)
+/* What the driver's copy of d->tl has, as with Windows 98 SE: no more
+ * coordinate sets than the driver's caps name (Banshee: one), and those
+ * of the program. The caps also say whether the driver takes vertices
+ * without the colours that a draw has no use for (Savage4 draws them
+ * with other roundings). */
+static void vertices_have(struct device *d, int diffuse, int specular, int sets)
 {
+    int max = (int)(d->drv->caps.dwFVFCaps & D3DFVFCAPS_TEXCOORDCOUNTMASK);
+    if (sets > 2)
+        sets = 2;
+    if (sets > max)
+        sets = max;
+    d->vout_fvf = D3DFVF_XYZRHW | (diffuse ? D3DFVF_DIFFUSE : 0) | (specular ? D3DFVF_SPECULAR : 0) |
+                  (DWORD)sets << D3DFVF_TEXCOUNT_SHIFT;
+}
+
+static BYTE *vertex_out(const struct device *d, const struct tlv *t, BYTE *p)
+{
+    DWORD sets = (d->vout_fvf & D3DFVF_TEXCOUNT_MASK) >> D3DFVF_TEXCOUNT_SHIFT;
+    memcpy(p, t, 16);
+    if (near_far(d) && at_far(t->z))
+        ((float *)p)[2] = FAR_Z;
+    p += 16;
+    if (d->vout_fvf & D3DFVF_DIFFUSE) {
+        *(DWORD *)p = t->diffuse;
+        p += 4;
+    }
+    if (d->vout_fvf & D3DFVF_SPECULAR) {
+        *(DWORD *)p = t->specular;
+        p += 4;
+    }
+    memcpy(p, &t->u0, sets * 2 * sizeof(float));
+    return p + sets * 2 * sizeof(float);
+}
+
+/* d->tl for a DrawPrimitives2 display driver. A copy, as the triangles
+ * still to be clipped need the vertices as they are. */
+static const void *vertices_out(struct device *d, DWORD nv)
+{
+    DWORD size = nv * fvf_size(d->vout_fvf);
+    if (size > d->vout_max) {
+        BYTE *p = mem_grow(d->vout, 0, size + 32768);
+        if (!p)
+            return NULL;
+        d->vout = p;
+        d->vout_max = size + 32768;
+    }
+    BYTE *p = d->vout;
+    for (DWORD i = 0; i < nv; i++)
+        p = vertex_out(d, &d->tl[i], p);
+    return d->vout;
+}
+
+static HRESULT draw_ours(struct device *d, D3DPRIMITIVETYPE pt, const WORD *idx, DWORD np, DWORD nv)
+{
+    if (d->drv->native) {
+        const void *v = vertices_out(d, nv);
+        return v ? draw_whole(d, pt, idx, np, v, d->vout_fvf, nv) : DDERR_OUTOFMEMORY;
+    }
     bound_far(d, nv);
-    return draw_indexed(d, pt, d->idx, np, d->tl, TLV_FVF, nv);
+    return draw_indexed(d, pt, idx, np, d->tl, TLV_FVF, nv);
+}
+
+/* A polygon in the command stream itself, as Windows 98 SE sends each
+ * clipped triangle. The vertices begin at a multiple of four bytes. */
+static HRESULT fan_in_stream(struct device *d, const struct tlv *poly, int n, const void *base, DWORD nv)
+{
+    DWORD fvf = d->vout_fvf, size = fvf_size(fvf), len = sizeof(D3DHAL_DP2TRIANGLEFAN_IMM) + 3 + (DWORD)n * size;
+    if (d->cmd_max - d->cmd_len < sizeof(D3DHAL_DP2COMMAND) + len) {
+        HRESULT hr = pipe_flush(d, base, fvf, nv);
+        if (FAILED(hr))
+            return hr;
+    }
+    DWORD pad = -(d->cmd_len + sizeof(D3DHAL_DP2COMMAND) + sizeof(D3DHAL_DP2TRIANGLEFAN_IMM)) & 3;
+    BYTE *p = (BYTE *)begin_cmd(d, D3DDP2OP_TRIANGLEFAN_IMM, (WORD)(n - 2), len - 3 + pad);
+    if (!p)
+        return DDERR_OUTOFMEMORY;
+    p += sizeof(D3DHAL_DP2COMMAND);
+    memset(p, 0xFF, sizeof(D3DHAL_DP2TRIANGLEFAN_IMM));     /* dwEdgeFlags */
+    p += sizeof(D3DHAL_DP2TRIANGLEFAN_IMM);
+    memset(p, 0, pad);
+    p += pad;
+    for (int i = 0; i < n; i++)
+        p = vertex_out(d, &poly[i], p);
+    return D3D_OK;
+}
+
+/* the triangles between two clipped ones */
+static HRESULT list_in_stream(struct device *d, DWORD nidx, const void *base, DWORD fvf, DWORD nv)
+{
+    if (!nidx)
+        return D3D_OK;
+    DWORD bytes = nidx * sizeof(WORD), len = sizeof(D3DHAL_DP2STARTVERTEX) + bytes;
+    if (d->cmd_max - d->cmd_len < sizeof(D3DHAL_DP2COMMAND) + len) {
+        HRESULT hr = pipe_flush(d, base, fvf, nv);
+        if (FAILED(hr))
+            return hr;
+    }
+    D3DHAL_DP2COMMAND *c = begin_cmd(d, D3DDP2OP_INDEXEDTRIANGLELIST2, (WORD)(nidx / 3), len);
+    if (!c)
+        return DDERR_OUTOFMEMORY;
+    D3DHAL_DP2STARTVERTEX *s = (D3DHAL_DP2STARTVERTEX *)(c + 1);
+    s->wVStart = 0;
+    memcpy(s + 1, d->idx, bytes);
+    return D3D_OK;
+}
+
+/* Triangles of d->tl, some of them clipped, for a DrawPrimitives2 display
+ * driver: in their order, the clipped ones as fans. */
+static HRESULT draw_clipped(struct device *d, D3DPRIMITIVETYPE pt, DWORD np, DWORD nv, const WORD *idx)
+{
+    const DWORD run = 3 * 4096;         /* indices in one command */
+    DWORD fvf = d->vout_fvf, k = 0;
+    const void *base = vertices_out(d, nv);
+    if (!base || !grow_idx(d, run))
+        return DDERR_OUTOFMEMORY;
+    HRESULT hr = D3D_OK;
+    for (DWORD t = 0; t < np && SUCCEEDED(hr); t++) {
+        DWORD v[3];
+        tri_of(pt, idx, t, v);
+        WORD c0 = d->clipc[v[0]], c1 = d->clipc[v[1]], c2 = d->clipc[v[2]];
+        if (c0 & c1 & c2)
+            continue;
+        if (c0 | c1 | c2) {
+            struct tlv poly[POLY_MAX];
+            int n = clip_polygon(d, v, poly);
+            if (n < 3)
+                continue;
+            hr = list_in_stream(d, k, base, fvf, nv);
+            k = 0;
+            if (SUCCEEDED(hr))
+                hr = fan_in_stream(d, poly, n, base, nv);
+            continue;
+        }
+        d->idx[k++] = (WORD)v[0];
+        d->idx[k++] = (WORD)v[1];
+        d->idx[k++] = (WORD)v[2];
+        if (k == run) {
+            hr = list_in_stream(d, k, base, fvf, nv);
+            k = 0;
+        }
+    }
+    if (SUCCEEDED(hr))
+        hr = list_in_stream(d, k, base, fvf, nv);
+    return FAILED(hr) ? hr : pipe_flush(d, base, fvf, nv);
 }
 
 /* ours: geom.c made the texture coordinates, one set for each stage */
@@ -596,6 +777,15 @@ static HRESULT draw_tlv(struct device *d, D3DPRIMITIVETYPE pt, DWORD nv, const W
     route_tci(d, ours);
     DWORD np = prim_count(pt, idx ? ni : nv);
     DWORD ntl = nv;
+    if (d->drv->native) {
+        WORD any = 0;
+        for (DWORD i = 0; i < nv; i++)
+            any |= d->clipc[i];
+        if (!any)
+            return np ? draw_ours(d, pt, idx, np, nv) : D3D_OK;
+        if (pt >= D3DPT_TRIANGLELIST)
+            return draw_clipped(d, pt, np, nv, idx);
+    }
     if (pt == D3DPT_POINTLIST) {
         if (!grow_idx(d, np))
             return DDERR_OUTOFMEMORY;
@@ -605,7 +795,7 @@ static HRESULT draw_tlv(struct device *d, D3DPRIMITIVETYPE pt, DWORD nv, const W
             if (!d->clipc[v])
                 d->idx[k++] = (WORD)v;
         }
-        return draw_ours(d, D3DPT_POINTLIST, k, ntl);
+        return draw_ours(d, D3DPT_POINTLIST, d->idx, k, ntl);
     } else if (pt == D3DPT_LINELIST || pt == D3DPT_LINESTRIP) {
         if (!grow_idx(d, np * 2) || !pipe_tl_reserve(d, nv + np * 2))
             return DDERR_OUTOFMEMORY;
@@ -631,7 +821,7 @@ static HRESULT draw_tlv(struct device *d, D3DPRIMITIVETYPE pt, DWORD nv, const W
             d->idx[k++] = (WORD)v[0];
             d->idx[k++] = (WORD)v[1];
         }
-        return draw_ours(d, D3DPT_LINELIST, k / 2, ntl);
+        return draw_ours(d, D3DPT_LINELIST, d->idx, k / 2, ntl);
     } else {
         if (!grow_idx(d, np * 3 + 32))
             return DDERR_OUTOFMEMORY;
@@ -655,7 +845,7 @@ static HRESULT draw_tlv(struct device *d, D3DPRIMITIVETYPE pt, DWORD nv, const W
             d->idx[k++] = (WORD)v[1];
             d->idx[k++] = (WORD)v[2];
         }
-        return draw_ours(d, D3DPT_TRIANGLELIST, k / 3, ntl);
+        return draw_ours(d, D3DPT_TRIANGLELIST, d->idx, k / 3, ntl);
     }
 }
 
@@ -696,18 +886,22 @@ static void copy_tl(struct device *d, const struct vsrc *s, DWORD nv)
 }
 
 /* Clip a program's transformed vertices for a display driver, as Windows
- * 98 SE does: at the viewport, and in depth only with a depth buffer.
+ * 98 SE does: at the viewport or the driver's guard band, and in depth
+ * only with a depth buffer.
  * There z = 1 is outside, so that a flat polygon in the far plane is not
  * drawn (D3DPROBE, "far"). < 0: nothing is left, 0: nothing to clip. */
 static int clip_tl(struct device *d, const struct vsrc *s, DWORD nv, const WORD *idx, DWORD ni)
 {
     struct tlv v;
     WORD all = 0xFFFF, any = 0;
-    float x1 = (float)(d->vp.dwX + d->vp.dwWidth), y1 = (float)(d->vp.dwY + d->vp.dwHeight);
+    struct rectf r;
+    if (!geom_guard(d, &r))
+        r = (struct rectf){ (float)d->vp.dwX, (float)d->vp.dwY, (float)(d->vp.dwX + d->vp.dwWidth),
+                            (float)(d->vp.dwY + d->vp.dwHeight) };
     int depth = d->zb && d->rs[D3DRENDERSTATE_ZENABLE];
     for (DWORD i = 0; i < nv; i++) {
         memcpy(&v, s->pos + i * s->pos_s, 16);
-        WORD c = geom_screen_code(&v, (float)d->vp.dwX, (float)d->vp.dwY, x1, y1, depth);
+        WORD c = geom_screen_code(&v, &r, depth);
         d->clipc[i] = c;
         if (idx)
             continue;
@@ -811,8 +1005,10 @@ HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *s, D
                 return ni ? DDERR_INVALIDPARAMS : D3D_OK;
             if (!pipe_tl_reserve(d, nv))
                 return DDERR_OUTOFMEMORY;
-            if (copy_coded(d, s, nv, idx, ni))
+            if (copy_coded(d, s, nv, idx, ni)) {
+                vertices_have(d, s->diffuse != NULL, s->specular != NULL, s->ntex);
                 return draw_tlv(d, pt, nv, idx, ni, 0);
+            }
         }
         if (d->drv->display && !s->buffer && d->rs[D3DRENDERSTATE_CLIPPING] && nv) {
             if (!pipe_tl_reserve(d, nv))
@@ -825,6 +1021,7 @@ HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *s, D
             if (clip) {
                 geom_update(d);
                 copy_tl(d, s, nv);
+                vertices_have(d, s->diffuse != NULL, s->specular != NULL, s->ntex);
                 d->tl_screen = 1;
                 hr = draw_tlv(d, pt, nv, idx, ni, 0);
                 d->tl_screen = 0;
@@ -832,16 +1029,24 @@ HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *s, D
             }
         }
         int far_ = 0;
-        for (DWORD i = 0; d->drv->display && d->zb && i < nv && !far_; i++)
+        for (DWORD i = 0; near_far(d) && i < nv && !far_; i++)
             far_ = at_far(((const float *)(s->pos + i * s->pos_s))[2]);
         if (far_ || d->legacy || s->pos_s != fvf_size(s->fvf) || (d->drv->native && !fvf_for_driver(d, s->fvf))) {
             /* strided, padded, or more than the driver takes: copy into our layout */
             if (!pipe_tl_reserve(d, nv))
                 return DDERR_OUTOFMEMORY;
             copy_tl(d, s, nv);
-            bound_far(d, nv);
             struct vsrc t;
-            vsrc_from_fvf(&t, TLV_FVF, d->tl, 0);
+            if (d->drv->native) {
+                vertices_have(d, s->diffuse != NULL, s->specular != NULL, s->ntex);
+                const void *v = vertices_out(d, nv);
+                if (!v)
+                    return DDERR_OUTOFMEMORY;
+                vsrc_from_fvf(&t, d->vout_fvf, v, 0);
+            } else {
+                bound_far(d, nv);
+                vsrc_from_fvf(&t, TLV_FVF, d->tl, 0);
+            }
             return draw_tl(d, pt, &t, nv, idx, ni);
         }
         return draw_tl(d, pt, s, nv, idx, ni);
@@ -862,6 +1067,11 @@ HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *s, D
         return D3D_OK;                              /* all outside one plane */
     if (flags & D3DDP_DONOTCLIP || !d->rs[D3DRENDERSTATE_CLIPPING])
         memset(d->clipc, 0, nv * sizeof *d->clipc);
+    int all_ = (d->drv->caps.dwFVFCaps & D3DFVFCAPS_DONOTSTRIPELEMENTS) != 0;
+    int sets = d->sets_given ? s->ntex : d->tss[1][D3DTSS_COLOROP] == D3DTOP_DISABLE ? 1 : 2;
+    vertices_have(d, all_ || light || s->diffuse,
+                  all_ || s->specular || d->rs[D3DRENDERSTATE_FOGENABLE] || (light && d->rs[D3DRENDERSTATE_SPECULARENABLE]),
+                  all_ && !sets ? 1 : sets);
     return draw_tlv(d, pt, nv, idx, ni, 1);
 }
 
@@ -872,6 +1082,7 @@ HRESULT pipe_draw_processed(struct device *d, D3DPRIMITIVETYPE pt, DWORD nv, con
     HRESULT hr = before_draw(d);
     if (FAILED(hr))
         return hr;
+    vertices_have(d, 1, 1, 2);
     return draw_tlv(d, pt, nv, idx, ni, 1);
 }
 

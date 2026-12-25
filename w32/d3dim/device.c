@@ -98,7 +98,6 @@ static void default_states(struct device *d)
         t[D3DTSS_ALPHAOP] = s ? D3DTOP_DISABLE : D3DTOP_SELECTARG1;
         t[D3DTSS_ALPHAARG1] = D3DTA_TEXTURE;
         t[D3DTSS_ALPHAARG2] = D3DTA_CURRENT;
-        t[D3DTSS_TEXCOORDINDEX] = (DWORD)s;
         t[D3DTSS_ADDRESS] = t[D3DTSS_ADDRESSU] = t[D3DTSS_ADDRESSV] = D3DTADDRESS_WRAP;
         t[D3DTSS_MAGFILTER] = D3DTFG_POINT;
         t[D3DTSS_MINFILTER] = D3DTFN_POINT;
@@ -165,6 +164,27 @@ static void min_of(struct device *d, DWORD f)
     dev_set_tss(d, 0, D3DTSS_MIPFILTER, mp);
 }
 
+/* The texture's states from before the texture stages. A DrawPrimitives2
+ * driver gets them from the old interfaces as they are (D3DPROBE, "old
+ * filter"): it decides what they mean, and the texture stages keep their
+ * values, so that setting a stage to the value it has does nothing. */
+static int before_stages(DWORD rs)
+{
+    switch (rs) {
+    case D3DRENDERSTATE_TEXTUREADDRESS:
+    case D3DRENDERSTATE_TEXTUREADDRESSU:
+    case D3DRENDERSTATE_TEXTUREADDRESSV:
+    case D3DRENDERSTATE_TEXTUREMAG:
+    case D3DRENDERSTATE_TEXTUREMIN:
+    case D3DRENDERSTATE_TEXTUREMAPBLEND:
+    case D3DRENDERSTATE_BORDERCOLOR:
+    case D3DRENDERSTATE_MIPMAPLODBIAS:
+    case D3DRENDERSTATE_ANISOTROPY:
+        return 1;
+    }
+    return 0;
+}
+
 void dev_set_rs(struct device *d, DWORD rs, DWORD v)
 {
     if (rs >= RS_MAX)
@@ -175,10 +195,20 @@ void dev_set_rs(struct device *d, DWORD rs, DWORD v)
         return;
     }
     d->rs[rs] = v;
+    if (d->drv->native && d->ver < 7 && before_stages(rs)) {
+        pipe_rs(d, rs, v);
+        return;
+    }
     switch (rs) {
     case D3DRENDERSTATE_TEXTUREHANDLE:
         d->tex_handle = v;
         legacy_texture(d);
+        if (d->drv->native && d->ver < 7) {
+            if (!d->by_handle)
+                d->drs[D3DRENDERSTATE_TEXTUREHANDLE] = ~0u;
+            d->by_handle = 1;
+            return;                     /* sent by hal_before_draw */
+        }
         legacy_blend(d);
         return;
     case D3DRENDERSTATE_TEXTUREMAPBLEND:
@@ -265,6 +295,10 @@ HRESULT dev_set_texture(struct device *d, DWORD stage, IUnknown *tex)
     if (d->tex[stage])
         IUnknown_Release(d->tex[stage]);
     d->tex[stage] = tex;
+    if (!stage && d->by_handle) {
+        d->by_handle = 0;
+        d->dtss[0][D3DTSS_TEXTUREMAP] = ~0u;
+    }
     pipe_tss(d, stage, D3DTSS_TEXTUREMAP, h);
     return D3D_OK;
 }
@@ -485,6 +519,7 @@ static struct device *devices;
 static int rs_at_start(DWORD rs)
 {
     switch (rs) {
+    case RS_SCENECAPTURE:
     case D3DRENDERSTATE_ANTIALIAS:
     case D3DRENDERSTATE_MONOENABLE:
     case D3DRENDERSTATE_ROP2:
@@ -532,6 +567,7 @@ HRESULT dev_create(struct d3d *d3d, int ver, IUnknown *d3d_iface, REFCLSID guid,
         mem_free(d);
         return hr;
     }
+    fpu_for_device(d);
     pipe_init(d);
     default_states(d);
     mat_identity(&d->world);
@@ -548,14 +584,18 @@ HRESULT dev_create(struct d3d *d3d, int ver, IUnknown *d3d_iface, REFCLSID guid,
         pipe_cmd(d, D3DDP2OP_WINFO, 1, &w, sizeof w);
     }
     /* everything to the driver once */
+    static const BYTE last[] = { D3DRENDERSTATE_TEXTUREMAG, D3DRENDERSTATE_TEXTUREMIN, D3DRENDERSTATE_TEXTUREMAPBLEND };
     for (DWORD i = 1; i < RS_MAX; i++)
-        if (i != D3DRENDERSTATE_TEXTUREHANDLE && i != D3DRENDERSTATE_TEXTUREMAPBLEND) {
+        if (i != D3DRENDERSTATE_TEXTUREHANDLE && i != D3DRENDERSTATE_TEXTUREMAPBLEND &&
+            !(d->drv->native && (i == D3DRENDERSTATE_TEXTUREMAG || i == D3DRENDERSTATE_TEXTUREMIN))) {
             d->drs[i] = d->drv->native && !rs_at_start(i) ? d->rs[i] : ~d->rs[i];
             pipe_rs(d, i, d->rs[i]);
         }
     for (DWORD s = 0; s < STAGES; s++)
         for (DWORD t = 1; t < TSS_MAX; t++)
             pipe_tss(d, s, t, d->tss[s][t]);
+    for (int i = 0; i < 3 && d->drv->native && ver < 7; i++)
+        pipe_rs(d, last[i], d->rs[last[i]]);
     whole_target(d);
     d->dirty = ~0;
     TRACE("device %p version %d (%s) on %ux%u %u bits%s\n", d, ver, drv->name, rt->lpGbl->wWidth,
@@ -594,12 +634,16 @@ void dev_surface_gone(LPDDRAWI_DDRAWSURFACE_LCL lcl)
 
 void dev_forget_handle(DWORD h)
 {
-    for (struct device *d = devices; d; d = d->next)
-        for (DWORD i = 0; d->drv->native && i < STAGES; i++)
-            if (d->dtss[i][D3DTSS_TEXTUREMAP] == h) {
+    for (struct device *d = devices; d; d = d->next) {
+        if (!d->drv->native)
+            continue;
+        for (DWORD i = 0; i < STAGES; i++)
+            if (d->dtss[i][D3DTSS_TEXTUREMAP] == h)
                 pipe_texmap(d, i, 0);
-                pipe_flush(d, NULL, 0, 0);
-            }
+        if (d->drs[D3DRENDERSTATE_TEXTUREHANDLE] == h)
+            pipe_rs(d, D3DRENDERSTATE_TEXTUREHANDLE, 0);
+        pipe_flush(d, NULL, 0, 0);
+    }
 }
 
 /* The driver and its contexts outlive a process that leaves its devices

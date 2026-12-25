@@ -319,12 +319,21 @@ a new mode.
   the primary](3dfx.md#4-the-screen-moves) in `DDCREATEDRIVEROBJECT`;
   GDI32 and DDRAW follow it. Of the
   [rectangular heaps](https://learn.microsoft.com/en-us/windows/win32/api/ddrawint/ns-ddrawint-videomemory),
-  DDRAW can use those that span whole rows after the primary. The byte
-  width must match the display pitch and be a multiple of 8.
+  DDRAW uses those not wider than the display pitch, with a width that is a multiple of 8.
   Surfaces [lie side by side](#rectangular-heaps). Their pitch in the
   descriptor, the HAL and Lock is the display pitch, so the bytes after
-  a row's last pixel belong to a neighbour. Narrower heaps remain
-  unsupported.
+  a row's last pixel belong to a neighbour. The Banshee has a narrower heap,
+  1280 bytes by 480 rows at a pitch of 2048, and takes its 3D back buffers from there
+  by `HeapVidMemAllocAligned`.
+- **The request.** The descriptor is a `DDSURFACEDESC2` for `IDirectDraw4` and later
+  and a `DDSURFACEDESC` for older interfaces. A depth buffer has its pixel
+  format there, and its depth in the old field unless it has a stencil. `bIsDifferentPixelFormat`
+  is set for a depth buffer only if the driver lists its depth formats.
+  `DDSCAPS_LOCALVIDMEM` is there only if the program named it: the
+  Banshee's driver refuses a primary chain with it.
+- **Tiled surfaces.** Savage4 (`S3_8.DRV`) shows GDI a window with rows of 2048
+  bytes and gives DirectDraw the memory itself with the mode's pitch. The CPU
+  reaches a surface only through the driver's Lock, which also sets the pitch.
 - **Offscreen placement.** For any surface in local video memory and
   a linear heap, DDRAW tries the driver's 32-bit CreateSurface before allocating
   space itself. If present, CanCreateSurface runs first. A driver
@@ -332,13 +341,17 @@ a new mode.
   with [ATIR3](ati-base.md#driver-placement-of-offscreen-surfaces).
   A flipping chain or a mipmap chain is one call with all its surfaces,
   the root first, and DDSD_BACKBUFFERCOUNT or DDSD_MIPMAPCOUNT in the
-  descriptor; others are passed alone. fpVidMem and lPitch are zero.
+  descriptor; others are passed alone. fpVidMem is zero and lPitch the bytes of
+  a row, -1 for a FourCC format.
   It reads both results from the surface global. The pitch must
   cover the visible row and the whole pitch × height range must fit
   within a block allocated for this surface through the heap exports.
   The first pixel may lie inside the block. The levels of a mipmap
   chain may share a block, which goes with the root. If one address is
   missing, DDRAW places every surface of the chain itself.
+- **Blocks for DirectDraw to allocate.** The ViRGE answers a primary chain with NOTHANDLED and
+  `DDHAL_PLEASEALLOC_BLOCKSIZE` in the back buffers, on a linear heap. DDRAW allocates
+  each block.
 - **Overlays in rectangular heaps.** S3MM.DRV answers CreateSurface for
   an overlay with NOTHANDLED, fpVidMem = 2 (the DDK's
   DDHAL_PLEASEALLOC_BLOCKSIZE), its pitch and dwBlockSizeX × dwBlockSizeY:

@@ -791,7 +791,10 @@ static HRESULT depth_placement(const DDPIXELFORMAT *pf, DWORD caps, int *prefer)
     DWORD bits = pf->dwZBufferBitDepth;
     if (!(caps & DDSCAPS_SYSTEMMEMORY) && native_active()) {
         DWORD depth = bits == 16 ? DDBD_16 : bits == 32 ? DDBD_32 : bits == 24 ? DDBD_24 : 0;
-        *prefer = !(pf->dwFlags & DDPF_STENCILBUFFER) && (ddrv->caps.dwZBufferBitDepths & depth);
+        *prefer = (!(pf->dwFlags & DDPF_STENCILBUFFER) || native_depths()) && (ddrv->caps.dwZBufferBitDepths & depth);
+        /* a driver that lists its formats is asked about any */
+        if ((caps & DDSCAPS_VIDEOMEMORY) && native_depths())
+            *prefer = 1;
         if (!*prefer && ((caps & DDSCAPS_VIDEOMEMORY) || dd_creation == DDCREATE_HARDWAREONLY))
             return DDERR_UNSUPPORTED;
     }
@@ -846,6 +849,8 @@ static HRESULT driver_takes(DWORD caps, DWORD width)
         return DD_OK;
     if (texture && !(c->ddsCaps.dwCaps & DDSCAPS_TEXTURE))
         return DDERR_NOTEXTUREHW;
+    if ((caps & DDSCAPS_MIPMAP) && !(c->ddsCaps.dwCaps & DDSCAPS_MIPMAP))
+        return DDERR_NOMIPMAPHW;
     if ((caps & DDSCAPS_ZBUFFER) && !(c->ddsCaps.dwCaps & DDSCAPS_ZBUFFER))
         return DDERR_NOZBUFFERHW;
     return DD_OK;
@@ -1011,7 +1016,7 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
     int hosted = !primary && !(caps & DDSCAPS_SYSTEMMEMORY) && native_active();
     int prefer_texture = hosted && (caps & (DDSCAPS_TEXTURE | DDSCAPS_ZBUFFER)) == DDSCAPS_TEXTURE &&
                          !soft_hal() && !(d.ddsCaps.dwCaps2 & DD_MANAGED) &&
-                         (ddrv->caps.ddsCaps.dwCaps & DDSCAPS_TEXTURE) &&
+                         !(caps & (DDSCAPS_TEXTURE | DDSCAPS_MIPMAP) & ~ddrv->caps.ddsCaps.dwCaps) &&
                          (!(pf.dwFlags & DDPF_FOURCC) || driver_fourcc(caps));
     /* plain surfaces, 3D targets and those that name no kind */
     int prefer_plain = hosted && !(caps & KINDS & ~(DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE));
@@ -1380,6 +1385,14 @@ static void describe(const struct surface *s, int slot, void *desc, const DDHAL_
     out->lpSurface = lock ? lock->lpSurfData : NULL;
 }
 
+/* A driver that keeps textures tiled gives Lock a linear copy and changes
+ * the surface's pitch to that of the copy (Savage4). */
+static void take_pitch(struct surface *s)
+{
+    if (s->native_mem)
+        s->desc.lPitch = s->gbl.lPitch;
+}
+
 static HRESULT WINAPI s_Lock(void *This, RECT *rect, void *desc, DWORD flags, HANDLE ev)
 {
     S_METHOD();
@@ -1405,6 +1418,7 @@ static HRESULT WINAPI s_Lock(void *This, RECT *rect, void *desc, DWORD flags, HA
         pointer_release(s);
         return l.ddRVal;
     }
+    take_pitch(s);
     s->copy_mask = 0;               /* even a read-only Lock invalidates the comparison */
     if ((flags & (DDLOCK_READONLY | DDLOCK_WRITEONLY)) == DDLOCK_READONLY)
         s->locked = SURF_READ;
@@ -1427,6 +1441,7 @@ static HRESULT WINAPI s_Unlock(void *This, void *p)
         return DDERR_NOTLOCKED;
     DDHAL_UNLOCKDATA u = { &dd_gbl, &s->lcl, DD_OK, NULL };
     ddrv->surf.Unlock(&u);
+    take_pitch(s);
     int how = s->locked;
     s->locked = SURF_UNLOCKED;
     if (how != SURF_READ) {
@@ -2291,6 +2306,8 @@ static HRESULT WINAPI s_SetColorKey(void *This, DWORD flags, DDCOLORKEY *key)
         s->desc.dwFlags |= k->desc_flag;
     }
     sync_keys(s);
+    if (key)
+        native_color_key(s, flags, desc_key(&s->desc, k));
     TOUCH(s);                           /* 3D drivers convert keyed textures again */
     return DD_OK;
 }
