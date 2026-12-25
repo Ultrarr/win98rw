@@ -90,6 +90,53 @@ static void heap_test(void)
     }
 }
 
+/* HEAP_ZERO_MEMORY: an arena made for the block, memory a program wrote,
+ * the part a block grows by, in place and moved, and the calls that move
+ * a block over itself */
+static int all_are(const BYTE *p, DWORD from, DWORD to, BYTE v)
+{
+    while (from < to && p[from] == v)
+        from++;
+    return from == to;
+}
+static void heap_zero_test(void)
+{
+    enum { BIG = 0x200000, PART = 0x30000 };
+    HANDLE h = HeapCreate(0, 0, 0);
+    BYTE *a = HeapAlloc(h, HEAP_ZERO_MEMORY, BIG), *b;
+    if (!a || !all_are(a, 0, BIG, 0))
+        fail(151, "a new arena's block is zero");
+    memset(a, 0xA5, BIG);
+    HeapFree(h, 0, a);
+    a = HeapAlloc(h, HEAP_ZERO_MEMORY, PART + 5);
+    if (!a || !all_are(a, 0, PART + 5, 0))
+        fail(151, "a used block is zero");
+    memset(a, 0x5A, PART + 5);
+    b = HeapAlloc(h, HEAP_ZERO_MEMORY, 100);        /* a cannot grow where it is */
+    a = HeapReAlloc(h, HEAP_ZERO_MEMORY, a, 2 * PART);
+    if (!a || !b || !all_are(b, 0, 100, 0) || !all_are(a, 0, PART + 5, 0x5A) || !all_are(a, PART + 5, 2 * PART, 0))
+        fail(151, "a block that grew is zero behind the old end");
+    a = HeapReAlloc(h, 0, a, 50);
+    a = HeapReAlloc(h, HEAP_ZERO_MEMORY, a, 5000);
+    if (!a || !all_are(a, 0, 50, 0x5A) || !all_are(a, 50, 5000, 0) || !HeapValidate(h, 0, NULL))
+        fail(151, "a block that shrank and grew");
+    /* up over itself by less and more than the parts it is moved in */
+    void (WINAPI *move)(void *, const void *, SIZE_T) = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "RtlMoveMemory");
+    static const DWORD ways[] = { 1, 3, 4, 63, 64, 67, 1000, 4999, 5000 };
+    for (DWORD k = 0; k < sizeof ways / sizeof *ways; k++) {
+        DWORD way = ways[k];
+        BYTE *m = HeapAlloc(h, 0, 10000);
+        for (DWORD i = 0; i < 5000; i++)
+            m[i] = (BYTE)(i * 7 + i / 256);
+        move(m + way, m, 5000);
+        for (DWORD i = 0; i < 5000; i++)
+            if (m[way + i] != (BYTE)(i * 7 + i / 256))
+                fail(151, "RtlMoveMemory up over itself");
+        HeapFree(h, 0, m);
+    }
+    HeapDestroy(h);
+}
+
 /* Check the allocator's private padding without reading outside the
  * requested range. Grow in place before inspecting the extra word. */
 static void heap_padding_test(void)
@@ -644,8 +691,8 @@ static void sse_invalid(void *arg)
     after = 1;
 }
 
-/* A long call into KERNEL32 that converts text does not hold the others up
- * (vendor API 325h): a thread that becomes ready finds it under way. */
+/* A long call into KERNEL32 that converts or compares text does not hold the
+ * others up (vendor API 325h): a thread that becomes ready finds it under way. */
 #define CONV_N 0x20000
 static volatile LONG conv_inside, conv_stop, conv_bad;
 static DWORD WINAPI th_convert(void *arg)
@@ -659,6 +706,14 @@ static DWORD WINAPI th_convert(void *arg)
         conv_inside = 0;
         for (DWORD i = 0; i < CONV_N; i += 997)
             conv_bad |= n != CONV_N || (BYTE)s[i] != (0xA0 + i % 95);
+        conv_inside = 2;
+        n = CompareStringW(LOCALE_USER_DEFAULT, NORM_IGNORECASE, w, CONV_N, w + 95, CONV_N - 95);
+        conv_inside = 0;
+        conv_bad |= n != CSTR_GREATER_THAN;
+        conv_inside = 3;
+        n = WideCharToMultiByte(CP_UTF7, 0, w, CONV_N, NULL, 0, NULL, NULL);
+        conv_inside = 0;
+        conv_bad |= n < CONV_N;
     }
     return 0;
 }
@@ -672,17 +727,17 @@ static void convert_test(void)
         w[i] = (WCHAR)(0xA0 + i % 95);
     HANDLE t = CreateThread(NULL, 0, th_convert, w, 0, NULL);
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
-    int found = 0;
-    for (int i = 0; i < 200 && found < 5; i++) {
+    int found[4] = { 0 };
+    for (int i = 0; i < 300 && (found[1] < 5 || found[2] < 1 || found[3] < 5); i++) {
         Sleep(10);
-        found += conv_inside;
+        found[conv_inside]++;
     }
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
     conv_stop = 1;
     if (!t || WaitForSingleObject(t, 10000) != WAIT_OBJECT_0 || conv_bad)
         fail(150, "a conversion interrupted by another thread");
-    if (found < 5)
-        fail(150, "a long conversion stops the other threads");
+    if (found[1] < 5 || found[2] < 1 || found[3] < 5)
+        fail(150, "a long conversion or comparison stops the other threads");
     CloseHandle(t);
     VirtualFree(w, 0, MEM_RELEASE);
 }
@@ -2269,6 +2324,7 @@ void __stdcall start(void)
     HeapFree(ph, 0, b);
     heap_test();
     heap_padding_test();
+    heap_zero_test();
     heap_mix_test();
 
     /* VirtualAlloc: reserve, then commit inside */

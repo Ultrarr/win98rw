@@ -104,6 +104,10 @@ v86_api:
         RSVC    Suspend_VM, 2Bh
         RSVC    Resume_VM, 2Ch
         RSVC    Set_Global_Time_Out, 3Ch
+        RSVC    Set_Async_Time_Out, 0FEh
+        RSVC    Set_VM_Time_Out, 3Dh
+        RSVC    Schedule_Global_Event, 0Eh
+        RSVC    VTD_Get_Real_Time, 07h, 5
         RSVC    OpenFile, 0B8h
         RSVC    Build_Int_Stack_Frame, 4Ch
         RSVC    Begin_Nest_V86_Exec, 82h
@@ -135,6 +139,10 @@ v86_api:
         CALLB   idle_two, c_idle_two
         CALLB   page_hook, c_page_hook
         CALLB   resume_later, c_resume_later
+        CALLB   sti_async, c_sti_async
+        CALLB   sti_global, c_sti_global
+        CALLB   sti_vm, c_sti_vm
+        CALLB   sti_event, c_sti_event
 
 ; Fault handlers with the header of BeginProc's HOOK_PROC: a jump over a
 ; jump through the hook variable. A nonzero result chains.

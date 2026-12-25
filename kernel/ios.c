@@ -726,9 +726,11 @@ static int usb_right(const struct ior *r)
     return !v || (r->flags & IORF_BYPASS_VOLTRK) || (ios_vrp_current(v) && !(v->event_flags & VRP_ef_media));
 }
 
+static u32 kport_entry;             /* kport as the layers above call it (vmm_centry) */
+
 /* The calldown routine at the bottom of the kernel's disks' DCBs: the
  * request runs to its end here, through the block cache. */
-static void __attribute__((used)) kport(struct iop *iop)
+static void kport(struct iop *iop)
 {
     struct ior *r = &iop->ior;
     struct dcb *pd = (struct dcb *)iop->physical_dcb;
@@ -846,7 +848,7 @@ static struct dcb *own_dcb(u8 type, u32 port, u32 shift, const char *model, u32 
         d->product_id[k] = (u8)model[k];
     memcpy(d->rev_level, "W98R", 4);
     memcpy(d->port_name, "KERNEL  ", 8);
-    cd_insert(d, (u32)kport, (u32)ios_iddb, 0, 0, DRP_ESDI_PD_BIT);
+    cd_insert(d, kport_entry, (u32)ios_iddb, 0, 0, DRP_ESDI_PD_BIT);
     return d;
 }
 
@@ -900,7 +902,7 @@ static void ata_dcbs(void)
 static int ours(struct dcb *d)
 {
     u32 n = cd_count(d);
-    return n && cd_tab(d)[n - 1].io_address == (u32)kport && (d->port_specific < ata_count || usb_unit(d));
+    return n && cd_tab(d)[n - 1].io_address == kport_entry && (d->port_specific < ata_count || usb_unit(d));
 }
 
 /* --------------------------------------------- ILB service routines */
@@ -2027,12 +2029,8 @@ int ios_next_timeout(u32 *due)
     return any;
 }
 
-void ios_poll(void)
+static void timeouts(u32 now)
 {
-    if (in_poll)
-        return;
-    in_poll = 1;
-    u32 now = vtd_ms();
     for (u32 i = 0; i < to_top; i++)
         if (tos[i].cb && (int)(now - tos[i].due) >= 0) {
             u32 cb = tos[i].cb;
@@ -2042,6 +2040,22 @@ void ios_poll(void)
                 to_top--;
             vmm_call(cb, &c);
         }
+}
+
+/* The timer came while a VxD's own code ran (vm_irq_kernel) */
+void ios_poll_async(void)
+{
+    if (to_top)
+        timeouts(vtd_ms());
+}
+
+void ios_poll(void)
+{
+    if (in_poll)
+        return;
+    in_poll = 1;
+    u32 now = vtd_ms();
+    timeouts(now);
     /* the drivers' periodic events (DRP_FC_HALF_SEC ... DRP_FC_4_SECS) */
     if (now - tick_half >= 500) {
         tick_half += 500;
@@ -2178,6 +2192,7 @@ void ios_services(void)
         { 0x10, s_nop },            /* PrintLog */
     };
     ios_log = vmm_flag("W98RW_IOSLOG");
+    kport_entry = vmm_centry((u32)kport);
     vmm_builtin(&ios_ddb, ios_tab, NSVC, s, NELEM(s));
     ios_tab[0x07] = (u32)c_register;
     ios_tab[0x08] = (u32)c_requestor;

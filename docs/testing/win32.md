@@ -1564,11 +1564,11 @@ from the FAT after the kernel has looked at it (`probe_op` in [shortwrite.c](../
 about a minute. It boots a copy of `bench.img` on the clock of the
 486 [bench](../BENCH.md#how-we-measure) (`ICOUNT=` empty: at the host's
 speed, `QCPU=pentium`). [CALLGAP](../../tools/diskbg/callgap.c) first times
-the conversions alone, then calls KERNEL32 with 1 MiB of its own memory at a time
+the calls alone, then calls KERNEL32 with 1 MiB of its own memory at a time
 and prints the time, the longest gap of a busy peer process and the
 lateness of a 10 ms timer. Then come the interleavings of the text calls
-(conversions, comparing, case and character types): other threads get in at each
-instruction of 37 short ones (the trap flag), at the timer's ticks of long ones, a source faults, threads and
+(conversions, comparing, case and character types, moving and filling memory): other threads get in at each
+instruction of 89 short ones (the trap flag), at the timer's ticks of long ones, a source faults, threads and
 programs are stopped and ended inside a call. Every result is compared with
 an undisturbed one. Require `step`, `tick`, `fault`, `ended`, `programs` ok
 and `CALLGAP done`. The second number of `ended` is how many of the 30 threads
@@ -1581,7 +1581,8 @@ where another thread took over once, `OPENPC step` or `OPENPC tick`. Compare
 them with a disassembly of KERNEL32 between `nls_open_start` and
 `nls_open_end`. A kernel object from another build has to be made again, `cpu.o` too. The probe also runs from StartUp on Windows 98 SE, with
 its copy in `C:\`. Results: [pauses](../BENCH.md#h08b-text-conversions),
-[speed](../BENCH.md#speed-of-text-calls).
+[speed](../BENCH.md#speed-of-text-calls), [UTF-16, UTF-7 and memory](../BENCH.md#utf-16-utf-7-and-memory-calls).
+SE has no `GetStringTypeW`, `LCMapStringW` and `CompareStringW`: they fail, and the probe leaves them out.
 
 ### Pauses in window operations
 
