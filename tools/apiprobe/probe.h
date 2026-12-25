@@ -35,3 +35,7 @@ void user(const char *me, const char *only, int pics);     /* user.c */
 void victim(int how);
 void events(const char *only);               /* events.c */
 void classes(void);                         /* classes.c */
+void spooler(void);                         /* nodev.c */
+void printer(void);
+void modem(void);
+void nodev_fault(EXCEPTION_POINTERS *e);

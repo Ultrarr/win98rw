@@ -26,8 +26,8 @@ EXPORT BOOL WINAPI ClearCommBreak(HANDLE h) { (void)h; return not_comm(); }
 EXPORT BOOL WINAPI GetCommProperties(HANDLE h, LPCOMMPROP p) { (void)h; (void)p; return not_comm(); }
 EXPORT BOOL WINAPI GetCommConfig(HANDLE h, LPCOMMCONFIG c, LPDWORD n) { (void)h; (void)c; (void)n; return not_comm(); }
 EXPORT BOOL WINAPI SetCommConfig(HANDLE h, LPCOMMCONFIG c, DWORD n) { (void)h; (void)c; (void)n; return not_comm(); }
-/* the same by the port's name: there is no such device */
-static BOOL no_port(void) { return fail(ERROR_FILE_NOT_FOUND); }
+/* the same by the port's name, as Windows 98 for a name that is no port */
+static BOOL no_port(void) { return fail(ERROR_INVALID_PARAMETER); }
 EXPORT BOOL WINAPI GetDefaultCommConfigA(LPCSTR n, LPCOMMCONFIG c, LPDWORD s) { (void)n; (void)c; (void)s; return no_port(); }
 EXPORT BOOL WINAPI SetDefaultCommConfigA(LPCSTR n, LPCOMMCONFIG c, DWORD s) { (void)n; (void)c; (void)s; return no_port(); }
 EXPORT BOOL WINAPI CommConfigDialogA(LPCSTR n, HWND w, LPCOMMCONFIG c) { (void)n; (void)w; (void)c; return no_port(); }

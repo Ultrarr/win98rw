@@ -595,6 +595,25 @@ EXPORT BOOL WINAPI DefineDosDeviceA(DWORD flags, LPCSTR name, LPCSTR target)
     return -1;
 }
 
+/* A port by its DOS name, COM1-COM9 and LPT1-LPT9, with or without a
+ * colon: PORT_OTHER for any other name, PORT_ABSENT, or PORT_THERE for one
+ * the BIOS found (0040:0000 COM1-COM4, 0040:0008 LPT1-LPT3). DOS has a
+ * device for COM1-COM4 and LPT1-LPT3 whether the machine has the port or
+ * not; Windows 98 opens only a port that is there. */
+int k32_port(const char *name)
+{
+    char dev[4] = "";
+    for (int i = 0; i < 3 && name[i]; i++)
+        dev[i] = name[i];
+    int lpt = !stricmp_(dev, "LPT");
+    if ((!lpt && stricmp_(dev, "COM")) || name[3] < '1' || name[3] > '9' ||
+        (name[4] && (name[4] != ':' || name[5])))
+        return PORT_OTHER;
+    u32 i = (u32)name[3] - '1';
+    const u16 *port = (const u16 *)rm_ptr(0x40, 0);
+    return i < (lpt ? 3u : 4u) && port[(lpt ? 4 : 0) + i] ? PORT_THERE : PORT_ABSENT;
+}
+
 /* The name of a DOS device or drive: itself, or the directory a SUBST
  * drive stands for. Unlike Windows NT's the count leaves out the closing
  * zero, and there is no list of all names. */
@@ -607,14 +626,8 @@ EXPORT DWORD WINAPI QueryDosDeviceA(LPCSTR name, LPSTR out, DWORD n)
     if (len == 2 && name[1] == ':' && c < 26 && (GetLogicalDrives() & 1u << c)) {
         if (!drive_subst(c, to, NULL))
             strcpy_(to, name);
-    } else if (len == 4 && name[3] >= '1' && name[3] <= '4') {
-        /* the ports the BIOS found: 0040:0000 COM1-COM4, 0008 LPT1-LPT3 */
-        const u16 *port = (const u16 *)rm_ptr(0x40, 0);
-        char dev[4] = { (char)(name[0] & ~0x20), (char)(name[1] & ~0x20), (char)(name[2] & ~0x20), 0 };
-        u32 i = (u32)name[3] - '1';
-        if ((!stricmp_(dev, "COM") && port[i]) || (!stricmp_(dev, "LPT") && i < 3 && port[4 + i]))
-            strcpy_(to, name);
-    }
+    } else if (k32_port(name) == PORT_THERE)
+        strcpy_(to, name);
     len = strlen(to);
     if (!len || len >= n)
         return fail(len ? ERROR_INSUFFICIENT_BUFFER : ERROR_FILE_NOT_FOUND);

@@ -1,5 +1,5 @@
-/* GDI32.DLL for win98rw: the printing calls, which find no printers, RLE
- * compressed DIBs, the gamma ramp and other small calls.
+/* GDI32.DLL for win98rw: the printing calls, which find no printers, escapes,
+ * RLE compressed DIBs, the gamma ramp and other small calls.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"
@@ -7,13 +7,76 @@
 
 /* ------------------------------------------------------ printing: none */
 
-EXPORT int WINAPI StartDocA(HDC dc, const DOCINFOA *di) { SetLastError(ERROR_NOT_SUPPORTED); return SP_ERROR; }
+/* No DC is a printer's. The answers for the screen's, a memory one and
+ * for no DC at all are Windows 98 SE's (docs/cleanroom/no-printer.md). */
+static int no_job(int r, DWORD e)
+{
+    if (e)
+        SetLastError(e);
+    return r;
+}
+
+EXPORT int WINAPI StartDocA(HDC dc, const DOCINFOA *di)
+{
+    return no_job(SP_ERROR, dc_get(dc) ? ERROR_INVALID_PARAMETER : 0);
+}
 EXPORT int WINAPI EndDoc(HDC dc) { return SP_ERROR; }
-EXPORT int WINAPI StartPage(HDC dc) { return SP_ERROR; }
+EXPORT int WINAPI StartPage(HDC dc) { return dc_get(dc) ? SP_ERROR : 0; }
 EXPORT int WINAPI EndPage(HDC dc) { return SP_ERROR; }
 EXPORT int WINAPI AbortDoc(HDC dc) { return SP_ERROR; }
-EXPORT int WINAPI SetAbortProc(HDC dc, ABORTPROC p) { return SP_ERROR; }
-EXPORT HDC WINAPI ResetDCA(HDC dc, const DEVMODEA *dm) { return NULL; }
+EXPORT int WINAPI SetAbortProc(HDC dc, ABORTPROC p)
+{
+    return dc_get(dc) ? 1 : no_job(SP_ERROR, ERROR_INVALID_PARAMETER);
+}
+EXPORT HDC WINAPI ResetDCA(HDC dc, const DEVMODEA *dm)
+{
+    const struct gobj *o = obj_get(dc, O_DC);
+    if (!o || o->type != O_DC)
+        return NULL;
+    return dm ? dc : (HDC)1;
+}
+
+/* Escapes go to the display driver's Control when one is loaded (the
+ * DirectDraw escapes, docs/cleanroom/ddhal.md); otherwise none is known.
+ * Those of printers never reach it. `ext`: ExtEscape, which says less often
+ * that a code is not supported (-1) and more often that a parameter is bad. */
+static int bad_escape(void) { return no_job(SP_ERROR, ERROR_INVALID_PARAMETER); }
+
+/* the codes that Escape itself refuses without a DC */
+static int needs_dc(int code)
+{
+    return code == NEXTBAND || code == GETCOLORTABLE || (code >= GETPHYSPAGESIZE && code <= GETSCALINGFACTOR) ||
+           code == PASSTHROUGH || code == POSTSCRIPT_IGNORE || code == BEGIN_PATH || code == BEGIN_PATH + 1;
+}
+
+static int escape(HDC h, int code, int n, LPCSTR in, int no, LPSTR out, int ext)
+{
+    int dc = dc_get(h) != NULL;
+    if (code == QUERYESCSUPPORT && !dc && !ext)
+        return in && needs_dc(*(const WORD *)in) ? bad_escape() : 0;
+    switch (code) {
+    case NEWFRAME: case ABORTDOC: case SETABORTPROC: case STARTDOC: case ENDDOC: case SETCOPYCOUNT:
+        return SP_ERROR;
+    case FLUSHOUTPUT: case DRAFTMODE: case MFCOMMENT: case GETPENWIDTH: case SELECTPAPERSOURCE:
+    case DRAWPATTERNRECT: case GETSETPRINTORIENT:
+        return ext ? bad_escape() : SP_ERROR;
+    case NEXTBAND: case PASSTHROUGH: case POSTSCRIPT_IGNORE: case BEGIN_PATH: case BEGIN_PATH + 1:
+        return bad_escape();
+    case GETPHYSPAGESIZE: case GETPRINTINGOFFSET: case GETSCALINGFACTOR:
+        return dc ? 0 : bad_escape();
+    case SETCOLORTABLE: case GETTECHNOLOGY: case SETLINECAP:
+        return ext ? (dc ? 0 : bad_escape()) : SP_ERROR;
+    }
+    if (!dc)
+        return ext || needs_dc(code) ? bad_escape() : SP_ERROR;
+    int r = drv_on ? drv_escape(code, n, in, no, out) : 0;
+    return r || ext || code == GETCOLORTABLE || code == QUERYESCSUPPORT ? r : SP_ERROR;
+}
+EXPORT int WINAPI ExtEscape(HDC h, int code, int n, LPCSTR in, int no, LPSTR out)
+{
+    return escape(h, code, n, in, no, out, 1);
+}
+EXPORT int WINAPI Escape(HDC h, int code, int n, LPCSTR in, void *out) { return escape(h, code, n, in, 0, out, 0); }
 
 /* ------------------------------------------------- RLE compressed DIBs
  * The encoding the SDK documents for BI_RLE8 and BI_RLE4: pairs of a

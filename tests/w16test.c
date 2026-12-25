@@ -1767,6 +1767,15 @@ void __stdcall start(void)
     GetExitCodeProcess(pi.hProcess, &code);
     if (code)
         fail(152, "times of 16-bit code's files (TIMEPRBW's lines above)", code);
+    /* NODEV16: printing and ports without a printer and a modem (tools/nodev16) */
+    static char nodevcmd[] = "NODEV16.EXE /C";
+    code = 0xFFFF;
+    if (!CreateProcessA(NULL, nodevcmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+        fail(153, "CreateProcess of NODEV16.EXE", GetLastError());
+    WaitForSingleObject(pi.hProcess, 60000);
+    GetExitCodeProcess(pi.hProcess, &code);
+    if (code)
+        fail(154, "printers and ports of 16-bit code (NODEV16's lines above)", code);
     /* two programs with one module name, from two directories, at once and
      * then again: each has its own path and data (InstallShield setups) */
     CreateDirectoryA("W16PAIR", NULL);

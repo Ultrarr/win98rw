@@ -8,7 +8,9 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define _SETUPAPI_
 #include "../lib/mini.h"
+#include <initguid.h>
 #include <setupapi.h>
+#include <devguid.h>
 #include <stddef.h>
 
 #define LIST_MAGIC 0x53444931u        /* "SDI1" */
@@ -43,7 +45,36 @@ EXPORT HDEVINFO WINAPI SetupDiGetClassDevsA(const GUID *cls, PCSTR enumr, HWND p
         l->interfaces = 1;
         l->cls = *cls;
     }
+    SetLastError(0);
     return (HDEVINFO)l;
+}
+
+/* The classes of that name: one of those Windows 98 comes with, or none,
+ * which is not an error. */
+EXPORT BOOL WINAPI SetupDiClassGuidsFromNameA(PCSTR name, LPGUID out, DWORD room, PDWORD need)
+{
+    static const struct { char name[12]; const GUID *id; } known[] = {
+        { "CDROM", &GUID_DEVCLASS_CDROM }, { "DiskDrive", &GUID_DEVCLASS_DISKDRIVE },
+        { "Display", &GUID_DEVCLASS_DISPLAY }, { "fdc", &GUID_DEVCLASS_FDC }, { "hdc", &GUID_DEVCLASS_HDC },
+        { "HIDClass", &GUID_DEVCLASS_HIDCLASS }, { "Image", &GUID_DEVCLASS_IMAGE },
+        { "Keyboard", &GUID_DEVCLASS_KEYBOARD }, { "MEDIA", &GUID_DEVCLASS_MEDIA },
+        { "Modem", &GUID_DEVCLASS_MODEM }, { "Monitor", &GUID_DEVCLASS_MONITOR }, { "Mouse", &GUID_DEVCLASS_MOUSE },
+        { "Net", &GUID_DEVCLASS_NET }, { "PCMCIA", &GUID_DEVCLASS_PCMCIA }, { "Ports", &GUID_DEVCLASS_PORTS },
+        { "Printer", &GUID_DEVCLASS_PRINTER }, { "SCSIAdapter", &GUID_DEVCLASS_SCSIADAPTER },
+        { "System", &GUID_DEVCLASS_SYSTEM }, { "USB", &GUID_DEVCLASS_USB },
+    };
+    if (!name || !need)
+        return fail(ERROR_INVALID_PARAMETER);
+    *need = 0;
+    for (unsigned i = 0; i < sizeof known / sizeof known[0]; i++)
+        if (!lstrcmpiA(name, known[i].name)) {
+            *need = 1;
+            if (!room || !out)
+                return fail(ERROR_INSUFFICIENT_BUFFER);
+            *out = *known[i].id;
+        }
+    SetLastError(0);
+    return TRUE;
 }
 
 static int is_list(HDEVINFO h)
