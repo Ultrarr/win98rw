@@ -316,10 +316,10 @@ Small programs drew three scenes through each API and took screenshots, on win98
 | API | Boards | Result |
 |---|---|---|
 | Glide 2 and 3 | Voodoo, Voodoo 2, Banshee, Voodoo 3 | the frame buffer has the same bytes |
-| Glide 2 from a DOS/4GW program (`GLIDE2X.OVL`, #PRN) | the same four | the same bytes, and the same as from a Win32 program |
+| Glide 2 from a DOS/4GW program (`GLIDE2X.OVL`, #807) | the same four | the same bytes, and the same as from a Win32 program |
 | SGL | PowerVR PCX2 next to a GD5446 with SE's `CIRRUSMM.DRV` | the same picture |
 | VeriteGL | V1000 | the same picture |
-| RRedline (#PRN) | V1000, V2200 | the buffers have the same bytes: fills, triangles (flat and Gouraud), strips, fans, rectangles, dots and lines |
+| RRedline (#807) | V1000, V2200 | the buffers have the same bytes: fills, triangles (flat and Gouraud), strips, fans, rectangles, dots and lines |
 
 The pictures differ only in the 58 or 230 pixels of the mouse pointer, which stood at the same place. On the V2200 the chip takes
 no more RRedline commands after the first page flip, on SE too, so there it is one scene. The DOS program ran twice in one
@@ -328,7 +328,7 @@ session with a Win32 Glide program between, full screen from a DOS window, and t
 What they needed:
 
 - Glide: [thread local storage in the TIB](../cleanroom/3dfx.md#8-glide).
-- Glide for DOS programs (#PRN), all in the [DPMI host of a DOS window](../DOSRUN.md#dpmi-in-dos-windows): data selectors with the B bit
+- Glide for DOS programs (#807), all in the [DPMI host of a DOS window](../DOSRUN.md#dpmi-in-dos-windows): data selectors with the B bit
   for a 32-bit client, or `GLIDE2X.OVL` said "DLL load aborted" on the Voodoo 3 and the Banshee, and a mapping of the frame buffer
   that [goes on as far as the mini-VDD's](../cleanroom/3dfx.md#glide-for-dos-programs), or Glide read and wrote the DOS
   program's own memory. Two more were found on the way with a program that crashed: DOS/4GW printed no error report but faulted for ever, and
