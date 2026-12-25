@@ -156,10 +156,14 @@ static int have_clock = -1;
 
 /* The same from the PIT, without a call into the kernel: programs ask for
  * the time thousands of times a second. Interrupts are off meanwhile: IRQ 0
- * moves the numbers on the page, and the kernel reads the counter too. */
+ * moves the numbers on the page, and the kernel reads the counter too. The
+ * counter can start over a moment before its IRQ 0 comes: from last on it
+ * may then look less far than it did to the call before. Until the kernel
+ * knows, the time stands still (told), and never goes back. */
 static int pit_clock(u32 *ms, u64 *counts)
 {
-    u32 flags, d, t, p, now;
+    static u32 told;                    /* counts, the low half, as last given to anyone */
+    u32 flags, d, t, p, now, lo32;
     u8 lo, hi;
     if (!hint || !hint->clock.period)
         return 0;
@@ -181,6 +185,11 @@ static int pit_clock(u32 *ms, u64 *counts)
     d = d < t ? p - t + d : d - t;      /* since then: the counter may have started over once */
     t = hint->clock.frac;
     now = hint->ms;
+    lo32 = (u32)hint->clock.counts + d;
+    if (told - lo32 - 1 < 65535)        /* the one before was later */
+        d += told - lo32;
+    else
+        told = lo32;
     if (counts)
         *counts = hint->clock.counts + d;
     __asm__ volatile("pushl %0\n\tpopfl" :: "r"(flags) : "memory", "cc");

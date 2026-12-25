@@ -235,7 +235,7 @@ GUIPARTS := SENDTEST:sends TURNTEST:turns DEFERTST:defer EDITTEST:edits FIELDTST
 	CLICKTST:clicks WNDSTATE:states DRAWTEST:texts DLGTEST:dialogs LISTTEST:lists CCTEST:commctl \
 	LVTEST:listview TOOLKEYS:toolkeys CCEVENT:ccevents TABSIZES:tabsizes FRAMECTL:framectl \
 	SCROLBAR:scrollbar COMBOLK:combolook PARTEST:params UPDTEST:updates MOVETEST:moves SAVETEST:saves \
-	MDITEST:mdi PAINTTEST:paints TYPETEST:typing
+	MDITEST:mdi PAINTTEST:paints TYPETEST:typing STRINGS:strings
 $(foreach p,$(GUIPARTS),$(eval $(call console,$(word 1,$(subst :, ,$p)),tests/guitest/$(word 2,$(subst :, ,$p)).c,-DALONE)))
 
 # --- Win32 system tests ----------------------------------------------------

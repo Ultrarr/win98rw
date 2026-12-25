@@ -513,7 +513,7 @@ static void vendor_call(struct regs *r)
  * its flat stack): there is nothing to look at on the way. */
 int dpmi_thread_call(struct regs *r)
 {
-    if (r->vec != 13 || r->eip != STUB_VENDOR || (r->eflags & EFL_VM) || !is_host32(r->cs) || !(r->err & 2) || !H->active)
+    if (r->vec != 13 || r->eip != STUB_VENDOR || (r->eflags & EFL_VM) || !is_host32(r->cs) || !(r->err & 2) || !H->active || H->if_steps)
         return 0;
     switch (r->eax) {
     case W98RW_WAIT: case W98RW_WAKE: case W98RW_WAKE_AND_WAIT: case W98RW_WAKE_AND_SWITCH:

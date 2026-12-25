@@ -125,7 +125,7 @@ static __attribute__((noinline)) void rows_make(struct text_rows *t, const struc
 }
 
 /* four pixels of each of the 16 patterns in the colours, for rows_put */
-static u32 nib_px[16][4];
+static u32 nib_px[16][4], nib_px8[16];       /* the latter: 8 bits a pixel */
 static u32 nib_fg, nib_bg;
 static int nib_bpp;
 static void nib_make(int bpp, u32 fg, u32 bg)
@@ -141,16 +141,35 @@ static void nib_make(int bpp, u32 fg, u32 bg)
             for (int b = 0; b < bypp; b++, p >>= 8)
                 *o++ = (u8)p;
         }
+        nib_px8[v] = nib_px[v][0];
     }
+}
+
+/* n bytes of a row on 8-bit pixels, n > 0 */
+static inline __attribute__((always_inline)) void nibs_put8(u8 *q, const u8 *b, int n)
+{
+    int k = -n;
+    u32 a, c;
+    __asm__ volatile(
+        "1:\tmovzbl (%[b],%[k]),%[a]\n\t"
+        "movl %[a],%[c]\n\t"
+        "shrl $4,%[a]\n\t"
+        "andl $15,%[c]\n\t"
+        "movl %c[px](,%[a],4),%[a]\n\t"
+        "movl %[a],(%[q],%[k],8)\n\t"
+        "movl %c[px](,%[c],4),%[c]\n\t"
+        "movl %[c],4(%[q],%[k],8)\n\t"
+        "incl %[k]\n\t"
+        "jne 1b" : [k]"+r"(k), [a]"=&q"(a), [c]"=&q"(c) : [q]"r"(q + n * 8), [b]"r"(b + n), [px]"i"(nib_px8) : "cc", "memory");
 }
 
 /* w pixels of the rows from the column lead (0 to 3) on, at o, the place of the
  * column 0, which is on a dword boundary */
-static __attribute__((noinline)) void rows_put(const struct text_rows *t, u8 *o, int pitch, const int bypp, int lead, int w, int h)
+static __attribute__((noinline)) void rows_put(const u8 (*rows)[ROWS_PITCH], u8 *o, int pitch, const int bypp, int lead, int w, int h)
 {
     const int end = lead + w;
     for (int r = 0; r < h; r++, o += pitch) {
-        const u8 *b = t->row[r];
+        const u8 *b = rows[r];
         u8 *q = o;
         int c = 0;
         if (lead || end < 4) {          /* some of the first four */
@@ -168,12 +187,13 @@ static __attribute__((noinline)) void rows_put(const struct text_rows *t, u8 *o,
                 q += 4;
                 c = 8;
             }
-            for (int k = (end - c) >> 3; k > 0; k--, c += 8, q += 8) {
-                const u32 v = *b++;
-                *(u32 *)q = nib_px[v >> 4][0];
-                *(u32 *)(q + 4) = nib_px[v & 15][0];
+            const int n = (end - c) >> 3;
+            if (n > 0) {
+                nibs_put8(q, b, n);
+                c += n * 8;
+                q += n * 8;
             }
-            b = t->row[r];
+            b = rows[r];
         }
         for (; c < end; c += 4) {
             const u32 *from = nib_px[c & 4 ? b[c >> 3] & 15 : b[c >> 3] >> 4];
@@ -188,6 +208,23 @@ static __attribute__((noinline)) void rows_put(const struct text_rows *t, u8 *o,
                 *(u32 *)q = from[k];
         }
     }
+}
+
+static int row_inked(const u8 *b, int w)
+{
+    const u32 *p = (const u32 *)b;
+    for (; w > 0; w -= 32)
+        if (*p++)
+            return 1;
+    return 0;
+}
+
+static void rows_plain(struct surf *sf, int x, int y, int w, int h, u32 v)
+{
+    if (sf->bpp == 8)
+        fill8(row(sf, y) + x, sf->pitch, w, h, v);
+    else
+        fill_wide(sf, x, y, w, h, v);
 }
 
 /* The text of text_out, all or (0) nothing: upright characters of a face
@@ -267,7 +304,15 @@ static int text_rows(struct dc *d, const struct font *f, POINT at, const char *s
                                 px_put(sf, x + c, y + r, t.row[r][c >> 3] & 0x80 >> (c & 7) ? fg : bg);
                     continue;
                 }
-                rows_put(&t, row(sf, y) + (x - lead) * bypp, sf->pitch, bypp, lead, cols, h);
+                int a = 0, b = h;       /* most rows without ink are above and below all others */
+                while (a < h && !row_inked(t.row[a], lead + cols))
+                    a++;
+                while (b > a && !row_inked(t.row[b - 1], lead + cols))
+                    b--;
+                rows_plain(sf, x, y, cols, a, bg);
+                if (a < b)
+                    rows_put((const u8 (*)[ROWS_PITCH])&t.row[a], row(sf, y + a) + (x - lead) * bypp, sf->pitch, bypp, lead, cols, b - a);
+                rows_plain(sf, x, y + b, cols, h - b, bg);
             }
         }
     }

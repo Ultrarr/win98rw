@@ -1340,6 +1340,7 @@ void __stdcall start(void)
         test_from8(sdc);
         test_small_mixes(sdc);
         test_text24(sdc);
+        test_strings(100);
         test_rows16(sdc);
         test_dib_rows(sdc);
         test_brush_fills(sdc);

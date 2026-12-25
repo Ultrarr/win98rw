@@ -2,7 +2,7 @@
 /* What W98BENCH (docs/BENCH.md, "On a real laptop") found slower than on
  * Windows 98, on its own: waking another thread, reading the clock, text
  * by TextOut with and without its background, a picture in memory and a
- * scroll. Microseconds each, the least of three rounds. Run through
+ * scroll. Nanoseconds each, the least of three rounds. Run through
  * scripts/wndgap.sh with PROBE=LAPPROBE, on Windows 98 SE from StartUp.
  * With PHASE each line is a phase of tools/qprof, counted from 1. */
 #include <windows.h>

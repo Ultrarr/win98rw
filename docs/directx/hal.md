@@ -35,7 +35,8 @@ Windows 98 driver draws, `drv.c`) and DirectDraw's blits go to the same
 blitter, serialised by one lock. A chip file only programs registers:
 `accel.c` checks every rectangle against the card's memory and the
 chip's limits, and refuses what the chip cannot do, so the caller draws
-with the CPU instead.
+with the CPU instead. A chip file may also draw text (`expand`,
+[below](#text)), which only GDI uses.
 
 The blitter works while the CPU goes on. Whoever touches the card's
 memory with the CPU first calls `sync`: GDI32 in `drv_sync` (which it
@@ -93,12 +94,31 @@ still write, so it is not used.
 | fills | solid fill mode (GR33 bit 2), 8/16/24/32 bpp | an 8x8 pattern of ones expanded in the foreground colour, 8/16 bpp; the pattern takes the last 64 bytes of the video memory |
 | copies | any depth (byte wide), both directions | the same |
 | source colour key | 8 and 16 bpp (GR34-35) | not used |
+| text | bits in the video memory expanded to two colours, 8 and 16 bpp; without the background: the transparent mode | the same, with the background colour set to the one GR34-35 leave out |
 
 Limits: 8192 bytes per row, 2048 rows, pitches below 8192, 4 MiB of
 address. `W98RW_ACCEL=compat` makes a 5446 use the older chips' subset,
 so CI tests that path too. Whether the 7548 has everything the 5430
 subset assumes is still to be checked on the Libretto 20CT
 ([Chip driver tests](../testing/drivers.md#chip-drivers-on-the-laptops)).
+
+## Text
+
+GDI32 puts a string together in the processor's memory, a bit for a pixel
+([textrows.inc](../../w32/gdi32/draw/textrows.inc)), at most 992 pixels wide
+and 32 rows high at a time. `accel_expand` copies these bits behind the part
+of the video memory that DirectDraw may use (4 KiB are kept for it and for
+the start-up check) and has the chip give them the text's colours, with the
+background in the same pass or without one. So the processor writes a 1/8
+of the pixels, reads none back from the video memory, and a string's
+background is never on the screen without its text.
+
+Where there is no such chip (another one, a bitmap, `W98RW_ACCEL=0`), the
+same bits become whole dwords with the CPU if the background is drawn too;
+text without a background goes character by character as before, and so
+does everything with a Windows 98 display driver, underlined text, text at
+an angle and characters above 255 pixels. The pixels are the same on every
+way: GUITEST's [strings.c](../../tests/guitest/strings.c).
 
 ## A DOS program on the screen
 
@@ -114,11 +134,11 @@ the game's picture.
 ## The start-up check
 
 Before the first blit (and before DirectDraw gets the accelerator), with
-the desktop's graphics mode set, `accel.c` makes the chip fill, copy and
-copy with a source key 16-bit pixels in the last 4 KiB of the memory it
-reaches, and reads them back. What does not come out as it should is not
+the desktop's graphics mode set, `accel.c` makes the chip fill, copy,
+copy with a source key and draw text with 16-bit pixels in the last 4 KiB of
+the memory it reaches, and reads them back. What does not come out as it should is not
 used, and the log says so (`gdi: <chip>: fills do not work`, `copies do
-not work`, `no source colour key`). So a chip that differs from what its
+not work`, `no source colour key`, `no text`). So a chip that differs from what its
 driver expects falls back to the CPU instead of drawing garbage; for the
 chips we have no emulator for, that is the first line of defence.
 

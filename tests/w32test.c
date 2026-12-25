@@ -1666,6 +1666,23 @@ static DWORD timed_wait(HANDLE h, DWORD ms, DWORD *took)
     return r;
 }
 
+/* The clocks never go back, also at the moment when the timer's counter has
+ * started over and its interrupt has not come yet (pit_clock). */
+static void clock_test(void)
+{
+    LARGE_INTEGER a, b;
+    DWORD t = GetTickCount(), u, from = t;
+    QueryPerformanceCounter(&a);
+    do {
+        QueryPerformanceCounter(&b);
+        u = GetTickCount();
+        if (b.QuadPart < a.QuadPart || (int)(u - t) < 0)
+            fail(162, "a clock goes back");
+        a = b;
+        t = u;
+    } while (t - from < 1500);
+}
+
 static void timer_test(void)
 {
     LARGE_INTEGER due;
@@ -2528,6 +2545,7 @@ void __stdcall start(void)
     driver_helpers();
     win98_extras();
     timer_test();
+    clock_test();
     sse_test();
     convert_test();
     mailslot_test();
