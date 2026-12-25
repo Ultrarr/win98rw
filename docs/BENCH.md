@@ -5958,7 +5958,7 @@ disk with 12 ms per seek and 1.5 MiB/s, CD with 120 ms and 1200 KiB/s. [All samp
 - **The other rows** of the probe, first loads and starts from the disk and [the system's own reads](#reads-and-writes-inside-the-system), did not change beyond their spread.
   Nor did the [bench](#results) with -icount: 486, one run each before #677 to #679 were merged, no row but the boot time and the idle load changed by more than 0.6%. The kernel takes 3 KB more.
 - **What is left.** The first text drawn into a monochrome bitmap may read a page of GDI32's code, 31 ms. Whether the disk cache
-  has it by chance depends on where the files lie. [Other FSD drives](plan/win32.md#disk-and-loader-waits) are not read ahead.
+  has it by chance depends on where the files lie. (Since then: [read ahead](#the-first-text-in-a-monochrome-bitmap).) [Other FSD drives](plan/win32.md#disk-and-loader-waits) are not read ahead.
 - **Checks.** test-qemu.sh on the 486 build: main, sound, video and usb pass. In system `system-tests-pentium3-64m` fails GUITEST check
   282 with the same sum as main `5b0bfa6`, the other 20 runs pass. [cdpage.sh](testing/win32.md#programs-on-a-cd) with changed, missing and unreadable discs passes. Not run: a physical drive.
 
@@ -5983,8 +5983,24 @@ The first window of FM.EXE was slow again on main `c7fa246`, 25 December. `scrip
 - **With [#794](https://github.com/Ultrarr/win98rw/pull/794)** (main `bc9862d`): 12 (13) and 5 (5) ms, with 8 MiB 12 and 7.
 - **Unchanged:** the probe's other rows with `READS=1` and `STARTS=1`, one run each. The [bench](#results) with -icount on the 486: FM.EXE 52.0 and 50.9 ms, a program's
   window 11.91 and 11.90, a window 3.41 and 3.41, memory in use 5540 and 5552 KB. PostMessage took 64.6 µs in place of 47.7 in one run and 47.6 in the three others.
-- **What is left.** The [first text in a monochrome bitmap](#first-starts-path-fonts-and-cds) stops others for 84 to 89 ms on main and now: three reads of GDI32's
-  code (`combine_rect`, `glyph_rows`, `px_put`). Not run: a physical drive, SE again.
+- Not run: a physical drive, SE again.
+
+#### The first text in a monochrome bitmap
+
+The first text that a program drew into a bitmap of one bit per pixel stopped the others for 84 to 89 ms, in the same build. Three reads of
+GDI32's code: the background, the glyphs pixel by pixel, one pixel. The desktop draws no such text. The probe with `STARTS=1`, the same machine and disk,
+[#797](https://github.com/Ultrarr/win98rw/pull/797) and the change after it, three runs each with 20 MiB and one with 8. Median (worst), ms.
+
+| | Before, 20 MiB | Now | Before, 8 MiB | Now |
+|---|---:|---:|---:|---:|
+| Longest gap of the busy peer | 88 (89) | 5 (5) | 86 | 3 |
+| Time of the call | 114 (124) | 19 (19) | 169 | 76 |
+
+- **The change.** The linker keeps this code together too (`PIXEL_TEXT` in `w32/gdi32/draw.c`), and the first text of all brings it in, since a character
+  that is cut off on the screen needs it as well.
+- **Found by the trace on the way.** With GDI32's code in new places FM.EXE's first window had 42 ms again and its end 38. The function that asks for pages ahead lay alone on a cold
+  page, and so did three functions for regions. The first is now compiled into its callers, the others are `FRAME_CODE`. Three runs: 13 (14) and 4 (5) ms.
+- **Unchanged:** the other rows, and the [bench](#results) with -icount in three runs of each.
 
 ### A swap file that grows
 

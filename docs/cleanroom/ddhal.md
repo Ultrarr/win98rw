@@ -349,7 +349,9 @@ a new mode.
   Releasing a lost surface later cannot return a block in the new heap.
 - **YUV formats.** With DDCAPS_OVERLAY, a 32-bit CreateSurface and
   a 32-bit UpdateOverlay (0400h), take every code in driver order
-  from the flattened FourCC array, skipping duplicates and zero. A
+  from the flattened FourCC array, skipping duplicates and zero. The
+  driver is also asked for [codes outside the
+  list](ati-base.md#fourcc-codes-that-the-driver-does-not-list). A
   single local offscreen or overlay surface requires driver placement,
   including on Restore. Reject a missing or short allocation: for
   packed and planar YUV the block must hold the rows of every plane

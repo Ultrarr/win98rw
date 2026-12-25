@@ -1,5 +1,5 @@
 {
- "description": "scripts/loadgap.sh, CPU=486 builds of main c7fa246, of the change on it, and of the change on main bc9862d (with #794), QEMU 8.2.2, plain 486, 20 and 8 MiB, IDE disk over NBD with 12 ms per seek and 1536 KiB/s, up to four VMs at a time on a host with four CPUs. Each sample [ms, gap_ms, late_ms] on the guest's 1 ms clock; *-end: the program ended, 100 ms of Sleep included. The probe is the change's in all. bench: scripts/bench.sh, 486 profile with -icount.",
+ "description": "scripts/loadgap.sh, CPU=486 builds of main c7fa246, of the change on it, and of the change on main bc9862d (with #794), QEMU 8.2.2, plain 486, 20 and 8 MiB, IDE disk over NBD with 12 ms per seek and 1536 KiB/s, up to four VMs at a time on a host with four CPUs. Each sample [ms, gap_ms, late_ms] on the guest's 1 ms clock; *-end: the program ended, 100 ms of Sleep included. The probe is the change's in all. bench: scripts/bench.sh, 486 profile with -icount. \"text\": the same with STARTS=1 on #797 and on the change to the text code after it.",
  "sha256": {
   "main/USER32.DLL": "93c5d624f2e8fdeb831e05dfbe463021534ad2e703198f12d6a30bf5b93dce4a",
   "main/GDI32.DLL": "083b07553a7e01c4654fe14bac67153ea1b38e70502bedb7c19c28759342034a",
@@ -12,7 +12,9 @@
   "change on bc9862d/USER32.DLL": "c3b3837e7f56175ed57193db111766250eccfccba13cb20ec469c984d550098e",
   "change on bc9862d/GDI32.DLL": "cfbba81d9a0d28522e76b36df5bb618f6608b273511f58d7bf950e7dcacbf3e8",
   "change on bc9862d/KERNEL32.DLL": "787d45d0004834ad0abcd6e9d9261b87b435741eedaa61e4971356870ad9837a",
-  "change on bc9862d/W98RW.SYS": "2ee31ba5b833d02b3c7dadab41d5ca9fb385822763495b1be8575d20becdc2a1"
+  "change on bc9862d/W98RW.SYS": "2ee31ba5b833d02b3c7dadab41d5ca9fb385822763495b1be8575d20becdc2a1",
+  "text: change/GDI32.DLL": "33c99cf001c35d7ab98370e6d4ebbcf0ba36ee0753224d838c358c6eb47dfb60",
+  "text: change/USER32.DLL": "c3b3837e7f56175ed57193db111766250eccfccba13cb20ec469c984d550098e"
  },
  "loads": {
   "main": {
@@ -337,6 +339,241 @@
    ],
    "warm": [
     [42, 20, 0]
+   ]
+  },
+  "text: #797": {
+   "idle": [
+    [250, 2, 0],
+    [250, 3, 1],
+    [251, 3, 3]
+   ],
+   "path": [
+    [40, 5, 5],
+    [37, 5, 0],
+    [39, 6, 6]
+   ],
+   "text": [
+    [114, 88, 83],
+    [114, 89, 88],
+    [124, 88, 78]
+   ],
+   "font": [
+    [154, 8, 0],
+    [140, 4, 1],
+    [128, 6, 0]
+   ],
+   "font2": [
+    [142, 4, 0],
+    [148, 6, 2],
+    [144, 4, 3]
+   ],
+   "font2-again": [
+    [0, 0, 0],
+    [0, 0, 0],
+    [0, 0, 0]
+   ],
+   "cd-dll": [
+    [162, 16, 5],
+    [170, 16, 9],
+    [166, 20, 8]
+   ],
+   "cd-moved": [
+    [273, 4, 1],
+    [270, 4, 1],
+    [258, 3, 2]
+   ],
+   "cd-start": [
+    [291, 5, 3],
+    [267, 4, 1],
+    [267, 7, 1]
+   ],
+   "cd-start2": [
+    [3, 3, 0],
+    [2, 2, 0],
+    [3, 3, 0]
+   ]
+  },
+  "text: change": {
+   "idle": [
+    [250, 3, 2],
+    [251, 2, 1],
+    [251, 2, 0]
+   ],
+   "path": [
+    [39, 5, 1],
+    [37, 5, 0],
+    [37, 3, 0]
+   ],
+   "text": [
+    [18, 3, 0],
+    [19, 5, 0],
+    [19, 5, 4]
+   ],
+   "font": [
+    [146, 4, 0],
+    [149, 8, 2],
+    [132, 6, 4]
+   ],
+   "font2": [
+    [140, 5, 3],
+    [151, 5, 1],
+    [140, 6, 2]
+   ],
+   "font2-again": [
+    [0, 0, 0],
+    [0, 0, 0],
+    [0, 0, 0]
+   ],
+   "cd-dll": [
+    [170, 18, 13],
+    [162, 19, 13],
+    [174, 19, 14]
+   ],
+   "cd-moved": [
+    [274, 5, 3],
+    [258, 5, 2],
+    [247, 4, 1]
+   ],
+   "cd-start": [
+    [279, 6, 2],
+    [274, 5, 3],
+    [269, 4, 1]
+   ],
+   "cd-start2": [
+    [2, 2, 1],
+    [2, 2, 0],
+    [2, 2, 0]
+   ]
+  },
+  "text: #797, 8 MiB": {
+   "idle": [
+    [250, 3, 2]
+   ],
+   "path": [
+    [36, 4, 0]
+   ],
+   "text": [
+    [169, 86, 79]
+   ],
+   "font": [
+    [149, 5, 1]
+   ],
+   "font2": [
+    [141, 10, 3]
+   ],
+   "font2-again": [
+    [1, 1, 0]
+   ],
+   "cd-dll": [
+    [303, 126, 120]
+   ],
+   "cd-moved": [
+    [286, 127, 121]
+   ],
+   "cd-start": [
+    [381, 126, 117]
+   ],
+   "cd-start2": [
+    [138, 127, 123]
+   ]
+  },
+  "text: change, 8 MiB": {
+   "idle": [
+    [250, 2, 0]
+   ],
+   "path": [
+    [37, 4, 3]
+   ],
+   "text": [
+    [76, 3, 0]
+   ],
+   "font": [
+    [148, 4, 0]
+   ],
+   "font2": [
+    [144, 5, 3]
+   ],
+   "font2-again": [
+    [0, 0, 0]
+   ],
+   "cd-dll": [
+    [305, 130, 122]
+   ],
+   "cd-moved": [
+    [370, 127, 124]
+   ],
+   "cd-start": [
+    [436, 120, 115]
+   ],
+   "cd-start2": [
+    [138, 127, 125]
+   ]
+  },
+  "text: change, windows": {
+   "idle": [
+    [251, 2, 1],
+    [251, 3, 2],
+    [251, 2, 1]
+   ],
+   "own": [
+    [31, 3, 1],
+    [33, 3, 1],
+    [36, 1, 1]
+   ],
+   "moved": [
+    [179, 2, 0],
+    [113, 3, 1],
+    [182, 3, 0]
+   ],
+   "system": [
+    [60, 2, 0],
+    [68, 3, 0],
+    [63, 1, 0]
+   ],
+   "tree": [
+    [70, 1, 0],
+    [71, 3, 1],
+    [71, 2, 0]
+   ],
+   "start": [
+    [158, 4, 0],
+    [163, 4, 1],
+    [164, 6, 0]
+   ],
+   "start2": [
+    [2, 2, 0],
+    [2, 2, 0],
+    [3, 3, 0]
+   ],
+   "fm": [
+    [420, 12, 5],
+    [436, 13, 2],
+    [436, 14, 2]
+   ],
+   "fm-end": [
+    [104, 5, 1],
+    [105, 4, 1],
+    [104, 4, 0]
+   ],
+   "fm2": [
+    [20, 13, 0],
+    [11, 11, 1],
+    [11, 11, 1]
+   ],
+   "fm2-end": [
+    [103, 2, 1],
+    [101, 3, 1],
+    [100, 1, 0]
+   ],
+   "third": [
+    [37, 1, 0],
+    [40, 3, 1],
+    [39, 1, 0]
+   ],
+   "warm": [
+    [45, 21, 0],
+    [47, 22, 1],
+    [47, 21, 1]
    ]
   }
  },

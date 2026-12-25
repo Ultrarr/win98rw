@@ -166,6 +166,16 @@ static DWORD WINAPI can_create(LPDDHAL_CANCREATESURFACEDATA d)
         d->ddRVal = DDERR_OUTOFVIDEOMEMORY;     /* like IYUV on the Rage Pro's BASE driver */
         return HANDLED;
     }
+    if ((s->dwFlags & DDSD_PIXELFORMAT) && (s->ddpfPixelFormat.dwFlags & DDPF_FOURCC) &&
+        code == MAKEFOURCC('Z', 'Z', 'Z', 'Z')) {
+        d->ddRVal = DDERR_INVALIDPIXELFORMAT;
+        return HANDLED;
+    }
+    if ((s->dwFlags & DDSD_PIXELFORMAT) && (s->ddpfPixelFormat.dwFlags & DDPF_FOURCC) &&
+        code == MAKEFOURCC('Y', 'V', '1', '2') && s->dwHeight == 24) {
+        d->ddRVal = DD_OK;               /* CreateSurface sets the pitch only, as ATIR3 does */
+        return HANDLED;
+    }
     if ((s->dwFlags & DDSD_PIXELFORMAT) && s->ddpfPixelFormat.dwFlags == DDPF_ALPHA) {
         if (s->ddpfPixelFormat.dwAlphaBitDepth != 8 && s->ddpfPixelFormat.dwAlphaBitDepth != 2)
             return NOTHANDLED;
@@ -212,6 +222,16 @@ static DWORD WINAPI create_surface(LPDDHAL_CREATESURFACEDATA d)
     DWORD w = d->lpDDSurfaceDesc->dwWidth;
     int yuv = (d->lpDDSurfaceDesc->ddpfPixelFormat.dwFlags & DDPF_FOURCC) != 0;
     int z = (d->lpDDSurfaceDesc->ddsCaps.dwCaps & DDSCAPS_ZBUFFER) != 0;
+    /* a code that the list leaves out, taken with 8 bits only, as BASE does */
+    if (yuv && d->lpDDSurfaceDesc->ddpfPixelFormat.dwFourCC == MAKEFOURCC('V', 'B', 'I', 'D') &&
+        d->lpDDSurfaceDesc->ddpfPixelFormat.dwYUVBitCount != 8) {
+        d->ddRVal = E_NOTIMPL;
+        return HANDLED;
+    }
+    if (yuv && w == 64 && d->lpDDSurfaceDesc->dwHeight == 24) {
+        d->lplpSList[0]->lpGbl->lPitch = 64;
+        return HANDLED;                  /* fpVidMem still zero */
+    }
     if ((z ? w != 33 : w < (yuv ? 64u : 65u) || w > 70) || d->lpDDSurfaceDesc->dwHeight != 32)
         return HANDLED;                  /* fpVidMem still zero */
     if (w == 70)
