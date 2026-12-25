@@ -1800,6 +1800,7 @@ static void guard_failed(void)
     vm_frame = g->frame;
     tss_set_esp0(g->esp0);
     copy_client(client_of(vm_cur), &g->client);
+    sync_cbs();
 }
 
 int vmm_nesting(void) { return nest_depth != 0; }
@@ -1835,6 +1836,7 @@ static void resume_exec_on(struct regs *c)
     tss_set_esp0(esp0);
     cur_frame = save_cur;
     vm_frame = save_vmf;
+    sync_cbs();                     /* a VxD called meanwhile (an event, a callback) left the inner frame there */
 }
 
 static void resume_exec(void) { resume_exec_on(client_of(vm_cur)); }

@@ -2550,6 +2550,12 @@ handle and the path at EDI, or CF; only while devices initialise.
   pointer of its Win16 driver is a segment or a selector; without them it
   wrote the device names into DOS's memory. The kernel sets them before
   every call into a VxD and when a nested execution changes the mode.
+- `CB_Client_Pointer` names the VM's own client registers again as soon as
+  `Exec_Int`, `Resume_Exec` or `Exec_VxD_Int` returns, also when a VxD was
+  called meanwhile (an event at a timer tick, a V86 callback) and it named the
+  inner frame. DISKTSD.VXD reads it there: with the address of the
+  finished frame its INT 2Fh AX=0803h went out with AX = 0, and it followed a
+  list of drives from garbage for ever ([boots in series](../BENCH.md#boots-that-stopped-after-the-cd-rom-drive)). VXDTEST checks it.
 - `Exec_VxD_Int 21h` also works after boot when the client is in protected
   mode: VIWD opens `VIWD.MLS` when WINMM asks for the names of the
   devices. The data goes through the DPMI host's buffer in DOS memory, a

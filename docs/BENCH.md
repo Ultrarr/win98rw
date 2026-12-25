@@ -4428,9 +4428,25 @@ Milliseconds, the longer of the two gaps and the mean of the times.
   the new directory was missing.
 - **Cost** without such a driver, on the [bench](#results), 486 profile, one pair: a search +1.9%, opening +0.7%, reading 256 KiB +0.9%,
   writing it +0.7%, a small file +0.4%, windows and program starts within 1%, 16 KiB more memory in use (5580 KiB).
-- **Not ours.** A start with ESDI_506.PDR, DISKTSD and VOLTRACK stops at the CD-ROM drive now and then when the host is busy: with six virtual machines on
-  four processors in 7 of 9 starts on main and 6 of 9 now.
+- **Starts that stopped.** With ESDI_506.PDR, DISKTSD and VOLTRACK 7 of 9 starts on main and 6 of 9 with the change stopped after the CD-ROM drive on a busy host.
+  The cause was an older mistake, [corrected since](#boots-that-stopped-after-the-cd-rom-drive).
 - Not run: a physical disk or stick.
+
+### Boots that stopped after the CD-ROM drive
+
+With SE's ESDI_506.PDR, DISKTSD.VXD and VOLTRACK.VXD some boots stopped after the lines about the CD-ROM drive, the more often
+the busier the host. The drive had nothing to do with it. DISKTSD asks DOS for its drives (INT 2Fh AX=0803h) through
+the registers that [`CB_Client_Pointer`](cleanroom/vxd-services.md) names. When a timer tick ran an event during one of its earlier DOS calls, that pointer
+stayed on the registers of the finished inner call. The question went out with AX = 0, and DISKTSD followed a list
+without an end. A slow host makes a tick inside such a short call likely.
+
+QEMU 8.2.2, plain 486, 20 MiB, the bench disk with those drivers, VFAT.VXD and a [slow second disk](testing/win32.md#pauses-while-files-are-flushed), on a host with four
+CPUs, 25 December 2026, all machines of a series started at once, until the desktop starts its first program:
+
+| | Series | Stopped |
+|---|---|---:|
+| main `fe1a257` | 8 machines, three times | 24 of 24 |
+| With the change | 8 machines, ten times | 0 of 80 |
 
 ### H02a handle races again
 
