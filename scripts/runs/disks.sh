@@ -149,7 +149,8 @@ done
 # ring-0 file calls there and on C: (ifs.img) and VCACHE; IFSDOS and IFSW32
 # read its files from DOS and Win32. The CD-ROM drive holds cd.iso: the
 # kernel's ATAPI driver and ISO 9660 serve it to CDDOS and CDW32; LFNDOS
-# uses long file names from DOS (INT 21h AX=71xxh) on C: and the CD
+# uses long file names from DOS (INT 21h AX=71xxh) on C: and the CD, and
+# TIMEPRBD the times of open files (AH=57h) on C:
 group system && for m in $(machines 486:20 pentium3:64); do
     use "$m"
     log=$logs/ifs-$id.log ok=1
@@ -158,6 +159,6 @@ group system && for m in $(machines 486:20 pentium3:64); do
     rc=$?
     has 'is the partition of type 7f' 'IFSTEST: mounted on drive' 'ifs: [D-H]: mounted by the FSD' \
         'vcache: FSD 1 registered' 'IFSTEST: PASS' 'IFSDOS: PASS' 'IFSW32: PASS' 'IFSDOS: ALL RELEASED' \
-        'is CD-ROM drive 0' 'isofs: [D-H]: ISO 9660 + Joliet' 'CDDOS: PASS' 'CDW32: PASS' 'LFNDOS: PASS' 'ALL TESTS DONE'
-    report "ifs-$id" '^(ifs|isofs|IFSTEST|IFSDOS|IFSW32|CDDOS|CDW32|LFNDOS): '
+        'is CD-ROM drive 0' 'isofs: [D-H]: ISO 9660 + Joliet' 'CDDOS: PASS' 'CDW32: PASS' 'LFNDOS: PASS' 'TIMEPROB: PASS' 'ALL TESTS DONE'
+    report "ifs-$id" '^(ifs|isofs|IFSTEST|IFSDOS|IFSW32|CDDOS|CDW32|LFNDOS|TIMEPROB): '
 done

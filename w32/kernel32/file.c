@@ -920,6 +920,37 @@ EXPORT BOOL WINAPI SetFileTime(HANDLE h, const FILETIME *c, const FILETIME *a, c
     return TRUE;
 }
 
+/* For W16HOST: INT 21h AH=57h (al) for a Win16 program's file. The rules
+ * are DOS's: a handle that only reads may set the times, and they are given
+ * as the directory has them. *dt: date << 16 | time, *ms the 10 ms units.
+ * 0 or DOS's error. */
+EXPORT DWORD WINAPI W98RW_DosFileTime(HANDLE h, DWORD al, DWORD *dt, DWORD *ms)
+{
+    struct hobj *o = h_get(h, H_FILE);
+    if (!o)
+        return ERROR_INVALID_HANDLE;
+    u32 kh = o->dos, dx = al | FT_DOS, t = *dt;
+    if (o->code != KIO) {           /* DOS knows the last write only */
+        struct rm r = { 0 };
+        if (al > 1)
+            return ERROR_INVALID_FUNCTION;
+        r.eax = 0x5700 | al; r.ebx = kh; r.ecx = (u16)t; r.edx = t >> 16;
+        if (dos(&r))
+            return r.eax & 0xFFFF;
+        if (!al)
+            *dt = r.edx << 16 | (u16)r.ecx;
+        return 0;
+    }
+    u32 e = kio_call(W98RW_FS_SET_TIME, &kh, &t, &dx, (void *)*ms, NULL);
+    if (al & 1)                     /* a CD's file: its last write stays what it is, and no error */
+        return e == ERROR_INVALID_FUNCTION && al == FT_WRITTEN ? 0 : e;
+    if (!e) {
+        *dt = t;
+        *ms = dx;
+    }
+    return e;
+}
+
 __attribute__((noinline)) EXPORT BOOL WINAPI CopyFileA(LPCSTR from, LPCSTR to, BOOL fail_if_exists)
 {
     u32 wait = K32_WAITS();

@@ -190,9 +190,52 @@ name in upper case and no long name entry is written. Otherwise the alias gets t
   ignored and the entry has no long name). On an FSD's drive the FSD
   looks it up (IFSMgr with long-name semantics) and gives both names.
 
+## The times of an open file
+
+INT 21h AH=57h, BX a DOS file handle, goes the same way as AH=71h, so that
+DOS programs have all three times (DOS itself knows the last write only):
+
+| AL | |
+|---|---|
+| 0, 1 | get, set the last write: CX time, DX date |
+| 4, 5 | get, set the last use: DX date; get gives CX=0, set ignores CX |
+| 6, 7 | get, set the creation: CX time, DX date, SI 10 ms units (0-199) |
+
+16-bit Windows code gets the same from `w16/dos16.c`, which asks the kernel
+through KERNEL32 (vendor call 427h, [disk.md](disk.md)). TIMEPRBD and TIMEPRBW
+(`tools/timeprob/`, one source for DOS and Win16) make 127 lines each;
+`timeref.h` has what Windows 98 SE answered on 2026-12-25 (QEMU; FAT32, and
+the same from DOS on a FAT12 diskette). What SE does:
+
+- **Who may.** A handle that only reads sets all three, also of a
+  read-only file; Win32's `SetFileTime` wants write access. What one handle
+  sets the others see at once.
+- **Values.** The last write is taken as it comes, impossible or 0. For the
+  other two month, day (1-31 in every month), hour, minute, second and SI
+  are checked: error 0Dh, and nothing changes. A creation with CX and DX 0,
+  whatever SI has, and a last use with DX 0 take the time away.
+- **Last use and last write** follow the
+  [rules of Win32](../testing/win32.md#the-times-of-a-file): a close makes the
+  last use today unless it was set through that handle or a duplicate (AH=45h)
+  of it, and a write shows in the last write after a commit or the close.
+- **Other handles.** One that is not open is error 6. AL=6 and 7 give
+  error 1 instead for every number below 200h, and for devices. A device
+  says now for AL=0 and 4 until AL=1 gives it a time (AX is 0 then); AL=5
+  does nothing to it.
+- **On a CD** AL=1 succeeds and changes nothing, AL=5 and 7 give error 1.
+  The last use is 0.
+- Every other AL is error 1.
+
+Where win98rw answers otherwise: a file that is created again shows the new
+last write in the directory when it is closed, on SE at once; handles 0 and
+1 of a DOS program are one device here (they were two when the desktop of SE
+had started the program). On diskettes, which DOS serves, AL=4 to 7 give
+error 1.
+
 ## Not done (our choice)
 
-- Long names on drives DOS serves (the floppy drives): AX=7100h.
+- Long names on drives DOS serves (the floppy drives): AX=7100h. Creation and
+  last use of their files (AX=5704h to 5707h): error 1.
 - 7142h, 71A2h-71A5h.
 
 ## Debugging

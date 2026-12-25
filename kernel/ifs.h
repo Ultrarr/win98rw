@@ -64,6 +64,7 @@ int ifs_peek(const char *full, u32 pos, u32 n, u8 *buf, u32 ncopy, u32 *done);
 void ifs_probe_rw(u32 h, u32 pos, u32 n);   /* kio.c's probe of a read */
 int ifs_size(u32 h, u32 *size);
 int ifs_stat(u32 h, struct ifs_stat *s);
+int ifs_get_time(u32 h, u32 which, u32 *datetime, u32 *ms);
 int ifs_set_time(u32 h, u32 which, u32 datetime, u32 ms);   /* FT_* (files.h), date << 16 | time, 10 ms units */
 int ifs_commit(u32 h);
 int ifs_ref(u32 h);                 /* one more reference (DuplicateHandle) */

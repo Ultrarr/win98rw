@@ -258,7 +258,7 @@ static int space32(struct regs *r)
 
 int kfs_int21(struct regs *r)
 {
-    if ((r->eax & 0xFF00) == 0x7100 && boot.sda_seg)
+    if (((r->eax & 0xFF00) == 0x7100 || (r->eax & 0xFF00) == 0x5700) && boot.sda_seg)
         return lfn_int21(r);
     if (!kfs_on)
         return 0;

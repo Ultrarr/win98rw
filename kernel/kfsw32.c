@@ -74,9 +74,19 @@ struct kfind {
 };
 #define KFIND_MAGIC 0x444E4946
 
-static int set_time_ok(const struct regs *r)
+/* W98RW_FS_SET_TIME tells a time */
+static int time_wanted(const struct regs *r)
 {
-    return (r->edx == FT_WRITTEN || r->edx == FT_USED || r->edx == FT_MADE) && r->esi < 200;
+    return r->edx == FT_DOS || r->edx == (FT_DOS | 4) || r->edx == (FT_DOS | 6);
+}
+
+/* its arguments when it sets one: 0, or the error */
+static int set_time_args(struct regs *r)
+{
+    u32 which = r->edx & ~FT_DOS;
+    if (which != FT_WRITTEN && which != FT_USED && which != FT_MADE)
+        return E_BADFN;
+    return r->edx & FT_DOS ? dos_time_ok(which, &r->ecx, &r->esi) : r->esi < 200 ? 0 : E_BADFN;
 }
 
 /* does an entry match the first n characters of mask, by its 8.3 name or
@@ -420,7 +430,12 @@ static int ifs_vendor(struct regs *r, u32 base)
         r->edx = (st.mode & 0xFF) | (ios_drive_cd(st.drive) ? W98RW_INFO_CD : ifs_foreign(h) ? W98RW_INFO_FSD : 0);
         break;
     }
-    case W98RW_FS_SET_TIME: k = set_time_ok(r) ? ifs_set_time(h, r->edx, r->ecx, r->esi) : 1; break;
+    case W98RW_FS_SET_TIME:
+        if (time_wanted(r))
+            k = ifs_get_time(h, r->edx & 0xFF, &r->ecx, &r->edx);
+        else if (!(k = set_time_args(r)))
+            k = ifs_set_time(h, r->edx & 0xFF, r->ecx, r->esi);
+        break;
     case W98RW_FS_PATH:
         if (r->ebx <= 1 && path_device(a)) {
             k = KFS_DOS;
@@ -811,8 +826,14 @@ void kfs_vendor_call(struct regs *r)
         break;
     }
     case W98RW_FS_SET_TIME:
-        k = !set_time_ok(r) ? 1 : !(h->mode & 3) ? E_ACC : node_set_time(&nodes[h->node], r->edx, r->ecx, r->esi);
-        if (!k && r->edx == FT_USED)
+        if (time_wanted(r)) {
+            node_get_time(&nodes[h->node], r->edx & 0xFF, &r->ecx, &r->edx);
+            break;
+        }
+        if (!(k = set_time_args(r)))
+            k = !(h->mode & 3) && !(r->edx & FT_DOS) ? E_ACC :
+                node_set_time(&nodes[h->node], r->edx & 0xFF, r->ecx, r->esi);
+        if (!k && (r->edx & 0xFF) == FT_USED)
             h->keep_used = 1;
         break;
     case W98RW_FS_PATH: {

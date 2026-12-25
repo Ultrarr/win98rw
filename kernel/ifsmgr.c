@@ -966,6 +966,30 @@ int ifs_stat(u32 h, struct ifs_stat *s)
     return 0;
 }
 
+/* one time as the drive has it (which: FT_* - 1): not through a FILETIME,
+ * which a date that does not exist would not survive */
+int ifs_get_time(u32 h, u32 which, u32 *datetime, u32 *ms)
+{
+    struct ih *ih = file_get(h);
+    if (!ih)
+        return 6;
+    struct ioreq ir;
+    memset(&ir, 0, sizeof ir);
+    ir.flags = (u8)which;           /* GET_MODIFY_DATETIME and the others */
+    if (!mcall(ih, HM_FILETIMES, IFSFN_FILETIMES, &ir)) {
+        *datetime = ir.aux2;
+        *ms = ir.options;
+        return 0;
+    }
+    struct ifs_stat st;
+    int k = ifs_stat(h, &st);
+    if (!k) {
+        *datetime = which == FT_WRITTEN - 1 ? st.datetime : which == FT_USED - 1 ? st.adate << 16 : st.cdatetime;
+        *ms = st.cms;
+    }
+    return k;
+}
+
 int ifs_set_time(u32 h, u32 which, u32 datetime, u32 ms)
 {
     struct ih *ih = file_get(h);

@@ -18,6 +18,9 @@
 #define FT_WRITTEN 1
 #define FT_USED    5                    /* only the date counts */
 #define FT_MADE    7
+/* beside it: by INT 21h's rules, not SetFileTime's (dos_time_ok); its AL=0,
+ * 4 and 6 too: ECX the time, EDX the 10 ms units */
+#define FT_DOS     0x100
 #define W98RW_FS_PATH                  0x428
 #define W98RW_FS_RENAME                0x429
 #define W98RW_FS_FIND_FIRST            0x42A

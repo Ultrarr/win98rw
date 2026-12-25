@@ -6,6 +6,7 @@
  * w16_dispatch, which calls w16_int21 with the caller's registers.
  * Specification: docs/cleanroom/win16-thunks.md.
  * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "api16.h"
 #include "w16.h"
 #include "dos16.h"
 
@@ -14,6 +15,7 @@
 #define FH0 5
 #define NFH 15
 static HANDLE fh[NFH];
+static DWORD dev_time[FH0 + NFH];   /* date << 16 | time a device was told (AH=57h), 0: it says now */
 
 static segptr dta;              /* the caller's DTA (1Ah), 0 none yet */
 static u16 last_err;            /* for 59h */
@@ -73,6 +75,7 @@ static u16 slot_for(HANDLE w)
     for (int i = 0; i < NFH; i++)
         if (!fh[i]) {
             fh[i] = w;
+            dev_time[FH0 + i] = 0;
             return (u16)(FH0 + i);
         }
     CloseHandle(w);
@@ -277,6 +280,49 @@ static int dpmi_vec(u32 ax, u32 *cx, u32 *dx, u8 v)
     __asm__ volatile("int $0x31\n setc %b0\n movzbl %b0, %0"
                      : "=a"(cf), "+c"(*cx), "+d"(*dx) : "a"(ax), "b"(b) : "memory", "cc");
     return (int)cf;
+}
+
+/* AH=57h: the times of an open file (docs/cleanroom/lfn.md) */
+static int times(struct w16frame *f)
+{
+    u32 al = AL(f), h = BX(f);
+    if (al > 7 || al == 2 || al == 3)
+        return dos16_fail(f, 1);
+    HANDLE w = file(h);
+    DWORD dt = (DWORD)DX(f) << 16 | CX(f), ms = (u16)f->esi, e;
+    int is_dev = h < FH0 || (w && GetFileType(w) != FILE_TYPE_DISK);
+    if (al >= 6 && (!w || is_dev))  /* these two look only for a handle's number */
+        return dos16_fail(f, h < 0x200 ? 1 : 6);
+    if (is_dev) {
+        DWORD *dev = &dev_time[h < 3 ? 0 : h];  /* 0 to 2 are one device */
+        if (al == 1) {
+            *dev = dt;
+            SET(f->eax, 0);
+        }
+        if (al & 1)
+            return 0;
+        if (!(dt = *dev)) {
+            SYSTEMTIME st;
+            GetLocalTime(&st);
+            dt = (DWORD)((st.wYear - 1980) << 9 | st.wMonth << 5 | st.wDay) << 16 |
+                 st.wHour << 11 | st.wMinute << 5 | st.wSecond / 2;
+        }
+        if (al == 4)
+            dt &= 0xFFFF0000u;
+    } else {
+        if (!w)
+            return dos16_fail(f, 6);
+        e = CALL("KERNEL32.DLL", DWORD, W98RW_DosFileTime, (HANDLE, DWORD, DWORD *, DWORD *), w, al, &dt, &ms);
+        if (e)
+            return dos16_fail(f, e);
+        if (al & 1)
+            return 0;
+    }
+    SET(f->ecx, dt);
+    SET(f->edx, dt >> 16);
+    if (al == 6)
+        SET(f->esi, ms);
+    return 0;
 }
 
 /* the caller's registers in f; CF out */
@@ -535,33 +581,21 @@ int w16_int21(struct w16frame *f)
         return 0;
     case 0x56:
         return NAME(n1) && dos16_name(SEGPTR(f->es, f->edi), n2) && MoveFileA(n1, n2) ? 0 : dos16_fail(f, 0);
-    case 0x57: {                    /* file date and time: AL 0 get, 1 set */
-        HANDLE w = file(BX(f));
-        FILETIME ft, lt;
-        WORD dt, tm;
-        if (!w)
-            return dos16_fail(f, 6);
-        if (AL(f) == 0) {
-            if (!GetFileTime(w, NULL, NULL, &ft))
-                return dos16_fail(f, 0);
-            FileTimeToLocalFileTime(&ft, &lt);
-            FileTimeToDosDateTime(&lt, &dt, &tm);
-            SET(f->ecx, tm);
-            SET(f->edx, dt);
-            return 0;
-        }
-        if (AL(f) == 1) {
-            DosDateTimeToFileTime(DX(f), CX(f), &lt);
-            LocalFileTimeToFileTime(&lt, &ft);
-            return SetFileTime(w, NULL, NULL, &ft) ? 0 : dos16_fail(f, 0);
-        }
-        return dos16_fail(f, 1);
-    }
+    case 0x57:
+        return times(f);
     case 0x59:
         SET(f->eax, last_err);
         SET(f->ebx, 0x0101);
         SET(f->ecx, 0);
         return 0;
+    case 0x68: case 0x6A: {         /* commit: also through a handle that only reads */
+        HANDLE w = file(BX(f));
+        if (!w && BX(f) >= FH0)
+            return dos16_fail(f, 6);
+        if (w && !FlushFileBuffers(w) && GetLastError() != ERROR_ACCESS_DENIED && GetFileType(w) == FILE_TYPE_DISK)
+            return dos16_fail(f, 0);
+        return 0;
+    }
     case 0x67:                      /* handle count: ours is fixed */
         return 0;
     case 0x71:

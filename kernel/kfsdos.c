@@ -40,6 +40,7 @@ static int path_on(u32 lin)
     return ifs_drive(d) ? FSD_DRIVE : kfs_on && kfs_vol(d) ? FAT_DRIVE : DOS_DRIVE;
 }
 
+#define SFT_KEEP_USED 0x1A          /* in an entry of ours not 0: a program set the last use, the close leaves it */
 static struct fnode *sft_node(u32 sft)
 {
     if (!(peek16(V(sft + 5)) & 0x8000) || peek16(V(sft + 9)) != SFT_MAGIC)
@@ -528,8 +529,11 @@ static int redirector(struct regs *r)
             node_sync(f);
         else {
             range_drop(&f->ranges, esdi, range_dos());
-            share_count(f, peek16(V(esdi + 0x19)), -1);
-            node_used(f);
+            share_count(f, peek8(V(esdi + 0x19)), -1);
+            if (!peek8(V(esdi + SFT_KEEP_USED)))
+                node_used(f);
+            if (f->refs > 1)
+                node_sync(f);       /* others have it open: the directory tells its size and times now */
             node_put(f);
         }
         break;
@@ -706,6 +710,51 @@ int kfs_lfn_file(u32 sft, struct dirent *e, u32 *serial, u32 *index, u32 *ih)
         *ih = h;
         return 2;
     }
+    return 0;
+}
+
+/* INT 21h AH=57h (al) for the file or device of an SFT entry: 0, DOS's
+ * error, or -1 for a file of DOS's. *dt: date << 16 | time. A handle that
+ * only reads may set them too, as in Windows 98 SE. */
+int kfs_dos_times(u32 sft, u32 al, u32 *dt, u32 *ms)
+{
+    struct fnode *f = sft_node(sft);
+    u32 h = f ? 0 : sft_ifs(sft);
+    int k;
+    if (!f && !h) {
+        if (!(peek16(V(sft + 5)) & 0x80))
+            return -1;
+        if (al >= 6)
+            return E_BADFN;
+        if (al == 1) {
+            poke32(V(sft + 0x0D), *dt);
+            return KFS_DEV_SET;
+        }
+        if (al & 1)
+            return 0;
+        if (!(*dt = peek32(V(sft + 0x0D)))) {       /* now, until a program sets it */
+            u16 date, time;
+            fat_stamp(&date, &time);
+            *dt = (u32)date << 16 | time;
+        }
+        if (al == 4)
+            *dt &= 0xFFFF0000u;
+        return 0;
+    }
+    if (al & 1) {
+        if ((k = dos_time_ok(al, dt, ms)) != 0)
+            return k;
+        if (f)
+            k = node_set_time(f, al, *dt, *ms);
+        else if ((k = ifs_set_time(h, al, *dt, *ms)) == E_BADFN && al == FT_WRITTEN)
+            k = 0;                  /* a CD's file: it stays what it is, and no error */
+        if (!k && f && al == FT_USED)
+            poke8(V(sft + SFT_KEEP_USED), 1);
+        return k;
+    }
+    if (!f)
+        return ifs_get_time(h, al, dt, ms);
+    node_get_time(f, al, dt, ms);
     return 0;
 }
 
