@@ -116,7 +116,7 @@ static HPEN new_pen(int style, int width, COLORREF c, int wy, DWORD ext)
     if (h) {
         struct pen *p = &obj_get(h, 0)->u.pen;
         p->style = style & PS_STYLE_MASK; p->width = width; p->color = c;
-        p->wy = wy; p->ext = ext;
+        p->wy = wy; p->ext = ext; p->fx = p->fy = 0;
     }
     return h;
 }

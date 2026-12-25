@@ -71,10 +71,21 @@ measured with small programs of their own.
 - The round nib is a polygon in half pixels: listed vertices up to width 6
   (`small_nib` in widen.c), above that points on a circle drawn as four
   Bezier curves (at eighths of each: 1, 3, 5 or 7 of them between the axes up to
-  widths 11, 47, 58 and above). With r = 8w sixteenths of a pixel the control
-  points are at ⌊0.547·r⌋ + 1. The points drawn along a cap or join are cut to whole
+  widths 11, 47, 58 and above, where each is halved by the rule for curves above).
+  With r = 8w sixteenths of a pixel the control points are at ⌊0.547·r⌋ + 1. The points drawn along a cap or join are cut to whole
   sixteenths and lie up to a pixel nearer the centre than the vertices that the sides
   run through.
+- **Two scales.** The pen is scaled along each axis by the mapping mode, so where
+  the scales differ the nib is an ellipse: 6 at 2:1 is 12 pixels across and 6 high. Its
+  width and height are rounded to whole sixteenths of a pixel, the halves of them up. If the two are
+  equal it is the nib above, else always the Bezier curves, even below width 6. The
+  vertices on the axes that the sides run through are rounded to half pixels, but which vertex
+  is farthest from the line is told from the unrounded ones. An axis shorter than a
+  pixel counts as one, and then no points lie between the axes. A square cap's length
+  and the angle that a miter is judged by are those before the scaling.
+- Whether the pen is wider than a pixel, so that `StrokePath` fills an area at all, only
+  the horizontal scale decides. Outside a path the horizontal scale counts for both ways
+  ([pens.md](pens.md#coordinates)).
 - With a round cap and join a side runs through the vertex farthest from the
   line.
 - With any other cap or join the side's distance from the line is a point on the nib's
@@ -180,7 +191,7 @@ win98rw still answers these otherwise (PATHPRB's known differences):
 
 - The outline of a wide pen's path: about 7 of 100 straight lines with flat or square
   ends have a side half a pixel off, where the rounding to half pixels is nearly a tie.
-  Pens wider than about 130 to 200 pixels have more points on SE. Where the outline is the
+  Pens wider than about 130 pixels have points that are 1/16 pixel off. Where the outline is the
   same, so are the pixels that `StrokePath` draws.
 - The curves of a few flattened paths are a few pixels off.
 - `BitBlt` and its kin return 1 on Windows 98; win98rw returns the number

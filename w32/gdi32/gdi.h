@@ -265,7 +265,9 @@ enum { O_FREE, O_PEN, O_BRUSH, O_FONT, O_BITMAP, O_PAL, O_RGN, O_DC, O_MEMDC, O_
 /* style: PS_SOLID..PS_INSIDEFRAME (and what CreatePen took past them);
  * width: logical, 0 for a cosmetic pen; wy: LOGPEN's lopnWidth.y;
  * ext: ExtCreatePen's type, end cap and join bits */
-struct pen { int style, width; COLORREF color; int wy; DWORD ext; };
+/* fx, fy: a pen of a metafile that is played, which may be stretched one way:
+ * its width and height in 1/16 unit; 0: of another pen */
+struct pen { int style, width; COLORREF color; int wy; DWORD ext; int fx, fy; };
 /* own: the pattern goes with it; dib: the DIB it was made from, for metafiles */
 /* given: what GetObject answers. unfit: a pattern under 8 pixels wide or
  * high, which a DC does not take. bits: a DIB pattern's, 0 for a bitmap's */
@@ -749,7 +751,7 @@ struct gpath {
 };
 int gpath_put(struct gpath *g, int x, int y, BYTE t);           /* 0: out of memory */
 struct turns;
-int widen_figure(struct gpath *g, POINT *p, int n, int closed, int w, DWORD ext, FLOAT miter, struct turns *t);  /* widen.c */
+int widen_figure(struct gpath *g, POINT *p, int n, int closed, int w, int h, DWORD ext, FLOAT miter, struct turns *t);  /* widen.c */
 void path_free(struct dc *d);
 int path_copy(struct dc *to, const struct dc *from);
 int path_add(struct dc *d, const POINT *p, int n, int close);   /* logical points, a new figure */
