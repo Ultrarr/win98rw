@@ -27,8 +27,10 @@ struct wrap {
     void *real;
     const struct iface *i;
     struct wrap *next;          /* in the table of wrappers */
+    DWORD tag;                  /* the frame counter's; 0 for a new object */
 };
 
+void wrap_init(HMODULE self);    /* first, from DllMain */
 void *dxlog_wrap(const struct iface *i, void *real);
 void *dxlog_wrap_iid(REFIID iid, void *real);
 void *dxlog_unwrap(void *p);

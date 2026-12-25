@@ -73,7 +73,7 @@ DMDLLS := $(B)/DMUSIC.DLL $(B)/DMSYNTH.DLL $(B)/DMIME.DLL $(B)/DMLOADER.DLL
 # driver interface (w32/lib/w98disp.h); DXTEST.EXE checks it. Built for
 # size except the blitters (blt.c asks for -O2): less memory for what is
 # rarely called
-DDSRC := $(wildcard w32/ddraw/*.c) w32/lib/framerate.c w32/lib/advreg.c w32/lib/mini.c w32/lib/vendor.c
+DDSRC := $(wildcard w32/ddraw/*.c) w32/lib/framerate.c w32/lib/framereport.c w32/lib/advreg.c w32/lib/mini.c w32/lib/vendor.c
 $(eval $(call system_dll,DDRAW.DLL,0x6A000000,$(DDSRC),user32 gdi32 uuid,$(B)/obj/ver-DDRAW.o))
 
 # Direct3D Immediate Mode (docs/directx/d3d.md, stage DX-6): D3DIM.DLL,

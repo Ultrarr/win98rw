@@ -256,7 +256,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
         /* a program that ends without releasing gets the desktop back */
         DD_LOCK();
         dd_detaching = 1;
-        fps_end();
+        fc_end();
         ovl_hide_all();                 /* and no overlay of its left on the screen */
         for (struct ddraw *d = all_dd; d; d = d->next)
             dd_restore_mode(d);

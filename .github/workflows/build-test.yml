@@ -133,7 +133,7 @@ jobs:
 
       - name: Wine conformance tests
         if: inputs.wine
-        run: docker run --rm -v "$PWD:/src" -w /src win98rw-tools make winetest dxlog
+        run: docker run --rm -v "$PWD:/src" -w /src win98rw-tools make winetest dxlog fpscount
 
       - name: Summarize guest and Wine results
         if: always()

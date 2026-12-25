@@ -34,4 +34,4 @@ clean:
 distclean:
 	rm -rf build
 
-.PHONY: all images image-files system system-only setup cpus test hosttest winetest dxlog bench clean distclean
+.PHONY: all images image-files system system-only setup cpus test hosttest winetest dxlog fpscount bench clean distclean

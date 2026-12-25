@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * Part of dxtest.c: the frame counter (W98RW_FPS=3). */
+ * Part of dxtest.c: the frame counter, win98rw's own (W98RW_FPS=3) or the
+ * stand-in DDRAW.DLL next to the program, which only writes the report. */
 
 #define FPS_FILE "C:\\FPS.TXT"
 #define GROUND 0x55                     /* no colour of the digits, at any depth */
@@ -105,9 +106,10 @@ static void t_framerate(void)
             t0 = now() - t0;
             /* the digits are in their box, and nowhere else */
             int in = corner(f, 32 * k, 9 * k, bytes, GROUND), all = corner(f, w, h, bytes, GROUND);
-            CHECK(in == 32 * 9 * k * k && all == in, "%s: %d pixels of the digits' box, %d on the screen", mode, in, all);
+            int box = GetEnvironmentVariableA("W98RW_FPS", NULL, 0) ? 32 * 9 * k * k : 0;
+            CHECK(in == box && all == in, "%s: %d pixels of the digits' box, %d on the screen", mode, in, all);
             int dark = corner(f, 32 * k, 9 * k, bytes, 0);
-            CHECK(dark >= 20 * k * k && dark < in / 2, "%s: %d pixels of the digits", mode, dark);
+            CHECK(!box || (dark >= 20 * k * k && dark < in / 2), "%s: %d pixels of the digits", mode, dark);
             IDirectDrawSurface_Release(b);
             IDirectDrawSurface_Release(f);
             HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);

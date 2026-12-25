@@ -10,7 +10,8 @@
  * console. "DXTEST /T" runs the checks and exits; without /T it also
  * shows a few seconds of moving sprites at 640x480x16. Add /W to /T
  * for just the windowed primary checks at the current desktop depth, or
- * /F for the frame counter, which needs W98RW_FPS=3.
+ * /F for the frame counter: W98RW_FPS=3, or FPSCOUNT's DDRAW.DLL next
+ * to the program (docs/directx/framerate.md).
  * The exit code is the failed check, 0 = pass.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define COBJMACROS

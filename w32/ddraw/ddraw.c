@@ -287,7 +287,7 @@ static void dd_destroy(struct ddraw *dd)
     TRACE("DirectDraw object %p goes\n", dd);
     dd_unhook(dd);
     if (excl_owner == dd) {
-        fps_end();
+        fc_end();
         excl_owner = NULL;
         dd_tell_driver();
         if (!dd_detaching)              /* USER32 does it when the process ends */
@@ -616,7 +616,7 @@ static HRESULT WINAPI dd_SetCooperativeLevel(void *This, HWND hwnd, DWORD flags)
         gamma_resume(dd);
     } else if (flags & DDSCL_NORMAL) {
         if (excl_owner == dd) {
-            fps_end();
+            fc_end();
             excl_owner = NULL;
             dd_tell_driver();
             hold_keys(0);

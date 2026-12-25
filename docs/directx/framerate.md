@@ -80,10 +80,39 @@ count the wait for a real card's memory: the digits are 288 bytes at
 With the setting off, the hooks only test a variable. Once a minute the
 report's rows are written to the disk, which takes one frame longer.
 
+## On Windows 95 and 98
+
+`make fpscount` builds `build/fpscount/DDRAW.DLL`, a stand-in that counts
+the same way and writes the same report, to compare a game on both systems:
+
+1. Copy it into the game's folder, next to the program. DirectX must be
+   installed.
+2. Run the game. `C:\FPS.TXT` has the report. There are no digits on the screen.
+3. Delete `DDRAW.DLL`, and `DDRAW_.DLL` if there is one, from the folder to stop counting.
+
+The stand-in passes every call on to the system's `DDRAW.DLL`. Where Windows
+gives it itself instead, as it loads one module of a name into a process, it
+copies the system's DLL next to itself as `DDRAW_.DLL`. The folder must be
+writable then. For a fair comparison use the stand-in on win98rw too, or `W98RW_FPS=2`: both write only the
+report. Do not use both at once, or every frame is written twice.
+
+It wraps DirectDraw's objects as the [call logger](dxlog.md) does and has
+its limits: a DLL that the game loads later may be bound to the system's
+module, and objects made with `CoCreateInstance` or passed to an enumeration
+callback are not seen. A game that is not counted leaves no report.
+
+On Windows 98 SE (QEMU, Pentium MMX, Cirrus) `DXTEST /T /F` passes next to it:
+the reported rates are within 6 % of the test's own count over 2.5 seconds.
+Without the stand-in the test finds no report and fails. D3DTEST gives the same
+results with and without it. It has not been run on Windows 95 yet.
+
 ## Code and tests
 
-`w32/ddraw/fps.c` has the hooks and the digits. `w32/lib/framerate.c` has the
+`w32/ddraw/fps.c` has the hooks and the digits, `w32/lib/framereport.c` the
+report and the choice of what counts, `tools/fpscount/` the stand-in with
+wrappers from `tools/dxlog/gen.py --count`. `w32/lib/framerate.c` has the
 arithmetic without any DirectDraw in it, checked by `make check-ddraw`
 (`tests/host/frtest.c`). `DXTEST /T /F` with `W98RW_FPS=3` shows frames by
 flips and by copies at a known rate, looks for the digits in the corner and
-nowhere else, and compares the report (`make test-ddraw`).
+nowhere else, and compares the report (`make test-ddraw`). Without
+`W98RW_FPS`, next to the stand-in, it checks the report alone.

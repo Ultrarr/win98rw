@@ -17,6 +17,7 @@
 #include <ddrawi.h>
 #include "../lib/w98disp.h"
 #include "../lib/w98d3d.h"
+#include "../lib/framereport.h"
 
 /* DDK structures that mingw-w64's ddrawi.h leaves out, as the DDK
  * documentation describes them */
@@ -444,9 +445,7 @@ void fps_init(void);
 void fps_before_flip(struct surface *front, struct surface *back);
 void fps_flipped(struct surface *front);
 void fps_locked(struct surface *s, const RECT *r);  /* NULL: all */
-enum fps_how { FPS_DRAWN, FPS_BY_DC, FPS_CLEARED };
 void fps_updated(struct surface *s, const RECT *r, enum fps_how how);   /* NULL: what was locked */
-void fps_end(void);
 
 /* palette.c */
 #define DD_PAL_SIZES (DDPCAPS_1BIT | DDPCAPS_2BIT | DDPCAPS_4BIT | DDPCAPS_8BIT)
