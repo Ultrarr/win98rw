@@ -79,7 +79,7 @@ Success requires the expected markers and emulator exit status.
 | `test-dpmi` | DPMITEST including /B and /K |
 | `test-kernel32` | W32TEST, CONTEST and DBGTEST |
 | `test-gdi32`, `test-user32` | GUITEST including its DOS window, with PENPROBE /C, CLRPROBE /C, HATCHPRB /C, PATHPRB /C, FONTPRB /C and ROTPRB /C also run for GDI32 |
-| `test-apis` | APIPROBE /C: [less common exports](testing/win32.md#less-common-exports) of KERNEL32, GDI32 and USER32 |
+| `test-apis` | APIPROBE /C: [less common exports](testing/win32.md#less-common-exports) of KERNEL32, GDI32 and USER32, and what programs are told [without a printer and a modem](cleanroom/no-printer.md) |
 | `test-dlls` | DLLPROB: [DLLs of the same name](testing/win32.md#dlls-of-the-same-name) in several folders |
 | `test-user32-edit` | GUITEST /T /C:edit runs the EDIT dialog codes, Tab, Enter, typing, EN_CHANGE and caret checks |
 | `test-dosloop` | DOSCYCLE: a DOS window opened and closed ten times and once more, free memory after each close and a window that still answers, then windows ended from outside; on the 486 build the machine has 8 MiB, the smallest size tested automatically ([minimum memory](LOW-MEMORY.md)) |
@@ -89,7 +89,7 @@ Success requires the expected markers and emulator exit status.
 | `test-ddraw-hal` | HALTEST on W16DISP, W16BANK, W16RECT and W16HIGH including offscreen memory, the VGA bank reserved by TESTVXD (`/B /A`), desktop return, a second program that changes the mode (`/2`) and gamma |
 | `test-d3d` | D3DTEST, D3D8TEST, D3D9TEST and RMTEST on the VBE desktop, then the first three on W16H555, whose screen has [another 16-bit format than its mode list](directx/d3d8.md#the-two-16-bit-formats) and no mode of 32 bits |
 | `test-input` | DITEST: DINPUT and DINPUT8 with [typed keys and a moved mouse](directx/dinput.md) |
-| `test-w16` | Driver installation and W16TEST, including repeated loads of W16FAIL, opening W16MID through W16DLG and LFNPROBE ([long file names](cleanroom/win16-thunks.md#41-long-file-names)) and TIMEPRBW ([times of files](cleanroom/lfn.md#the-times-of-an-open-file)) |
+| `test-w16` | Driver installation and W16TEST, including repeated loads of W16FAIL, opening W16MID through W16DLG and LFNPROBE ([long file names](cleanroom/win16-thunks.md#41-long-file-names)), NODEV16 ([printing and ports](cleanroom/no-printer.md#16-bit-code)) and TIMEPRBW ([times of files](cleanroom/lfn.md#the-times-of-an-open-file)) |
 | `test-sound` | SNDTEST, DSTEST and RECTEST on Sound Blaster 16 |
 | `test-sound-native` | SNDTEST, MIDITEST and DSTEST on the 16-bit W16SND and W16MID drivers |
 | `test-sound-ac97` | AC'97 and AdLib, two sample rate modes, DMTEST and both recorded WAV checks |

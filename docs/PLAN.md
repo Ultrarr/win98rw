@@ -313,7 +313,8 @@ Left:
   Unloading the desktop for a DOS game is off by default; TrueType for
   the system's text is on.
 - **Documentation** is in English, except the comparison with Windows 98 in Russian ([README.md](README.md)).
-- **Modems and networking** (VCOMM, NDIS) are not planned.
+- **Printers, modems and networking** (VCOMM, NDIS) are not planned. Programs
+  that ask are told so [as Windows 98 does](cleanroom/no-printer.md).
 - **Memory protection.** General page protection is not planned for
   offline game machines. `VirtualProtect` and `VirtualQuery` answer as
   Windows 98's ([rules](testing/win32.md#less-common-exports)), but the

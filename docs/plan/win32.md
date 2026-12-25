@@ -29,7 +29,7 @@ Done:
   with [hooks and templates](../cleanroom/file-dialogs.md), #722; the same
   for [colours and fonts](../cleanroom/color-font-dialogs.md), #765), SHELL32,
   OLE32, OLEAUT32, VERSION, CFGMGR32, SETUPAPI, WSOCK32 (no network),
-  WINSPOOL (no printers) (#65, #77, #125), and the WebBrowser control
+  WINSPOOL ([no printers](../cleanroom/no-printer.md)) (#65, #77, #125), and the WebBrowser control
   as a stub with an empty page (SHDOCVW, #136, for Winamp's Minibrowser).
   A rich edit control of Windows 98 (RICHED20 on CRTDLL) finds the OLE
   container calls it asks for: WordPad starts and edits text. Links,
@@ -810,11 +810,17 @@ does for pictures. Not started:
   Computer lists [Control Panel](../testing/shell.md#control-panel-in-my-computer)
   and `ShellExecuteEx` opens item ID lists; [damaged MIDI files](../testing/sound.md#damaged-midi-files)
   are refused; a WDM driver whose start failed [stays loaded and is told to stop](../WDM.md).
-  Printers in My Computer: Egor decides
+  My Computer does not list Printers: Egor's decision of 25.12.2026
+- [x] Done (#834). A program that looks for a printer or a modem is told that
+  there is none [as on Windows 98 SE](../cleanroom/no-printer.md): the
+  spooler, printing dialogs, `CreateDC` for a printer, ports that the
+  machine lacks, device classes and `RASAPI32.DLL`, in 16-bit code too,
+  compared call by call (APIPROBE, NODEV16)
 - [ ] The Winamp browser window stays empty (it hosts Internet Explorer)
 - [x] Done (#790). 16-bit code gets [long file names](../cleanroom/win16-thunks.md#41-long-file-names)
   from INT 21h AX=71xxh, compared with SE call by call (LFNPROBE). Win16 has
   only what drivers, their installers and thunked DLLs call; a missing
   entry is a logging stub that returns 0
   ([cleanroom/win16-thunks.md](../cleanroom/win16-thunks.md) §7). Serial
-  ports and printing for 16-bit code are not planned
+  ports and printing for 16-bit code are not planned: they
+  [answer](../cleanroom/no-printer.md#16-bit-code) that there is nothing

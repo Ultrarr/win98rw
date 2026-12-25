@@ -514,16 +514,6 @@ static u32 GetObject16(struct w16frame *f)
     return (u16)n;
 }
 
-/* Escape(hdc, escape, count, input, output): a private escape can
- * supply two far pointers and a zero count. Control has no lengths. */
-static u32 Escape16(struct w16frame *f)
-{
-    int r = G(int, W98RW_GdiEscape16, (int, u32, u32), A(f, 10), D(f, 4), D(f, 0));
-    if (w16_trace)                  /* the code and result, for driver traces */
-        w16_log("Escape(%x, count %x, %x, %x) -> %x", A(f, 10), A(f, 8), D(f, 4), D(f, 0), r & 0xFFFF);
-    return (u16)r;
-}
-
 /* ------------------------------------------------ more of GDI (installers) */
 
 static u32 GetTextExtentPoint16(struct w16frame *f)    /* (hdc, string, count, SIZE16 *) */
@@ -819,6 +809,21 @@ static const struct w16entry gdi_e[] = {
     { 51, 6, "CreateCompatibleBitmap", CreateCompatibleBitmap16, 0 },
     { 52, 2, "CreateCompatibleDC", CreateCompatibleDC16, 0 },
     { 53, 16, "CreateDC", CreateDC16, 0 },
+    { 153, 16, "CreateIC", CreateDC16, 0 },
+    /* printing: nodev16.c */
+    { 240, 10, "OpenJob", PrintFails16, 0 },
+    { 241, 8, "WriteSpool", w16_ret0, 0 },
+    { 243, 2, "CloseJob", w16_ret0, 0 },
+    { 244, 4, "DeleteJob", w16_ret0, 0 },
+    { 246, 2, "StartSpoolPage", w16_ret0, 0 },
+    { 247, 2, "EndSpoolPage", w16_ret0, 0 },
+    { 376, 6, "ResetDC", ResetDC16, 0 },
+    { 377, 6, "StartDoc", StartDoc16, 0 },
+    { 378, 2, "EndDoc", PrintFails16, 0 },
+    { 379, 2, "StartPage", StartPage16, 0 },
+    { 380, 2, "EndPage", PrintFails16, 0 },
+    { 381, 6, "SetAbortProc", SetAbortProc16, 0 },
+    { 382, 2, "AbortDoc", PrintFails16, 0 },
     { 54, 8, "CreateEllipticRgn", CreateEllipticRgn16, 0 },
     { 57, 4, "CreateFontIndirect", CreateFontIndirect16, 0 },
     { 58, 6, "CreateHatchBrush", CreateHatchBrush16, 0 },

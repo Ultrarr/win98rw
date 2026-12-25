@@ -1,7 +1,7 @@
 /* COMDLG32.DLL for win98rw: the error code and the dialogs that need a
  * printer or are modeless text search, and what all dialogs share. There
- * are no printers (see WINSPOOL.DRV): PrintDlg and PageSetupDlg answer
- * PDERR_NODEFAULTPRN, as Windows 98 does on a machine without one.
+ * are no printers (see WINSPOOL.DRV): PrintDlg and PageSetupDlg say so
+ * and answer PDERR_NODEFAULTPRN, as on a Windows 98 without one.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "cdlg.h"
@@ -73,24 +73,52 @@ void cd_drop(HWND d, int id)
     }
 }
 
-EXPORT BOOL WINAPI PrintDlgA(LPPRINTDLGA p)
+/* what both printing dialogs end with: there is no printer to show */
+static BOOL no_printer(HWND owner, BOOL quiet)
 {
-    if (p && p->lStructSize >= sizeof *p) {
-        p->hDevMode = NULL;
-        p->hDevNames = NULL;
-        p->hDC = NULL;
+    if (!quiet) {
+        char title[40];
+        cd_str(IDS_PRINTERR, title, sizeof title, "Printing Error");
+        cd_say(owner, IDS_NOPRINTER, "There is no printer.", "", title, MB_OK | MB_ICONEXCLAMATION);
     }
-    if (!(p && p->lStructSize >= sizeof *p && (p->Flags & PD_RETURNDEFAULT)))
-        MessageBoxA(p ? p->hwndOwner : NULL, "No printers are installed.", NULL, MB_OK | MB_ICONEXCLAMATION);
+    SetLastError(0);
     cd_error(PDERR_NODEFAULTPRN);
     return FALSE;
 }
 
-EXPORT BOOL WINAPI PageSetupDlgA(LPPAGESETUPDLGA p)
+static BOOL refuse(DWORD e)
 {
-    cd_error(PDERR_NODEFAULTPRN);
+    cd_error(e);
     return FALSE;
 }
+
+/* measured on Windows 98 SE (docs/cleanroom/no-printer.md) */
+EXPORT BOOL WINAPI PrintDlgA(LPPRINTDLGA p)
+{
+    if (!p) {
+        SetLastError(0);
+        return refuse(CDERR_INITIALIZATION);
+    }
+    if (p->lStructSize != sizeof *p)
+        return refuse(CDERR_STRUCTSIZE);
+    if ((p->Flags & PD_RETURNDEFAULT) && (p->hDevMode || p->hDevNames))
+        return refuse(PDERR_RETDEFFAILURE);
+    p->hDC = NULL;
+    return no_printer(p->hwndOwner, (p->Flags & (PD_RETURNDEFAULT | PD_NOWARNING)) != 0);
+}
+
+EXPORT BOOL WINAPI PageSetupDlgA(LPPAGESETUPDLGA p)
+{
+    if (!p)
+        return refuse(CDERR_INITIALIZATION);
+    if (p->lStructSize != sizeof *p)
+        return refuse(CDERR_STRUCTSIZE);
+    return no_printer(p->hwndOwner, (p->Flags & PSD_NOWARNING) != 0);
+}
+
+/* the Unicode ones are not there on Windows 98 either */
+EXPORT BOOL WINAPI PrintDlgW(LPPRINTDLGW p) { return refuse(CDERR_INITIALIZATION); }
+EXPORT BOOL WINAPI PageSetupDlgW(LPPAGESETUPDLGW p) { return refuse(CDERR_INITIALIZATION); }
 
 EXPORT HWND WINAPI FindTextA(LPFINDREPLACEA f) { cd_error(CDERR_INITIALIZATION); return NULL; }
 EXPORT HWND WINAPI ReplaceTextA(LPFINDREPLACEA f) { cd_error(CDERR_INITIALIZATION); return NULL; }

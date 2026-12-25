@@ -1159,6 +1159,7 @@ static int group(const char *cmd, const char *name)
 
 static LONG WINAPI crash(EXCEPTION_POINTERS *e)
 {
+    nodev_fault(e);
     say("API crash %lx", e->ExceptionRecord->ExceptionCode);
     note("APIPROBE: FAIL");
     note("ALLDONE");
@@ -1261,6 +1262,12 @@ void WINAPI start(void)
         classes();
     if (group(cmd, "settings"))
         settings();
+    if (group(cmd, "spool"))
+        spooler();
+    if (group(cmd, "printer"))
+        printer();
+    if (group(cmd, "modem"))
+        modem();
     if (group(cmd, "fibers"))
         fibers();
     if (check) {
