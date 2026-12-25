@@ -151,8 +151,8 @@ EXPORT DWORD WINAPI W98RW_DDSurfaceStamp(LPDDRAWI_DDRAWSURFACE_LCL l)
     return s->uniq + (p ? p->generation * 0x10001u : 0);
 }
 
-DWORD dd_changes;
-EXPORT const DWORD *WINAPI W98RW_DDSurfaceChanges(void) { return &dd_changes; }
+struct w98rw_ddchanges dd_changes;
+EXPORT struct w98rw_ddchanges *WINAPI W98RW_DDSurfaceChanges(void) { return &dd_changes; }
 
 EXPORT const PALETTEENTRY *WINAPI W98RW_DDSurfacePalette(LPDDRAWI_DDRAWSURFACE_LCL l)
 {

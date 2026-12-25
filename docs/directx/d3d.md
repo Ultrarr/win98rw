@@ -154,10 +154,13 @@ In the other direction DDRAW exports `W98RW_DDSurfaceLcl` (interface →
 `DDRAWI_DDRAWSURFACE_LCL`), `W98RW_DDSurfaceStamp` (changes when the
 pixels, colour key or palette change), `W98RW_DDSurfacePalette`,
 `W98RW_DDSurfaceLost` and `W98RW_DDSurfaceManaged` (priority and level
-of detail of a managed texture). `W98RW_DDSurfaceChanges` points to a counter
-that moves with any of these for any surface: while it stands still a
-texture's copy in video memory needs no look at its levels before a draw
-call. `W98RW_DDSoftwareHAL` supplies the
+of detail of a managed texture). `W98RW_DDSurfaceChanges` points to three counters
+(`struct w98rw_ddchanges`). `all` moves with any of these for any surface,
+and when surfaces are lost, restored or gone; `textures` leaves out screen,
+back and depth buffers and what Direct3D does to its own copies of textures,
+while `ours` is not 0. While `textures` stands still, a draw call takes the
+driver's handle for a texture from a table and looks at no surface; the same
+goes for the render target and the depth buffer with `all`. `W98RW_DDSoftwareHAL` supplies the
 same software HAL setting used by DirectDraw's `GetCaps`.
 
 The software driver knows surfaces (textures, targets, Z buffers) by the DX7
@@ -233,6 +236,15 @@ there):
 - Lighting in camera space, normals through the inverse transposed
   matrix. Up to 8 lights in one pass, with no limit on how many are
   enabled (`dwMaxActiveLights` = 8 in the caps).
+- The usual vertex has its own loop (`shade_simple`): one world matrix,
+  directional and point lights, highlights, linear fog by depth, texture
+  coordinates as given. It works out neither the direction to a point light
+  nor the half vector but only the products that the colour needs, and takes
+  `1/x`, `1/√x` and `x^p` from tables, right to five digits: a colour differs
+  from the exact one by at most 1, for about one vertex in 50,000. Lights
+  with an ambient part that are not directional, spot lights, blended
+  vertices, generated coordinates and other fog go through `shade_single`,
+  the exact way.
 - Clipping: exact in z (near and far planes), in x and y with a guard
   band: a triangle is clipped only if it goes far outside the viewport
   (the rasterizer accepts coordinates up to ±8192); the rasterizer cuts

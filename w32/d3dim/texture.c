@@ -99,6 +99,7 @@ HRESULT tex_swap_handles(LPDDRAWI_DDRAWSURFACE_LCL a, LPDDRAWI_DDRAWSURFACE_LCL 
     handles[hb - 1].lcl = a;
     a->lpSurfMore->dwSurfaceHandle = hb;
     b->lpSurfMore->dwSurfaceHandle = ha;
+    hal_handles_moved();
     tex_notify(a);
     tex_notify(b);
     return D3D_OK;

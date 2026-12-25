@@ -349,19 +349,19 @@ version, all its tests, 800x600x16.
 
 | 3DMark2000 | Windows 98 SE | win98rw | of SE |
 |---|---|---|---|
-| Score | 674 | 570 | 85% |
-| CPU speed | 32 | 27 | 84% |
-| Game 1, low / medium / high detail, fps | 14.3 / 8.1 / 2.5 | 12.3 / 7.0 / 2.1 | 84 to 86% |
-| Game 2, low / medium / high detail, fps | 19.1 / 8.1 / 4.2 | 15.5 / 7.0 / 3.6 | 81 to 86% |
-| High polygon count, 1 / 4 lights, KTriangles/s | 355 / 218 | 275 / 196 | 77 and 90% |
+| Score | 674 | 738 | 109% |
+| CPU speed | 32 | 34 | 106% |
+| Game 1, low / medium / high detail, fps | 14.3 / 8.1 / 2.5 | 16.4 / 9.4 / 2.9 | 115 to 116% |
+| Game 2, low / medium / high detail, fps | 19.1 / 8.1 / 4.2 | 19.6 / 8.6 / 4.5 | 103 to 107% |
+| High polygon count, 1 / 4 / 8 lights, KTriangles/s | 355 / 218 / 149 | 309 / 235 / 188 | 87, 108 and 126% |
 
 | 3DMark99 Max | Windows 98 SE | win98rw | of SE |
 |---|---|---|---|
-| Score | 1671 | 1435 | 86% |
-| Synthetic CPU 3D speed | 1785 | 1779 | 100% |
-| Race, fps | 17.1 | 15.4 | 90% |
-| First Person, fps | 16.3 | 13.4 | 82% |
-| 2 MB / 4 MB / 8 MB of textures, fps | 1333 / 763 / 2.4 | 904 / 503 / 2.4 | 68, 66 and 100% |
+| Score | 1671 | 1551 | 93% |
+| Synthetic CPU 3D speed | 1785 | 1777 | 100% |
+| Race, fps | 17.1 | 16.2 | 95% |
+| First Person, fps | 16.3 | 14.9 | 91% |
+| 2 MB / 4 MB / 8 MB of textures, fps | 1333 / 763 / 2.4 | 1073 / 606 / 2.4 | 80, 79 and 100% |
 
 Before this comparison win98rw had 526 in 3DMark99. In 3DMark2000 it had 422 with
 the batches below already in; without them its games ran at half of SE's rate or less.
@@ -369,15 +369,19 @@ What was slow, all of it in our Direct3D:
 
 - Every draw call went to the driver by itself. It now waits for
   [the others of the scene](cleanroom/d3dhal.md#batches), as on SE.
-- Transformation and lighting take half the cycles for a vertex, with the
-  same results bit for bit.
+- Transformation, lighting and clipping took two to three times the cycles for a
+  vertex. Game 2 lights its scenes with point lights that have highlights:
+  the usual vertex has [a loop of its own](directx/d3d.md#geometry).
 - Each draw call searched a list of all the texture copies, looked at every mipmap
-  level and compared the material. A hash table and
-  [a counter of changes](directx/ddraw.md) do that now.
+  level and compared the material. A table of the textures in use and
+  [counters of changes](directx/d3d.md) do that now.
+- While the card was busy, every question to the driver came with a read of
+  the timer chip. The clock is now read at every 64th question.
 
-What is left is our own processor time for a draw call and a vertex: in Game 1 two
-thirds of the time is in `D3DIM.DLL`. The scores count the guest's time; an emulator that
-makes the guest wait for the card gave the same ones.
+What is left: the high polygon count with one light, First Person and the 2 and
+4 MB texture tests of 3DMark99 are behind SE. In First Person the time goes to
+many small draw calls. The scores count the guest's time; an
+emulator that makes the guest wait for the card gave the same ones.
 
 3DMark99's Result Browser refused its file: a program that starts another one with an
 unquoted path [gets quotes in the child's command line](testing/win32.md) on SE.

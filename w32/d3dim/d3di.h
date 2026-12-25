@@ -56,7 +56,8 @@ extern W98RW_DDDRIVER3D dd_driver3d;
 extern W98RW_DDSOFTWAREHAL dd_soft_hal;
 extern W98RW_DDSURFACELCL dd_lcl;
 extern W98RW_DDSURFACESTAMP dd_stamp;
-extern const DWORD *dd_changes;         /* W98RW_DDSurfaceChanges */
+extern struct w98rw_ddchanges *dd_changes;        /* W98RW_DDSurfaceChanges */
+extern void (WINAPI *dd_lock)(void), (WINAPI *dd_unlock)(void);
 extern W98RW_DDSURFACEPALETTE dd_palette;
 extern W98RW_DDSURFACELOST dd_lost;
 extern W98RW_DDSURFACEMANAGED dd_managed;
@@ -151,6 +152,7 @@ HRESULT hal_target_ok(const struct d3d_driver *drv, LPDDRAWI_DDRAWSURFACE_LCL rt
 HRESULT hal_scene(struct device *d, DWORD flag);
 HRESULT hal_clear(struct device *d, RECT *r, DWORD flags, DWORD color, float z, DWORD stencil);
 void hal_next_draw(void);
+void hal_handles_moved(void);
 HRESULT hal_texture(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL l, DWORD memory, LPDDRAWI_DDRAWSURFACE_LCL *out);
 void hal_evict_managed(void);
 void hal_ddraw_gone(struct d3d *d3d);
@@ -439,6 +441,9 @@ struct device {
     float vp_scale[3], vp_off[3];       /* clip space -> screen */
     float vp_low[2];                    /* the screen's x at -w and y at -w */
     float edge[4];                      /* x and y are clipped at edge * w: left, right, bottom, top */
+    /* the target and the depth buffer that were neither lost nor new to
+     * the driver (hal.c), and dd_changes then */
+    struct { LPDDRAWI_DDRAWSURFACE_LCL rt, zb; DWORD changes; } sound, told;
     int by_handle;                      /* the texture came by TEXTUREHANDLE, not SetTexture */
     int sets_given;                     /* the driver gets the program's coordinate sets and TEXCOORDINDEX */
     int nactive;                        /* enabled lights, in camera space: */

@@ -498,15 +498,16 @@ static inline void *user32_entry(const char *name)
 
 /* Repeats call (its result goes to handled) while the driver answers
  * that it is still drawing, for a second at the most. The clock is read
- * only after a busy answer. */
+ * only after a busy answer and then every 64th time: a read of the timer
+ * chip takes longer than a question to the driver. */
 #define UNTIL_DRAWN(handled, hr, call) do {                                             \
         if ((handled) == DDHAL_DRIVER_HANDLED && (hr) == DDERR_WASSTILLDRAWING) {       \
-            DWORD start_ = GetTickCount();                                              \
+            DWORD start_ = GetTickCount(), asked_ = 0;                                  \
             do {                                                                        \
                 (hr) = DD_OK;                                                           \
                 (handled) = (call);                                                     \
             } while ((handled) == DDHAL_DRIVER_HANDLED && (hr) == DDERR_WASSTILLDRAWING && \
-                     GetTickCount() - start_ < 1000);                                   \
+                     ((++asked_ & 63) || GetTickCount() - start_ < 1000));               \
         }                                                                               \
     } while (0)
 
@@ -514,8 +515,13 @@ static inline void *user32_entry(const char *name)
 const struct w98rw_d3dhooks *d3d_hooks(void);
 void d3d_sync(struct surface *s);       /* send the draws that wait and use s, NULL: all */
 int d3d_iid(REFIID riid);               /* 1: a Direct3D interface of DirectDraw, 2: of a surface */
-extern DWORD dd_changes;                /* W98RW_DDSurfaceChanges */
-#define TOUCH(s) ((s)->uniq++, dd_changes++)
+extern struct w98rw_ddchanges dd_changes;               /* W98RW_DDSurfaceChanges */
+#define CHANGED() (dd_changes.textures += !dd_changes.ours, dd_changes.all++)
+/* a screen, back or depth buffer that is no texture counts in all alone:
+ * every frame has some, and the textures are what they were */
+#define BUFFERS (DDSCAPS_PRIMARYSURFACE | DDSCAPS_FRONTBUFFER | DDSCAPS_BACKBUFFER | DDSCAPS_FLIP | DDSCAPS_ZBUFFER)
+#define TOUCH(s) ((s)->uniq++, dd_changes.all++, dd_changes.textures += !dd_changes.ours && \
+                  (!((s)->desc.ddsCaps.dwCaps & BUFFERS) || ((s)->desc.ddsCaps.dwCaps & DDSCAPS_TEXTURE)))
 
 /* class factory (main.c) */
 HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void **out);

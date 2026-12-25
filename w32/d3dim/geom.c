@@ -475,6 +475,8 @@ static DWORD transform_single(struct device *d, const struct vsrc *s, DWORD firs
     float e0 = d->edge[0], e1 = d->edge[1], e2 = d->edge[2], e3 = d->edge[3];
     /* no side lies inside the viewport: -w <= x, y <= w and 0 <= z <= w is enough */
     int wide = e0 <= -1 && e1 >= 1 && e2 <= -1 && e3 >= 1 && !d->nuplanes;
+    /* the sides are the viewport's: the signs of w - |x| and so on show without the FPU */
+    int plain = e0 == -1 && e1 == 1 && e2 == -1 && e3 == 1 && !d->nuplanes;
     const float k[6] = { d->vp_scale[0], d->vp_scale[1], d->vp_scale[2], d->vp_low[0], d->vp_low[1], d->vp_off[2] };
     const BYTE *pos = s->pos + first * s->pos_s;
     DWORD and_ = 0xFFFF;
@@ -494,6 +496,22 @@ static DWORD transform_single(struct device *d, const struct vsrc *s, DWORD firs
             and_ = 0;
             to_viewport(t, iw, k);
             continue;
+        }
+        if (plain && (int)b[3] > 0) {
+            DWORD w = b[3], c = 0;
+            if ((b[0] & 0x7FFFFFFF) > w)
+                c = (int)b[0] < 0 ? 1 : 2;
+            if ((b[1] & 0x7FFFFFFF) > w)
+                c |= (int)b[1] < 0 ? 8 : 4;
+            if ((int)b[2] > (int)w)
+                c |= 32;
+            else if (b[2] > 0x80000000)
+                c |= 16;
+            if (c) {
+                codes[i] = (WORD)c;
+                and_ &= c;
+                continue;
+            }
         }
         float cx = t->x, cy = t->y, cz = t->z, cw = t->rhw;
         /* a side's bit is the sign of the distance; + 0 makes -0 inside */
@@ -579,6 +597,322 @@ static void light_vertex(const struct device *d, const float pc[3], const float 
     }
 }
 
+/* bits for a number in memory: not through the FPU */
+static inline int raw(const void *p) { return *(const int __attribute__((may_alias)) *)p; }
+
+/* The angle to a light: the product of two directions, and 0 when it is not positive */
+static inline int facing(const float *n, const float *l, float *nl)
+{
+    __asm__ volatile("flds (%0)\n\tfmuls (%1)\n\tflds 4(%0)\n\tfmuls 4(%1)\n\tflds 8(%0)\n\tfmuls 8(%1)\n\t"
+                     "fxch %%st(2)\n\tfaddp %%st, %%st(1)\n\tfaddp %%st, %%st(1)\n\tfstps (%2)"
+                     :: "r"(n), "r"(l), "r"(nl) : "memory", "st", "st(1)", "st(2)");
+    return raw(nl) > 0;
+}
+
+/* A normal of length one. Rotated normals mostly have it already, but for
+ * the last bits: 1 / root is known for the squares next to 1. */
+static void unit_normal(float n[3])
+{
+    enum { FROM = 0x3F7FFFF0, KNOWN = 32 };
+    static float k[KNOWN];
+    float l2;
+    facing(n, n, &l2);
+    DWORD i = (DWORD)raw(&l2) - FROM;
+    if (i < KNOWN) {
+        int b = raw(&k[i]);
+        if (!b)
+            k[i] = 1.0f / sqrtf_(l2);
+        if (b != 0x3F800000) {
+            n[0] *= k[i]; n[1] *= k[i]; n[2] *= k[i];
+        }
+    } else
+        to_length(n, n, 1);
+}
+
+/* o = a + b * c for three numbers, and by one number for all three */
+static inline void add_mul3(float *o, const float *a, const float *b, const float *c)
+{
+    __asm__ volatile("flds (%2)\n\tfmuls (%3)\n\tflds 4(%2)\n\tfmuls 4(%3)\n\tflds 8(%2)\n\tfmuls 8(%3)\n\t"
+                     "fxch %%st(2)\n\tfadds (%1)\n\tfxch %%st(1)\n\tfadds 4(%1)\n\tfxch %%st(2)\n\tfadds 8(%1)\n\t"
+                     "fxch %%st(1)\n\tfstps (%0)\n\tfstps 8(%0)\n\tfstps 4(%0)"
+                     :: "r"(o), "r"(a), "r"(b), "r"(c) : "memory", "st", "st(1)", "st(2)");
+}
+static inline void add_mul1(float *o, const float *b, const float *c)
+{
+    __asm__ volatile("flds (%2)\n\tflds (%1)\n\tfmul %%st(1), %%st\n\tflds 4(%1)\n\tfmul %%st(2), %%st\n\tflds 8(%1)\n\tfmulp %%st, %%st(3)\n\t"
+                     "fxch %%st(1)\n\tfadds (%0)\n\tfxch %%st(1)\n\tfadds 4(%0)\n\tfxch %%st(2)\n\tfadds 8(%0)\n\t"
+                     "fxch %%st(1)\n\tfstps (%0)\n\tfstps 8(%0)\n\tfstps 4(%0)"
+                     :: "r"(o), "r"(b), "r"(c) : "memory", "st", "st(1)", "st(2)");
+}
+
+/* Roots and powers for the light by tables: right to five digits, where a
+ * colour needs three. The FPU takes 100 clocks for a root and a division. */
+static float root_t[512], part_t[256], log_t[256][2], exp_t[256];
+
+static __attribute__((noinline)) void light_tables(void)
+{
+    union { DWORD i; float f; } u;
+    for (int i = 255; i >= 0; i--) {    /* each entry is for the middle of its numbers */
+        float log;
+        u.i = 0x3F804000 + (i << 15);
+        part_t[i] = 1.0f / u.f;
+        /* the logarithm to the base 2 is a line here: number * [0] + [1] */
+        __asm__("fld1\n\tfxch %%st(1)\n\tfyl2x" : "=t"(log) : "0"(u.f));
+        log_t[i][0] = 1.442695f / u.f;
+        log_t[i][1] = log - 1.442695f;
+        exp_t[i] = powf_(2.0f, (float)i / 256.0f);
+    }
+    for (int i = 511; i >= 0; i--) {
+        u.i = 0x40004000 + (i << 15);
+        root_t[i] = 1.0f / sqrtf_(u.f);
+    }
+}
+
+/* The first guess of 1 / root of a number > 0: the exponent halved. One
+ * step of Newton's method makes it exact enough. */
+static inline DWORD root_guess(const float *x)
+{
+    DWORD i = (DWORD)raw(x);
+    return (DWORD)raw(&root_t[i >> 15 & 511]) - (((i >> 24) - 64) << 23);
+}
+static inline float by_root(const float *x)
+{
+    union { DWORD i; float f; } y = { root_guess(x) };
+    return y.f * (1.5f - 0.5f * *x * y.f * y.f);
+}
+
+/* What a point light at a distance gives. In: the square of the distance
+ * and the angle times the distance; out: n1 the angle, att the attenuation.
+ * by = 1 / distance: guess * (1.5 - .5 * square * guess^2)
+ * den = att0 + att2 * square + att1 * square * by; the same way 1 / den. */
+struct point { float square, angle; union { DWORD i; float f; } guess; float by, n1, den, att; };
+static inline void point_light(struct point *v, const float *att)
+{
+    static const float k[3] = { 0.5f, 1.5f, 2.0f };
+    v->guess.i = root_guess(&v->square);
+    __asm__ volatile("flds 8(%0)\n\tflds 8(%1)\n\tfmuls (%0)\n\tfxch %%st(1)\n\tfmul %%st(0)\n\tflds 4(%1)\n\tfmuls (%0)\n\t"
+                     "fxch %%st(2)\n\tfadds (%1)\n\tfxch %%st(1)\n\tfmuls (%0)\n\tfmuls (%2)\n\tfsubrs 4(%2)\n\t"
+                     "fmuls 8(%0)\n\tfsts 12(%0)\n\tfmul %%st, %%st(2)\n\tfmuls 4(%0)\n\tfxch %%st(1)\n\t"
+                     "faddp %%st, %%st(2)\n\tfstps 16(%0)\n\tfstps 20(%0)"
+                     :: "r"(v), "r"(att), "r"(k) : "memory", "st", "st(1)", "st(2)");
+    int i = raw(&v->den);
+    v->att = 1;
+    if (i > 0) {
+        v->guess.i = (DWORD)raw(&part_t[i >> 15 & 255]) - (((DWORD)i >> 23) - 127) * 0x800000;
+        __asm__ volatile("flds 20(%0)\n\tfmuls 8(%0)\n\tfsubrs 8(%1)\n\tfmuls 8(%0)\n\tfstps 24(%0)"
+                         :: "r"(v), "r"(k) : "memory", "st");
+    }
+}
+
+/* (n / root of h2) to the power p, for n, h2 > 0; 0 when it is less than
+ * 2^-16. The logarithm of the quotient: that of n less half of h2's. */
+static inline float shine(const float *n, const float *h2, const float *p)
+{
+    static const float k[5] = { -0.5f, 49152.0f, 0.693147f, 1.0f };
+    DWORD i = (DWORD)raw(n), j = (DWORD)raw(h2);
+    struct { DWORD a, b; int e; union { DWORD i; float f; } v, k; } w =
+        { (i & 0x7FFFFF) | 0x3F800000, (j & 0x7FFFFF) | 0x3F800000, 127 + (int)(j >> 23) - 2 * (int)(i >> 23), {0}, {0} };
+    __asm__ volatile("flds (%0)\n\tfmuls (%1)\n\tflds 4(%0)\n\tfmuls (%2)\n\tfildl 8(%0)\n\tfadds 4(%2)\n\t"
+                     "fxch %%st(2)\n\tfadds 4(%1)\n\tfxch %%st(1)\n\tfaddp %%st, %%st(2)\n\tfxch %%st(1)\n\t"
+                     "fmuls (%4)\n\tfaddp %%st, %%st(1)\n\tfmuls (%3)\n\tfsts 12(%0)\n\tfadds 4(%4)\n\tfstps 16(%0)"
+                     :: "r"(&w), "r"(log_t[i >> 15 & 255]), "r"(log_t[j >> 15 & 255]), "r"(p), "r"(k)
+                     : "memory", "st", "st(1)", "st(2)");
+    if (w.v.i > 0xC1800000)
+        return 0;
+    int q = (int)w.k.i - 0x47400000;    /* the last bit of w.k is 1/256 */
+    w.a = (DWORD)raw(&exp_t[q & 255]) + ((DWORD)(q >> 8) << 23);
+    float r;
+    __asm__ volatile("flds 16(%1)\n\tfsubs 4(%2)\n\tfsubrs 12(%1)\n\tfmuls 8(%2)\n\tfadds 12(%2)\n\tfmuls (%1)"
+                     : "=t"(r) : "r"(&w), "r"(k) : "memory");
+    return r;
+}
+
+/* The light when not all is directional or there are highlights: sums for
+ * the diffuse and the specular colour. The light's direction and the half
+ * vector are not worked out: with the viewer's direction V and the light's
+ * L, both of length one, n * (L + V) = n * L + n * V and the square of
+ * L + V is 2 + 2 * L * V. */
+struct shiny { float power; int on, local; };
+static __attribute__((noinline)) void add_lights(float *sum, float *spec, const struct device *d, const float *pos,
+                                                 const float *nn, const struct shiny *hi)
+{
+    float pc[3], V[3] = { 0, 0, -1 }, nv = 0;
+    mul_row3(pos, (const float (*)[4])&d->m_wv, pc);
+    if (hi->on) {
+        if (hi->local) {
+            float p2;
+            facing(pc, pc, &p2);
+            if (raw(&p2) > 0) {
+                float k = -by_root(&p2);
+                V[0] = pc[0] * k; V[1] = pc[1] * k; V[2] = pc[2] * k;
+            }
+        }
+        facing(nn, V, &nv);
+    }
+    for (const struct alight *a = d->alights, *end = a + d->nactive; a < end; a++) {
+        float L[3], f, lv;
+        struct point v;
+        const float *to = a->dir;
+        if (a->type == D3DLIGHT_DIRECTIONAL) {
+            if (!facing(nn, a->dir, &f))
+                continue;
+            v.n1 = f;
+            v.att = 1;
+        } else {
+            __asm__ volatile("flds (%0)\n\tfsubs (%1)\n\tflds 4(%0)\n\tfsubs 4(%1)\n\tflds 8(%0)\n\tfsubs 8(%1)\n\t"
+                             "fxch %%st(2)\n\tfstps (%2)\n\tfstps 4(%2)\n\tfstps 8(%2)"
+                             :: "r"(a->pos), "r"(pc), "r"(L) : "memory", "st", "st(1)", "st(2)");
+            __asm__ volatile("flds (%1)\n\tfmuls (%0)\n\tflds 4(%1)\n\tfmuls 4(%0)\n\tflds 8(%1)\n\tfmuls 8(%0)\n\t"
+                             "flds (%1)\n\tfmul %%st(0)\n\tflds 4(%1)\n\tfmul %%st(0)\n\tflds 8(%1)\n\tfmul %%st(0)\n\t"
+                             "fxch %%st(2)\n\tfaddp %%st, %%st(1)\n\tfxch %%st(4)\n\tfaddp %%st, %%st(3)\n\tfaddp %%st, %%st(3)\n\t"
+                             "faddp %%st, %%st(1)\n\tfxch %%st(1)\n\tfstps (%2)\n\tfstps 4(%2)"
+                             :: "r"(nn), "r"(L), "r"(&v) : "memory", "st", "st(1)", "st(2)", "st(3)", "st(4)", "st(5)");
+            if (raw(&v.square) > raw(&a->range2) || raw(&v.angle) <= 0)
+                continue;
+            point_light(&v, &a->att0);
+            f = v.n1 * v.att;
+            to = L;
+        }
+        add_mul1(sum, a->diffuse, &f);
+        if (!hi->on)
+            continue;
+        facing(to, V, &lv);
+        float h2 = 2.0f + 2.0f * (to == L ? lv * v.by : lv), nh = v.n1 + nv;
+        if (raw(&h2) > 0 && raw(&nh) > 0) {
+            float g = shine(&nh, &h2, &hi->power);
+            if (raw(&g)) {
+                g *= v.att;
+                add_mul1(spec, a->specular, &g);
+            }
+        }
+    }
+}
+
+/* to_color; the three at once when all are between 0 and 1 */
+static inline DWORD to_color3(float *c)
+{
+    static const float to[2] = { 255.0f, 12582912.0f };
+    const DWORD most = 0x3F7FFFFF;
+    typedef DWORD __attribute__((may_alias)) word;
+    const word *w = (const word *)c;
+    if (w[0] - 1 < most && w[1] - 1 < most && w[2] - 1 < most) {
+        __asm__ volatile("flds (%0)\n\tfmuls (%1)\n\tflds 4(%0)\n\tfmuls (%1)\n\tflds 8(%0)\n\tfmuls (%1)\n\t"
+                         "fxch %%st(2)\n\tfadds 4(%1)\n\tfxch %%st(1)\n\tfadds 4(%1)\n\tfxch %%st(2)\n\tfadds 4(%1)\n\t"
+                         "fxch %%st(1)\n\tfstps (%0)\n\tfstps 8(%0)\n\tfstps 4(%0)"
+                         :: "r"(c), "r"(to) : "memory", "st", "st(1)", "st(2)");
+        return (w[0] & 255) << 16 | (w[1] & 255) << 8 | (w[2] & 255);
+    }
+    return to_color(c[0], c[1], c[2]);
+}
+
+/* The usual vertex: one matrix, directional and point lights or
+ * none, linear fog by the depth or none, texture coordinates as given.
+ * All of the light but the angle is worked out before the loop, vertices
+ * in a row with the same normal and colours (a billboard, a flat wall) are
+ * lit once by directional lights without highlights, and whole numbers are moved while the FPU divides. The
+ * operations on the numbers are in the order of shade_single. */
+struct simple {
+    const float *md, *ma, *me, *ms;     /* the material; cd: the vertex's colour */
+    float *cd, *cs;
+    int from_v1, from_v2, norm, light, points, fog;
+    struct shiny hi;                    /* highlights */
+    const float *amb;
+    float fog_end, fog_range;
+    const BYTE *uv0, *uv1;
+    DWORD uv0_s, uv1_s;
+};
+
+static __attribute__((noinline)) void shade_simple(const struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *t,
+                         const struct simple *q)
+{
+    typedef DWORD __attribute__((may_alias)) word;
+    const float (*wv)[4] = (const float (*)[4])&d->m_wv;
+    const struct alight *end = d->alights + d->nactive;
+    const BYTE *pos = s->pos + first * s->pos_s, *uv0 = q->uv0, *uv1 = q->uv1;
+    static const float none[3];
+    static const DWORD white = 0xFFFFFFFF, black = 0;
+    const BYTE *normal = (const BYTE *)none, *dif = (const BYTE *)&white, *spe = (const BYTE *)&black;
+    DWORD normal_s = 0, dif_s = 0, spe_s = 0;
+    if (s->normal)
+        normal = s->normal + first * (normal_s = s->normal_s);
+    if (s->diffuse)
+        dif = s->diffuse + first * (dif_s = s->diffuse_s);
+    if (s->specular)
+        spe = s->specular + first * (spe_s = s->specular_s);
+    float la[3] = { 0, 0, 0 };          /* the lights' ambient parts */
+    for (const struct alight *a = d->alights; a < end; a++)
+        if (a->ambient_on)
+            for (int j = 0; j < 3; j++)
+                la[j] += a->ambient[j];
+    DWORD k0 = 0, k1 = 0, k2 = 0, kd = 0, ks = 0, lit = 0, shines = 0xFF000000, alpha = to_255(q->md[3]) << 24;
+    int known = 0, all = q->points | q->hi.on;
+    if (all && !raw(&root_t[0]))
+        light_tables();
+    float base[3];
+    for (int j = 0; j < 3; j++)
+        base[j] = q->me[j] + q->ma[j] * (q->amb[j] + la[j]);
+    for (struct tlv *e = t + n; t < e; t++) {
+        DWORD vd = *(const word *)dif, vs = *(const word *)spe;
+        if (q->light) {
+            const word *w = (const word *)normal;
+            if (!known || w[0] != k0 || w[1] != k1 || w[2] != k2 || (q->from_v1 && vd != kd) || (q->from_v2 && vs != ks)) {
+                const float *p = (const float *)normal;
+                float nn[3], sum[3], c[3], spec[3], nl;
+                known = !all;
+                k0 = w[0]; k1 = w[1]; k2 = w[2]; kd = vd; ks = vs;
+                if (s->normal) {
+                    mul_normal(p, d->m_nrm, nn);
+                    if (q->norm)
+                        unit_normal(nn);
+                } else
+                    nn[0] = nn[1] = nn[2] = 0;
+                sum[0] = sum[1] = sum[2] = 0;
+                if (all) {
+                    spec[0] = spec[1] = spec[2] = 0;
+                    add_lights(sum, spec, d, (const float *)pos, nn, &q->hi);
+                } else for (const struct alight *a = d->alights; a < end; a++) {
+                    if (facing(nn, a->dir, &nl))
+                        add_mul1(sum, a->diffuse, &nl);
+                }
+                if (q->from_v1)
+                    unpack(vd, q->cd);
+                if (q->from_v2)
+                    unpack(vs, q->cs);
+                if (q->from_v1 | q->from_v2) {
+                    for (int j = 0; j < 3; j++)
+                        base[j] = q->me[j] + q->ma[j] * (q->amb[j] + la[j]);
+                    alpha = to_255(q->md[3]) << 24;
+                }
+                add_mul3(c, base, q->md, sum);
+                lit = to_color3(c) | alpha;
+                if (q->hi.on) {
+                    c[0] = q->ms[0] * spec[0]; c[1] = q->ms[1] * spec[1]; c[2] = q->ms[2] * spec[2];
+                    shines = to_color3(c) | 0xFF000000;
+                }
+            }
+            vd = lit;
+            vs = shines;
+        } else if (!s->specular)
+            vs = 0;
+        const word *a = (const word *)uv0, *b = (const word *)uv1;
+        word *o = (word *)&t->u0;
+        if (q->fog) {
+            const float *p = (const float *)pos;
+            float f = q->fog_end - ROW(wv, p[0], p[1], p[2], 2);
+            __asm__ volatile("fdivs %1" : "+t"(f) : "m"(q->fog_range));
+            t->diffuse = vd;
+            o[0] = a[0]; o[1] = a[1]; o[2] = b[0]; o[3] = b[1];
+            t->specular = (vs & 0xFFFFFF) | to_255(f) << 24;
+        } else {
+            t->diffuse = vd;
+            t->specular = vs;
+            o[0] = a[0]; o[1] = a[1]; o[2] = b[0]; o[3] = b[1];
+        }
+        pos += s->pos_s; normal += normal_s; dif += dif_s; spe += spe_s;
+        uv0 += q->uv0_s; uv1 += q->uv1_s;
+    }
+}
+
 /* Colours, fog and texture coordinates */
 static void shade_single(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *t, int light)
 {
@@ -630,6 +964,18 @@ static void shade_single(struct device *d, const struct vsrc *s, DWORD first, DW
     int need_pc = fog || tneed || nb > 1 || (light && local && spec_on);
     for (int i = 0; light && i < d->nactive; i++)
         need_pc |= d->alights[i].type != D3DLIGHT_DIRECTIONAL;
+    int easy = 1, points = 0;    /* the lights are for shade_simple */
+    for (int i = 0; light && i < d->nactive; i++)
+        if (d->alights[i].type != D3DLIGHT_DIRECTIONAL) {
+            points = 1;
+            easy &= d->alights[i].type == D3DLIGHT_POINT && !d->alights[i].ambient_on;
+        }
+    if (plain_tex && !tneed && nb <= 1 && (!light || easy) && (!fog || (fog_linear && !range_fog))) {
+        struct simple q = { md, ma, me, ms, cd, cs, from_v1, from_v2, norm, light, points, fog, { d->mat.power, spec_on && light, local }, amb,
+                            fog_end, fog_range, uv0, uv1, uv0_s, uv1_s };
+        shade_simple(d, s, first, n, t, &q);
+        return;
+    }
     DWORD alpha = to_255(md[3]) << 24;  /* unless it is the vertex's */
     int need_n = (light || (tneed & 2)) && s->normal;
     float pc[3] = { 0, 0, 0 }, nn[3] = { 0, 0, 0 }, bw[4];
@@ -654,7 +1000,7 @@ static void shade_single(struct device *d, const struct vsrc *s, DWORD first, DW
             } else
                 mul_normal(q, d->m_nrm, nn);
             if (norm || (tneed & 2))
-                to_length(nn, nn, 1);
+                unit_normal(nn);
         }
         if (light) {
             if (from_v1)
@@ -724,7 +1070,7 @@ DWORD geom_process(struct device *d, const struct vsrc *s, DWORD first, DWORD n,
 /* a vertex still in clip space (code != 0) or already on the screen */
 struct cv {
     float x, y, z, w;
-    float col[8];                       /* diffuse BGRA, specular BGRA (0..255) */
+    DWORD col[2];                       /* diffuse, specular */
     float u0, v0, u1, v1;
 };
 
@@ -764,10 +1110,8 @@ static void to_cv(struct device *d, const struct tlv *t, WORD code, struct cv *o
         o->y = (t->y - d->vp_low[1]) / d->vp_scale[1] * w;
         o->z = d->vp_scale[2] ? (t->z - d->vp_off[2]) / d->vp_scale[2] * w : 0;
     }
-    for (int i = 0; i < 4; i++) {
-        o->col[i] = (float)((t->diffuse >> (i * 8)) & 255);
-        o->col[4 + i] = (float)((t->specular >> (i * 8)) & 255);
-    }
+    o->col[0] = t->diffuse;
+    o->col[1] = t->specular;
     o->u0 = t->u0; o->v0 = t->v0; o->u1 = t->u1; o->v1 = t->v1;
 }
 
@@ -785,14 +1129,8 @@ static void from_cv(struct device *d, const struct cv *c, struct tlv *t)
     }
     t->z = (d->tl_screen ? c->z * iw : clampf(c->z * iw, 0, 1)) * d->vp_scale[2] + d->vp_off[2];
     t->rhw = iw;
-    DWORD a = 0, b = 0;
-    for (int i = 0; i < 4; i++) {
-        /* whole numbers already (to_cv, lerp) */
-        a |= (DWORD)f2i(clampf(c->col[i], 0, 255)) << (i * 8);
-        b |= (DWORD)f2i(clampf(c->col[4 + i], 0, 255)) << (i * 8);
-    }
-    t->diffuse = a;
-    t->specular = b;
+    t->diffuse = c->col[0];
+    t->specular = c->col[1];
     t->u0 = c->u0; t->v0 = c->v0; t->u1 = c->u1; t->v1 = c->v1;
 }
 
@@ -821,15 +1159,29 @@ static inline int cut(float f)
     return (int)v < 0 ? -m : m;
 }
 
+/* Windows 98 SE cuts the colour to whole steps at every plane */
+static DWORD lerp_color(DWORD a, DWORD b, float t)
+{
+    if (a == b)
+        return a;
+    DWORD c = 0;
+    for (int i = 0; i < 32; i += 8) {
+        int va = (int)(a >> i & 255), vb = (int)(b >> i & 255);
+        if (va != vb)
+            va = cut((float)va + (float)(vb - va) * t);
+        c |= (DWORD)(va & 255) << i;
+    }
+    return c;
+}
+
 static void lerp(struct cv *o, const struct cv *a, const struct cv *b, float t)
 {
-    const float *pa = (const float *)a, *pb = (const float *)b;
-    float *po = (float *)o;
-    for (unsigned i = 0; i < sizeof *o / sizeof(float); i++)
-        po[i] = pa[i] + (pb[i] - pa[i]) * t;
-    /* Windows 98 SE cuts the colour to whole steps at every plane */
-    for (int i = 0; i < 8; i++)
-        o->col[i] = (float)cut(o->col[i]);
+#define LERP(m) o->m = a->m + (b->m - a->m) * t
+    LERP(x); LERP(y); LERP(z); LERP(w);
+    LERP(u0); LERP(v0); LERP(u1); LERP(v1);
+#undef LERP
+    o->col[0] = lerp_color(a->col[0], b->col[0], t);
+    o->col[1] = lerp_color(a->col[1], b->col[1], t);
 }
 
 /* The order of the planes and of the vertices, and the cut colours, are
@@ -852,11 +1204,12 @@ static int clip_tri_single(struct device *d, struct tlv *in[3], const WORD codes
         if (!(all & (1 << p)))
             continue;
         struct cv *src = buf[cur], *dst = buf[cur ^ 1];
+        float dist[20];
         int m = 0, beyond = 0;
         for (int i = 0; i < n; i++) {
-            float dist = plane_dist(d, &src[i], p);
+            dist[i] = plane_dist(d, &src[i], p) + 0.0f;         /* + 0 makes -0 inside */
             /* on the screen z = 1 is outside, as in geom_screen_code */
-            beyond |= dist < 0 || (dist == 0 && p == 5 && d->tl_screen);
+            beyond |= bits(dist[i]) < 0 || (!bits(dist[i]) && p == 5 && d->tl_screen);
         }
         if (!beyond)
             continue;
@@ -864,12 +1217,12 @@ static int clip_tri_single(struct device *d, struct tlv *in[3], const WORD codes
         for (int i = 0; i < n && m < 19; i++) {
             a = b;
             b = b == &src[n - 1] ? src : b + 1;
-            float da = plane_dist(d, a, p), db = plane_dist(d, b, p);
-            if ((da >= 0) != (db >= 0)) {
+            float da = dist[a - src], db = dist[b - src];
+            if ((bits(da) ^ bits(db)) < 0) {
                 struct cv *c = &dst[m++];
                 /* from the vertex inside to the one outside, as SE: the
                  * other way the colour can be cut one step lower */
-                if (da >= 0)
+                if (bits(da) >= 0)
                     lerp(c, a, b, da / (da - db));
                 else
                     lerp(c, b, a, db / (db - da));
@@ -883,7 +1236,7 @@ static int clip_tri_single(struct device *d, struct tlv *in[3], const WORD codes
                 case 5: c->z = c->w; break;
                 }
             }
-            if (db >= 0)
+            if (bits(db) >= 0)
                 dst[m++] = *b;
         }
         n = m;

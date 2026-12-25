@@ -779,6 +779,7 @@ static DWORD PASCAL hel_SetMode(LPDDHAL_SETMODEDATA d)
             if (mode_gen == gen) {
                 disp_info(&disp);
                 mode_gen++;
+                CHANGED();
                 fill_vmi(0);
             } else
                 remember_mode();
@@ -812,6 +813,7 @@ static DWORD PASCAL hel_SetMode(LPDDHAL_SETMODEDATA d)
     owned_mode = d->dwModeIndex;
     gamma_mode_changed();
     mode_gen++;
+    CHANGED();
     fill_vmi(0);
     void (WINAPI *dc)(int, int, int) = user32_entry("W98RW_UserDisplayChange");
     if (dc)
@@ -1336,6 +1338,7 @@ EXPORT void WINAPI W98RW_DDDesktopChanged(void)
     dd_gbl.fpPrimaryOrig = (FLATPTR)disp.fb;
     gamma_mode_changed();
     mode_gen++;
+    CHANGED();
     /* A driver whose HAL could not serve the last mode may serve this one. */
     if (dd_creation == DDCREATE_EMULATIONONLY && !emulation_asked && native_connected())
         dd_creation = 0;

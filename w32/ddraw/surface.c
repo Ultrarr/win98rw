@@ -164,6 +164,7 @@ static void own_pitch(struct surface *s)
 
 static void mem_release(struct surface *s)
 {
+    CHANGED();
     if (s->hal_seen)
         native_forget(s);
     if (s->nonlocal)
@@ -532,7 +533,7 @@ static void att_sync(struct surface *s)
         next = n;
     }
     s->lcl.lpAttachList = next;
-    dd_changes++;
+    CHANGED();
     if (next)
         s->lcl.dwFlags |= DDRAWISURF_ATTACHED;
     else
@@ -1282,6 +1283,7 @@ void surf_kill(struct surface *s)
 {
     surf_free_parts(s);
     s->hal_flip = 0;
+    CHANGED();
     s->dd = NULL;
     s->more.lpDD_lcl = NULL;
     s->more.lpDD_int = NULL;
@@ -2363,7 +2365,7 @@ static HRESULT WINAPI s_SetPalette(void *This, IDirectDrawPalette *pi)
         pal_attach(p);
     struct palette *old = s->pal;
     s->pal = p;
-    dd_changes++;
+    CHANGED();
     s->lcl.lpDDPalette = p ? &p->driver : NULL;
     if (old)
         pal_detach(old);
@@ -2429,6 +2431,7 @@ static HRESULT WINAPI s_Restore(void *This)
     struct surface *r = chain_root(s);
     if (!surf_is_lost(r))
         return DD_OK;
+    CHANGED();
     /* SE refuses while Alt+Tab has taken exclusive mode away, before
      * the program is activated again (FSPROBE: DDERR_WRONGMODE, and the
      * lost surfaces stay lost for Flip and Lock) */
@@ -2715,7 +2718,7 @@ static HRESULT WINAPI s_Set##name(void *This, DWORD v)                          
     if (!(s->desc.ddsCaps.dwCaps2 & DD_MANAGED))                                \
         return DDERR_INVALIDPARAMS;                                             \
     s->field = v;                                                               \
-    dd_changes++;                                                               \
+    CHANGED();                                                               \
     return DD_OK;                                                               \
 }                                                                               \
 static HRESULT WINAPI s_Get##name(void *This, DWORD *v)                         \
