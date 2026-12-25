@@ -183,14 +183,22 @@ int kio_seek(u32 kh, u32 pos)
     return kio_call(W98RW_FS_SEEK, &kh, &c, &d, NULL, NULL) ? -1 : 0;
 }
 
+/* W98RW_FS_INFO's record; cms: 10 ms units on top of cdatetime */
+struct kinfo { u32 attr, size, datetime, drive, serial, index, cdatetime, adate, cms; };
+
+static int kio_info(u32 kh, struct kinfo *ki)
+{
+    return (int)kio_call(W98RW_FS_INFO, &kh, NULL, NULL, ki, NULL);
+}
+
 /* size and DOS date << 16 | time */
 int kio_stat(u32 kh, u32 *size, u32 *datetime)
 {
-    u32 ki[6] = { 0 };
-    if (kio_call(W98RW_FS_INFO, &kh, NULL, NULL, ki, NULL))
+    struct kinfo ki = { 0 };
+    if (kio_info(kh, &ki))
         return -1;
-    *datetime = ki[2];
-    *size = ki[1];
+    *datetime = ki.datetime;
+    *size = ki.size;
     return 0;
 }
 
@@ -737,13 +745,6 @@ EXPORT DWORD WINAPI SetFilePointer(HANDLE h, LONG dist, PLONG high, DWORD how)
     return (r.edx & 0xFFFF) << 16 | (r.eax & 0xFFFF);
 }
 
-struct kinfo { u32 attr, size, datetime, drive, serial, index; };
-
-static int kio_info(u32 kh, struct kinfo *ki)
-{
-    return (int)kio_call(W98RW_FS_INFO, &kh, NULL, NULL, ki, NULL);
-}
-
 /* file was opened with write access, as far as the kernel knows */
 int kio_writable(HANDLE file)
 {
@@ -843,15 +844,16 @@ EXPORT BOOL WINAPI GetFileTime(HANDLE h, LPFILETIME c, LPFILETIME a, LPFILETIME 
     FILETIME ft;
     if (o->code == KIO) {
         struct kinfo ki = { 0 };
+        FILETIME made, used;
         if (kio_info(o->dos, &ki))
             return fail(ERROR_INVALID_HANDLE);
-        dos_to_ft((u16)(ki.datetime >> 16), (u16)ki.datetime, &ft);
-        if (c) *c = ft;
-        if (a) *a = ft;
+        file_times(ki.datetime, ki.cdatetime, ki.cms, ki.adate, &made, &used, &ft);
+        if (c) *c = made;
+        if (a) *a = used;
         if (w) *w = ft;
         return TRUE;
     }
-    struct rm r = { 0 };
+    struct rm r = { 0 };            /* DOS tells the write time only */
     r.eax = 0x5700; r.ebx = o->dos;
     if (dos(&r))
         return fail(dos_err(r.eax));
@@ -862,25 +864,60 @@ EXPORT BOOL WINAPI GetFileTime(HANDLE h, LPFILETIME c, LPFILETIME a, LPFILETIME 
     return TRUE;
 }
 
+/* Time ft for a directory entry: *dt date << 16 | time, *ms the 10 ms units
+ * on top (up: none, to the next two seconds). 0 with the error set if DOS
+ * has no such time. */
+static int entry_time(const FILETIME *ft, int up, u32 *dt, u32 *ms)
+{
+    FILETIME l;
+    WORD date, time;
+    FileTimeToLocalFileTime(ft, &l);
+    if (!FileTimeToDosDateTime(&l, &date, &time))
+        return 0;                   /* before it goes up: not the last second of 1979 */
+    u64 t = (u64)l.dwHighDateTime << 32 | l.dwLowDateTime;
+    u32 rest = (u32)(t % 20000000u) / 100000;
+    if (up && rest)
+        t += 20000000u, rest = 0;
+    l.dwLowDateTime = (DWORD)t;
+    l.dwHighDateTime = (DWORD)(t >> 32);
+    if (!FileTimeToDosDateTime(&l, &date, &time))
+        return 0;
+    *dt = (u32)date << 16 | time;
+    *ms = rest;
+    return 1;
+}
+
+/* As on Windows 98 SE (docs/testing/win32.md, "The times of a file"): the
+ * times are set one by one up to the first bad one, 0 changes nothing, and
+ * the write time goes up to the next two seconds */
 EXPORT BOOL WINAPI SetFileTime(HANDLE h, const FILETIME *c, const FILETIME *a, const FILETIME *w)
 {
-    (void)c; (void)a;
+    static const u8 which[3] = { FT_MADE, FT_USED, FT_WRITTEN };
+    const FILETIME *ft[3] = { c, a, w };
     struct hobj *o = h_get(h, H_FILE);
-    u16 date, time;
-    if (!o)
-        return FALSE;
-    if (!w)
-        return TRUE;            /* DOS keeps only the write time */
-    if (!FileTimeToDosDateTime(w, &date, &time))
-        return fail(ERROR_INVALID_PARAMETER);
-    if (o->code == KIO) {
-        u32 b = o->dos, cx = (u32)date << 16 | time;
-        u32 e = kio_call(W98RW_FS_SET_TIME, &b, &cx, NULL, NULL, NULL);
-        return no_error(dos_err(e));
+    if (!o)                         /* h_get's error if it is no handle at all */
+        return (o = h_at(h)) && o->type ? fail(ERROR_ACCESS_DENIED) : FALSE;
+    u32 code = o->code, kh = o->dos;
+    if (code == KIO && !kio_writable(h))
+        return fail(ERROR_ACCESS_DENIED);
+    for (int i = 0; i < 3; i++) {
+        u32 dt, ms, e = 0;
+        if (!ft[i] || (!ft[i]->dwLowDateTime && !ft[i]->dwHighDateTime))
+            continue;
+        if (!entry_time(ft[i], which[i] == FT_WRITTEN, &dt, &ms))
+            return FALSE;
+        if (code == KIO) {
+            u32 b = kh, dx = which[i];
+            e = kio_call(W98RW_FS_SET_TIME, &b, &dt, &dx, (void *)ms, NULL);
+        } else if (which[i] == FT_WRITTEN) {    /* DOS takes no other */
+            struct rm r = { 0 };
+            r.eax = 0x5701; r.ebx = kh; r.ecx = (u16)dt; r.edx = dt >> 16;
+            e = dos(&r) ? r.eax & 0xFFFF : 0;
+        }
+        if (e)
+            return fail(dos_err(e));
     }
-    struct rm r = { 0 };
-    r.eax = 0x5701; r.ebx = o->dos; r.ecx = time; r.edx = date;
-    return !dos(&r) || fail(dos_err(r.eax));
+    return TRUE;
 }
 
 __attribute__((noinline)) EXPORT BOOL WINAPI CopyFileA(LPCSTR from, LPCSTR to, BOOL fail_if_exists)

@@ -382,7 +382,7 @@ static void ent_ifs(const struct ifs_found *f, struct ent *x)
     x->cdate = (u16)(f->cdatetime >> 16);
     x->ctime = (u16)f->cdatetime;
     x->adate = (u16)f->adate;
-    x->cms = 0;
+    x->cms = (u8)f->cms;
 }
 
 /* does the entry have this name (long or 8.3, any case)? */
@@ -1203,6 +1203,8 @@ static int byhandle(struct regs *r)
         if (ifs_stat(ih, &st))
             return fail(r, E_HANDLE);
         poke32(V(b), st.attr);
+        put64(b + 0x04, ft_of((u16)(st.cdatetime >> 16), (u16)st.cdatetime, st.cms));
+        put64(b + 0x0C, ft_of((u16)st.adate, 0, 0));
         put64(b + 0x14, ifs_dos_to_ft(st.datetime));
         poke32(V(b + 0x24), st.size);
         serial = st.serial;

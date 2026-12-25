@@ -508,7 +508,7 @@ static int redirector(struct regs *r)
         if (flags & 0x4000) {       /* time set by INT 21h AX=5701h */
             u32 dt = peek32(V(esdi + 0x0D));
             if (fsd)
-                ifs_set_time(h, dt);
+                ifs_set_time(h, FT_WRITTEN, dt, 0);
             else {
                 f->date = (u16)(dt >> 16);
                 f->time = (u16)dt;
@@ -529,6 +529,7 @@ static int redirector(struct regs *r)
         else {
             range_drop(&f->ranges, esdi, range_dos());
             share_count(f, peek16(V(esdi + 0x19)), -1);
+            node_used(f);
             node_put(f);
         }
         break;

@@ -16,6 +16,7 @@ void fat_stamp(u16 *date, u16 *time) { *date = 2; *time = 3; }
 #define RANGE_ALL 0xFFFFFFFFu
 #define range_drop(f, file, who) ((void)0)
 static struct { u32 n; } kio_missing;  /* no background reads here: a probe reads at once */
+#include "../../common/vendor/files.h"
 #include "../../kernel/fat.c"
 #include "shortwrite.inc"
 

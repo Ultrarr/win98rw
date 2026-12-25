@@ -38,12 +38,12 @@ u32 ifs_removable_mask(void);
 u32 ifs_drive_mask(void);           /* drives an FSD has, or may have (removable) */
 
 struct ifs_found {
-    u32 attr, size, datetime, cdatetime, adate;
+    u32 attr, size, datetime, cdatetime, adate, cms;    /* cms: 10 ms units on top of cdatetime */
     u8 name83[11];                  /* FCB form */
     u8 pad;
     char lname[260];                /* the long name, DOS code page; "" if it is the 8.3 one */
 };
-struct ifs_stat { u32 attr, size, datetime, drive, serial, index, mode; };
+struct ifs_stat { u32 attr, size, datetime, drive, serial, index, mode, cdatetime, adate, cms; };
 
 /* who holds a handle: DOS's redirector, KERNEL32 or a VxD */
 #define IFS_DOS 0
@@ -64,7 +64,7 @@ int ifs_peek(const char *full, u32 pos, u32 n, u8 *buf, u32 ncopy, u32 *done);
 void ifs_probe_rw(u32 h, u32 pos, u32 n);   /* kio.c's probe of a read */
 int ifs_size(u32 h, u32 *size);
 int ifs_stat(u32 h, struct ifs_stat *s);
-int ifs_set_time(u32 h, u32 datetime);  /* date << 16 | time */
+int ifs_set_time(u32 h, u32 which, u32 datetime, u32 ms);   /* FT_* (files.h), date << 16 | time, 10 ms units */
 int ifs_commit(u32 h);
 int ifs_ref(u32 h);                 /* one more reference (DuplicateHandle) */
 int ifs_close(u32 h);               /* a file or a search; the last reference closes it */
