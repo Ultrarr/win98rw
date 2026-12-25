@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* SYNCHRONIZE CACHE to USB disks (kernel/usbmsd.c) of the kinds no
  * emulator has: those that do not know the command, refuse it, break off
- * or say nothing, and those whose medium fails. */
+ * or say nothing, and those whose medium fails; and removable disks that
+ * may have been changed. */
 #undef NDEBUG
 #include <assert.h>
 #include <stdio.h>
@@ -30,10 +31,11 @@ void kfs_disk_added(u32 dev) { (void)dev; }
 void kfs_disk_gone(u32 dev) { (void)dev; }
 int kfs_disk_busy(u32 dev) { (void)dev; return 0; }
 
-/* the device: what it answers to SYNCHRONIZE CACHE */
+/* the device: what it answers to SYNCHRONIZE CACHE, or to another command */
 enum { GOOD, SENSE, SILENT, STALLS_CSW, BAD_CSW } how;
 static u32 how_often, key, asc;     /* SENSE: key and code; the answer holds how_often times, then GOOD */
 static u32 syncs, resets;
+static u8 at = 0x35;
 static u8 cbw[31], pending_key, pending_asc;
 static int stage, data_in;          /* 0 a CBW comes, 1 data, 2 the CSW */
 
@@ -77,6 +79,8 @@ int usb_bulk(struct usb_dev *d, u8 ep, void *buf, u32 len, u32 ms)
         for (u32 i = 1; i < 10; i++)
             assert(!cbw[15 + i]);   /* the whole medium, not IMMED */
         syncs++;
+    }
+    if (cbw[15] == at) {
         if (how != GOOD && how_often) {
             how_often--;
             if (how == SILENT) {
@@ -175,6 +179,30 @@ int main(void)
     assert(usbmsd_flush(0) && usbmsd_flush(0) && syncs == 1 && usbmsd_changed(0));
     device(SENSE, 99, 2, 0x3A);
     assert(usbmsd_flush(0) && usbmsd_flush(0) && syncs == 1 && !usbmsd_sectors(0));
+    /* a removable disk: a reset told instead of a change, and an answer that
+     * got lost, leave open which medium is in. Nothing more is written until
+     * usbmsd_ready has told once that it may be another one. */
+    static const struct { int how; u8 key, asc; } open[] = {
+        { SENSE, 6, 0x28 }, { SENSE, 6, 0x29 }, { SENSE, 6, 0x3A }, { BAD_CSW, 0, 0 }, { SILENT, 0, 0 } };
+    static const u8 cmds[] = { 0x2A, 0x28, 0x35, 0x00 };
+    for (u32 c = 0; c < sizeof cmds; c++)
+        for (u32 i = 0; i < sizeof open / sizeof *open; i++) {
+            device(GOOD, 0, 0, 0);
+            udisks[0].rmb = 1;
+            assert(!usbmsd_flush(0) && !usbmsd_ready(0));
+            at = cmds[c];
+            answer(open[i].how, 1, open[i].key, open[i].asc);
+            if (cmds[c]) {
+                assert(cmds[c] == 0x35 ? usbmsd_flush(0) : usbmsd_rw(0, 5, 1, data, cmds[c] == 0x2A));
+                assert(!how_often && usbmsd_changed(0) && usbmsd_rw(0, 5, 1, data, 1) && usbmsd_flush(0));
+            }
+            assert(usbmsd_ready(0) == 1 && !usbmsd_changed(0) && !usbmsd_ready(0));
+        }
+    /* one that cannot be taken out goes on after a reset */
+    device(GOOD, 0, 0, 0);
+    at = 0x2A;
+    answer(SENSE, 1, 6, 0x29);
+    assert(!usbmsd_rw(0, 5, 1, data, 1) && !usbmsd_changed(0));
     /* no such disk */
     assert(!usbmsd_flush(1) && !usbmsd_flush(USBD_MAX));
     puts("msdtest: PASS");

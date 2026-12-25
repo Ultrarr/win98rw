@@ -218,9 +218,10 @@ Left:
 - [System Shock 2](GAMES.md#other-startup-failures) installs and its panel
   exits, but its SafeDisc 1 loader faults at 0042424Ch reading the
   interrupt table. SE rejects the same disc image (B12).
-- The [second BASE desktop on PCI](plan/games.md#a-directdraw-and-gdi)
-  after text mode hangs on both systems in 86Box 11669. Use fresh boots
-  for independent runs.
+- The [second BASE desktop on the Rage Pro](plan/games.md#a-directdraw-and-gdi),
+  PCI or AGP, hangs after text mode on both systems in 86Box, also on the
+  way back from MS-DOS mode. Use fresh boots for independent runs, or
+  start the programs from one desktop.
 - With the [ATI video BIOS on QEMU](testing/radeon.md#with-an-ati-video-bios),
   both systems wait for the RV100 command processor during EnableDevice.
   QEMU does not emulate it.

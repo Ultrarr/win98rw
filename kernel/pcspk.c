@@ -34,8 +34,9 @@
  *         EAX = 5 while samples play (the speaker is taken).
  *   40Bh  for the tests: the next EBX counts written to channel 2 (at
  *         most 65536) go to the kernel log as "pcspk tap:" lines in hex
- *         once they are all there or the samples stop; scripts/pcspk2wav.py
- *         makes a WAVE file of them. In QEMU, whose speaker does not play
+ *         when the samples stop (writing them takes longer than many ticks:
+ *         the sound would lose those); scripts/pcspk2wav.py makes a WAVE
+ *         file of them. In QEMU, whose speaker does not play
  *         them, that is how the tests hear the samples.
  * Errors: EAX = 87 (bad argument).
  *
@@ -151,13 +152,13 @@ static void tone_off(void)
     speaker(0);
 }
 
-static void tap_dump(void)
+static void tap_dump(u32 div)
 {
     u32 n = tap_n - pcspk.tap_left;
     static const char hex[] = "0123456789abcdef";
     pcspk.tap_left = 0;
     tap_n = 0;
-    kprintf("pcspk tap: %u counts of %u\n", n, pcspk_div);
+    kprintf("pcspk tap: %u counts of %u\n", n, div);
     for (u32 i = 0; i < n; i += 96) {
         char line[2 * 96 + 1];
         u32 k = n - i < 96 ? n - i : 96;
@@ -172,22 +173,21 @@ static void tap_dump(void)
 
 static void stop(void)
 {
-    if (tap_n)
-        tap_dump();
     tone_off();
     if (!pcspk.on)
         return;
+    u32 div = pcspk_div;
     pcspk.on = 0;
     vtd_speaker_rate(0);
     speaker(0);
     outb(0x43, 0xB6);                   /* channel 2 as the BIOS keeps it: square wave */
     kprintf("pcspk: stopped, %u samples\n", pcspk.played);
+    if (tap_n)
+        tap_dump(div);
 }
 
 void pcspk_timer(void)
 {
-    if (tap_n && !pcspk.tap_left)
-        tap_dump();
     if (pcspk.on)
         rtc_check();
     if (tone_on && tone_end && (int)(vtd_ms() - tone_end) >= 0)
@@ -253,7 +253,7 @@ void pcspk_vendor_call(struct regs *r)
         r->eax = 0;
         return;
     case W98RW_SPK_TAP:
-        if (!r->ebx || r->ebx > 65536 || tap_n)
+        if (!r->ebx || r->ebx > 65536 || tap_n || !pcspk.on)
             break;
         if (!tapbuf && !(tapbuf = heap_alloc(65536, 0)))
             break;
