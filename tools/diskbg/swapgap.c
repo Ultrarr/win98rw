@@ -190,6 +190,7 @@ void WINAPI start(void)
     Sleep(1500);
     grow("virtual", take_virtual, 72 * MIB, 8 * MIB, 8 * MIB);
     grow("heap", take_heap, 24 * MIB, 8 * MIB, 16384);
+    Sleep(5000);                    /* the heap has pushed out what the other programs use: they bring it back */
     grow("dib", take_dib, 24 * MIB, 8 * MIB, 4 * MIB);
     grow("view", take_view, 24 * MIB, 8 * MIB, 4 * MIB);
     compare();
