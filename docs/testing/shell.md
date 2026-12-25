@@ -243,8 +243,27 @@ for it. `GetVolumeInformation` fails for a floppy drive without a disk.
 The type of `C:` and `C:\` is "Local Disk". `C:x` is a folder in the current one of drive C:, so a
 "File Folder" (APPTEST 41).
 
-SE's My Computer also lists Control Panel and Printers. `SHGetFileInfo` with `SHGFI_ICONLOCATION`
-gives no file here.
+`SHGetFileInfo` with `SHGFI_ICONLOCATION` gives no file here.
+
+### Control Panel in My Computer
+
+My Computer's `IShellFolder` lists Control Panel before the drives when
+folders are asked for, and answers as SE's SHELL32 4.72 (COMTEST 31):
+
+- the attributes are 20000004h (a folder that can be linked to), the type
+  is "File Folder" and there is no path. Its name is the same for every
+  flag, also for parsing. In `CompareIDs` it comes after the drives;
+- `CSIDL_CONTROLS` and the name
+  `::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\::{21EC2020-3AEA-1069-A2DD-08002B30309D}`
+  give a list of two items. The second class alone works only in My
+  Computer;
+- it can be bound to: its items are the pages of CONTROL.EXE, with
+  attributes 4 and their own icons. SE has its applets there;
+- `ShellExecuteEx` with `SEE_MASK_IDLIST` opens Control Panel, a page, My
+  Computer (FM.EXE) or whatever file or folder the list names.
+
+SE also lists Printers. FM.EXE shows the drives only; its Control Panel is
+the desktop's icon and the Start menu's entry.
 
 ### Foreground and taskbar buttons
 

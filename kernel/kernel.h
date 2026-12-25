@@ -380,7 +380,9 @@ struct vm {
     struct vmouse ms;           /* INT 33h (vmouse.c) */
     struct vvga *vga;           /* graphics in its window (vvga.c), or NULL */
     u8 suspended;               /* Suspend_VM count: not scheduled while set */
-    u8 close_req;               /* Close_VM: ends at its next tick outside DOS */
+    u8 close_req;               /* Close_VM: 1 its programs are to end, 2 they are ending (vm_close) */
+    u16 root_psp;               /* the PSP it was created with: its programs are that one's children */
+    u32 close_at;               /* when close_req changed (vtd_ms) */
     /* for VxDs (vmmsched.c) */
     u8 must, must_pend;         /* _EnterMustComplete count, what waits for its end */
     u8 fg_only;                 /* without VMStat_Background: runs with the focus or in a window */
@@ -923,6 +925,7 @@ void xms_init(void);
 u32 xms_free_kb(void);                  /* what XMS and EMS may still give out */
 u32 xms_handles_used(void);              /* bit i: handle i + 1 in use */
 u32 xms_free_since(u32 used);           /* frees the others: KiB freed */
+void xms_vm_gone(const struct vm *v);   /* a DOS VM ended: the blocks its programs left are freed */
 u8 *xms_hma_ptr(uptr lin);              /* a byte of the HMA (1 MiB on), whatever the A20 state */
 
 /* v86.c */

@@ -15,7 +15,7 @@
 #define XMS_HANDLES 32
 #define XMS_RESERVE_KB 512  /* kept back for the kernel's own needs */
 
-struct emb { u32 phys, kb; u8 used, locks; };
+struct emb { u32 phys, kb; u8 used, locks, vm; };    /* vm: the id of the VM that took it */
 static struct emb embs[XMS_HANDLES];
 static u32 hma_frames[16];
 static int hma_used, a20_global, a20_local;
@@ -106,6 +106,15 @@ u32 xms_free_since(u32 used)
     return kb;
 }
 
+void xms_vm_gone(const struct vm *v)
+{
+    for (u32 i = 0; i < XMS_HANDLES; i++)
+        if (embs[i].used && embs[i].vm == v->id) {
+            embs[i].locks = 0;
+            release(&embs[i]);
+        }
+}
+
 static u32 free_handles(void)
 {
     u32 n = 0;
@@ -135,6 +144,7 @@ static int alloc(struct regs *r, u32 kb)
         embs[i].kb = kb;
         embs[i].used = 1;
         embs[i].locks = 0;
+        embs[i].vm = (u8)vm_cur->id;
         return (int)i + 1;
     }
     fail(r, 0xA1);

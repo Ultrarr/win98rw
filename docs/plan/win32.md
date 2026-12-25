@@ -617,6 +617,7 @@ does for pictures. Not started:
   Done ([#715](https://github.com/Ultrarr/win98rw/pull/715)): [16×16 in 0.06 to 0.08 ms](../BENCH.md#small-pictures-and-raster-operations-of-8-bit-pictures), the operations 28 to 54 (SE 48 to 64).
   Left: 16×16 with a raster operation and a pattern brush takes up to twice SE's time (0.21 to 0.34 ms, SE 0.13 to 0.27).
   Done ([#767](https://github.com/Ultrarr/win98rw/pull/767)): [0.12 to 0.17 ms](../BENCH.md#small-pictures-under-pattern-brushes) with a one-bit pattern (SE 0.13 to 0.18); hatches and patterns of colours, up to six times SE's time before, take up to 17% longer than on SE.
+  Done ([#829](https://github.com/Ultrarr/win98rw/pull/829)): [up to 5% longer](../BENCH.md#hatches-and-patterns-of-colours-at-16-and-24-bits).
 - **Hatched brushes** (`CreateHatchBrush`) filled with their plain colour, without the hatch.
   Done ([#591](https://github.com/Ultrarr/win98rw/pull/591)): [patterns, background mode and brush origin](../cleanroom/hatches.md)
   as on SE in all bitmap formats and on the screen. The same probe found the chord line of `Pie` and
@@ -805,6 +806,11 @@ does for pictures. Not started:
   Done (#798): the same for [DOS and Win16 programs](../cleanroom/lfn.md#the-times-of-an-open-file)
   (INT 21h AX=5704h to 5707h), compared with SE call by call (TIMEPROB).
   Left: files on diskettes, which DOS serves, have the last write only
+- [x] Done (#825). Small differences from SE, measured there first: My
+  Computer lists [Control Panel](../testing/shell.md#control-panel-in-my-computer)
+  and `ShellExecuteEx` opens item ID lists; [damaged MIDI files](../testing/sound.md#damaged-midi-files)
+  are refused; a WDM driver whose start failed [stays loaded and is told to stop](../WDM.md).
+  Printers in My Computer: Egor decides
 - [ ] The Winamp browser window stays empty (it hosts Internet Explorer)
 - [x] Done (#790). 16-bit code gets [long file names](../cleanroom/win16-thunks.md#41-long-file-names)
   from INT 21h AX=71xxh, compared with SE call by call (LFNPROBE). Win16 has

@@ -1078,6 +1078,63 @@ static void typelibs(void)
 /* 30: a shell link as installers make one (Diablo's): CLSID_ShellLink,
  * IShellLink::Set*, IPersistFile::Save; then loaded back. 31: the desktop
  * folder lists the drives. */
+/* Control Panel, item id of My Computer's folder mf, two from the desktop:
+ * no path, a folder, its applets, the name it is parsed by */
+static void control_panel(IShellFolder *desk, IShellFolder *mf, LPCITEMIDLIST two, LPCITEMIDLIST id)
+{
+    IShellFolder *cf = NULL;
+    IEnumIDList *en = NULL;
+    LPITEMIDLIST l = NULL, applet;
+    SFGAOF at = ~(SFGAOF)0;
+    SHFILEINFOA fi;
+    STRRET sr;
+    char buf[MAX_PATH];
+    CHECK(31, !SHGetPathFromIDListA(two, buf) && !buf[0], "Control Panel has no path", 0);
+    HRESULT hr = IShellFolder_GetAttributesOf(mf, 1, &id, &at);
+    CHECK(31, hr == S_OK && at == (SFGAO_FOLDER | SFGAO_CANLINK), "attributes of Control Panel", at);
+    memset(&fi, 0, sizeof fi);
+    CHECK(31, SHGetFileInfoA((LPCSTR)two, 0, &fi, sizeof fi, SHGFI_PIDL | SHGFI_DISPLAYNAME | SHGFI_TYPENAME | SHGFI_ICON) &&
+              fi.hIcon && fi.szDisplayName[0] && !strcmp(fi.szTypeName, "File Folder"), "SHGetFileInfo of Control Panel", 0);
+    DestroyIcon(fi.hIcon);
+    hr = IShellFolder_GetDisplayNameOf(mf, id, SHGDN_FORPARSING, &sr);
+    CHECK(31, hr == S_OK && !strcmp(sr.cStr, fi.szDisplayName), "name of Control Panel", hr);
+    hr = SHGetSpecialFolderLocation(NULL, CSIDL_CONTROLS, &l);
+    CHECK(31, hr == S_OK && ILIsEqual(l, two), "CSIDL_CONTROLS", hr);
+    CoTaskMemFree(l);
+    l = NULL;
+    hr = IShellFolder_ParseDisplayName(desk, NULL, NULL,
+        L"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\\::{21ec2020-3aea-1069-a2dd-08002b30309d}", NULL, &l, NULL);
+    CHECK(31, hr == S_OK && ILIsEqual(l, two), "Control Panel by its class", hr);
+    CoTaskMemFree(l);
+    hr = IShellFolder_ParseDisplayName(desk, NULL, NULL, L"::{21EC2020-3AEA-1069-A2DD-08002B30309D}", NULL, &l, NULL);
+    CHECK(31, hr == E_INVALIDARG, "Control Panel is not on the desktop", hr);
+
+    hr = IShellFolder_BindToObject(mf, id, NULL, &IID_IShellFolder, (void **)&cf);
+    CHECK(31, hr == S_OK && cf, "bind to Control Panel", hr);
+    if (!cf)
+        return;
+    int n = 0;
+    hr = IShellFolder_EnumObjects(cf, NULL, SHCONTF_FOLDERS | SHCONTF_NONFOLDERS, &en);
+    CHECK(31, hr == S_OK && en, "EnumObjects of Control Panel", hr);
+    while (IEnumIDList_Next(en, 1, &applet, NULL) == S_OK) {
+        n++;
+        at = ~(SFGAOF)0;
+        IShellFolder_GetAttributesOf(cf, 1, (LPCITEMIDLIST *)&applet, &at);
+        l = ILCombine(two, applet);
+        memset(&fi, 0, sizeof fi);
+        SHGetFileInfoA((LPCSTR)l, 0, &fi, sizeof fi, SHGFI_PIDL | SHGFI_DISPLAYNAME | SHGFI_ICON);
+        hr = IShellFolder_GetDisplayNameOf(cf, applet, SHGDN_NORMAL, &sr);
+        CHECK(31, hr == S_OK && at == SFGAO_CANLINK && fi.hIcon && !strcmp(sr.cStr, fi.szDisplayName) &&
+                  !SHGetPathFromIDListA(l, buf), "an applet", at);
+        DestroyIcon(fi.hIcon);
+        CoTaskMemFree(l);
+        CoTaskMemFree(applet);
+    }
+    CHECK(31, n == 8, "the applets", n);
+    IEnumIDList_Release(en);
+    IShellFolder_Release(cf);
+}
+
 static void shell_bits(void)
 {
     static const WCHAR wpath[] = L"C:\\COMLINK.LNK";
@@ -1152,6 +1209,7 @@ static void shell_bits(void)
     CHECK(31, hr == S_OK && mf, "bind to My Computer", hr);
     if (mf) {
         LPITEMIDLIST last = NULL;
+        int controls = 0;
         found_c = 0;
         hr = IShellFolder_EnumObjects(mf, NULL, SHCONTF_FOLDERS, &en);
         CHECK(31, hr == S_OK && en, "EnumObjects of My Computer", hr);
@@ -1174,6 +1232,13 @@ static void shell_bits(void)
                 CHECK(31, SHGetFileInfoA("C:\\", 0, &fi, sizeof fi, SHGFI_DISPLAYNAME | SHGFI_ATTRIBUTES) &&
                           !strcmp(fi.szDisplayName, sr.cStr) && fi.dwAttributes == at, "SHGetFileInfo of C:", fi.dwAttributes);
             }
+            if (!lstrcmpiA((char *)id->mkid.abID, "::{21EC2020-3AEA-1069-A2DD-08002B30309D}")) {
+                controls++;
+                control_panel(desk, mf, (LPCITEMIDLIST)two, id);
+                CHECK(31, !last, "Control Panel is listed first", 0);
+                CoTaskMemFree(id);
+                continue;
+            }
             /* by letter, a drive without a disk too */
             CHECK(31, !last || (short)IShellFolder_CompareIDs(mf, 0, last, id) < 0, "drives in order", 0);
             CoTaskMemFree(last);
@@ -1181,6 +1246,7 @@ static void shell_bits(void)
         }
         CoTaskMemFree(last);
         CHECK(31, found_c, "My Computer lists C:\\", 0);
+        CHECK(31, controls == 1, "My Computer lists Control Panel", controls);
         IEnumIDList_Release(en);
         IShellFolder_Release(mf);
     }

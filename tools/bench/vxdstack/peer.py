@@ -31,7 +31,7 @@ vmm = vmm.replace(anchor, """    s->tokens--;
     extern void v15_take(struct sregs *, s32);
     v15_take(f, s->tokens);
 }""")
-vmm = splice(vmm, "    if (s)\n        s->tokens++;\n    else", """    extern void v15_signal(struct sregs *, s32);
+vmm = splice(vmm, "    if (s) {\n        s->tokens++;\n        fsd_happened();\n    } else", """    extern void v15_signal(struct sregs *, s32);
     if (s)
         v15_signal(f, s->tokens);
 """)

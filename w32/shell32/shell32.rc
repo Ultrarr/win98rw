@@ -34,6 +34,7 @@
 225 ICON "icons/file-font.ico"
 226 ICON "icons/file-help.ico"
 227 ICON "icons/file-cdaudio.ico"
+228 ICON "icons/control-panel.ico"
 
 // The arrow in the corner of a shortcut's icon
 IDI_LINK ICON "icons/overlay-shortcut.ico"
@@ -76,6 +77,15 @@ STRINGTABLE
     IDS_RESTART, "You must restart your computer before the new settings will take effect.\n\nDo you want to restart your computer now?"
     IDS_RESTARTCAP, "System Settings Change"
     IDS_FLOPPY, "3½ Floppy (%c:)"
+    IDS_CPANEL, "Control Panel"
+    IDS_CPANEL + 1, "Display"
+    IDS_CPANEL + 2, "Sound"
+    IDS_CPANEL + 3, "Mouse"
+    IDS_CPANEL + 4, "Drivers"
+    IDS_CPANEL + 5, "Language"
+    IDS_CPANEL + 6, "Game controllers"
+    IDS_CPANEL + 7, "win98rw Settings"
+    IDS_CPANEL + 8, "Device Manager"
 }
 
 LANGUAGE 0x19, 0x01
@@ -98,4 +108,13 @@ STRINGTABLE
     IDS_RESTART, "Чтобы новые параметры вступили в силу, следует перезагрузить компьютер.\n\nПерезагрузить компьютер сейчас?"
     IDS_RESTARTCAP, "Изменение параметров системы"
     IDS_FLOPPY, "Диск 3,5 (%c:)"
+    IDS_CPANEL, "Панель управления"
+    IDS_CPANEL + 1, "Экран"
+    IDS_CPANEL + 2, "Звук"
+    IDS_CPANEL + 3, "Мышь"
+    IDS_CPANEL + 4, "Драйверы"
+    IDS_CPANEL + 5, "Язык и раскладка"
+    IDS_CPANEL + 6, "Игровые устройства"
+    IDS_CPANEL + 7, "Настройки win98rw"
+    IDS_CPANEL + 8, "Диспетчер устройств"
 }

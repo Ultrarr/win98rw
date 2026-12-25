@@ -42,8 +42,8 @@ damage, preserve the [H01 test order](testing/win32.md#wine-sequence-through-d3d
 
 | Order | Task | What to verify |
 |---|---|---|
-| 1 | [DOS windows](plan/shell.md#h-desktop-tools) | A DOS window ended from outside (`TerminateProcess`) leaves its DOS machine behind. End the machine too, then check that its memory returns and that `DOSRUN` still gets the machine to itself. |
-| 2 | [G · storage](plan/vxd.md#g-storage-and-driver-packs) | Done (#824): the [boot with ESDI_506.PDR](BENCH.md#boots-that-stopped-after-the-cd-rom-drive) no longer stops on a loaded host. Done (#828): [VFAT.VXD's directory calls](BENCH.md#directories-and-dos-programs-behind-vfatvxd) and DOS programs that use it hold the others for 4 to 38 ms, before up to 195. |
+| 1 | [DOS windows](plan/shell.md#h-desktop-tools) (H39) | Done ([#826](https://github.com/Ultrarr/win98rw/pull/826)). A DOS window [ended from outside](testing/dos.md#a-dos-window-ended-from-outside) takes its DOS machine, memory and open files along. |
+| 2 | [G · storage](plan/vxd.md#g-storage-and-driver-packs) | Done (#824): the [boot with ESDI_506.PDR](BENCH.md#boots-that-stopped-after-the-cd-rom-drive) no longer stops on a loaded host. Done (#828): [VFAT.VXD's directory calls](BENCH.md#directories-and-dos-programs-behind-vfatvxd) and DOS programs that use it stop the others for 5 to 68 ms at most, before for up to 189. |
 | 3 | [B18, B19 · installers](plan/games.md#b-games) | Tomb Raider II's `D:\DATA\SETUP.EXE` stops with "Error 106". Repeat LEGO Rock Raiders' own setup since WININIT.INI is served (#677), and compare its loading time with SE. |
 | 4 | [Control Panel](plan/shell.md#h-desktop-tools) | Tab and the arrow keys do not move between the controls of its pages. |
 | 5 | [I · speed on the 486](plan/hardware.md#i-performance) | What is still slower than SE: `GetTickCount` and very short strings. Compare each change with the [I09 reference](BENCH.md#i09-on-the-pinned-qemu). |
@@ -251,8 +251,9 @@ Left:
 - Tomb Raider II's InstallShield setup, `D:\DATA\SETUP.EXE`, stops with
   "Error 106" in 86Box. The cause is not known.
 - The pages of the Control Panel do not follow Tab and the arrow keys.
-- A DOS window that is ended with `TerminateProcess` leaves its DOS
-  machine running.
+- GDI32 keeps the palettes a program did not delete when it ends, about
+  36 KiB for one that was used on a 256-colour desktop. Seen with DOS
+  windows ended in graphics mode; other GDI objects were not checked.
 - DOS windows, left as they are for now:
   - planar VGA graphics drawn from protected mode, mode 0Fh and VESA
     modes are not shown in a window: the program waits for the full

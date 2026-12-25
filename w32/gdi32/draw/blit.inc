@@ -3034,6 +3034,8 @@ static __attribute__((noinline)) int blit_small(struct dc *d, int x, int y, int 
         }
         const int code_fits = mix_fits(ds);
         if (code_fits && (plain ? mix_ready(m, bypp, n * k) : mix_all_ready(v.top, k))) {
+            if (!plain && mix_rows_over(ds, q, src, p, v.left, v.top, n, k, bypp, c.map))
+                continue;
             mix_rows_map(q, ds->pitch, p, src->pitch, v.left, v.top, n, k, bypp, c.map, plain ? m : &mixed.line[v.top & 7]);
             continue;
         }

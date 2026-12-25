@@ -39,7 +39,7 @@ static struct seq {
     u32 nev;
     struct tempo *tm;
     u32 ntm;
-    u16 division;
+    u16 division, ntrk;
     u32 len;                            /* ticks */
     u32 fmt;                            /* the MCI time format */
     u32 pos, to;                        /* ticks: the position (or the play's start), the play's end */
@@ -90,10 +90,11 @@ static void owe(struct seq *s, DWORD flags, DWORD_PTR cb, UINT old_gets)
 /* ------------------------------------------------------------ the file */
 
 
+/* a number of 7 bits a byte. Windows 98 SE takes any count of bytes and keeps the low 32 bits. */
 static int varlen(const u8 *p, u32 end, u32 *at, u32 *v)
 {
     *v = 0;
-    for (int i = 0; i < 4 && *at < end; i++) {
+    while (*at < end) {
         u8 b = p[(*at)++];
         *v = *v << 7 | (b & 127);
         if (!(b & 128))
@@ -119,6 +120,24 @@ static void sort(struct ev *a, struct ev *t, u32 n)
     }
 }
 
+/* ticks a quarter note, or SMPTE: frames a second (negative) and ticks a
+ * frame. SE divides by a zero of either and stops the program. */
+static int division_ok(u16 d)
+{
+    static const u8 frames[] = { 24, 25, 29, 30 };
+    if (!(d & 0x8000))
+        return d != 0;
+    for (u32 i = 0; i < sizeof frames; i++)
+        if ((u8)-(signed char)(d >> 8) == frames[i])
+            return (d & 0xFF) != 0;
+    return 0;
+}
+
+/* The tracks of a Standard MIDI File, as strict as Windows 98 SE's
+ * sequencer (docs/testing/sound.md, "Damaged MIDI files"): as many whole
+ * MTrk chunks as the header says, one after another, each with an end of
+ * track and nothing before it that is not an event. What follows the end
+ * of a track in its chunk, and the last track in the file, does not matter. */
 static MCIERROR parse(struct seq *s)
 {
     const u8 *p = s->data;
@@ -126,17 +145,20 @@ static MCIERROR parse(struct seq *s)
     if (n >= 12 && !memcmp(p, "RIFF", 4) && !memcmp(p + 8, "RMID", 4)) {   /* RIFF MIDI: its "data" chunk */
         for (at = 12; at + 8 <= n; at += 8 + ((rd32(p + at + 4) + 1) & ~1u))
             if (!memcmp(p + at, "data", 4)) {
-                n = at + 8 + rd32(p + at + 4) < n ? at + 8 + rd32(p + at + 4) : n;
+                if (rd32(p + at + 4) > n - at - 8)
+                    return MCIERR_INVALID_FILE;
+                n = at + 8 + rd32(p + at + 4);
                 at += 8;
                 break;
             }
     }
-    if (at + 14 > n || memcmp(p + at, "MThd", 4) || be32(p + at + 4) < 6)
+    if (at + 14 > n || memcmp(p + at, "MThd", 4) || be32(p + at + 4) < 6 || be32(p + at + 4) > n - at - 8)
         return MCIERR_INVALID_FILE;
     u32 ntrk = (u32)p[at + 10] << 8 | p[at + 11];
     s->division = (u16)(p[at + 12] << 8 | p[at + 13]);
-    if (!s->division)
+    if (!division_ok(s->division))
         return MCIERR_INVALID_FILE;
+    s->ntrk = (u16)ntrk;
     at += 8 + be32(p + at + 4);
     u32 cap = n / 2 + 16;
     s->ev = alloc(cap * sizeof *s->ev);
@@ -144,43 +166,42 @@ static MCIERROR parse(struct seq *s)
         return MCIERR_OUT_OF_MEMORY;
     s->nev = 0;
     s->len = 0;
-    for (u32 t = 0; t < ntrk && at + 8 <= n; t++) {
-        u32 l = be32(p + at + 4), end = at + 8 + l < n ? at + 8 + l : n;
-        if (memcmp(p + at, "MTrk", 4)) {    /* an unknown chunk */
-            at = end;
-            t--;
-            continue;
-        }
-        u32 i = at + 8, tick = 0, d;
+    for (u32 t = 0; t < ntrk; t++) {
+        if (n - at < 8 || memcmp(p + at, "MTrk", 4) || be32(p + at + 4) > n - at - 8)
+            return MCIERR_INVALID_FILE;
+        u32 i = at + 8, end = i + be32(p + at + 4), last = 0, tick = 0, d;
         u8 run = 0;
-        while (i < end && varlen(p, end, &i, &d) && i < end) {
+        for (;;) {
+            if (!varlen(p, end, &i, &d) || i == end)
+                return MCIERR_INVALID_FILE;
             tick += d;
             u8 b = p[i];
             struct ev e = { tick, 0, 0, (u16)t, E_SHORT };
             if (b == 0xFF) {            /* meta: the tempo and the end of the track count */
-                if (i + 2 > end)
-                    break;
+                if (end - i < 2)
+                    return MCIERR_INVALID_FILE;
                 u8 type = p[i + 1];
                 i += 2;
                 u32 ml;
-                if (!varlen(p, end, &i, &ml) || i + ml > end)
+                if (!varlen(p, end, &i, &ml) || ml > end - i || (type == 0x51 && ml != 3))
+                    return MCIERR_INVALID_FILE;
+                if (type == 0x2F)
                     break;
-                if (type == 0x51 && ml >= 3) {
+                if (type == 0x51) {
                     e.kind = E_TEMPO;
                     e.msg = (u32)p[i] << 16 | p[i + 1] << 8 | p[i + 2];
-                } else if (type == 0x2F) {
-                    i = end;
                 }
                 i += ml;
+                last = tick;
                 if (e.kind != E_TEMPO)
                     continue;
             } else if (b == 0xF0 || b == 0xF7) {    /* system exclusive (F7: the rest of one) */
                 i++;
                 u32 sl;
-                if (!varlen(p, end, &i, &sl) || i + sl > end)
-                    break;
-                run = 0;
-                i += sl;
+                if (!varlen(p, end, &i, &sl) || sl > end - i)
+                    return MCIERR_INVALID_FILE;
+                i += sl;                    /* a running status goes on after it */
+                last = tick;
                 if (b != 0xF0 || !sl || sl >= 0xFFFF)
                     continue;
                 /* sent with its F0; the length sits between: keep a copy */
@@ -196,21 +217,20 @@ static MCIERROR parse(struct seq *s)
                 if (b & 0x80) {
                     run = b;
                     i++;
-                } else if (!run) {
-                    break;
                 }
                 u32 dl = (run & 0xE0) == 0xC0 ? 1 : 2;
-                if (i + dl > end)
-                    break;
+                if (!run || run >= 0xF0 || end - i < dl)
+                    return MCIERR_INVALID_FILE;
                 e.msg = run | (u32)p[i] << 8 | (dl == 2 ? (u32)p[i + 1] << 16 : 0);
                 i += dl;
+                last = tick;
             }
             if (s->nev == cap)
                 break;
             s->ev[s->nev++] = e;
         }
-        if (tick > s->len)
-            s->len = tick;
+        if (last > s->len)                  /* the silence before the end of track is not counted */
+            s->len = last;
         at = end;
     }
     struct ev *tmp = alloc(s->nev * sizeof *tmp + 1);
@@ -271,7 +291,7 @@ static u32 tick_at(struct seq *s, u64 us)
     struct tempo *t = s->tm;
     for (u32 i = 1; i < s->ntm && s->tm[i].us <= us; i++)
         t = &s->tm[i];
-    return t->tick + (u32)((us - t->us) * s->division / t->tempo);
+    return t->tempo ? t->tick + (u32)((us - t->us) * s->division / t->tempo) : t->tick;
 }
 
 /* waveaudio: the time format to bytes and back */
@@ -306,7 +326,7 @@ static u32 from_ticks(struct seq *s, u32 t)
     if (s->wave)
         return wave_out(s, t);
     if (s->fmt == MCI_SEQ_FORMAT_SONGPTR && !smpte(s))
-        return (u32)(((u64)t * 4 + s->division / 2) / s->division);
+        return (u32)((u64)t * 4 / s->division);
     return (u32)((us_at(s, t) + 500) / 1000);
 }
 
@@ -737,6 +757,7 @@ static MCIERROR cmd(MCIDEVICEID id, UINT m, DWORD f, DWORD_PTR p)
         if (!(f & MCI_STATUS_ITEM))
             return MCIERR_MISSING_PARAMETER;
         DWORD i = sp->dwItem;
+        u32 fps = (u8)-(signed char)(s->division >> 8);
         if (s->wave && i >= MCI_WAVE_STATUS_FORMATTAG && i <= MCI_WAVE_STATUS_BITSPERSAMPLE) {
             if (!s->data)               /* the device-specific items share their numbers */
                 return MCIERR_UNSUPPORTED_FUNCTION;
@@ -747,11 +768,13 @@ static MCIERROR cmd(MCIDEVICEID id, UINT m, DWORD f, DWORD_PTR p)
                            : i == MCI_WAVE_STATUS_BLOCKALIGN ? w->nBlockAlign : w->wBitsPerSample;
             return mci_done(id, f, p);
         }
+        if (f & MCI_TRACK && !s->wave && sp->dwTrack != 1)  /* one song, whatever the file has */
+            return MCIERR_OUTOFRANGE;
         switch (i) {
         case MCI_STATUS_LENGTH: sp->dwReturn = from_ticks(s, s->len); break;
         case MCI_STATUS_POSITION: sp->dwReturn = f & MCI_STATUS_START ? 0 : from_ticks(s, now_tick(s)); break;
-        case MCI_STATUS_NUMBER_OF_TRACKS: sp->dwReturn = 1; break;
-        case MCI_STATUS_CURRENT_TRACK: sp->dwReturn = 1; break;
+        case MCI_STATUS_NUMBER_OF_TRACKS: sp->dwReturn = s->wave ? 1 : s->ntrk; break;
+        case MCI_STATUS_CURRENT_TRACK: sp->dwReturn = s->wave; break;
         case MCI_STATUS_MODE: sp->dwReturn = s->data ? s->mode : MCI_MODE_NOT_READY; break;
         case MCI_STATUS_MEDIA_PRESENT: sp->dwReturn = s->data != NULL; break;
         case MCI_STATUS_READY: sp->dwReturn = TRUE; break;
@@ -759,12 +782,13 @@ static MCIERROR cmd(MCIDEVICEID id, UINT m, DWORD f, DWORD_PTR p)
         case MCI_SEQ_STATUS_TEMPO:      /* beats a minute */
             if (s->wave)
                 return MCIERR_UNSUPPORTED_FUNCTION;
-            sp->dwReturn = s->tm ? 60000000 / s->tm[0].tempo : 120;
+            sp->dwReturn = s->tm && s->tm[0].tempo ? 60000000 / s->tm[0].tempo : 120;
             break;
         case MCI_SEQ_STATUS_DIVTYPE:
             if (s->wave)
                 return MCIERR_UNSUPPORTED_FUNCTION;
-            sp->dwReturn = smpte(s) ? MCI_SEQ_DIV_SMPTE_30 : MCI_SEQ_DIV_PPQN;
+            sp->dwReturn = !smpte(s) ? MCI_SEQ_DIV_PPQN : fps == 24 ? MCI_SEQ_DIV_SMPTE_24 : fps == 25 ? MCI_SEQ_DIV_SMPTE_25
+                           : fps == 29 ? MCI_SEQ_DIV_SMPTE_30DROP : MCI_SEQ_DIV_SMPTE_30;
             break;
         default:
             return MCIERR_UNSUPPORTED_FUNCTION;
@@ -989,11 +1013,14 @@ static MCIERROR status(MCIDEVICEID id, char **t, u32 n, DWORD f, HWND cbw, char 
 {
     MCI_STATUS_PARMS p = { (DWORD_PTR)cbw, 0, 0, 0 };
     int cda = mcicda_owns(id), kind = mci_status_item(t, n, &f, &p.dwItem);
-    if (kind < 0 && n > 2 && mci_is(t[2], cda ? "type" : "tempo"))
+    int div = !cda && n > 3 && mci_is(t[2], "division") && mci_is(t[3], "type");
+    if (div)
+        p.dwItem = MCI_SEQ_STATUS_DIVTYPE;
+    else if (kind < 0 && n > 2 && mci_is(t[2], cda ? "type" : "tempo"))
         p.dwItem = cda ? MCI_CDA_STATUS_TYPE_TRACK : MCI_SEQ_STATUS_TEMPO;
     else if (kind < 0)
         return MCIERR_UNSUPPORTED_FUNCTION;
-    for (u32 i = 2; cda && i + 1 < n; i++)
+    for (u32 i = 2; i + 1 < n; i++)
         if (mci_is(t[i], "track") && t[i + 1][0]) {
             mci_number(t[i + 1], &p.dwTrack);
             f |= MCI_TRACK;
@@ -1003,7 +1030,10 @@ static MCIERROR status(MCIDEVICEID id, char **t, u32 n, DWORD f, HWND cbw, char 
         return r;
     if (cda && (kind == MCIS_POINT || kind == MCIS_SPAN))
         mcicda_time_text(id, p.dwReturn, kind == MCIS_SPAN, out, on);
-    else if (p.dwItem == MCI_CDA_STATUS_TYPE_TRACK)
+    else if (div) {
+        static const char *const name[] = { "PPQN", "SMPTE 24 Frame", "SMPTE 25 Frame", "SMPTE 30 Drop Frame", "SMPTE 30 Frame" };
+        strncpy_(out, name[p.dwReturn - MCI_SEQ_DIV_PPQN], on);
+    } else if (p.dwItem == MCI_CDA_STATUS_TYPE_TRACK)
         strncpy_(out, p.dwReturn == MCI_CDA_TRACK_AUDIO ? "audio" : "other", on);
     else
         mci_status_text(kind, p.dwReturn, out, on);

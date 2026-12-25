@@ -29,7 +29,7 @@ v14_flags += -DVQ_STACK_PAGES=$(VQ_STACK_PAGES) -DVQ_PREEMPTIBLE=$(VQ_PREEMPTIBL
 .PHONY: vq-guests vq-scale vq-burst vq-runtime
 vq-runtime: $(B)/KERNEL32.DLL
 # Only the queue lab's DLL knows the pending result of thread termination.
-$(addprefix $(B)/obj/KERNEL32/w32/kernel32/,thread.o device.o proc.o api.o exc.o start.o file.o): $(B)/obj/KERNEL32/w32/kernel32/%.o: $(v14_src)/%.c $(v14_src)/k32.h $(v14_tools)/lab.mk
+$(addprefix $(B)/obj/KERNEL32/w32/kernel32/,thread.o device.o proc.o api.o exc.o file.o): $(B)/obj/KERNEL32/w32/kernel32/%.o: $(v14_src)/%.c $(v14_src)/k32.h $(v14_tools)/lab.mk
 	@mkdir -p $(@D)
 	$(MINGW) $(filter-out -Wl% -s,$(KERNEL32_FLAGS)) -Iw32/kernel32 $(PE_EXTRA) $(DEPFLAGS) -c -o $@ $<
 .PHONY: vq-life
@@ -110,13 +110,13 @@ else ifeq ($(v14_mode),peer)
 v14-lab: $(B)/W98RW.SYS $(B)/VXDWAIT.EXE $(B)/WAITVXD.VXD $(B)/V15CTX.EXE
 v14_objects := dioc vmm cpu dpmi
 v14_include := peer.inc
-$(eval $(call console,V15CTX,$(v14_src)/peer_x87.c))
+$(eval $(call console,V15CTX,$(v14_src)/peer_x87.c,-Itests))
 else ifneq ($(filter cost policy,$(v14_mode)),)
 v14-lab: $(B)/W98RW.SYS $(B)/V14COST.EXE $(B)/DIOCTEST.VXD
 v14_objects := dioc
 v14_include := cost.inc
 v14_flags += -DV14_POLICY=$(if $(filter policy,$(v14_mode)),1,0)
-$(eval $(call console,V14COST,$(v14_src)/guest.c $(v14_tools)/guest.inc,-I$(v14_tools) \
+$(eval $(call console,V14COST,$(v14_src)/guest.c $(v14_tools)/guest.inc,-I$(v14_tools) -Itests \
 	$(if $(filter policy,$(v14_mode)),-DV14_SLOTS=7 -DV14_ROUNDS=7)))
 else
 v14-lab: $(B)/W98RW.SYS $(v14_guest) $(B)/V14TEST.VXD
@@ -141,4 +141,4 @@ $(B)/kernel/vxdcall.o: $(v14_src)/vxdcall.asm $(v14_tools)/lab.mk
 # Keep the generated driver separate from the ordinary DIOCTEST target.
 $(eval $(call vxd,V14TEST.VXD,DIOCTEST,$(v14_src)/dioctest.asm,,-DDIOC_STACK_TRACE,--dynamic))
 
-$(eval $(call console,V14NEG,$(v14_src)/negative.c,-I$(v14_tools)))
+$(eval $(call console,V14NEG,$(v14_src)/negative.c,-I$(v14_tools) -Itests))

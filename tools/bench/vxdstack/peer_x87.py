@@ -108,7 +108,7 @@ def prepare(guest):
     return !ok;""")
     anchor = "    HANDLE t = CreateThread(NULL, 0, signal_thread, NULL, 0, NULL);"
     splice(anchor, "    init_contexts();\n    require(begin_context(0));\n" + anchor)
-    anchor = '    note("G10a thread ");'
+    anchor = '    debug_out("G10a thread ");'
     splice(anchor, """    require(contexts[0].self != contexts[1].self && contexts[0].fs != contexts[1].fs);
     require(check_context(0));
 """ + anchor)
@@ -117,16 +117,17 @@ def prepare(guest):
     end_context(0);
     require(TlsFree(slot));
     report(h, 1);""")
-    anchor = r'    note(" signals=1 returns=1\r\n");'
+    anchor = r'    debug_out(" signals=1 returns=1\r\n");'
     splice(anchor, anchor + "\n    require(!thread || r.source == 'P');")
-    anchor = r'    note("\r\nG10a done\r\n");'
-    splice(anchor, r'    note("\r\nG10a contexts PASS\r\nG10a done\r\n");')
+    anchor = r'    debug_out("\r\nG10a done\r\n");'
+    splice(anchor, r'    debug_out("\r\nG10a contexts PASS\r\nG10a done\r\n");')
     return guest
 
 
 def main():
     root = Path(__file__).resolve().parents[3]
     guest = prepare((root / "tools/diskbg/vxdwait.c").read_text(encoding="utf-8"))
+    guest = guest.replace('"../../tests/lib/guest.h"', '"lib/guest.h"')     # it is built elsewhere
     out = root / "build/vxdstack/peer/src/peer_x87.c"
     out.parent.mkdir(parents=True, exist_ok=True)
     if out.exists():

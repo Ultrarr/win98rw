@@ -89,7 +89,7 @@ void v14_nested_service(struct sregs *f)
     V14_TEST(!v14_completed && j->entered == 1 && !j->exited && j->nout == 16);
     V14_TEST(v14_inside(j, (u32)f, sizeof *f + 36) && f->edx == (u32)f + sizeof *f);
     V14_TEST(f->id == 0x10001 && f->esp == (u32)&f->eflags && !(f->eflags & (EFL_IF | 0x400u)));
-    V14_TEST(f->esi == j->params && f->ebx == vmm_handle(vm_cur));
+    V14_TEST(f->esi == j->params && f->ebx == (u32)j->device->ddb);
     V14_TEST(vm_frame == j->trap && f->ebp == (u32)&j->trap->edi);
     const u32 *driver = (const u32 *)f->edx;
     V14_TEST(driver[1] == f->esi && driver[2] == f->ebp && driver[3] == (u32)&driver[8]);

@@ -576,6 +576,7 @@ int wdm_ioctl_async(HANDLE h, DWORD code, LPVOID in, DWORD nin, LPVOID out, DWOR
                     LPOVERLAPPED o);
 int wdm_ioctl(HANDLE h, DWORD code, LPVOID in, DWORD nin, LPVOID out, DWORD nout, LPDWORD got);   /* -1: not a WDM device */
 int vxd_ioctl(HANDLE h, DWORD code, LPVOID in, DWORD nin, LPVOID out, DWORD nout, LPDWORD got, LPOVERLAPPED o);   /* -1: not a VxD */
+void dosvm_proc_end(const struct proc *p);  /* dosvm.c: its DOS VMs; NULL: every process's */
 void api_proc_end(struct proc *p);  /* its handles and memory regions */
 
 /* console handles (api.c) and the console (console.c) */

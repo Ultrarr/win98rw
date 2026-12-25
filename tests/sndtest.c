@@ -504,16 +504,18 @@ static void check_mci(void)
     CHECK(94, mciSendStringA("open SNDTEST.MID type sequencer alias tune", r, sizeof r, NULL) == 0, "MCI open");
     CHECK(95, mciSendStringA("status tune time format", r, sizeof r, NULL) == 0 && same(r, "song pointer"),
           "the sequencer's time format");
-    CHECK(95, mciSendStringA("status tune length", r, sizeof r, NULL) == 0 && same(r, "7"), "the length in sixteenths");
+    CHECK(95, mciSendStringA("status tune length", r, sizeof r, NULL) == 0 && same(r, "4"), "the length in sixteenths");
+    CHECK(95, mciSendStringA("status tune number of tracks", r, sizeof r, NULL) == 0 && same(r, "2") &&
+              mciSendStringA("status tune division type", r, sizeof r, NULL) == 0 && same(r, "PPQN"), "tracks and division");
     CHECK(95, mciSendStringA("set tune time format milliseconds", r, sizeof r, NULL) == 0 &&
-              mciSendStringA("status tune length", r, sizeof r, NULL) == 0 && same(r, "850"), "the length in ms");
+              mciSendStringA("status tune length", r, sizeof r, NULL) == 0 && same(r, "600"), "the length in ms");
     DWORD t0 = timeGetTime();
     CHECK(96, mciSendStringA("play tune wait", r, sizeof r, NULL) == 0, "MCI play");
     DWORD t = timeGetTime() - t0;
-    num("MCI play of 0.85 s took ms", (long)t);
-    CHECK(96, t >= 800 && t <= 1300, "the MCI play's timing");
+    num("MCI play of 0.6 s took ms", (long)t);
+    CHECK(96, t >= 550 && t <= 1050, "the MCI play's timing");
     CHECK(97, mciSendStringA("status tune mode", r, sizeof r, NULL) == 0 && same(r, "stopped") &&
-              mciSendStringA("status tune position", r, sizeof r, NULL) == 0 && same(r, "850"), "the mode after play");
+              mciSendStringA("status tune position", r, sizeof r, NULL) == 0 && same(r, "600"), "the mode after play");
     MCIDEVICEID id = mciGetDeviceIDA("tune");
     MCI_PLAY_PARMS pp = { 0, 100, 400 };
     CHECK(98, id && mciSendCommandA(id, MCI_PLAY, MCI_FROM | MCI_TO, (DWORD_PTR)&pp) == 0, "MCI_PLAY from, to");
@@ -530,6 +532,24 @@ static void check_mci(void)
     CHECK(99, sp.dwReturn == MCI_MODE_STOP && t >= 250 && t <= 600, "MCI play from 100 to 400");
     CHECK(100, mciSendStringA("close tune", r, sizeof r, NULL) == 0 &&
                mciSendStringA("status tune mode", r, sizeof r, NULL) == MCIERR_INVALID_DEVICE_NAME, "MCI close");
+    /* cut in the last track, without the second track, without an End of
+     * Track: SE refuses these three, but opens the second with one track
+     * promised */
+    static const struct { int size, tracks; } damaged[] = { { sizeof mid - 3, 2 }, { 33, 2 }, { sizeof mid - 5, 2 }, { 33, 1 } };
+    for (int i = 0; i < 4; i++) {
+        unsigned char bad[sizeof mid];
+        memcpy(bad, mid, sizeof mid);
+        bad[11] = (unsigned char)damaged[i].tracks;
+        if (i == 2)
+            bad[40] = 11;       /* the second track's length, up to its End of Track */
+        f = CreateFileA("SNDTEST.MID", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+        WriteFile(f, bad, (DWORD)damaged[i].size, &w, NULL);
+        CloseHandle(f);
+        DWORD e = mciSendStringA("open SNDTEST.MID type sequencer alias bad", r, sizeof r, NULL);
+        CHECK(101, e == (i < 3 ? MCIERR_INVALID_FILE : 0), "a damaged MIDI file");
+        if (!e)
+            mciSendStringA("close bad", r, sizeof r, NULL);
+    }
     DeleteFileA("SNDTEST.MID");
     say("SNDTEST: MIDI stream and MCI sequencer played\r\n");
 }

@@ -474,6 +474,8 @@ static void ebda_carry(const struct vm *from, const struct vm *to)
 
 /* ---------------------------------------------------------- switching */
 
+static void close_programs(struct regs *r);
+
 static void vm_switch(struct regs *r, struct vm *next)
 {
     struct vm *v = vm_cur;
@@ -490,6 +492,7 @@ static void vm_switch(struct regs *r, struct vm *next)
     dpmi_vm_switch(next);           /* its DPMI client's descriptors and memory */
     inst_load(next);
     *r = next->regs;
+    int parked = next->state == VM_PARKED;
     next->state = VM_READY;
     slice_used = -next->slice_adj;
     u32 now = vtd_ms();
@@ -499,6 +502,10 @@ static void vm_switch(struct regs *r, struct vm *next)
     if (fpu_present)
         write_cr0(read_cr0() | 8);  /* TS: the FPU follows on first use */
     apply_traps();
+    if (next->close_req == 1 && (parked || !in_dos(next))) {   /* it gave way where it can end */
+        close_programs(r);
+        return;
+    }
     vm_deliver_pending(r);
 }
 
@@ -529,7 +536,7 @@ static int eligible(struct vm *v)
             return 0;
         v->io_wait = 0;
     }
-    if (v->wx_state == 1 || v->wx_state == 2)
+    if ((v->wx_state == 1 || v->wx_state == 2) && !v->close_req)
         return 0;                   /* starting a Windows program (winexec.c) */
     switch (v->state) {
     case VM_READY:
@@ -799,6 +806,7 @@ static void owe_tick(struct vm *v)
 }
 
 static void vm_exit(struct regs *r);
+static int close_tick(struct regs *r);
 
 /* Ring-0 code called from vm_irq0 (a driver's event) is about to wait
  * for another interrupt: the timer's own ends at the PIC now, or neither
@@ -838,11 +846,8 @@ void vm_irq0(struct regs *r)
     apm_timer();                    /* the APM BIOS's events (apm.c) */
     kbd_inject_tick();              /* keys the test agent typed (usbhid.c) */
     dpmi_vif_watch(r);              /* a DOS VM's client that left interrupts off */
-    if (v->close_req && v->id != 1 && !in_dos(v) && ((r->eflags & EFL_VM) || v->dh)) {
-        outb(0x20, 0x60);           /* Close_VM: the VM ends here (vm_close) */
-        vm_exit(r);
+    if (v->close_req && close_tick(r))
         return;
-    }
     /* Every VM's timer runs in real time, as with VTD in 9x: a VM that is
      * not running collects its ticks and gets them when it runs again
      * (at most TICK_BACKLOG, so a long wait does not turn into a burst). */
@@ -1938,6 +1943,7 @@ static void vm_fork(struct regs *r)
     c->vimr = p->vimr;
     c->pit = p->pit;
     c->parent = p->id;
+    c->root_psp = psp;
     c->dosbox = owner && p == owner;    /* the GUI's VMs start in windows */
     /* A DOS window starts with an empty screen. The parent's BIOS may say
      * text mode while the desktop is up (a display driver that sets its
@@ -2012,6 +2018,7 @@ static void vm_exit(struct regs *r)
     dpmi_vm_exit(v);                /* its DPMI client and host, if any */
     kfs_vm_gone(v);                 /* its files and searches on FSD drives */
     sndarb_exit(v, 0);              /* the sound card, if it had it */
+    xms_vm_gone(v);
     kprintf("vm: VM %u exits\n", v->id);
     vpicd_vm_gone(v);
     v->state = VM_ZOMBIE;
@@ -2076,16 +2083,100 @@ int vm_suspend(struct vm *v, int on)
     return 1;
 }
 
-/* Close_VM: the VM ends at its next timer tick when it runs in V86 mode
- * outside DOS (so DOS's shared state stays whole). A suspended VM is
- * resumed for it. The system VM cannot be closed. */
+/* Close_VM. DOS keeps one table of open files for all VMs, so the VM's
+ * programs end as DOS ends a program, with their files closed, and then
+ * the VM does. That starts where the VM next runs after it gave way (also
+ * while it waits for a key inside DOS), or at a timer tick outside DOS, so
+ * DOS's shared state stays whole. A suspended VM is resumed for it. The
+ * system VM cannot be closed. */
+#define CLOSE_BUSY_MS 2000          /* our choice: so long an interrupt handler or the BIOS may finish */
+#define CLOSE_MAX_MS 5000           /* our choice: so long DOS may take to end the programs */
+
 int vm_close(struct vm *v)
 {
     if (!vm_alive(v) || v->id == 1)
         return 0;
+    if (v->close_req)
+        return 1;
     v->close_req = 1;
+    v->close_at = vtd_ms();
     v->suspended = 0;
     v->wants_vcpi = 0;
+    v->wants_full = 0;              /* neither is waited for any more */
+    v->fg_only = 0;
+    return 1;
+}
+
+/* The running VM, at a point where its program may be dropped, goes on
+ * with DOS function 4Ch in the program that runs now, and from there in
+ * each of its parents (none of them runs its own code again). The code for
+ * it lies in the FCBs of their PSPs, which the program loader filled and
+ * nobody needs at the end. */
+#define PSP_END 0x5C                /* MOV AX,4CFFh; INT 21h; JMP PSP_END */
+#define PSP_FAIL 0x63               /* INT 24h: MOV AL,3; IRET */
+
+static void psp_code(u16 psp, int root)
+{
+    static const u8 child[] = { 0xB8, 0xFF, 0x4C, 0xCD, 0x21, 0xEB, 0xF9, 0xB0, 0x03, 0xCF };
+    static const u8 last[] = { 0xB8, 0x02, 0xD9, 0xCD, 0x2F, 0xEB, 0xF9, 0xB0, 0x03, 0xCF };  /* ends the VM */
+    memcpy(low(((uptr)psp << 4) + PSP_END), root ? last : child, sizeof child);
+}
+
+static void close_programs(struct regs *r)
+{
+    struct vm *v = vm_cur;
+    kprintf("vm: VM %u is closed: its programs end\n", v->id);
+    v->close_req = 2;
+    v->close_at = vtd_ms();
+    dpmi_vm_exit(v);                /* the program is a real-mode one again */
+    winx_reset(v);
+    v->crit = 0;
+    v->tick_isr = v->kbd_isr = 0;
+    u16 psp = vm_psp(), p = psp, root = v->root_psp;
+    for (u32 guard = 0; p != root && p && guard < 32; guard++) {
+        uptr a = (uptr)p << 4;
+        u16 up = peek16(a + 0x16);
+        if (up == p || !up || guard == 31)
+            poke16(a + 0x16, up = root);    /* a shell that is its own parent */
+        psp_code(p, 0);
+        poke16(a + 0x0A, PSP_END);          /* where DOS goes on after it, */
+        poke16(a + 0x0C, up);
+        poke16(a + 0x12, PSP_FAIL);         /* with this INT 24h */
+        poke16(a + 0x14, up);
+        p = up;
+    }
+    psp_code(root, 1);
+    if (!psp)
+        psp = root;
+    if (sda_lin)
+        poke16(sda_lin, 0);         /* ErrorMode, InDOS: the call it waited in is dropped */
+    poke16(0x24 * 4, PSP_FAIL);
+    poke16(0x24 * 4 + 2, psp);
+    r->eflags = EFL_VM | EFL_IOPL3 | EFL_IF | 2;
+    r->cs = r->ss = r->v86_ds = r->v86_es = psp;
+    r->v86_fs = r->v86_gs = 0;
+    r->ds = r->es = r->fs = r->gs = 0;
+    r->eip = PSP_END;
+    r->esp = 0x100;                 /* its command tail is the stack */
+}
+
+/* IRQ 0 in a VM that is to be closed: 1 if r is another VM's now */
+static int close_tick(struct regs *r)
+{
+    struct vm *v = vm_cur;
+    u32 ms = vtd_ms() - v->close_at;
+    if (v->id == 1 || in_dos(v) || vmm_nesting() || !((r->eflags & EFL_VM) || v->dh))
+        return 0;
+    if (v->close_req == 1) {
+        if (ms >= CLOSE_BUSY_MS || vm_switchable(0))
+            close_programs(r);
+        return 0;
+    }
+    if (ms < CLOSE_MAX_MS)
+        return 0;
+    kprintf("vm: VM %u: DOS did not end its programs in %u ms\n", v->id, ms);
+    outb(0x20, 0x60);
+    vm_exit(r);
     return 1;
 }
 
@@ -2385,6 +2476,12 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
             kprintf("vm: VM %u ends: its program runs without the desktop\n", t->id);
             vm_close(t);
         }
+        return 0;
+    case 0x18:                      /* the program with the window of a VM the caller created is gone: the VM ends too */
+        if (!t || t->parent != vm_cur->id)
+            return 6;
+        kprintf("vm: VM %u has no window any more\n", t->id);
+        vm_close(t);
         return 0;
     case 0x17:                      /* mode for the driver's next VDD queries */
         /* ECX depth (0: the boot setting, and the boot resolution too),

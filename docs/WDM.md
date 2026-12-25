@@ -34,7 +34,9 @@ and no boot time. On a 486 with 20 MB of RAM that matters.
    A device still on the driver's list or a reference recognised by
    `ke_uses` keeps the image loaded. The latter checks interrupts, timers,
    DPCs, threads and [work items](#work-items-after-a-failed-driverentry).
-   A driver whose `AddDevice` or start fails stays loaded.
+   A driver whose `AddDevice` or start fails stays loaded and is not
+   called to unload, as on Windows 98 SE, where a timer of such a driver
+   goes on. After a failed start it gets `IRP_MN_STOP_DEVICE`, as there.
 
 Files are read through DOS, and DOS can only be called while the system
 starts, so every driver loads at boot.
