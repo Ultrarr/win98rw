@@ -213,6 +213,38 @@ static void t_hal_overlay_chain(IDirectDraw *dd, IDirectDrawSurface *p, DDSURFAC
     }
 }
 
+/* Codes missing from the driver's list go to the driver all the same, and
+ * a request for video memory gets its answer (VBID with BASE, A05). */
+static void t_hal_unlisted(IDirectDraw *dd, DDSURFACEDESC d)
+{
+    static const DWORD kinds[] = { DDSCAPS_OFFSCREENPLAIN, 0 };
+    DWORD free0 = hal_free(dd);
+    IDirectDrawSurface *s = NULL;
+    d.dwWidth = 64;
+    d.dwHeight = 32;
+    for (int i = 0; i < 2; i++) {
+        d.ddpfPixelFormat.dwFourCC = MAKEFOURCC('V', 'B', 'I', 'D');
+        d.ddpfPixelFormat.dwYUVBitCount = 16;
+        d.ddsCaps.dwCaps = kinds[i] | DDSCAPS_VIDEOMEMORY;
+        HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), E_NOTIMPL);
+        d.ddsCaps.dwCaps = kinds[i];     /* system memory is tried last */
+        HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDPIXELFORMAT);
+        d.ddpfPixelFormat.dwYUVBitCount = 8;
+        HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DD_OK);
+        IDirectDrawSurface_Release(s);
+        d.ddsCaps.dwCaps = kinds[i] | DDSCAPS_SYSTEMMEMORY;
+        HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDPIXELFORMAT);
+        d.ddpfPixelFormat.dwFourCC = MAKEFOURCC('Z', 'Z', 'Z', 'Z');
+        d.ddsCaps.dwCaps = kinds[i] | DDSCAPS_VIDEOMEMORY;
+        HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDPIXELFORMAT);
+    }
+    d.ddsCaps.dwCaps = DDSCAPS_OVERLAY;
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_NOOVERLAYHW);
+    d.ddsCaps.dwCaps = DDSCAPS_OVERLAY | DDSCAPS_VIDEOMEMORY;
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDPIXELFORMAT);
+    CHECK(hal_free(dd) == free0, "unlisted FourCC surfaces leaked");
+}
+
 /* Planar YUV and a code of unknown layout, as the driver allocates
  * them (W16THAL: pitch on 16 bytes in a block of the packed size). */
 static void t_hal_planar(IDirectDraw *dd, IDirectDrawSurface *p)
@@ -276,7 +308,9 @@ static void t_hal_planar(IDirectDraw *dd, IDirectDrawSurface *p)
     HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_NOOVERLAYHW);
     d.dwWidth = 64;
     d.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
-    d.ddpfPixelFormat.dwFourCC = yvu9;   /* the driver's own refusal */
+    d.ddpfPixelFormat.dwFourCC = yvu9;   /* refused by the driver, then by system memory */
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDPIXELFORMAT);
+    d.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY;    /* the driver's own refusal */
     HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_OUTOFVIDEOMEMORY);
     CHECK(!s && hal_free(dd) == free0, "refused planar leaked");
     d.ddsCaps.dwCaps = DDSCAPS_OVERLAY;  /* no location: system memory is tried last */
@@ -304,7 +338,16 @@ static void t_hal_planar(IDirectDraw *dd, IDirectDrawSurface *p)
     CHECK(got.lPitch == 128 && got.ddpfPixelFormat.dwYUVBitCount == 7, "unknown FourCC kept");
     HR(IDirectDrawSurface_Blt(s, NULL, NULL, NULL, DDBLT_COLORFILL | DDBLT_WAIT, &fx), DDERR_UNSUPPORTED);
     IDirectDrawSurface_Release(s);
+    s = NULL;
+    d.dwHeight = 24;                     /* the driver chooses only the pitch */
+    d.ddpfPixelFormat.dwFourCC = yv12;
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DD_OK);
+    lock(s, &pitch);
+    CHECK(pitch == 64 && hal_free(dd) == free0 - 64 * 36, "YV12 without a driver buffer, pitch %d", (int)pitch);
+    unlock(s);
+    IDirectDrawSurface_Release(s);
     CHECK(hal_free(dd) == free0, "FourCC surfaces leaked");
+    t_hal_unlisted(dd, d);
     note("driver planar YUV: PASS");
 }
 

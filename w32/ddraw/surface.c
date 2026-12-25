@@ -246,7 +246,8 @@ static HRESULT mem_place(struct surface *s, int vram, int want_vram)
             off = (DWORD)s->gbl.fpVidMem - (DWORD)disp.fb;
         else if (placed == S_FALSE) {
             DWORD rows = s->desc.dwHeight;
-            if ((alpha || (s->desc.ddpfPixelFormat.dwFlags & DDPF_FOURCC)) && (caps & DDSCAPS_OFFSCREENPLAIN)) {
+            if ((alpha || (s->desc.ddpfPixelFormat.dwFlags & DDPF_FOURCC)) &&
+                ((caps & DDSCAPS_OFFSCREENPLAIN) || !(caps & KINDS))) {
                 /* CanCreateSurface accepted the format but the runtime
                  * allocates the rows. The alignment can change with the mode.
                  * Planar YUV takes whole rows for its chroma planes too. */
@@ -386,14 +387,39 @@ int screen_format(const DDPIXELFORMAT *f)
                                       f->dwBBitMask == g->dwBBitMask));
 }
 
-/* The driver's FourCC formats in overlays and in offscreen surfaces
- * placed by the HAL. Known YUV layouts get their bit count (packed 16,
- * YV12 and IYUV 12, YVU9 and IF09 9); other codes keep the program's. */
+/* A display driver with overlays is asked for any FourCC code in video
+ * memory, listed or not, as on Windows 98 SE (BASE takes VBID without
+ * listing it). native_place reads its answer. */
+static int driver_fourcc(DWORD caps)
+{
+    if (!native_overlays() || (caps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_ZBUFFER | DDSCAPS_MIPMAP)))
+        return 0;
+    /* the software renderer has no FourCC textures */
+    return !(caps & DDSCAPS_TEXTURE) || (!soft_hal() && (ddrv->caps.ddsCaps.dwCaps & DDSCAPS_TEXTURE));
+}
+
+/* Why a surface could not be made. When the request names no memory
+ * Windows 98 SE tries system memory after the driver's refusal, whatever
+ * that was, and reports the second failure: neither an overlay nor a
+ * FourCC surface can live there. */
+static HRESULT refusal(HRESULT hr, DWORD asked, const DDPIXELFORMAT *pf)
+{
+    if ((asked & (DDSCAPS_VIDEOMEMORY | DDSCAPS_SYSTEMMEMORY)) || dd_creation == DDCREATE_HARDWAREONLY)
+        return hr;
+    int fourcc = (pf->dwFlags & DDPF_FOURCC) && native_overlays();
+    if (asked & DDSCAPS_OVERLAY)
+        return fourcc || hr == DDERR_OUTOFVIDEOMEMORY || (hr == DDERR_INVALIDPIXELFORMAT && native_overlays())
+               ? DDERR_NOOVERLAYHW : hr;
+    return fourcc ? DDERR_INVALIDPIXELFORMAT : hr;
+}
+
+/* The driver's FourCC formats, or those of our own overlays. Known YUV
+ * layouts get their bit count (packed 16, YV12 and IYUV 12, YVU9 and
+ * IF09 9); other codes keep the program's. */
 static int format_ok(DDPIXELFORMAT *f, DWORD caps)
 {
     if (f->dwFlags & DDPF_FOURCC) {
-        if (!ovl_format(f) || (!(caps & DDSCAPS_OVERLAY) &&
-            (!native_overlays() || !(caps & DDSCAPS_OFFSCREENPLAIN) || (caps & DDSCAPS_SYSTEMMEMORY))))
+        if (!driver_fourcc(caps) && !(ovl_format(f) && (caps & DDSCAPS_OVERLAY)))
             return 0;
         DWORD bits = yuv_bits(f);
         f->dwFlags = DDPF_FOURCC;
@@ -735,9 +761,7 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
                 if (FAILED(hr))
                     return hr;
             }
-            if (native_overlays() && (caps & DDSCAPS_OVERLAY) &&
-                ((caps & DDSCAPS_SYSTEMMEMORY) ||
-                 ((pf.dwFlags & DDPF_FOURCC) && !(caps & DDSCAPS_VIDEOMEMORY) && !ovl_format(&pf))))
+            if (native_overlays() && (caps & DDSCAPS_OVERLAY) && (caps & DDSCAPS_SYSTEMMEMORY))
                 return DDERR_NOOVERLAYHW;
             if (!format_ok(&pf, caps))
                 return DDERR_INVALIDPIXELFORMAT;
@@ -745,8 +769,10 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
                 return DDERR_INVALIDPARAMS;     /* YUY2 and UYVY pixels go in pairs; a driver decides itself */
         } else
             dd_fill_format(&pf, disp.bpp, disp.rmask, disp.gmask, disp.bmask);
-        /* a 3DDEVICE that is nothing else, or no kind: the screen's format only */
-        if (!(caps & (KINDS & ~DDSCAPS_3DDEVICE)) && !screen_format(&pf))
+        /* a 3DDEVICE that is nothing else, or no kind: the screen's format only,
+         * but a driver's FourCC without a kind is a plain surface */
+        if (!(caps & (KINDS & ~DDSCAPS_3DDEVICE)) && !screen_format(&pf) &&
+            (!(pf.dwFlags & DDPF_FOURCC) || (caps & DDSCAPS_3DDEVICE)))
             return DDERR_INVALIDPIXELFORMAT;
         if (caps & DDSCAPS_OVERLAY) {
             /* the chip shows them from its memory (driver_takes asked for one) */
@@ -830,16 +856,9 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
         else
             hr = mem_place(root, hardware || (caps & DDSCAPS_VIDEOMEMORY), prefer);
     }
-    /* With no location given, Windows 98 tries system memory after a
-     * full video memory, where an overlay cannot live (BASE's IYUV), and
-     * after a driver that does not show the format (S3MM.DRV). */
-    if ((hr == DDERR_OUTOFVIDEOMEMORY || (hr == DDERR_INVALIDPIXELFORMAT && native_overlays())) &&
-        (caps & DDSCAPS_OVERLAY) &&
-        !(d.ddsCaps.dwCaps & (DDSCAPS_VIDEOMEMORY | DDSCAPS_SYSTEMMEMORY)))
-        hr = DDERR_NOOVERLAYHW;
     if (FAILED(hr)) {
         HeapFree(GetProcessHeap(), 0, root);
-        return hr;
+        return refusal(hr, d.ddsCaps.dwCaps, &pf);
     }
     if (!overlay_chain)
         caps_mem(root);
@@ -892,7 +911,7 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
         if ((primary && FAILED(hr = place_backs(root))) ||
             (overlay_chain && FAILED(hr = place_native_chain(root)))) {
             surf_destroy(root);
-            return hr;
+            return overlay_chain ? refusal(hr, d.ddsCaps.dwCaps, &pf) : hr;
         }
     }
     if (primary && !(caps & DDSCAPS_SYSTEMMEMORY))
@@ -1928,7 +1947,7 @@ static HRESULT WINAPI s_SetSurfaceDesc(void *This, void *desc, DWORD flags)
     DWORD w = (d.dwFlags & DDSD_WIDTH) ? d.dwWidth : s->desc.dwWidth;
     DWORD h = (d.dwFlags & DDSD_HEIGHT) ? d.dwHeight : s->desc.dwHeight;
     DDPIXELFORMAT pf = (d.dwFlags & DDSD_PIXELFORMAT) ? d.ddpfPixelFormat : s->desc.ddpfPixelFormat;
-    if (!w || !h || !format_ok(&pf, 0))
+    if (!w || !h || (pf.dwFlags & DDPF_FOURCC) || !format_ok(&pf, 0))
         return DDERR_INVALIDPARAMS;
     LONG row = (LONG)w * pf_bytes(&pf), pitch = (d.dwFlags & DDSD_PITCH) ? d.lPitch : (row + 3) & ~3;
     if (pitch < row || (pitch & 3))

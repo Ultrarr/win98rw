@@ -976,7 +976,10 @@ and `SetOverlayPosition` calls.
 - `GetFourCCCodes` lists supported formats in driver order. A hosted
   [display HAL](../cleanroom/ati-base.md#planar-yuv-overlays) gives
   every code of its list, as on Windows 98, without duplicates; the
-  built-in drivers give YUY2 and UYVY. FourCC widths must be even there;
+  built-in drivers give YUY2 and UYVY. A hosted driver with overlays is
+  also asked for [codes that it does not
+  list](../cleanroom/ati-base.md#fourcc-codes-that-the-driver-does-not-list),
+  and a request that names video memory gets its answer. FourCC widths must be even there;
   a display HAL decides itself (S3MM.DRV takes odd ones).
   DirectDraw knows these layouts and stores their bit count: YUY2 and
   UYVY (16, two bytes per pixel), YV12 and IYUV (12) and YVU9 and IF09
@@ -989,13 +992,17 @@ and `SetOverlayPosition` calls.
   or unknown codes (`DDERR_UNSUPPORTED`); the driver's `Blt` can.
 - A hosted HAL can also place a single offscreen surface in these
   formats. If `CanCreateSurface` explicitly accepts it and
-  `CreateSurface` returns `NOTHANDLED` without a buffer, DirectDraw
-  allocates complete rows for all planes in local video memory, for
+  `CreateSurface` returns `NOTHANDLED` without a buffer, or sets only
+  a sufficient pitch, DirectDraw allocates complete rows for all planes in local video memory, for
   a known layout only. The driver must still place an overlay itself.
 - Overlays live in video memory. A system-memory request gives
   `DDERR_NOOVERLAYHW`. The front of a flipping chain gets
   `DDSCAPS_FRONTBUFFER`. A hosted driver may take RGB overlays too.
-  Without a location a format the driver refuses is `DDERR_NOOVERLAYHW`.
+  Without a location a format the driver refuses is `DDERR_NOOVERLAYHW`,
+  and a plain FourCC surface `DDERR_INVALIDPIXELFORMAT`; a hardware-only
+  object gets the driver's error.
+- FourCC textures in system memory (YUY2, UYVY, DXT1 to DXT5 on Windows
+  98 SE) are refused with `DDERR_INVALIDPIXELFORMAT`.
 - On the hosted path the destination must lie on the screen: `UpdateOverlay`
   gives `DDERR_INVALIDRECT`, `SetOverlayPosition` `DDERR_INVALIDPOSITION`.
 - `UpdateOverlay` shows over the visible primary only

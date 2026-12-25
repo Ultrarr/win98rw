@@ -1346,14 +1346,63 @@ Offscreen requests for them give DDERR_INVALIDPIXELFORMAT, system
 memory overlays DDERR_NOOVERLAYHW. IYUV fails in the driver with
 DDERR_OUTOFVIDEOMEMORY when video memory is named. With no location
 SE then reports DDERR_NOOVERLAYHW, as if system memory had been tried
-next; win98rw now does the same. The one row left: VBID, which BASE
-does not list, as an explicit video offscreen gives E_NOTIMPL on SE
-and DDERR_INVALIDPIXELFORMAT on win98rw.
+next; win98rw now does the same. VBID, which BASE does not list, was
+the difference left; the next section has its rule.
 
 The regression test is the test HAL (W16DISP.DRV with W16THAL.DLL),
 which lists a duplicate, an unknown code, two packed and two planar
 codes, refuses YVU9 offscreen surfaces and allocates planar buffers
 as BASE does; HALTEST prints "driver planar YUV: PASS".
+
+#### FourCC codes that the driver does not list
+
+Cloud 86Box, Rage Pro PCI, full BASE, 640×480 at 8 and 16 bpp. Ask for
+64×32 surfaces of 36 codes: the seven above, ZZZZ, I420, YVYU, NV12, DXT1
+to DXT5, zero and others. Take each as a plain surface, as an overlay,
+as a texture and with no kind, with each location, on normal, hardware
+only and emulation only objects, the first eight codes also with
+dwYUVBitCount 0, 8, 12 and 16. Repeat for five codes with video memory
+full and as flipping overlay chains.
+
+Windows 98 SE's rule: the driver's list only answers GetFourCCCodes.
+Any code asked for in video memory goes to CanCreateSurface and then to
+CreateSurface.
+
+- When the request names video memory, or the object is hardware only,
+  the program gets the driver's error unchanged. BASE refuses most
+  unlisted codes in CanCreateSurface with DDERR_INVALIDPIXELFORMAT. It
+  accepts VBID there. Its CreateSurface makes the surface when
+  dwYUVBitCount is 8 (pitch 64) and returns 80004001h otherwise. That
+  number is both E_NOTIMPL and DDERR_UNSUPPORTED.
+- When the request names no memory, SE tries system memory after any
+  refusal of the driver and reports that second failure:
+  DDERR_NOOVERLAYHW for an overlay or a chain of them, otherwise
+  DDERR_INVALIDPIXELFORMAT. This also holds with video memory full.
+- A surface with no kind is a plain surface here.
+
+win98rw follows this rule. Every plain, kindless and overlay request
+above gives SE's result at both depths, also with full memory and as
+chains. The differences left:
+
+- YUY2 and UYVY with a dwYUVBitCount other than 16: SE's plain surfaces
+  can have pitch 64 for 64 pixels; win98rw keeps 128 (see
+  [packed YUV](#packed-yuv-overlays)).
+- FourCC textures in system memory. SE makes them for YUY2, UYVY and
+  DXT1 to DXT5; win98rw refuses them with DDERR_INVALIDPIXELFORMAT.
+  Textures in video memory go to BASE on both systems, which makes VBID,
+  YUY2 and UYVY. At 8 bpp BASE gives YUY2 and UYVY half the bytes that a
+  row needs, and win98rw refuses such a buffer.
+
+The inbox ATIR3 lists VBID and accepts all its codes in CanCreateSurface.
+For a plain VBID that is not 8 bits CreateSurface leaves the memory to
+DirectDraw, and SE returns success with pitch 1: 32 bytes for the whole
+surface. win98rw refuses such a surface, as it does every unknown layout
+without a driver buffer. For a plain YV12 ATIR3 sets only the pitch, 64;
+win98rw then places all three planes itself. An overlay request with full
+video memory crashes ATIR3D32.DLL on both systems.
+
+HALTEST checks the rule with the test HAL, which takes VBID with 8 bits
+only and refuses ZZZZ, neither of them listed.
 
 #### Overlay colour keys
 
