@@ -178,6 +178,61 @@ whose key is removed when no device uses it any more.
 device name stays `\\.\DISPLAY1` (SE: `\\.\Display1`), the name
 `GetMonitorInfo` also gives.
 
+### The monitor's devnode
+
+Windows 98 SE was observed in 86Box (Rage Pro PCI and AGP, 86Box's own
+EDID and edited ones, 24 and 25 December 2026). The display adapter's
+node has a child for its monitor. It asks the monitor for its EDID block
+over DDC (the mini-VDD's GET_MONITOR_INFO, function 56, or VBE/DDC,
+`INT 10h` AX=4F15h).
+
+**A monitor that answers** gets the hardware key
+`Enum\MONITOR\MMMPPPP\adapter`: the three letters of the manufacturer, the
+product number as four hex digits, and the adapter's device id with each
+`\` as `_`, for instance
+`MONITOR\NEC3D5E\PCI_VEN_1002&DEV_4750&SUBSYS_00000000&REV_5C_BUS_00&DEV_11&FUNC_00`.
+
+| Value | Data |
+|---|---|
+| `Class`, `ClassGUID` | `Monitor`, `{4D36E96E-E325-11CE-BFC1-08002BE10318}` |
+| `Capabilities`, `ConfigFlags` | 14 00 00 00, 00 00 00 00 |
+| `Driver` | the next free `Monitor\NNNN` |
+| `DeviceDesc`, `Mfg` | of the INF's model; `Plug and Play Monitor` when no INF names the monitor |
+| `FriendlyName` | the name from the EDID (descriptor FCh), only with the generic driver |
+| `HardwareID` | `*PNP09FF` with the generic driver, `Monitor\MMMPPPP` when an INF names the monitor |
+| `EDID` | the 128 bytes |
+| `MonitorRanges` | `hlo-hhi,vlo-vhi,+,+` from the EDID's range descriptor (FDh); missing without one |
+| `MaxResolution` | the largest timing of the EDID, `1600,1200` |
+| `DPMS` | `1` if byte 24 of the EDID has any of bits 5 to 7 |
+| `InitMonitorPowerState` | `0f` |
+
+The driver key of the generic driver has `DriverDesc`, `MatchingDeviceId`
+(`*PNP09FF`), `DPMS` = `1`, `MaxResolution` = `1600,1200` and an empty
+`MODES\1600,1200`. The INF of a monitor writes its own `MODES` with
+`ModeN` values.
+
+**A key that is there stays as it is.** Another EDID with the same
+manufacturer and product changes nothing in it.
+
+**A monitor that does not answer.** If this adapter had a monitor before,
+that one's node stays in use with all its data. If not, the node is
+`MONITOR\DEFAULT_MONITOR\0001`, `Default Monitor`, `HardwareID`
+`Monitor\Default_Monitor`, with an empty `MODES\640,480` in its driver
+key.
+
+`EnumDisplayDevicesA` for the adapter's name gives the hardware key's
+`FriendlyName`, or `DeviceDesc` without one, and the two keys. What the
+VDD makes of the values is in [vdd.md](vdd.md#monitor-data).
+
+win98rw's kernel does the same at boot after the display adapter's node
+(`common/monitor.c`, `monitor_boot` in `kernel/configmg.c`). It asks the
+mini-VDD, then the video BIOS; `W98RW_DDC=0` leaves both out
+([SETTINGS.md](../SETTINGS.md)). It does not search INFs at boot, so a new
+monitor always starts with the generic driver, and it writes neither
+`InfPath` nor the other values of an install. DRVINST lists such a monitor
+as having no driver, finds its INF by `Monitor\MMMPPPP` and replaces the
+generic driver key.
+
 ### Reading dynamic device values
 
 On Windows 98 SE with BASE on Rage Pro PCI, Win16 KERNEL.225 and

@@ -1,8 +1,8 @@
 /* DEVPROBE.EXE - what Windows 98 and win98rw record for the display
  * adapter: EnumDisplayDevicesA, the hardware keys below HKLM\Enum whose
  * class is Display (or whose compatible ids name a PCI display class), the
- * driver keys below HKLM\System\CurrentControlSet\Services\Class\Display
- * and the Configuration Manager's dynamic keys that point at a display
+ * driver keys below HKLM\System\CurrentControlSet\Services\Class\Display,
+ * the same for its monitor (class Monitor), and the Configuration Manager's dynamic keys that point at a display
  * hardware key. Values are printed sorted by name, so that the logs of the
  * two systems can be compared line by line. The log goes to
  * C:\DEVPROBE.LOG (appended) and the emulator debug console (port E9h).
@@ -86,7 +86,7 @@ static void print_values(const char *path, int n)
             wsprintfA(line + l, " dword %08lx", *(DWORD *)v->data);
         else {
             l += wsprintfA(line + l, " t%lu n%lu", v->type, v->len);
-            for (DWORD j = 0; j < v->len && j < 32; j++)
+            for (DWORD j = 0; j < v->len && j < 128; j++)
                 l += wsprintfA(line + l, " %02x", v->data[j]);
         }
         note(line);
@@ -109,14 +109,14 @@ static void dump_key(HKEY root, const char *rname, const char *path, int depth)
     RegCloseKey(k);
 }
 
-/* is the hardware key a display adapter's? */
+/* is the hardware key a display adapter's or a monitor's? */
 static int display_hw(HKEY k)
 {
     char b[260];
     DWORD t, n = sizeof b - 1;
     if (!RegQueryValueExA(k, "Class", NULL, &t, (BYTE *)b, &n) && t == REG_SZ) {
         b[n] = 0;
-        if (same(b, "Display"))
+        if (same(b, "Display") || same(b, "Monitor"))
             return 1;
     }
     n = sizeof b - 1;
@@ -156,7 +156,7 @@ static void enum_keys(void)
         RegCloseKey(b);
     }
     RegCloseKey(e);
-    wsprintfA(line, "DEVPROBE: %d display hardware keys", found);
+    wsprintfA(line, "DEVPROBE: %d display and monitor hardware keys", found);
     note(line);
 }
 
@@ -249,6 +249,7 @@ void __stdcall start(void)
     display_devices();
     enum_keys();
     dump_key(HKEY_LOCAL_MACHINE, "HKLM", "System\\CurrentControlSet\\Services\\Class\\Display", 3);
+    dump_key(HKEY_LOCAL_MACHINE, "HKLM", "System\\CurrentControlSet\\Services\\Class\\Monitor", 3);
     dyn_keys();
     note("DEVPROBE: done");
     ExitProcess(0);

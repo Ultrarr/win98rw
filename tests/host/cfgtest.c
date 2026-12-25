@@ -11,6 +11,7 @@
 #include "../../tools/drvinst/install.h"
 #include "../../tools/drvinst/match.h"
 #include "../../common/stdvga.h"
+#include "../../common/monitor.h"
 #include "../../tools/control/settings.h"
 
 static int fails;
@@ -686,6 +687,197 @@ static void test_stdvga(const char *dir)
     inf_free(inf);
 }
 
+/* A monitor's EDID: letters' id, product, features, established timings,
+ * then a range and a name descriptor when given */
+static void edid_make(uint8_t *e, unsigned product, uint8_t features, uint8_t est1, uint8_t est2, const uint8_t *range,
+                      const char *name)
+{
+    memset(e, 0, EDID_SIZE);
+    memset(e + 1, 0xFF, 6);
+    e[8] = 0x51;                        /* TST */
+    e[9] = 0x74;
+    e[10] = (uint8_t)product;
+    e[11] = (uint8_t)(product >> 8);
+    e[18] = 1;
+    e[19] = 3;
+    e[24] = features;
+    e[35] = est1;
+    e[36] = est2;
+    memset(e + 38, 1, 16);
+    if (range) {
+        e[57] = 0xFD;
+        memcpy(e + 59, range, 4);
+    }
+    if (name) {
+        e[75] = 0xFC;
+        memset(e + 77, ' ', 13);
+        memcpy(e + 77, name, strlen(name));
+        e[77 + strlen(name)] = '\n';
+    }
+}
+
+static int mon_is(const struct monitor_info *m, unsigned flags, unsigned min, unsigned max, unsigned hlo, unsigned hhi,
+                  unsigned vlo, unsigned vhi, int hpol, int vpol)
+{
+    int ok = m->flags == flags && m->refresh_min == min && m->refresh_max == max && m->low_horz == hlo &&
+             m->high_horz == hhi && m->low_vert == vlo && m->high_vert == vhi && m->hsync_pol == hpol && m->vsync_pol == vpol;
+    if (!ok)
+        printf("monitor: flags %x, %u-%u Hz, h %u-%u, v %u-%u, %x %x\n", m->flags, m->refresh_min, m->refresh_max, m->low_horz,
+               m->high_horz, m->low_vert, m->high_vert, m->hsync_pol, m->vsync_pol);
+    return ok;
+}
+
+/* The monitor's keys and its numbers in DISPLAYINFO (common/monitor.c),
+ * as measured on Windows 98 SE (docs/cleanroom/configmg.md, "The
+ * monitor's devnode"; vdd.md, "Monitor data"). */
+static void test_monitor(const char *dir)
+{
+#define MCLASS "HKLM\\System\\CurrentControlSet\\Services\\Class\\Monitor"
+    static const char card[] = "PCI\\VEN_1002&DEV_4750&SUBSYS_00000000&REV_5C\\BUS_00&DEV_11&FUNC_00";
+    static const uint8_t range[4] = { 45, 125, 30, 115 };   /* Hz, kHz */
+    uint8_t e[EDID_SIZE];
+    char win[300], p[400], id[200], ep[240];
+    struct monitor_info m;
+    snprintf(win, sizeof win, "%s/monitor/", dir);
+    snprintf(p, sizeof p, "rm -rf '%s' && mkdir -p '%s'", win, win);
+    CHECK(system(p) == 0);
+    snprintf(p, sizeof p, "%sSYSTEM.REG", win);
+    drv_write_file(p, "REGEDIT4\r\n", 10);
+    CHECK(drv_reg_load(win) == 1);
+
+    /* no answer: the default monitor, without data */
+    CHECK(monitor_node(id, sizeof id, card, 0) && streq(id, "MONITOR\\DEFAULT_MONITOR\\0001"));
+    struct rkey *ek = reg_open_path("HKLM\\Enum\\MONITOR\\DEFAULT_MONITOR\\0001", 0);
+    struct rkey *dk = reg_open_path(MCLASS "\\0000", 0);
+    CHECK(streq(reg_str(ek, "Driver"), "Monitor\\0000") && streq(reg_str(ek, "DeviceDesc"), "Default Monitor"));
+    CHECK(streq(reg_str(dk, "MatchingDeviceId"), "Monitor\\Default_Monitor") && reg_open(dk, "MODES\\640,480", 0));
+    monitor_info(&m, ek, dk, "-1", 640, 480);
+    CHECK(mon_is(&m, 0x80, 0, 0, 0, 0, 0, 0, 0, 0));
+    monitor_info(&m, ek, dk, 0, 640, 480);
+    CHECK(mon_is(&m, 0x380, 0, 0, 0, 0, 0, 0, 0, 0));
+
+    /* a monitor with DDC */
+    edid_make(e, 0x3D5E, 0xE8, 0x21, 0x0C, range, "Test 17\"");
+    CHECK(monitor_edid_ok(e));
+    CHECK(monitor_node(id, sizeof id, card, e));
+    CHECK(streq(id, "MONITOR\\TKT3D5E\\PCI_VEN_1002&DEV_4750&SUBSYS_00000000&REV_5C_BUS_00&DEV_11&FUNC_00"));
+    snprintf(ep, sizeof ep, "HKLM\\Enum\\%s", id);
+    ek = reg_open_path(ep, 0);
+    dk = reg_open_path(MCLASS "\\0001", 0);
+    CHECK(streq(reg_str(ek, "Driver"), "Monitor\\0001") && streq(reg_str(ek, "FriendlyName"), "Test 17\""));
+    CHECK(streq(reg_str(ek, "MonitorRanges"), "30-115,45-125,+,+") && streq(reg_str(ek, "MaxResolution"), "1024,768"));
+    CHECK(streq(reg_str(ek, "DPMS"), "1") && streq(reg_str(ek, "HardwareID"), "*PNP09FF"));
+    CHECK(reg_value(ek, "EDID") && reg_value(ek, "EDID")->len == EDID_SIZE);
+    CHECK(streq(reg_str(dk, "DriverDesc"), "Plug and Play Monitor") && monitor_is_generic("Monitor\\0001"));
+    /* known now: another answer, or none, changes nothing */
+    e[60] = 200;
+    CHECK(monitor_node(id, sizeof id, card, e) && streq(reg_str(ek, "MonitorRanges"), "30-115,45-125,+,+"));
+    CHECK(monitor_node(id, sizeof id, card, 0) && strstr(id, "TKT3D5E"));
+
+    /* RefreshRate; the timings of the EDID at the mode widen the ranges */
+    monitor_info(&m, ek, dk, "-1", 640, 480);
+    CHECK(mon_is(&m, 0, 59, 125, 30, 115, 45, 125, '+', '+'));
+    monitor_info(&m, ek, dk, "-1", 1024, 768);
+    CHECK(mon_is(&m, 0, 45, 125, 30, 115, 45, 125, '+', '+'));
+    monitor_info(&m, ek, dk, "75", 640, 480);
+    CHECK(mon_is(&m, 0x280, 0, 75, 0, 0, 0, 0, 0, 0));
+    static const char *const off[] = { 0, "0", "-2", "60,72", "75.5", " 75", "" };
+    for (unsigned i = 0; i < sizeof off / sizeof off[0]; i++) {
+        monitor_info(&m, ek, dk, off[i], 640, 480);
+        CHECK(mon_is(&m, 0x180, 0, 0, 0, 0, 0, 0, 0, 0));
+    }
+    static const struct { const char *s; unsigned w, h, min, max, hlo, hhi, vlo, vhi; int hp, vp; } r[] = {
+        { "30.9-61.9,45-200.5,-,+", 640, 480, 59, 121, 30, 61, 45, 200, '-', '+' },
+        { "30-115,45-125,+,+", 800, 600, 47, 125, 30, 115, 45, 125, '+', '+' },
+        { "30-115,45-125,+,+", 1600, 1200, 45, 88, 30, 115, 45, 125, '+', '+' },
+        { "30-90,40-200,+,+", 1152, 864, 40, 96, 30, 90, 40, 200, '+', '+' },
+        { "31,60,-,-", 640, 480, 0, 60, 0, 31, 0, 60, '-', '-' },
+        { "30-35,50-90,+,+", 1024, 768, 50, 70, 30, 35, 50, 90, '+', '+' },     /* 42, then the EDID's 60 and 70 */
+        { "30-35,50-90,+,+", 1152, 864, 37, 37, 30, 35, 50, 90, '+', '+' },     /* below the monitor's rates */
+        { "100-115,85-90,+,+", 1152, 864, 90, 90, 100, 115, 85, 90, '+', '+' }, /* above them */
+    };
+    for (unsigned i = 0; i < sizeof r / sizeof r[0]; i++) {
+        reg_set_str(ek, "MonitorRanges", r[i].s);
+        monitor_info(&m, ek, dk, "-1", r[i].w, r[i].h);
+        CHECK(mon_is(&m, 0, r[i].min, r[i].max, r[i].hlo, r[i].hhi, r[i].vlo, r[i].vhi, r[i].hp, r[i].vp));
+    }
+    /* no ranges, or nonsense: the EDID's highest rate at the mode */
+    static const char *const bad[] = { "", "x", "30-60", "30-60,", "a-b,1-2", "30-,50-60" };
+    for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        reg_set_str(ek, "MonitorRanges", bad[i]);
+        monitor_info(&m, ek, dk, "-1", 1024, 768);
+        CHECK(mon_is(&m, 0x280, 0, 70, 0, 0, 0, 0, 0, 0));
+        monitor_info(&m, ek, dk, "-1", 1152, 864);
+        CHECK(mon_is(&m, 0x280, 0, 0, 0, 0, 0, 0, 0, 0));
+    }
+    /* standard and detailed timings: five bits of refresh rate, whole Hz */
+    e[38] = 800 / 8 - 31;
+    e[39] = 0x40 | (90 - 60);
+    e[40] = 800 / 8 - 31;
+    e[41] = 0x40 | (100 - 60);
+    static const uint8_t det[8] = { 0xD5, 0x09, 0x80, 0xA0, 0x20, 0xE0, 0x2D, 0x10 };     /* 25.17 MHz, 640x480 */
+    memcpy(e + 90, det, sizeof det);
+    reg_set(ek, "EDID", REG_BINARY, e, EDID_SIZE);
+    monitor_info(&m, ek, dk, "-1", 800, 600);
+    CHECK(mon_is(&m, 0x280, 0, 90, 0, 0, 0, 0, 0, 0));
+    e[35] = 0;
+    reg_set(ek, "EDID", REG_BINARY, e, EDID_SIZE);
+    monitor_info(&m, ek, dk, "-1", 640, 480);
+    CHECK(mon_is(&m, 0x280, 0, 59, 0, 0, 0, 0, 0, 0));
+
+    /* the driver's MODES come first: the nearest width, all its ModeN */
+    reg_set_str(ek, "MonitorRanges", "30-115,45-125,+,+");
+    struct rkey *mk = reg_open(dk, "MODES\\800,500", 1);
+    reg_set_str(mk, "Mode1", "30-40,50-61,-,-");
+    reg_set_str(mk, "Mode2", "31-65,55-101,-,+");
+    reg_set_str(mk, "Mode4", "10-200,10-200,+,+");
+    reg_set_str(reg_open(dk, "MODES\\800,600", 1), "Mode1", "30-35,50-90,+,+");
+    monitor_info(&m, ek, dk, "-1", 640, 480);
+    CHECK(mon_is(&m, 0, 59, 101, 31, 65, 55, 101, '-', '+'));
+    /* a key without Mode1: the ranges, not another key */
+    monitor_info(&m, ek, dk, "-1", 1600, 1200);
+    CHECK(mon_is(&m, 0, 45, 88, 30, 115, 45, 125, '+', '+'));
+    CHECK(drv_reg_save(win) == 0);
+
+    /* DRVINST: the monitor is known by its key, and an INF's driver takes
+     * the generic key over */
+    struct hw_dev d;
+    hw_node_ids(&d, id, "*PNP09FF", "", "Plug and Play Monitor");
+    CHECK(d.nids == 2 && d.nhw == 1 && !cfg_stricmp(d.ids[0], "MONITOR\\TKT3D5E") && streq(d.ids[1], "*PNP09FF"));
+    hw_read_drivers(&d, 1);
+    CHECK(d.driver[0] == 0);
+    snprintf(p, sizeof p, "%sMONTEST.INF", win);
+    const char *inf_text = "[Version]\r\nSignature=\"$CHICAGO$\"\r\nClass=Monitor\r\nProvider=win98rw\r\n"
+                           "[Manufacturer]\r\nwin98rw=M\r\n[M]\r\n\"win98rw test monitor\"=T,Monitor\\TKT3D5E\r\n"
+                           "[T]\r\nAddReg=T.AddReg\r\n[T.AddReg]\r\nHKR,\"MODES\\1280,1024\",Mode1,,\"31.0-65.0,55.0-100.0,+,+\"\r\n";
+    drv_write_file(p, inf_text, (unsigned long)strlen(inf_text));
+    struct drv_ctx c;
+    memset(&c, 0, sizeof c);
+    c.windir = win;
+    c.quiet = 1;
+    c.instance = id;
+    struct inf *inf = drv_open(&c, p);
+    CHECK(inf);
+    if (!inf)
+        return;
+    int n;
+    struct drv_model *md = drv_models(inf, &n);
+    char key[100] = "";
+    CHECK(n == 1 && drv_install(&c, md, "Monitor\\TKT3D5E", key, sizeof key) == 0 && streq(key, "Monitor\\0001"));
+    CHECK(drv_reg_load(win) == 1);
+    ek = reg_open_path(ep, 0);
+    dk = reg_open_path(MCLASS "\\0001", 0);
+    CHECK(streq(reg_str(ek, "HardwareID"), "Monitor\\TKT3D5E") && !reg_str(ek, "FriendlyName") && reg_str(ek, "MonitorRanges"));
+    CHECK(streq(reg_str(dk, "DriverDesc"), "win98rw test monitor") && !reg_open(dk, "MODES\\1600,1200", 0));
+    CHECK(!monitor_is_generic("Monitor\\0001"));
+    hw_read_drivers(&d, 1);
+    CHECK(streq(d.driver, "Monitor\\0001"));
+    monitor_info(&m, ek, dk, "-1", 1280, 1024);
+    CHECK(mon_is(&m, 0, 55, 58, 31, 65, 55, 100, '+', '+'));
+    free(md);
+    inf_free(inf);
+}
+
 /* The devices another driver's or the kernel's enumerator made */
 static void test_nodes(void)
 {
@@ -719,6 +911,7 @@ int main(int argc, char **argv)
     test_options(argv[1]);
     test_device_flags();
     test_stdvga(argv[1]);
+    test_monitor(argv[1]);
     test_nodes();
     printf("CFGTEST: %s\n", fails ? "FAIL" : "PASS");
     return fails != 0;

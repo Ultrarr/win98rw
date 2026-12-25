@@ -18,6 +18,7 @@
 #include "../../common/reg.h"
 #include "../../common/regstore.h"
 #include "../../common/stdvga.h"
+#include "../../common/monitor.h"
 
 #define INDEX_NAME "DRVINDEX.TXT"
 #define INDEX_HEAD "; win98rw driver index 1"
@@ -278,7 +279,12 @@ void hw_node_ids(struct hw_dev *d, const char *key, const char *hw, const char *
 {
     memset(d, 0, sizeof *d);
     snprintf(d->instance, sizeof d->instance, "%s", key);
-    add_list(d, hw);
+    /* a monitor is known by its key: HardwareID is "*PNP09FF" until an INF
+     * names it, as on Windows 98 */
+    if (!cfg_strnicmp(key, "MONITOR\\", 8))
+        compat = hw;
+    else
+        add_list(d, hw);
     if (!d->nids) {
         char b[sizeof d->instance];
         snprintf(b, sizeof b, "%s", key);
@@ -330,9 +336,10 @@ void hw_read_drivers(struct hw_dev *d, int n)
             if (strchr(d[i].ids[0], '\\'))
                 s = reg_str(reg_open(e, k, 0), "Driver");
         }
-        /* the kernel's standard adapter of a display card is no driver
-         * here: a driver of the pack can take its place (stdvga.h) */
-        snprintf(d[i].driver, sizeof d[i].driver, "%s", s && !stdvga_is(s) ? s : "");
+        /* the kernel's standard adapter of a display card (stdvga.h) and
+         * its generic monitor (monitor.h) are no drivers here: one of the
+         * pack can take their place */
+        snprintf(d[i].driver, sizeof d[i].driver, "%s", s && !stdvga_is(s) && !monitor_is_generic(s) ? s : "");
     }
 }
 

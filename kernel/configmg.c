@@ -30,6 +30,7 @@
 #include "cmint.h"
 #include "../common/isasound.h"
 #include "../common/stdvga.h"
+#include "../common/monitor.h"
 #include "ntkapi.h"
 
 #define DLVXD_LOAD_DRIVER 2
@@ -926,7 +927,7 @@ void configmg_services(void)
  * (HardWareKey, Problem, Status) through which a display minidriver finds
  * its registry keys from the node in DISPLAYINFO. Only bus 0 and the
  * buses right behind its PCI-to-PCI (AGP) bridges are looked at. */
-static struct devnode *display_dn;
+static struct devnode *display_dn, *monitor_dn;
 
 /* Plug and Play's driver match, in its simplest form: a node with no
  * HKLM\Enum key of its own takes the values (Driver=, DeviceDesc= ...) of
@@ -1323,6 +1324,35 @@ struct rkey *configmg_display_key(char *id, u32 cap)
     return reg_open(sk, "DEFAULT", 0);
 }
 
+/* The monitor: a child of the display adapter's node, found once the
+ * mini-VDD runs, as on Windows 98 SE (configmg.md, "The monitor's
+ * devnode"). */
+static void monitor_boot(void)
+{
+    u8 edid[EDID_SIZE];
+    char id[sizeof display_dn->id];
+    if (!display_dn || cm_disabled(display_dn->id))
+        return;
+    int ddc = vdd_read_edid((u32)display_dn, edid);
+    if (!monitor_node(id, sizeof id, display_dn->id, ddc ? edid : NULL) || !(monitor_dn = dn_new(id, display_dn)))
+        return;
+    if (cm_disabled(id))
+        monitor_dn->problem = CM_PROB_DISABLED;
+    cm_dyn_key(monitor_dn);
+    kprintf("configmg: %s (node %x)%s\n", id, (u32)monitor_dn, ddc ? "" : ": no answer from the monitor");
+}
+
+/* The monitor's fields of DISPLAYINFO at w x h; returns its node. Without
+ * one, or with a disabled one, *m stays as it is and the node is 0. */
+u32 configmg_monitor(struct monitor_info *m, u32 w, u32 h, int any_rate)
+{
+    if (!monitor_dn || cm_disabled(monitor_dn->id))
+        return 0;
+    const char *rate = any_rate ? "-1" : reg_str(config_dev_key(display_dn->id, 1, "DEFAULT", 0), "RefreshRate");
+    monitor_info(m, config_dev_key(monitor_dn->id, 0, NULL, 0), config_dev_key(monitor_dn->id, 1, NULL, 0), rate, w, h);
+    return (u32)monitor_dn;
+}
+
 /* The Device Manager shows the code; the desktop runs on VBE. */
 void configmg_display_failed(void)
 {
@@ -1578,6 +1608,7 @@ void configmg_boot(struct ddb *const *devs, const char *const *files, u32 n)
     boot_n = n;
     display_boot(devs, files, n);
     vdd_report();
+    monitor_boot();
     blaster_boot(devs, files, n);
     cm_booted();                    /* the nodes the drivers made meanwhile */
     boot_n = 0;                     /* later the list may have changed: VXDLDR knows */

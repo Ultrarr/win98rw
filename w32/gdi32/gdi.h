@@ -92,6 +92,7 @@ extern int drv_on;
 extern char drv_name[];      /* its file, "" when none was started */
 extern int drv_banked;      /* the driver's primary is banked VRAM made linear by VFlatD */
 int drv_init(void);
+void disp_ask_mode(int w, int h, int bpp); /* the mode the VDD describes to ValidateMode; w 0: the desktop's */
 void disp_reg_mode(int on); /* the asked mode in the registry while the driver sets it */
 int drv_by_hand(void);       /* W98RW_DISPLAY names a driver */
 int drv_reenable(int bpp);

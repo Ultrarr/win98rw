@@ -98,6 +98,8 @@ void pcivxd_services(void);
 void vdd_services(void);
 void vdd_report(void);
 int vdd_registering(void);
+int vdd_read_edid(u32 display_node, u8 *edid);  /* 128 bytes at boot; 1 if there is one */
+int vmm_bios_edid(u8 *edid);
 extern int vmm_trace;
 void vpicd_services(void);
 void vdmad_services(void);
@@ -115,6 +117,8 @@ u32 configmg_setup_node(u32 dn);           /* vendor API 44Bh: 0, or CR_* */
 u32 configmg_node_info(u32 dn, u32 *status, u32 *problem, void *cmconfig);  /* vendor API 449h */
 
 u32 configmg_display_node(char *driver, u32 cap);
+struct monitor_info;
+u32 configmg_monitor(struct monitor_info *m, u32 w, u32 h, int any_rate);
 struct rkey *configmg_display_key(char *id, u32 cap);   /* its driver's DEFAULT key and device id, or NULL */
 void configmg_display_failed(void);         /* the node's problem: its driver did not start */
 const char *dispdrv_begin(void);            /* dispdrv.c: the installed driver's mini-VDD to load, or NULL */
