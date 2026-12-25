@@ -253,6 +253,7 @@ EXPORT void WINAPI W98RW_ProcessLeaves(void)
     if (dd_detaching)
         return;
     dd_detaching = 1;
+    fc_end();
     ovl_hide_all();
     for (struct ddraw *d = all_dd; d; d = d->next)
         dd_restore_mode(d);
@@ -264,6 +265,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
         InitializeCriticalSection(&dd_cs);
         char trace = env_switch("W98RW_DDTRACE");
         dd_trace = trace && trace != '0';
+        fps_init();
         blt_init();
     } else if (why == DLL_PROCESS_DETACH) {
         W98RW_ProcessLeaves();

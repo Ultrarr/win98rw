@@ -83,8 +83,9 @@ case $suite in
         fi ;;
     ddraw)
         run=('W32RUN DXTEST /T' 'SET W98RW_VIDEO=640x480x16' 'W32RUN DXTEST /T /W'
-             'SET W98RW_VIDEO=' 'SET W98RW_DISPLAY=W16DISP.DRV' 'W32RUN HALTEST /T')
-        expect=('DXTEST: PASS' 'DXTEST: windowed 16 bpp: PASS' 'HALTEST: HAL of the display driver, [0-9]* checks: PASS') ;;
+             'SET W98RW_VIDEO=' 'SET W98RW_FPS=3' 'W32RUN DXTEST /T /F' 'SET W98RW_FPS='
+             'SET W98RW_DISPLAY=W16DISP.DRV' 'W32RUN HALTEST /T')
+        expect=('DXTEST: PASS' 'DXTEST: windowed 16 bpp: PASS' 'DXTEST: frame counter: PASS' 'HALTEST: HAL of the display driver, [0-9]* checks: PASS') ;;
     ddraw-hal)
         # main_boot loads TESTVXD, which reserves a VGA bank after the screen.
         run=('SET W98RW_DISPLAY=W16DISP.DRV' 'W32RUN HALTEST /T' 'W32RUN HALTEST /V'

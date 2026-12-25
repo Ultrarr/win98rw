@@ -1413,6 +1413,8 @@ static HRESULT WINAPI s_Lock(void *This, RECT *rect, void *desc, DWORD flags, HA
         s->lock_rect = *rect;
     } else
         s->locked = SURF_WRITE;
+    if (dd_fps)
+        fps_locked(s, rect);
     describe(s, slot, desc, &l);
     return DD_OK;
 }
@@ -1434,6 +1436,8 @@ static HRESULT WINAPI s_Unlock(void *This, void *p)
             ovl_changed(s, 0);
     }
     pointer_release(s);
+    if (dd_fps && how != SURF_READ)
+        fps_updated(s, NULL, FPS_DRAWN);
     return u.ddRVal;
 }
 
@@ -1579,6 +1583,10 @@ static HRESULT WINAPI s_ReleaseDC(void *This, HDC dc)
     s->copy_mask = 0;
     TOUCH(s);
     SHOWN(s, NULL);
+    if (dd_fps) {
+        RECT r = whole(s);
+        fps_updated(s, &r, FPS_BY_DC);
+    }
     return DD_OK;
 }
 
@@ -1670,6 +1678,8 @@ static HRESULT do_blt(struct surface *d, const RECT *dr, struct surface *s, cons
     }
     if (to || from)
         hel_pointer_back();
+    if (dd_fps && SUCCEEDED(hr))
+        fps_updated(d, dr, s ? FPS_DRAWN : FPS_CLEARED);
     return hr;
 }
 
@@ -2009,6 +2019,8 @@ static HRESULT WINAPI s_Flip(void *This, void *target_iface, DWORD flags)
          * back buffer stays the first (NOHAL.EXE). On the VBE desktop
          * the copy waits for the retrace and the back buffers turn. */
         int emulated = dd_creation == DDCREATE_EMULATIONONLY;
+        if (dd_fps)
+            fps_before_flip(f, back);
         for (int i = 0; i < waits && !emulated; i++)
             hel_vblank(0);
         struct bsurf ds = bits_of(f), ss = bits_of(back);
@@ -2021,6 +2033,8 @@ static HRESULT WINAPI s_Flip(void *This, void *target_iface, DWORD flags)
         if (!t && !emulated)
             rotate(ring + 1, n - 1, 0);
         TOUCH(f);
+        if (dd_fps)
+            fps_flipped(f);
         return DD_OK;
     }
     /* The previous page flip may not have reached the screen yet: as
@@ -2030,6 +2044,8 @@ static HRESULT WINAPI s_Flip(void *This, void *target_iface, DWORD flags)
      * Windows 98's Cirrus Logic driver (hel_flip_may). */
     if (f->is_primary && !f->hal_flip && waits && !hel_flip_may((flags & DDFLIP_WAIT) != 0))
         return DDERR_WASSTILLDRAWING;
+    if (dd_fps)
+        fps_before_flip(f, back);
     /* Flip sees the old addresses. Only a successful flip or an
      * unhandled request can advance to the new front. */
     HRESULT flip = S_FALSE;
@@ -2061,6 +2077,8 @@ static HRESULT WINAPI s_Flip(void *This, void *target_iface, DWORD flags)
         return flip;
     }
     TOUCH(f);
+    if (dd_fps)
+        fps_flipped(f);
     return DD_OK;
 }
 

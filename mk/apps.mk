@@ -93,7 +93,17 @@ DXLOGFLAGS := -Os -s -std=gnu11 -march=i486 -D__USE_MINGW_ANSI_STDIO=0 -Wall -We
 $(B)/dxlog/ifaces.c: tools/dxlog/gen.py
 	@mkdir -p $(B)/dxlog
 	python3 tools/dxlog/gen.py $@ $(MINGW) ddraw.h d3d.h dsound.h dinput.h
-$(B)/dxlog/%.DLL: tools/dxlog/dxlog.c tools/dxlog/dxlog.h $(B)/dxlog/ifaces.c tools/dxlog/ddraw.c tools/dxlog/dsound.c tools/dxlog/dinput.c
-	$(MINGW) $(DXLOGFLAGS) $(if $(filter DINPUT8,$*),-DDXLOG_DINPUT8) -o $@ tools/dxlog/dxlog.c $(B)/dxlog/ifaces.c \
+$(B)/dxlog/%.DLL: tools/dxlog/dxlog.c tools/dxlog/wrap.c tools/dxlog/dxlog.h $(B)/dxlog/ifaces.c tools/dxlog/ddraw.c tools/dxlog/dsound.c tools/dxlog/dinput.c
+	$(MINGW) $(DXLOGFLAGS) $(if $(filter DINPUT8,$*),-DDXLOG_DINPUT8) -o $@ tools/dxlog/dxlog.c tools/dxlog/wrap.c $(B)/dxlog/ifaces.c \
 		tools/dxlog/$(if $(filter DINPUT%,$*),dinput,$(shell echo $* | tr A-Z a-z)).c -ldxguid -ldinput8 -luuid -lole32 -lmsvcrt -lkernel32
 dxlog: $(DXLOG)
+
+# The frame counter as a DDRAW.DLL to put next to a game on Windows 95 or 98
+# (docs/directx/framerate.md). Windows 95 has no MSVCRT.DLL.
+$(B)/fpscount/ifaces.c: tools/dxlog/gen.py
+	@mkdir -p $(B)/fpscount
+	python3 tools/dxlog/gen.py --count $@ $(MINGW) ddraw.h d3d.h dsound.h dinput.h
+FPSCOUNT := tools/fpscount/fpscount.c tools/dxlog/wrap.c w32/lib/framerate.c w32/lib/framereport.c w32/lib/mini.c
+$(B)/fpscount/DDRAW.DLL: $(B)/fpscount/ifaces.c $(FPSCOUNT) tools/fpscount/fpscount.h tools/dxlog/dxlog.h $(wildcard w32/lib/*.h)
+	$(MINGW) $(GUIFLAGS) -Os $(dll_gc) -DDXLOG_COUNT -Itools/dxlog -Wl,-e,_DllMain@12 -o $@ $(FPSCOUNT) $< -luser32 -lkernel32 -lgcc
+fpscount: $(B)/fpscount/DDRAW.DLL
