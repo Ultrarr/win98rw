@@ -21,7 +21,9 @@
  * each effect alone measures itself (W98RW_FxBench in DSDMO.DLL, no card
  * needed: 22050 Hz stereo, ms of CPU per second of sound).
  * Deferred 3D settings and window focus, which SE's answers in DSPROBE
- * (tools/dsprobe) gave, are looked up in the card's ring too.
+ * (tools/dsprobe) gave, are looked up in the card's ring too, and so is a
+ * second program (DSTEST /C, started by itself) that plays and then writes
+ * the primary buffer.
  * Prints "DSTEST: PASS"; the exit code is the number of the failed check.
  * With /T the output also goes to the QEMU debug console (port E9h).
  * /H requires the primary on a registered DirectSound VxD. Otherwise
@@ -742,6 +744,111 @@ static void check_focus(void)
     say("DSTEST: focus checked\r\n");
 }
 
+/* The second program (DSTEST /C): it has a window and DirectSound, and
+ * does the next step of check_two each time that one says so. A step that
+ * fails ends it, which the parent notices. */
+static HANDLE two_go, two_done;
+
+static void two_events(void)
+{
+    two_go = CreateEventA(NULL, FALSE, FALSE, "DSTEST go");
+    two_done = CreateEventA(NULL, FALSE, FALSE, "DSTEST done");
+    CHECK(101, two_go && two_done, "CreateEvent");
+}
+
+static void two_wait(void)
+{
+    SetEvent(two_done);
+    while (MsgWaitForMultipleObjects(1, &two_go, FALSE, 20000, QS_ALLINPUT) == WAIT_OBJECT_0 + 1)
+        pump();
+}
+
+static void second_program(void)
+{
+    two_events();
+    win = CreateWindowA("STATIC", "DSTEST 2", WS_POPUP | WS_VISIBLE, 100, 0, 80, 40, NULL, NULL, GetModuleHandleA(NULL), NULL);
+    OK(101, DirectSoundCreate(NULL, &ds, NULL), "DirectSoundCreate in a second program");
+    OK(101, IDirectSound_SetCooperativeLevel(ds, win, DSSCL_PRIORITY), "its SetCooperativeLevel");
+    LPDIRECTSOUNDBUFFER b = make(101, DSBCAPS_GLOBALFOCUS | DSBCAPS_GETCURRENTPOSITION2, 22050, 16, 8820, 700);
+    OK(101, IDirectSoundBuffer_Play(b, 0, 0, DSBPLAY_LOOPING), "its Play");
+    two_wait();                         /* heard */
+    OK(101, IDirectSoundBuffer_Stop(b), "its Stop");
+    two_wait();                         /* a window at a level, no sound */
+    OK(101, IDirectSound_SetCooperativeLevel(ds, win, DSSCL_WRITEPRIMARY), "its WRITEPRIMARY");
+    CHECK(101, status(b) == DSBSTATUS_BUFFERLOST, "its own buffer is lost at WRITEPRIMARY");
+    two_wait();                         /* until it is ended */
+    ExitProcess(101);
+}
+
+static void two_answers(HANDLE child)
+{
+    HANDLE h[2] = { two_done, child };
+    DWORD r;
+    while ((r = MsgWaitForMultipleObjects(2, h, FALSE, 10000, QS_ALLINPUT)) == WAIT_OBJECT_0 + 2)
+        pump();
+    CHECK(101, r == WAIT_OBJECT_0, "the second program failed or does not answer");
+}
+
+/* the second program does its next step */
+static void two_step(HANDLE child)
+{
+    SetEvent(two_go);
+    two_answers(child);
+}
+
+/* Two programs with DirectSound at once, as SE's answers in DSPROBE /T
+ * are (docs/testing/sound.md) */
+static void check_two(void)
+{
+    PROCESS_INFORMATION pi;
+    HWND theirs;
+    int left, right;
+    char cmd[32];
+    two_events();
+    lstrcpyA(cmd, testmode ? "DSTEST.EXE /C /T" : "DSTEST.EXE /C");
+    CHECK(101, spawn(NULL, cmd, NULL, &pi), "DSTEST /C");
+    two_answers(pi.hProcess);
+    theirs = FindWindowA(NULL, "DSTEST 2");
+    CHECK(101, theirs != NULL, "the second program's window");
+    to_front(win);
+    ring_sides(101, &left, &right);
+    CHECK(101, left > 0, "the second program is not heard");
+
+    /* a sticky buffer is silent while the other program is in front */
+    LPDIRECTSOUNDBUFFER b = make(101, DSBCAPS_STICKYFOCUS | DSBCAPS_GETCURRENTPOSITION2, 22050, 16, 8820, 700);
+    OK(101, IDirectSoundBuffer_Play(b, 0, 0, DSBPLAY_LOOPING), "Play");
+    two_step(pi.hProcess);              /* it stops its own */
+    ring_sides(101, &left, &right);
+    CHECK(101, left > 0, "our sticky buffer is not heard in front");
+    to_front(theirs);
+    ring_sides(101, &left, &right);
+    CHECK(101, left == 0 && right == 0, "our sticky buffer is heard with the other DirectSound program in front");
+    CHECK(101, status(b) == (DSBSTATUS_PLAYING | DSBSTATUS_LOOPING), "it plays on");
+
+    /* it takes the primary buffer to write: ours are lost */
+    two_step(pi.hProcess);
+    CHECK(101, status(b) == DSBSTATUS_BUFFERLOST && status(prim) == DSBSTATUS_BUFFERLOST, "our buffers are lost");
+    CHECK(101, IDirectSoundBuffer_Play(b, 0, 0, DSBPLAY_LOOPING) == DSERR_BUFFERLOST, "Play of a lost buffer");
+    CHECK(101, IDirectSoundBuffer_Restore(b) == DSERR_BUFFERLOST, "Restore while it is in front");
+
+    /* it is ended without a word: the card goes on for us */
+    TerminateProcess(pi.hProcess, 0);
+    WaitForSingleObject(pi.hProcess, 5000);
+    CloseHandle(pi.hProcess);
+    to_front(win);
+    CHECK(101, status(b) == DSBSTATUS_BUFFERLOST, "our buffer stays lost until Restore");
+    OK(101, IDirectSoundBuffer_Restore(prim), "Restore of the primary");
+    OK(101, IDirectSoundBuffer_Restore(b), "Restore");
+    OK(101, IDirectSoundBuffer_Play(b, 0, 0, DSBPLAY_LOOPING), "Play after Restore");
+    ring_sides(101, &left, &right);
+    CHECK(101, left > 0, "our buffer is not heard after the other program ended");
+    IDirectSoundBuffer_Stop(b);
+    IDirectSoundBuffer_Release(b);
+    CloseHandle(two_go);
+    CloseHandle(two_done);
+    say("DSTEST: two programs checked\r\n");
+}
+
 static void check_release(void)
 {
     IDirectSoundBuffer_Release(prim);
@@ -917,6 +1024,8 @@ void __stdcall start(void)
 {
     testmode = has(GetCommandLineA(), 't');
     require_hal = has(GetCommandLineA(), 'h');
+    if (has(GetCommandLineA(), 'c'))
+        second_program();
     check_devices();
     if (devices < 2 || waveOutGetNumDevs() == 0) {
         CHECK(2, !require_hal, "no sound card for the DirectSound VxD test");
@@ -932,6 +1041,7 @@ void __stdcall start(void)
         check_3d();
         check_deferred();
         check_focus();
+        check_two();
         check_release();
         check_effects();
     }

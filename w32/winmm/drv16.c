@@ -507,7 +507,7 @@ static int send_piece(struct side *s)
         nb = left;                      /* no small piece at the end of the ring */
     if (nb > s->piece_max)
         nb = s->piece_max;
-    if (s->base == 0 && !ext_pid) {     /* waveOut: only what was written */
+    if (s->base == 0 && !share.open) {     /* waveOut: only what was written */
         u32 data = (int)(card.written - s->sent) > 0 ? card.written - s->sent : 0;
         if (nb > data)
             nb = data;
@@ -643,13 +643,13 @@ static void service(struct side *s)
         s->written = card.written;
         s->written_ms = now_ms();
     }
-    int few = ext_pid && !s->holds;
+    int few = share.open && !s->holds;
     u32 nq = few ? NQ_FEW : s->nq;
     s->piece = piece_of(s, few ? PIECE_MS : PIECE_WAVE_MS);
     /* a driver may start its card with the first header and fill its blocks
      * from what it has by then: paused, it has all of them */
     int dry = h == s->sent && !paused;
-    int hold = dry && (ext_pid || (int)(card.written - s->sent) > (int)s->piece);
+    int hold = dry && (share.open || (int)(card.written - s->sent) > (int)s->piece);
     if (hold)
         msg(s, WODM_PAUSE_, 0, 0);
     while (s->head - s->tail < nq && s->sent - h < nq * s->piece && send_piece(s))

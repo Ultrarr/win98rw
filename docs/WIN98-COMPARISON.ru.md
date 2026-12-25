@@ -422,6 +422,9 @@ Need for Speed II SE без звуковой карты Windows 98 молчит,
 - Отложенные 3D-настройки DirectSound (`DS3D_DEFERRED`) и звук буферов при
   потере фокуса [работают как в SE](testing/sound.md#deferred-3d-settings-and-focus-against-windows-98-se);
   громкость в 3D считается по своей модели и отличается.
+- Несколько программ с DirectSound [играют одновременно, как в SE](testing/sound.md#two-programs-with-directsound-against-windows-98-se):
+  у каждой свой формат первичного буфера, карта получает формат программы
+  на переднем плане. `waveOut` и DirectSound, как и в SE, исключают друг друга.
 - Для WDM есть [тестовый AC'97](WDM.md#sound). В QEMU с
   [HD Audio](testing/sound.md#hd-audio-clock-and-capture-speed)
   проходят SNDTEST и DSTEST. Записывать этот драйвер не умеет, в SE
