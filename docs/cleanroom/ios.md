@@ -256,7 +256,8 @@ As the DDK describes, by the DRP's registration type:
   due, even when it waits from inside such an event: `VOLTRACK` does its
   media work in global events and sends synchronous requests from them,
   and the completion of one may need another event. `Wait_Semaphore`
-  and `_BlockOnID` in ring 0 do the same. The timer interrupt
+  and `_BlockOnID` in ring 0 do the same. A file system driver's call that waits
+  here [lets other threads and VMs run](ifsmgr.md#11-a-drivers-calls-on-a-stack-of-their-own). The timer interrupt
   acknowledges the PIC before it runs events, and does not run them
   again while they run.
 - Queueing (the DDK). A physical DCB whose `DCB_queue_freeze` is non-zero

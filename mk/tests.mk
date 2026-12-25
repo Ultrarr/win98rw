@@ -144,7 +144,7 @@ DISKBG += DISKBG:diskbg
 # of writes and flushes, and how long a program waits when it writes files
 # (scripts/flushgap.sh); H08b: of one long call that computes in a system
 # DLL (scripts/wndgap.sh)
-DISKBG += LOADGAP:loadgap FLUSHGAP:flushgap WRITESPD:writespd SWAPGAP:swapgap CALLGAP:callgap
+DISKBG += LOADGAP:loadgap FLUSHGAP:flushgap FSDWAIT:fsdwait WRITESPD:writespd SWAPGAP:swapgap CALLGAP:callgap
 # scripts/wndgap.sh PROBE=NAME. Pauses of window operations (WNDGAP) and of
 # drawing (GDIGAP); how the processor is divided between programs
 # (CPUSHARE); how soon a thread runs that waits for a busy one's signal

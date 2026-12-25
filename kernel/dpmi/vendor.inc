@@ -133,6 +133,7 @@ static void as_vendor_call(struct regs *r)
         if (H->exc_spare_ct == (int)H->ct_cur)
             H->exc_spare_ct = -1;
         appy_thread_gone(H->ct_cur);
+        fsd_thread_gone(H->ct_cur);
         H->cts[H->ct_cur].state = CT_FREE;
         ct_switch(r, (u32)n);
         return;
@@ -349,6 +350,7 @@ static void as_vendor_call(struct regs *r)
         if (H->exc_spare_ct == (int)a)
             H->exc_spare_ct = -1;
         appy_thread_gone(a);
+        fsd_thread_gone(a);
         H->cts[a].state = CT_FREE;
         r->eax = 0;
         return;

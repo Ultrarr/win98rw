@@ -236,6 +236,7 @@ LOCALCALL int kio_pathop(LPCSTR name, u32 op, u32 *ecx, u32 *edx, u32 *edi, u32 
     if (op >= 1 && op <= 4 && !e) {
         ini_changed();
         lfn_changed_at(full, NULL); /* the directory listing and change notifications */
+        FLUSH_BEHIND(wait);
     }
     if (ecx) *ecx = c;
     if (edx) *edx = d;
@@ -250,6 +251,12 @@ LOCALCALL void close_ahead(HANDLE h, u32 wait)
         u32 b = o->dos, d = W98RW_COMMIT_CLOSE;
         kio_call(W98RW_FS_COMMIT | wait, &b, NULL, &d, NULL, NULL);
     }
+}
+
+LOCALCALL void flush_behind(u32 wait)
+{
+    u32 b = 0, d = W98RW_COMMIT_CLOSE;
+    kio_call(W98RW_FS_COMMIT | wait, &b, NULL, &d, NULL, NULL);
 }
 
 int kio_close(u32 kh)
@@ -380,11 +387,14 @@ __attribute__((noinline)) EXPORT HANDLE WINAPI CreateFileA(LPCSTR name, DWORD ac
 {
     (void)tmpl;
     HANDLE h;
+    u32 wait = K32_WAITS();
     /* Device opens pass this flag to the VxD loader itself. */
     if ((flags & FILE_FLAG_DELETE_ON_CLOSE) && name && !(name[0] == '\\' && name[1] == '\\'))
-        h = open_temporary(name, access, share, disp, flags, K32_WAITS());
+        h = open_temporary(name, access, share, disp, flags, wait);
     else
-        h = create_file(name, access, share, disp, flags, K32_WAITS());
+        h = create_file(name, access, share, disp, flags, wait);
+    if (disp != OPEN_EXISTING)
+        FLUSH_BEHIND(wait);
     struct hobj *o = sa ? h_file(h, KIO) : NULL;
     if (o)
         o->inherit = sa->bInheritHandle != 0;
@@ -724,7 +734,7 @@ LOCALCALL BOOL profile_io(HANDLE h, void *buf, DWORD size, int write)
     return TRUE;
 }
 
-EXPORT DWORD WINAPI SetFilePointer(HANDLE h, LONG dist, PLONG high, DWORD how)
+__attribute__((noinline)) EXPORT DWORD WINAPI SetFilePointer(HANDLE h, LONG dist, PLONG high, DWORD how)
 {
     struct hobj *o = h_get(h, H_FILE);
     if (!o)
@@ -733,7 +743,7 @@ EXPORT DWORD WINAPI SetFilePointer(HANDLE h, LONG dist, PLONG high, DWORD how)
         return fail_all(ERROR_INVALID_PARAMETER);
     if (o->code == KIO) {
         u32 b = o->dos, c = (u32)dist, d = how & 3;
-        u32 e = how > 2 ? 1 : kio_call(W98RW_FS_SEEK, &b, &c, &d, NULL, NULL);
+        u32 e = how > 2 ? 1 : kio_call(W98RW_FS_SEEK | K32_WAITS(), &b, &c, &d, NULL, NULL);
         if (e)
             return fail_all(dos_err(e));
         if (high)
@@ -771,12 +781,12 @@ u32 kio_reader(u32 kh)
     return mode & (W98RW_INFO_CD | W98RW_INFO_FSD);
 }
 
-EXPORT DWORD WINAPI GetFileSize(HANDLE h, LPDWORD high)
+__attribute__((noinline)) EXPORT DWORD WINAPI GetFileSize(HANDLE h, LPDWORD high)
 {
     u32 kh = kio_of(h);
     if (kh) {
         struct kinfo ki = { 0 };
-        if (kio_info(kh, &ki))
+        if (kio_call(W98RW_FS_INFO | K32_WAITS(), &kh, NULL, NULL, &ki, NULL))
             return fail_all(ERROR_INVALID_HANDLE);
         if (high)
             *high = 0;
@@ -794,14 +804,14 @@ EXPORT DWORD WINAPI GetFileSize(HANDLE h, LPDWORD high)
     return end;
 }
 
-EXPORT BOOL WINAPI SetEndOfFile(HANDLE h)
+__attribute__((noinline)) EXPORT BOOL WINAPI SetEndOfFile(HANDLE h)
 {
     struct hobj *o = h_get(h, H_FILE);
     if (!o)
         return FALSE;
     if (o->code == KIO) {
         u32 b = o->dos, c = 0;
-        u32 e = kio_call(W98RW_FS_WRITE, &b, &c, NULL, NULL, NULL);
+        u32 e = kio_call(W98RW_FS_WRITE | K32_WAITS(), &b, &c, NULL, NULL, NULL);
         return no_error(dos_err(e));
     }
     struct rm r = { 0 };
@@ -994,7 +1004,7 @@ __attribute__((noinline)) EXPORT BOOL WINAPI CopyFileA(LPCSTR from, LPCSTR to, B
         }
         if (!got)
             break;
-        if (!WriteFile(d, buf, got, &put, NULL)) {
+        if (!write_file(d, buf, got, &put, 0, wait)) {
             error = GetLastError();
             if (!error)
                 error = ERROR_WRITE_FAULT;
@@ -1008,12 +1018,13 @@ __attribute__((noinline)) EXPORT BOOL WINAPI CopyFileA(LPCSTR from, LPCSTR to, B
     CloseHandle(s);
     CLOSE_AHEAD(d, wait);
     CloseHandle(d);
-    if (error) {
+    if (error)
         DeleteFileA(to);
-        return fail(error);
-    }
-    if (attr != INVALID_FILE_ATTRIBUTES)
+    else if (attr != INVALID_FILE_ATTRIBUTES)
         SetFileAttributesA(to, attr & ~FILE_ATTRIBUTE_DIRECTORY);
+    FLUSH_BEHIND(wait);
+    if (error)
+        return fail(error);
     SETERR(0);
     return TRUE;
 }
@@ -1086,8 +1097,11 @@ EXPORT UINT WINAPI _lwrite(HFILE h, LPCCH buf, UINT n) { return (UINT)_hwrite(h,
 
 __attribute__((noinline)) EXPORT HFILE WINAPI _lclose(HFILE h)
 {
-    CLOSE_AHEAD((HANDLE)(UINT_PTR)h, K32_WAITS());
-    return CloseHandle((HANDLE)(UINT_PTR)h) ? 0 : HFILE_ERROR;
+    u32 wait = K32_WAITS();
+    CLOSE_AHEAD((HANDLE)(UINT_PTR)h, wait);
+    BOOL ok = CloseHandle((HANDLE)(UINT_PTR)h);
+    FLUSH_BEHIND(wait);
+    return ok ? 0 : HFILE_ERROR;
 }
 
 /* OpenFile looks for a name that does not start with a drive, a

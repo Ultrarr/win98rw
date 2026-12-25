@@ -759,7 +759,7 @@ runs, and the call is made again. If no other can run, it goes on with 128 secto
 keeps holds the disk, the lists and the failures at the start, so the end and the errors are as above. The drive's own flush comes last.
 
 - A file of our FAT FSD is written in parts first. Then the FSD gets its commit through IFSMgr and has little left to do.
-  Another file system driver, as Windows 98's own VFAT.VXD, does all of it inside its code, where nobody can be switched.
+  Another file system driver, as Windows 98's own VFAT.VXD, does all of it inside its code, on [a stack of its own](ifsmgr.md#11-a-drivers-calls-on-a-stack-of-their-own).
 - The last close of a written file on a removable disk writes it out. `CloseHandle`, `_lclose` and
   `CopyFile` from the program's own code have that done in parts before the close (42Dh with EDX = 1), while the handle is
   open. The close then decides about errors, as ever. The hint page (31Ch) says whether there is any such file, so other closes cost nothing more.

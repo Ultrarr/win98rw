@@ -26,6 +26,7 @@
 #include "kernel.h"
 #include "kfs.h"
 #include "dpmi.h"
+#include "ifs.h"
 
 #define KIO_SLOTS 2
 #define KIO_SLOT_BYTES 65536        /* at most: a cache run (128 sectors), a DOS read, 31 CD blocks */
@@ -142,6 +143,14 @@ static struct slot *reading(void)
     return NULL;
 }
 
+/* something that callers wait for happened */
+void kio_wake(void)
+{
+    kio_gen++;
+    woke = 1;
+    sched_hint.alone = 0;           /* a thread waiting for it may run: KERNEL32 must not rest */
+}
+
 /* ata.c: a background request ended (a read into a slot: result 0 ok) */
 void kio_ended(int read, int result, u32 began)
 {
@@ -159,9 +168,7 @@ void kio_ended(int read, int result, u32 began)
         wanted = 0;
     }
     quick[q] = (u8)((quick[q] << 1 | (vtd_ms_seen() - began <= KIO_SPIN_MS)) & 0xF);
-    kio_gen++;
-    woke = 1;
-    sched_hint.alone = 0;           /* a thread waiting for it may run: KERNEL32 must not rest */
+    kio_wake();
 }
 
 /* the run noted by the probe goes to the disk: 0 started, -1 if it
@@ -287,7 +294,7 @@ static int wait_end(struct regs *r, u32 gen)
     }
 }
 
-static int is_off(void)             /* W98RW_DISKWAIT=OFF: as before (read once) */
+int kio_off(void)                   /* W98RW_DISKWAIT=OFF: as before (read once) */
 {
     static u8 off = 2;
     if (off == 2) {
@@ -303,7 +310,7 @@ static int is_off(void)             /* W98RW_DISKWAIT=OFF: as before (read once)
  * the CPU on (the caller limits how long in all). */
 int kio_wait_write(struct regs *r, int spin)
 {
-    if (is_off() || !kio_ctx.kind)
+    if (kio_off() || !kio_ctx.kind)
         return KIO_GO;
     u32 gen = kio_gen;
     if (ata_idle())
@@ -318,7 +325,43 @@ int kio_wait_write(struct regs *r, int spin)
  * caller's next turn. It waits for nothing, so its gen is an old one. */
 int kio_turn(struct regs *r)
 {
-    return !is_off() && kio_ctx.kind && give_up(r, kio_gen - 1);
+    return !kio_off() && kio_ctx.kind && give_up(r, kio_gen - 1);
+}
+
+/* What the probe found missing is read in the background: 1, a request goes
+ * whose end (kio_gen) is worth a wait and then another probe; 0: the call
+ * has to read it itself */
+int kio_fetch(void)
+{
+    kio_probing = 0;
+    if (!kio_missing.n || kio_off())
+        return 0;
+    if (kio_missing.dev < KIO_CD ? kio_missing.dev >= ata_count : kio_missing.dev - KIO_CD >= atapi_count)
+        return 0;                   /* a USB disk: read as before */
+    if (failed.n && failed.dev == kio_missing.dev && failed.lba == kio_missing.lba) {
+        failed.n = 0;               /* once is enough: the call finds the error out itself, */
+        return 0;                   /* else it would be given up for this read for ever */
+    }
+    if (!reading()) {
+        if (ata_idle() && start())
+            return 0;               /* no interrupt on its channel: read as before */
+        /* else a background write (or another wait's read) goes: its end
+         * is waited for, then the probe runs again */
+    }
+    wanted = 1;
+    wanted_at = vtd_ms_seen();
+    return 1;
+}
+
+/* A drive that answered its last four reads at once (a CF card, an
+ * emulator) is waited for a moment with the CPU on, as ata.c waits:
+ * handing the CPU over and back would cost more than the read, and an
+ * idle VM's HLT would wait for the next timer tick. A drive that took
+ * longer even once lately (a seek, a disk that answers in bursts) is
+ * not. 1: what kio_fetch waits for ended. */
+int kio_fetched(u32 gen)
+{
+    return kio_gen != gen || (quick[kio_missing.dev >= KIO_CD] == 0xF && ata_spin(KIO_SPIN_MS) && kio_gen != gen);
 }
 
 /* After the probe: KIO_GO (do the call), KIO_AGAIN (probe once more: the
@@ -326,35 +369,33 @@ int kio_turn(struct regs *r)
 int kio_probe_end(struct regs *r, u32 tries)
 {
     kio_probing = 0;
-    if (!kio_missing.n)
+    if (!kio_missing.n || !kio_ctx.kind || tries >= KIO_TRIES)
         return KIO_GO;
-    if (is_off() || !kio_ctx.kind || tries >= KIO_TRIES)
-        return KIO_GO;
-    if (kio_missing.dev < KIO_CD ? kio_missing.dev >= ata_count : kio_missing.dev - KIO_CD >= atapi_count)
-        return KIO_GO;              /* a USB disk: read as before */
-    if (failed.n && failed.dev == kio_missing.dev && failed.lba == kio_missing.lba) {
-        failed.n = 0;               /* once is enough: the call finds the error out itself, */
-        return KIO_GO;              /* else it would be given up for this read for ever */
-    }
     u32 gen = kio_gen;
-    if (!reading()) {
-        if (ata_idle() && start())
-            return KIO_GO;          /* no interrupt on its channel: read as before */
-        /* else a background write (or another wait's read) goes: its end
-         * is waited for, then the probe runs again */
-    }
-    wanted = 1;
-    wanted_at = vtd_ms_seen();
-    /* A drive that answered its last four reads at once (a CF card, an
-     * emulator) is waited for a moment with the CPU on, as ata.c waits:
-     * handing the CPU over and back would cost more than the read, and an
-     * idle VM's HLT would wait for the next timer tick. A drive that took
-     * longer even once lately (a seek, a disk that answers in bursts) is
-     * not. */
-    if (quick[kio_missing.dev >= KIO_CD] == 0xF && ata_spin(KIO_SPIN_MS) && kio_gen != gen)
-        return KIO_AGAIN;
-    return wait_end(r, gen);
+    if (!kio_fetch())
+        return KIO_GO;
+    return kio_fetched(gen) ? KIO_AGAIN : wait_end(r, gen);
 }
+
+/* fsdcall.c: the caller of r waits until something ends after gen, and
+ * others run (KIO_SWITCHED). With nobody else the CPU rests once:
+ * KIO_AGAIN, and the driver looks for itself whether it can go on. */
+int kio_wait(struct regs *r, u32 gen, u32 why)
+{
+    if (why == FSD_TURN)
+        return kio_turn(r) ? KIO_SWITCHED : KIO_AGAIN;
+    if (why == FSD_DISK)
+        return wait_end(r, gen) == KIO_SWITCHED ? KIO_SWITCHED : KIO_AGAIN;
+    if (kio_gen != gen)
+        return KIO_AGAIN;
+    if (give_up(r, gen))
+        return KIO_SWITCHED;
+    vm_tick_waits();
+    __asm__ volatile("sti; hlt; cli" ::: "memory");
+    return KIO_AGAIN;
+}
+
+int kio_give(struct regs *r, u32 gen) { return !kio_off() && kio_ctx.kind && give_up(r, gen); }
 
 /* cpu.c: the drive's interrupt, or the timer's after it, came while a
  * program or VM ran. A thread or VM whose request just ended gets the CPU

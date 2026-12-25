@@ -427,6 +427,11 @@ void ios_mount_notify(u32 drive, struct vrp *v);
 u32 ios_media_check(u32 drive, struct vrp *v);
 int ios_vrp_current(struct vrp *v);  /* the volume is the one in its drive */
 int ios_vrp_io(struct vrp *v, u32 lba, u32 n, void *buf, int write);  /* blocks of a volume, synchronously */
+int ios_vrp_ata(const struct vrp *v);
+int ios_later(void);                /* the oldest request that waits for fsdcall.c: 1, 0: none */
+int ios_vrp_ata(const struct vrp *v);
+int ios_later(void);                /* the oldest request that waits for fsdcall.c: 1, 0: none */
+int ios_has_later(void);
 int ios_vrp_flush(struct vrp *v);
 int ios_drive_atapi(u32 d);          /* drive d's atapi[] index, if the kernel's driver serves it, else -1 */
 int ios_drive_cd(u32 d);             /* drive d (0 = A:) is a CD-ROM drive */

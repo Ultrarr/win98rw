@@ -10,8 +10,11 @@
 # the second boot out, KEEP=file appends the whole log. PROBE=WRITESPD runs that
 # probe instead (the same document, "Writing files"), on a disk with 48 MiB
 # free, ARGS= its arguments (quick, memory). ARGS=dos: a DOS program writes and commits.
+# PROBE=FSDWAIT: callers that wait for a file system driver, ARGS=restart: a restart in the middle.
 # DISK=usb, usbfsd or fsd: the files go to D:, a USB disk, a removable one behind
-# IFSMgr or an IDE disk behind IFSMgr, and that is the slow disk.
+# IFSMgr or an IDE disk behind IFSMgr, and that is the slow disk. With VFAT=path/of/VFAT.VXD
+# Windows 98's file system driver has the disk of usbfsd or fsd, and with IOSUBSYS="files"
+# the disk drivers named serve it (scripts/fatcase.sh).
 set -uo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 b=${B:-$root/build}
@@ -22,16 +25,22 @@ probe_disk
 [[ $probe == FLUSHGAP ]] || probe_room 48
 put "${EXE:-$b/$probe.EXE}" "::/$probe.EXE"
 put "$b/WINMM.DLL" ::/
-[[ " ${ARGS:-} " != *' dos '* ]] || put "$b/FLUSHDOS.COM" "$b/DOSPRMPT.EXE" ::/
-other=${DISK:-} args=${ARGS:-}
+[[ " ${ARGS:-} " != *' dos '* && $probe != FSDWAIT ]] || put "$b/FLUSHDOS.COM" "$b/DOSPRMPT.EXE" ::/
+other=${DISK:-} args=${ARGS:-} vxd=
 slowed=$img
 if [[ $other ]]; then
     source "$root/scripts/disk.sh"
     slowed=$tmp/d.img args="d:${args:+ $args}"
     mkdisk "$slowed" 32 GAPS
-    [[ $other == fsd ]] && SET="${SET:-} FATFSD=D"
+    [[ $other == usb ]] || SET="${SET:-} FATFSD=D"
+    [[ -z ${VFAT:-} ]] || { put "$VFAT" ::/VFAT.VXD; vxd=VFAT.VXD; }
+    if [[ -n ${IOSUBSYS:-} ]]; then
+        mmd -D s -i "$m" ::/SYSTEM ::/SYSTEM/IOSUBSYS < /dev/null || true
+        # shellcheck disable=SC2086
+        put $IOSUBSYS ::/SYSTEM/IOSUBSYS/
+    fi
 fi
-probe_autoexec ''
+probe_autoexec "$vxd"
 
 run() { # SEEK KIBPS DONE COMMAND: until the line DONE
     probe_in_shell "$4"
@@ -46,14 +55,28 @@ run() { # SEEK KIBPS DONE COMMAND: until the line DONE
     esac
     timed "$machine_cpu" "$machine_ram" '' "$log" "${drive[@]}"
     until_line "${LIMIT:-180}" "^$probe ($3|FAIL)|panic:"
+    [[ $3 != restarts ]] || sleep 5         # the restart ends QEMU, after the disks are written
     stop
     wait "${servers[@]}" 2>/dev/null; servers=()
     probe_lines "$probe" '^kio'
     grep -aq "^$probe $3" "$log" && ! grep -aqE 'panic:|watchdog:' "$log"
 }
 printf '%sCFG cpu=%s ram=%s seek=%s kibps=%s disk=%s set=%s\n' "$probe" "$machine_cpu" "$machine_ram" "${SEEK:-12}" "${KIBPS:-1536}" "${other:-c}" "${SET:-}"
-run "${SEEK:-12}" "${KIBPS:-1536}" 'done' "$probe.EXE $args" || exit 1
+run "${SEEK:-12}" "${KIBPS:-1536}" $([[ " $args " == *' restart '* ]] && echo restarts || echo 'done') "$probe.EXE $args" || exit 1
 [[ ${VERIFY:-1} == 0 ]] && exit 0
 dd if="$slowed" of="$tmp/part.img" bs=512 skip=63 conv=sparse status=none
+if [[ $vxd ]]; then                 # VFAT marks a volume while it is in use (FAT[1], bit 15), on Windows 98 too
+    python3 - "$tmp/part.img" <<'PY'
+import struct, sys
+with open(sys.argv[1], 'r+b') as f:
+    size, _, reserved, fats, _, _, _, per_fat = struct.unpack('<HBHBHHBH', f.read(24)[11:24])
+    for i in range(fats):
+        f.seek((reserved + i * per_fat) * size + 3)
+        old = f.read(1)[0]
+        f.seek(-1, 1)
+        f.write(bytes([old | 0x80]))
+PY
+fi
 fsck.fat -nv "$tmp/part.img" > "$tmp/fsck.log" || { echo "$probe fsck.fat FAIL"; tail -n +20 "$tmp/fsck.log"; exit 1; }
+[[ $probe == FLUSHGAP ]] || exit 0
 run 0 0 'verify done' "$probe.EXE verify $args"

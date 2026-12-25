@@ -80,6 +80,7 @@ u32 sync_all(void);
 u32 flush_all(void);
 struct regs;
 int close_writes(const struct fnode *f);
+int driver_commit(struct regs *r, u32 h, u32 *keep, int *k);
 int commit(struct regs *r, u32 *keep, u32 devices, int *k);    /* kfsw32.c */
 int room_wait(struct regs *r, u32 *keep, u32 dev, u32 n);
 int commit_parts(struct regs *r, u32 *keep, u32 dev, int drive, int *k);

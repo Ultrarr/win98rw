@@ -77,6 +77,8 @@ static struct ih {
     u8 vm, who;                     /* the VM that opened it (its number + 1) and IFS_DOS, _W32 or _R0 */
     u8 locks;                       /* programs have locked ranges of it (another FSD's file) */
     u8 pages;                       /* fmap.c has it (one of refs) */
+    u8 wrote;                       /* written to since its last commit */
+    u32 opened;                     /* a number of this open */
     u32 fh, pos, size, mode;
     void *kf;                       /* kind 3 */
     struct fsvol *v;                /* kinds 1 and 2: the volume it is on */
@@ -362,6 +364,7 @@ static u32 calls;                   /* an FSD is at work (it may be waiting) */
 /* through the hooks; 0 or a DOS error */
 static int call(u32 fn, int id, u32 drive, struct ioreq *ir)
 {
+    fsd_settle();
     ir->error = 0;
     if (!ir->pid)
         ir->pid = pid_of(IFS_DOS);
@@ -489,6 +492,7 @@ static int mount(u32 d, int empty)
     v->removable = kind == 2;
     if (!v->removable && v->tried && vtd_ms() - v->tried < 2000)
         return 0;
+    fsd_settle();
     struct vrp *vr = ios_get_vrp(d);
     if (!vr)
         return 0;
@@ -656,6 +660,8 @@ void ifs_boot(void)
 
 /* --------------------------------------------------------------- handles */
 
+static u32 opens;
+
 static struct ih *ih_new(u32 d)
 {
     for (u32 i = 0; i < MAX_IH; i++)
@@ -663,6 +669,7 @@ static struct ih *ih_new(u32 d)
             memset(&ihs[i], 0, sizeof ihs[i]);
             ihs[i].drive = (u8)d;
             ihs[i].refs = 1;
+            ihs[i].opened = ++opens;
             ihs[i].vm = (u8)range_dos();
             ihs[i].who = IFS_DOS;
             return &ihs[i];
@@ -759,7 +766,7 @@ int ifs_open(const char *full, u32 mode, u32 action, u32 attr, int who, u32 *h, 
     return 0;
 }
 
-static void vol_flush(u32 d)
+void ifs_vol_flush(u32 d)
 {
     struct rq *q = rq_new(d);
     if (!q)
@@ -771,13 +778,15 @@ static void vol_flush(u32 d)
 
 /* A removable disk's operation ended: what it changed goes out now, the
  * disk may leave the drive at any time. Windows 98 waits, and loses the
- * file when the disk goes first. */
+ * file when the disk goes first. With a driver written for Windows 98 the
+ * others run meanwhile (fsdcall.c). */
 static void disk_done(struct fsvol *v)
 {
     u32 d = v->drive;
     if (!ivol[d].removable || ios_drive_cd(d) || ivol[d].v != v)
         return;
-    vol_flush(d);
+    if (fatfsd_is(v->vf) || !fsd_flush_soon(d))
+        ifs_vol_flush(d);
 }
 
 int ifs_rw(u32 h, u32 pos, void *buf, u32 n, int write, u32 *done)
@@ -800,6 +809,10 @@ int ifs_rw(u32 h, u32 pos, void *buf, u32 n, int write, u32 *done)
     ir.data = (u32)buf;
     ir.length = n;
     ir.pos = pos;
+    if (write) {
+        ih->wrote = 1;
+        ifs_unwritten();
+    }
     int e = call(write ? ih->hf.write : ih->hf.read, write ? IFSFN_WRITE : IFSFN_READ, ih->drive, &ir);
     if (write && n && (e == E_FULL || e == 0x70))
         return 0;                   /* the disk is full: a count of 0, as kfs.c's node_write */
@@ -1019,7 +1032,54 @@ int ifs_commit(u32 h)
     /* A provider with nothing to write (a CD-ROM's) may have no commit, or
      * one that answers "invalid function": not a failed write. */
     int k = mcall(ih, HM_COMMIT, IFSFN_COMMIT, &ir);
+    if (!k)
+        ih->wrote = 0;
     return k == 1 ? 0 : k;
+}
+
+/* ------------------------------------------- for fsdcall.c and its callers */
+
+int ifs_driver(u32 h)
+{
+    struct ih *ih = file_get(h);
+    return ih && !fatfsd_node(ih->hf.read, ih->fh) && !isofs_reads(ih->hf.read);
+}
+
+u32 ifs_opened(u32 h)
+{
+    struct ih *ih = file_get(h);
+    return ih ? ih->opened : 0;
+}
+
+/* A driver's commit ends when its requests do, and for an IDE disk of the
+ * kernel's that is when the data are in the kernel's cache: what follows
+ * is that disk's commit. */
+int ifs_ata(u32 h)
+{
+    struct ih *ih = file_get(h);
+    return ih ? ios_vrp_ata(ih->v->vrp) : -1;
+}
+
+static int close_writes(const struct ih *ih)
+{
+    return ih->kind == 1 && ih->wrote && ivol[ih->drive].removable && !ios_drive_cd(ih->drive) &&
+           !fatfsd_node(ih->hf.read, ih->fh);
+}
+
+int ifs_close_writes(u32 h)
+{
+    struct ih *ih = file_get(h);
+    return ih && ih->refs == 1 && close_writes(ih);
+}
+
+int ifs_unwritten(void)
+{
+    int any = fsd_parked() || fsd_unflushed();
+    for (u32 i = 0; i < MAX_IH && !any; i++)
+        any = close_writes(&ihs[i]);
+    if (any)
+        sched_hint.removable = 1;
+    return any;
 }
 
 /* ---------------------------------------------------- locked byte ranges
@@ -1127,6 +1187,7 @@ void ifs_page_put(u32 h)
 #define PID_PAGES 0x20000u
 int ifs_page_read(u32 h, u32 pos, void *buf, u32 n)
 {
+    fsd_settle();
     struct ih *ih = file_get(h);
     if (!ih || calls)
         return -1;
@@ -1162,6 +1223,7 @@ int ifs_ref(u32 h)
 
 int ifs_close(u32 h)
 {
+    fsd_settle();                   /* it may be a call for this very file */
     struct ih *ih = ih_get(h);
     if (!ih)
         return 6;
@@ -1185,6 +1247,8 @@ int ifs_close(u32 h)
         vol_release(ih->v);
     }
     ih->kind = 0;
+    if (ih->wrote)
+        removable_hint();
     return 0;
 }
 
@@ -1202,6 +1266,7 @@ void ifs_owner(u32 h, int who)
 u32 ifs_release(int who, u32 vm)
 {
     u32 n = 0;
+    fsd_client_gone(who >= 0 ? 0 : vm);
     for (u32 i = 0; i < MAX_IH; i++) {
         struct ih *ih = &ihs[i];
         if (!ih->kind || (who >= 0 ? ih->who != who : ih->who == IFS_R0 || ih->vm != vm))
@@ -1605,8 +1670,8 @@ int ifs_volinfo(u32 d, u32 *flags, u32 *lengths)
 void ifs_flush(void)
 {
     for (u32 d = 0; d < 26; d++)
-        if (ivol[d].v)
-            vol_flush(d);
+        if (ivol[d].v && (fatfsd_is(ivol[d].v->vf) || isofs_is(ivol[d].v->vf) || !fsd_flush_soon(d)))
+            ifs_vol_flush(d);
 }
 
 /* ------------------------------------------------------ blocking, events */
@@ -1622,6 +1687,12 @@ static void wake_out(u32 i)
     for (nwake--; i < nwake; i++)
         wakes[i] = wakes[i + 1];
 }
+
+/* A wakeup that came before its wait is kept for a driver whose request was
+ * over when IOS_SendCommand returned. VFAT looks first and does not wait
+ * then, so that wakeups are left over; when the next request with the same
+ * packet is really under way, its wait must not end by one of those. */
+void ifs_forget_wakes(void) { nwake = 0; }
 
 static int woken(u32 key)
 {
@@ -1650,8 +1721,10 @@ static void block(u32 key, int events)
             run_events();
         if (woken(key))
             break;
-        vm_tick_waits();
-        __asm__ volatile("sti\n hlt\n cli" ::: "memory");
+        if (!fsd_wait()) {
+            vm_tick_waits();
+            __asm__ volatile("sti\n hlt\n cli" ::: "memory");
+        }
         if (vtd_ms() - t0 > 30000) {
             kprintf("ifs: IFSMgr_Block(%p): no wakeup in 30 s\n", key);
             break;
@@ -1673,6 +1746,7 @@ static void c_wakeup(u32 key)
     if (nwake == MAX_WAKE)
         wake_out(0);                /* nobody waited for the oldest */
     wakes[nwake++] = key;
+    fsd_happened();
 }
 static void c_yield(void) { ios_poll(); }
 
@@ -1733,8 +1807,10 @@ static void run_events(void)
         memset(&evq[k].ir, 0, sizeof evq[k].ir);
         evq[k].used = 1;
         evq[k].ir.pid = range_dos();
+        vxd_events++;
         ((void (*)(u32, u32))e->func)((u32)e, (u32)&evq[k].ir);
         __asm__ volatile("cli; cld");
+        vxd_events--;
     }
     running = 0;
 }
@@ -1751,6 +1827,9 @@ static void c_complete_async(u32 pir) { c_wakeup(pir); }
 void ifs_timer(void)
 {
     run_events();
+    fsd_timer();
+    if (fsd_parked())
+        return;
     if (vols_left) {
         vols_left = 0;
         for (u32 i = 0; i < MAX_FSVOL; i++)

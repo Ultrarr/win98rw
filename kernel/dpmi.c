@@ -23,6 +23,7 @@
 #include "settings.h"
 #include "usb.h"
 #include "kfs.h"
+#include "ifs.h"
 #include "bootinfo.h"
 #include "../common/vendor/devices.h"
 #include "../common/vendor/drivers.h"

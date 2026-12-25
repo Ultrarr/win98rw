@@ -4354,7 +4354,7 @@ of three runs. [All numbers](bench/h02b-parts.json). Milliseconds.
 |---|---:|---:|---:|---:|---:|---:|
 | Flush of 1 MiB, USB disk | 1578 | 41 | 1592 | 2380 | 1588 | 1616 |
 | 20 times 512 bytes and a flush, USB disk | 3117 | 87 | 4210 | 5780 | 3799 | 3898 |
-| Flush of 1 MiB, removable USB disk through IFSMgr | 1589 | 39 | 1602 | 2322 | 1581 | 1608 |
+| Flush of 1 MiB, removable USB disk (see below) | 1589 | 39 | 1602 | 2322 | 1581 | 1608 |
 | Its close (`CloseHandle`), which writes 1 MiB | 1582 | 46 | 1594 | 2355 | 1575 | 1614 |
 | `CopyFile` of 1 MiB on it | 1605 | 50 | 1802 | 3099 | 1624 | 2064 |
 | Flush of 1 MiB, IDE disk through IFSMgr | 857 | 25 | 871 | 1456 | 785 | 814 |
@@ -4365,6 +4365,9 @@ of three runs. [All numbers](bench/h02b-parts.json). Milliseconds.
 | DOS with 8 MiB: four times 256 KiB and a commit | 964 | 42 | 1472 | 1794 | – | – |
 | DOS with 8 MiB: 1 MiB and a disk reset | 875 | 4 | 1372 | 1711 | – | – |
 
+- **The removable USB disk** was the kernel's own file system's in this measurement, not IFSMgr's: the script did not set
+  `W98RW_FATFSD=D` for it. It does since #PRNUM. Through IFSMgr and the kernel's FAT FSD a flush of 1 MiB next to the peer then takes 2319 ms
+  with a gap of 37, the close 2375 and 38, `CopyFile` 2721 and 86 (one run).
 - **The time next to a busy program grows** by up to 72% on USB disks and through IFSMgr. On main the other program got nothing
   during the flush, now it gets a turn after every part. Alone the flushes take 1 to 3% longer (256 KiB through IFSMgr 9%).
 - **Copying a file that was just written** on a removable disk takes 2.06 s in place of 1.62 alone. The close of
@@ -4381,6 +4384,51 @@ of three runs. [All numbers](bench/h02b-parts.json). Milliseconds.
   together 8 KiB of memory in use (5564 KiB). The disk buffers are where they were.
 - **Compatibility.** `check-kernel` and the groups `main`, `usb` and `system` of `test-qemu.sh` passed on the 486 build. WRITEC passed `write`,
   `verify` after a restart and `full`. Not run: a physical disk or stick.
+
+### A driver that waits: VFAT.VXD
+
+SE's VFAT.VXD serves D: behind IFSMgr, on a removable USB disk and on an IDE disk. The driver waits inside its
+calls, and nobody else ran meanwhile. Now [others do](cleanroom/ifsmgr.md#11-a-drivers-calls-on-a-stack-of-their-own).
+[flushgap.sh](testing/win32.md#pauses-while-files-are-flushed) with `VFAT=`, QEMU 8.2.2, plain 486, 20 MiB, 12 ms a seek and
+1536 KiB/s, main `1e53ded` and the change (#PRNUM), two runs each, 25 December 2026. [All numbers](bench/driver-stacks.json).
+Milliseconds, the longer of the two gaps and the mean of the times.
+
+| USB disk | Longest gap of the peer, main | Now | Time next to the peer, main | Now | Alone, main | Now |
+|---|---:|---:|---:|---:|---:|---:|
+| Flush of 256 KiB | 532 | 49 | 546 | 794 | 557 | 552 |
+| Writing 1 MiB | 646 | 29 | 1930 | 3117 | 1904 | 2100 |
+| Its flush | 222 | 25 | 232 | 182 | 242 | 142 |
+| `CloseHandle` after 1 MiB | 239 | 18 | 238 | 97 | 222 | 108 |
+| `CopyFile` of 1 MiB | 699 | 86 | 4200 | 5511 | 3504 | 3637 |
+| 20 times 512 bytes and a flush | 61 | 19 | 1110 | 1292 | 755 | 779 |
+| 12 small files made, read and deleted while another thread flushes | 356 | 83 | 8700 | 6046 | – | – |
+| DOS: four times 256 KiB and a commit | 2344 | 186 | 2866 | 3095 | – | – |
+| DOS: 20 times 512 bytes and a commit | 776 | 66 | 1254 | 1437 | – | – |
+| DOS: 1 MiB and a disk reset | 643 | 244 | 2797 | 3063 | – | – |
+
+| IDE disk | Main | Now | Windows 98 SE |
+|---|---:|---:|---:|
+| Flush of 256 KiB next to the peer, time and gap | 2, 2 | 236, 7 | 430, 10 |
+| Flush of 1 MiB, the same | 1, 1 | 782, 3 | 1473, 12 |
+| 20 times 512 bytes and a flush, the same | 3, 3 | 2243, 3 | 3791, 90 |
+| The file after the machine stopped | lost, `fsck.fat` finds errors | complete | – |
+
+- **On IDE a flush did nothing.** The data were in the kernel's cache when VFAT heard that they were written, and FlushFileBuffers
+  returned. Now it waits for the disk, as on SE.
+- **The time next to a busy program grows** for big writes, since that program now computes during them. Before it stood still.
+- **Next to a DOS program** the kernel holds nobody for longer than 25 ms, but the other programs share what the DOS
+  program leaves, so one of them waits up to 0.24 s for its turn.
+- **Order.** [FSDWAIT](testing/win32.md#callers-that-wait-for-a-file-system-driver) starts six threads that flush, two of them of higher priority. On USB
+  they end by priority, then in the order they came, after the one or two that had begun. SE does the same. On main each held the others, so they
+  ended in the order they started.
+- **Memory.** 24 callers at once take 190 to 300 KiB on USB and IDE, most of it their thread stacks, and give it back. Free memory falls by about
+  50 KiB for each crowd on main too. VFAT took 1.1 to 1.9 KiB of the 8 KiB stack.
+- **Checks.** `fatvol.sh` on FAT12 and FAT32 with 20 and 8 MiB and `volswap.sh` on FAT12, FAT16 and FAT32, both with VFAT.VXD, and
+  all seven parts of `diskfault.sh` passed. A first version flushed a removable disk only after the call had returned. `volswap.sh` pulled the disk out in between and
+  the new directory was missing.
+- **Not ours.** A start with ESDI_506.PDR, DISKTSD and VOLTRACK stops at the CD-ROM drive now and then when the host is busy: with six virtual machines on
+  four processors in 7 of 9 starts on main and 6 of 9 now.
+- Not run: a physical disk or stick.
 
 ### H02a handle races again
 

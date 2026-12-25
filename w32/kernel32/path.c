@@ -57,12 +57,12 @@ static BOOL path_op(u32 op, u32 ax, LPCSTR n, u32 wait)
 }
 
 __attribute__((noinline)) EXPORT BOOL WINAPI DeleteFileA(LPCSTR n) { return path_op(2, 0x4100, n, K32_WAITS()); }
-EXPORT BOOL WINAPI CreateDirectoryA(LPCSTR n, LPSECURITY_ATTRIBUTES sa)
+__attribute__((noinline)) EXPORT BOOL WINAPI CreateDirectoryA(LPCSTR n, LPSECURITY_ATTRIBUTES sa)
 {
     (void)sa;
     if (!tail_ok(n, 1))
         return FALSE;
-    if (path_op(3, 0x3900, n, 0))
+    if (path_op(3, 0x3900, n, K32_WAITS()))
         return TRUE;
     /* DOS says "access denied" for a name that exists; Win32 says so
      * (installers create every level of a path and skip that error) */
@@ -85,7 +85,7 @@ EXPORT BOOL WINAPI CreateDirectoryExA(LPCSTR like, LPCSTR n, LPSECURITY_ATTRIBUT
 
 /* DOS keeps a drive's current directory: it is not removed (error 10h,
  * ERROR_CURRENT_DIRECTORY), RemoveDirectory(".") included */
-EXPORT BOOL WINAPI RemoveDirectoryA(LPCSTR n)
+__attribute__((noinline)) EXPORT BOOL WINAPI RemoveDirectoryA(LPCSTR n)
 {
     if (!tail_ok(n, 1))
         return FALSE;
@@ -104,7 +104,7 @@ EXPORT BOOL WINAPI RemoveDirectoryA(LPCSTR n)
              !stricmp_(sf, sh)))
             return fail(ERROR_CURRENT_DIRECTORY);
     }
-    if (path_op(4, 0x3A00, n, 0))
+    if (path_op(4, 0x3A00, n, K32_WAITS()))
         return TRUE;
     if (n && name_tail(n) && GetLastError() == ERROR_FILE_NOT_FOUND)
         SETERR(ERROR_PATH_NOT_FOUND);
@@ -174,7 +174,7 @@ static DWORD move_err(u32 e, LPCSTR from, LPCSTR to)
     return dos_err(e);
 }
 
-EXPORT BOOL WINAPI MoveFileA(LPCSTR from, LPCSTR to)
+static BOOL move_file(LPCSTR from, LPCSTR to)
 {
     char a[KIO_PATH], b[KIO_PATH];
     static struct k32_lname ln;
@@ -214,6 +214,14 @@ EXPORT BOOL WINAPI MoveFileA(LPCSTR from, LPCSTR to)
     if (dos(&r))
         return fail(move_err(r.eax, from, to));
     return TRUE;
+}
+
+__attribute__((noinline)) EXPORT BOOL WINAPI MoveFileA(LPCSTR from, LPCSTR to)
+{
+    u32 wait = K32_WAITS();
+    BOOL ok = move_file(from, to);
+    FLUSH_BEHIND(wait);
+    return ok;
 }
 
 /* Windows 98 has no MOVEFILE_DELAY_UNTIL_REBOOT (setup programs use
@@ -397,11 +405,11 @@ struct kfind {
 #define KFIND_IFS 0x444E4649        /* the kernel's search on a file system driver's drive */
 struct find { u8 kio; u8 dta[43]; struct kfind k; char dir[260]; };  /* dir: for the long names (lfn.c) */
 
-EXPORT BOOL WINAPI SetFileAttributesA(LPCSTR name, DWORD attr)
+__attribute__((noinline)) EXPORT BOOL WINAPI SetFileAttributesA(LPCSTR name, DWORD attr)
 {
     u32 c = attr & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN |
                     FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE);
-    int e = kio_pathop(name, 1, &c, NULL, NULL, 0);
+    int e = kio_pathop(name, 1, &c, NULL, NULL, K32_WAITS());
     if (e >= 0)
         return no_error(dos_err((u32)e));
     if (no_floppy_b(name))
@@ -943,14 +951,20 @@ __attribute__((noinline)) EXPORT BOOL WINAPI FindNextFileA(HANDLE h, LPWIN32_FIN
     return TRUE;
 }
 
-EXPORT BOOL WINAPI FindClose(HANDLE h)
+__attribute__((noinline)) EXPORT BOOL WINAPI FindClose(HANDLE h)
 {
     struct hobj *o = h_get(h, H_FIND);
     if (!o)
         return FALSE;
     struct find *f = find_of(h);
-    if (f->kio && f->k.magic == KFIND_IFS && f->k.dir)
-        k32_vcall1(W98RW_FS_CLOSE, f->k.dir);   /* the driver's search ends */
+    if (f->kio && f->k.magic == KFIND_IFS && f->k.dir) {
+        u32 dir = f->k.dir;
+        f->k.dir = 0;
+        k32_vcall1(W98RW_FS_CLOSE | K32_WAITS(), dir);  /* the driver's search ends; others may run first */
+        if (!(o = h_get(h, H_FIND)))
+            return FALSE;
+        f = find_of(h);
+    }
     release(f);
     h_free(o);
     return TRUE;

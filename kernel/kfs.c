@@ -295,14 +295,19 @@ void node_put(struct fnode *f)
         kprintf("kfs: a closed file's directory entry could not be written\n");
     if ((f->flags & F_WROTE) && rm_sync(f->vol))
         kprintf("kfs: a closed file could not be written to the removable disk\n");
-    if ((f->flags & F_WROTE) && vols[f->vol].rm) {
-        sched_hint.removable = 0;
-        for (u32 i = 0; i < MAX_NODES; i++)
-            if (&nodes[i] != f && nodes[i].used && (nodes[i].flags & F_WROTE) && vols[nodes[i].vol].rm)
-                sched_hint.removable = 1;
-    }
     range_drop(&f->ranges, RANGE_ALL, RANGE_ALL);
     f->used = 0;
+    if ((f->flags & F_WROTE) && vols[f->vol].rm)
+        removable_hint();
+}
+
+/* KERNEL32 hears whether a close can have to write, or wait (CLOSE_AHEAD) */
+void removable_hint(void)
+{
+    int any = ifs_unwritten();
+    for (u32 i = 0; i < MAX_NODES && !any; i++)
+        any = nodes[i].used && (nodes[i].flags & F_WROTE) && vols[nodes[i].vol].rm;
+    sched_hint.removable = (u32)any;
 }
 
 /* a file of volume i is open */

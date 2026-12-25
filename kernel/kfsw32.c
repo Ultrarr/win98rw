@@ -210,10 +210,44 @@ int commit(struct regs *r, u32 *keep, u32 devices, int *k)
     return 0;
 }
 
+/* The commit of a file of another driver than the kernel's own, and then of
+ * the kernel's IDE disk under it, whose cache has what the driver wrote.
+ * As commit. */
+int driver_commit(struct regs *r, u32 h, u32 *keep, int *k)
+{
+    int dev;
+    if (kio_ctx.kind && *keep & BC_COMMIT)
+        dev = (int)BC_COMMIT_DEV(*keep);        /* made again: the handle may be closed by now */
+    else {
+        u32 got;
+        *keep = 0;
+        if (fsd_call(r, FSD_COMMIT, h, 0, NULL, 0, &got, k, NULL))
+            return 1;
+        if (*k || (dev = ifs_ata(h)) < 0)
+            return 0;
+    }
+    if (commit(r, keep, 1u << dev, k))
+        return 1;
+    if (*k)
+        *k = 0x1D;
+    return 0;
+}
+
 /* 42Dh on a handle of IFSMgr's: a file of our FAT FSD is written in parts
  * first, then the FSD gets its commit. As commit. */
 static int ifs_commit_parts(struct regs *r, u32 h, int *k)
 {
+    int again = fsd_has(FSD_COMMIT, h);
+    if (again || ifs_driver(h) || (kio_ctx.kind == KIO_THREAD && (r->ecx & (BC_COMMIT | BC_PARTS)) == BC_COMMIT)) {
+        if (r->edx == W98RW_COMMIT_CLOSE) {
+            u32 got;
+            if (again || ifs_close_writes(h) ? fsd_call(r, FSD_COMMIT, h, 0, NULL, 0, &got, k, NULL) : fsd_gate(r))
+                return 1;
+            *k = 0;                 /* the close tries again */
+            return 0;
+        }
+        return driver_commit(r, h, &r->ecx, k);
+    }
     void *node = ifs_node(h);
     int closing = r->edx == W98RW_COMMIT_CLOSE, dev = !node ? -1 : closing ? close_writes(node) : (int)vols[((struct fnode *)node)->vol].dev;
     if (kio_ctx.kind != KIO_THREAD)
@@ -377,7 +411,7 @@ static int seek(struct regs *r, u32 *pos, u32 size)
 }
 
 /* the vendor API on an FSD's drives and handles: 1 if done */
-static int ifs_vendor(struct regs *r, u32 base)
+static int ifs_vendor_op(struct regs *r, u32 base)
 {
     char a[260], b[260];            /* long names here (the kernel's own drives take 8.3 paths) */
     u32 h = r->ebx;
@@ -408,6 +442,12 @@ static int ifs_vendor(struct regs *r, u32 base)
         break;
     case W98RW_FS_COMMIT:
         if (!byh) {
+            if (!r->ebx && r->edx == W98RW_COMMIT_CLOSE) {      /* what calls left (FLUSH_BEHIND) */
+                if (fsd_gate(r))
+                    return 1;
+                r->eax = 0;
+                return 1;
+            }
             if (!r->ebx)
                 ifs_flush();
             return 0;
@@ -421,6 +461,10 @@ static int ifs_vendor(struct regs *r, u32 base)
     default:
         return 0;
     }
+    /* a file system driver at work on another's call comes first; reads,
+     * writes and commits look for themselves */
+    if (r->eax != W98RW_FS_READ && r->eax != W98RW_FS_WRITE && r->eax != W98RW_FS_COMMIT && fsd_gate(r))
+        return 1;
     switch (r->eax) {
     case W98RW_FS_OPEN:
         if (path_device(a)) {
@@ -437,18 +481,30 @@ static int ifs_vendor(struct regs *r, u32 base)
         break;
     case W98RW_FS_READ: case W98RW_FS_WRITE: {
         u32 n = r->ecx, p = base + r->esi, done = 0, *pos = ifs_pos(h);
-        int wr = r->eax == W98RW_FS_WRITE;
-        if (wr)
-            r->ecx = 0;
+        int wr = r->eax == W98RW_FS_WRITE, ran;
         if (!pos) {
+            if (wr)
+                r->ecx = 0;
             k = E_HANDLE;
             break;
         }
         if (!mm_user_ok(p, n, !wr)) {
+            if (wr)
+                r->ecx = 0;
             k = W98RW_E_BUFFER;
             break;
         }
-        if (!wr)
+        if (ifs_driver(h)) {
+            if (fsd_call(r, wr ? FSD_WRITE : FSD_READ, h, *pos, (void *)p, n, &done, &k, &ran))
+                return 1;
+            r->ecx = done;
+            if (ran)
+                r->edx = 1;         /* the others ran while it waited (KERNEL32) */
+            break;
+        }
+        if (wr)
+            r->ecx = 0;
+        else
             KIO_GATE(r, ifs_probe_rw(h, *pos, n), return 1);
         k = ifs_rw(h, *pos, (void *)p, n, wr, &done);
         *pos += done;
@@ -592,6 +648,20 @@ static int ifs_vendor(struct regs *r, u32 base)
     }
     r->eax = (u32)k;
     return 1;
+}
+
+static int ifs_vendor(struct regs *r, u32 base)
+{
+    u32 op = r->eax;
+    int k;
+    if (op == W98RW_FS_READ || op == W98RW_FS_WRITE)
+        return ifs_vendor_op(r, base);
+    if (fsd_flushed(r, &k))
+        return k;
+    struct regs in = *r;
+    fsd_flush_begin(1);
+    k = ifs_vendor_op(r, base);
+    return fsd_flush_end(r, &in, k);
 }
 
 #ifdef KFS_WAIT_TRACE
