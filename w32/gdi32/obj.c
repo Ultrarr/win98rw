@@ -707,8 +707,19 @@ static HDC dc_new(struct surf *s, int type)
     return h;
 }
 
+/* The screen is the only device: "DISPLAY", or the name EnumDisplayDevices
+ * gives, as the driver or, without a driver, as the device. A printer's
+ * names give no DC (docs/cleanroom/no-printer.md). */
 EXPORT HDC WINAPI CreateDCA(LPCSTR drv, LPCSTR dev, LPCSTR out, const DEVMODEA *dm)
 {
+    const char *name = drv ? drv : dev;
+    if (!name)
+        return NULL;
+    if (stricmp_(name, "\\\\.\\DISPLAY1") && (!drv || stricmp_(drv, "DISPLAY"))) {
+        if (drv && stricmp_(drv, "WINSPOOL"))
+            SetLastError(ERROR_FILE_NOT_FOUND);     /* no such driver */
+        return NULL;
+    }
     disp_init();
     return dc_new(&screen, O_DC);
 }

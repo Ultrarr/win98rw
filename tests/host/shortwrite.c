@@ -295,6 +295,69 @@ static void random_files(int type)
     bc_drop(0);
 }
 
+/* fat_dir_next passes over the names that cannot match four letters at a
+ * time: what it finds, and where a long name begins, is what looking at each
+ * entry finds. Few letters, so that parts of names agree. */
+static u8 letter(void) { return (u8)"AB 1"[pick(4)]; }
+static void names(void)
+{
+    for (u32 round = 0; round < 4000; round++) {
+        memset(medium, 0, sizeof medium);
+        vols[0] = (struct vol){ .type = 16, .spc = 4, .shift = 2, .fat = 1, .fatsz = 1,
+            .nfats = 2, .mirror = 1, .root = 3, .rootn = 64, .data = 7, .nclus = CLUSTERS,
+            .hint = 2, .freec = CLUSTERS };
+        u8 *dir = medium + 3 * 512;
+        const u32 used = pick(65);
+        for (u32 i = 0; i < used; i++) {
+            u8 *d = dir + i * 32;
+            const u32 kind = pick(8);
+            for (u32 k = 0; k < 11; k++)
+                d[k] = k < 8 && k != 4 && k != 0 ? 'A' : letter();
+            d[11] = kind == 0 ? A_LFN : kind == 1 ? A_DIR : kind == 2 ? A_VOL : kind == 3 ? A_HID : 0x20;
+            if (kind == 0)
+                d[0] = (u8)(pick(2) ? 0x41 : 0x01);
+            else if (kind == 4 || !d[0])
+                d[0] = 0xE5;
+        }
+        u8 want[11];
+        for (u32 k = 0; k < 11; k++)
+            want[k] = k < 8 && k != 4 && k != 0 ? 'A' : letter();
+        if (!pick(3))
+            want[pick(11)] = '?';
+        const u8 attr = pick(2) ? A_HID | A_SYS | A_DIR : 0;
+        u32 idx = 0, i = 0;
+        for (;;) {
+            struct dirent e;
+            struct dpos at;
+            const int k = fat_dir_next(&vols[0], 0, &idx, want, attr, &e, &at);
+            u32 lfn = ~0u;
+            for (; i < 64 && dir[i * 32]; i++) {
+                const u8 *d = dir + i * 32;
+                int same = 1;
+                if (d[0] != 0xE5 && (d[11] & 0x3F) == A_LFN) {
+                    if (lfn == ~0u || d[0] & 0x40)
+                        lfn = i;
+                    continue;
+                }
+                for (u32 c = 0; c < 11; c++)
+                    same &= want[c] == '?' || want[c] == d[c];
+                if (d[0] != 0xE5 && same && fat_attr_ok(d[11], attr))
+                    break;
+                lfn = ~0u;
+            }
+            if (i == 64 || !dir[i * 32]) {
+                assert(k == E_NOMORE && idx == i);
+                break;
+            }
+            assert(!k && idx == i + 1 && !memcmp(&e, dir + i * 32, 32));
+            assert(at.idx == i && at.off == i % 16 * 32 && at.sec == 3 + i / 16 && at.lfn == (lfn == ~0u ? i : lfn));
+            i++;
+        }
+        assert(!pins);
+        bc_drop(0);
+    }
+}
+
 int main(void)
 {
     bc_init();
@@ -310,6 +373,8 @@ int main(void)
     table();
     random_files(16);
     random_files(32);
+    names();
+    puts("shortwrite: names in a directory: PASS");
     puts("shortwrite: random files on FAT16 and FAT32: PASS");
     puts("shortwrite: append, failed extension, overwrite, unreadable directory and FAT: PASS");
     return 0;

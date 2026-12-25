@@ -112,7 +112,8 @@ the start-up check) and has the chip give them the text's colours, with the
 background in the same pass or without one. So the processor writes a 1/8
 of the pixels, reads none back from the video memory, and a string's
 background is never on the screen without its text. Text that lies wholly in one
-visible rectangle, as most does, takes a shorter way there (`text_plain`).
+visible rectangle, as most does, takes a shorter way there (`text_plain`), and up to 32 pixels wide
+a shorter one still (`plain_short`).
 
 Where there is no such chip (another one, a bitmap, `W98RW_ACCEL=0`), the
 same bits become whole dwords with the CPU if the background is drawn too;

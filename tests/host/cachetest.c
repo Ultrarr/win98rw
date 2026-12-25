@@ -462,6 +462,31 @@ static u32 pick(u32 n)
     return (random_state >> 16) % n;
 }
 
+/* sort_list: nothing, one entry, stretches up and down, any order */
+static void sorting(void)
+{
+    static u32 x[SECTORS], tmp[SECTORS];
+    static u8 seen[SECTORS + 1];
+    u32 most = nbcb < SECTORS ? nbcb : SECTORS;
+    for (u32 round = 0; round < 3000; round++) {
+        u32 n = round < 4 ? round : pick(most + 1), piece = 1 + pick(n + 1), kind = pick(3);
+        memset(seen, 0, sizeof seen);
+        for (u32 i = 0; i < n; i++)
+            x[i] = i + 1;
+        for (u32 i = 0; i < n && kind; i++) {   /* pieces of it change places, or all of it does */
+            u32 j = kind == 1 ? (i / piece * piece + piece - 1 - i % piece) : pick(n);
+            if (j < n && (kind == 2 || j > i)) {
+                u32 t = x[i]; x[i] = x[j]; x[j] = t;
+            }
+        }
+        sort_list(x, n, tmp);
+        for (u32 i = 0; i < n; i++) {
+            assert(!i || !before(x[i], x[i - 1]));
+            assert(x[i] && x[i] <= n && !seen[x[i]]++);
+        }
+    }
+}
+
 static void commits(void)
 {
     static u32 written[2][SECTORS];
@@ -743,6 +768,7 @@ int main(void)
     assert(bc_capacity() == 256);
     borrow();
     commits();
+    sorting();
     puts("cachetest: borrowed memory: PASS");
     return 0;
 }
@@ -788,6 +814,7 @@ int main(void)
     bc_put(other);
     assert(!pins);
     commits();
+    sorting();
     puts("cachetest: direct, synchronous and background writes, retry, drive flush, held sectors: PASS");
     return 0;
 }

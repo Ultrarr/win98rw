@@ -1,5 +1,4 @@
-# 486.out, phases 1-1: 342 functions
-AreFileApisANSI
+# 486.out, phases 1-1: 339 functions
 CloseHandle
 CreateDirectoryA
 CreateFileA
@@ -55,7 +54,6 @@ SetLastError
 SetThreadPriority
 SizeofResource
 Sleep
-SystemTimeToFileTime
 VirtualQuery
 W98RW_AddIdleHook
 W98RW_ApmVersion
@@ -108,7 +106,6 @@ compare_shut
 con_display
 con_handle
 con_init
-con_obj
 con_setup
 con_std
 conv_result
@@ -129,7 +126,6 @@ dec_text
 dll_notify
 dos
 dos_err
-dos_fields
 dos_to_ft
 dpmi_alloc
 dpmi_free
@@ -148,6 +144,7 @@ f_close
 fail
 fail_all
 file_closed
+file_obj
 file_times
 find
 find_entry
@@ -201,7 +198,6 @@ k32_trace_on
 k32_vcall
 k32_wait
 k32_wake
-kclock
 kernel_wait
 key_shut
 kfind_to_find
@@ -253,6 +249,7 @@ nls_load
 nls_name_from_dos
 nls_name_to_dos
 nls_open_code
+nls_open_end
 no_error
 no_floppy_b
 obj_release
@@ -303,7 +300,6 @@ run_hooks
 search_program
 shared_alloc_as
 skip_blanks
-slot_is
 slot_open
 src_close
 src_open
@@ -335,13 +331,14 @@ use_of
 use_shared_depth
 va_aligned
 va_block
+vendor_clock
 vlog
 vsnprintf_
 w_to_sb
 watch_touch
 write_file
 xb_put_name
-# 486.out, phases 2-63: 63 functions
+# 486.out, phases 2-63: 64 functions
 ExitProcess
 FileTimeToLocalFileTime
 FileTimeToSystemTime
@@ -372,6 +369,7 @@ dbg_process_exit
 dbg_thread_gone
 dec_read
 disk_space
+dosvm_proc_end
 end_ahead
 end_fn
 heirs_end
@@ -406,6 +404,7 @@ thunk_proc_end
 wait_objs
 wake_one
 # loadgap.out, phases 0-63: 71 functions
+AddAtomA
 CreateEventA
 CreateFileMappingA
 ExitThread
@@ -455,7 +454,6 @@ mod_drop
 mod_free
 name83
 name_fits
-nls_open_end
 obj_addref
 obj_create
 obj_has_name

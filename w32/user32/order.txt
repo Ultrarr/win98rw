@@ -1,4 +1,4 @@
-# 486.out, phases 1-1: 291 functions
+# 486.out, phases 1-1: 293 functions
 AppendMenuA
 BeginPaint
 CreateIconFromResourceEx
@@ -115,7 +115,9 @@ find_string
 fix_exstyle
 from_point
 gdi_link
+gdi_share
 group_root
+handle_of
 has_bar
 hit_test
 hkl_of
@@ -290,7 +292,7 @@ wsend_async
 wsend_x
 wsprintfA
 wvsprintfA
-# 486.out, phases 2-63: 85 functions
+# 486.out, phases 2-63: 86 functions
 DestroyWindow
 FrameRect
 GetWindow
@@ -320,6 +322,7 @@ clip_end
 clip_window_gone
 colours_end
 cut_end
+dc_regions_end
 dde_window_gone
 ddeml_end
 ddeml_window_gone
@@ -376,7 +379,7 @@ window_sign
 xanswer
 xput
 xsend
-# loadgap.out, phases 0-63: 16 functions
+# loadgap.out, phases 0-63: 17 functions
 DdeCreateStringHandleA
 DdeInitializeA
 DdeNameService
@@ -393,5 +396,6 @@ inst_get
 inst_need
 letter_width
 name_broadcast
+xtoo_long
 # starts.out, phases 0-63: 0 functions
 

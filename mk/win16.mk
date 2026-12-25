@@ -71,7 +71,8 @@ $(eval $(call w16disp,W16CRASH,-DCRASH))
 # Yamaha DS-XG driver), what DIBENG's DIB_SetPaletteExt does with a display
 # driver's colours (DIBPROBE) and the VDD's PM API replies to functions 85h,
 # BFh and 8Dh (VDDPROBE, C06d); LFNPROBE: the long file name functions of
-# INT 21h, which W16TEST runs too
+# INT 21h, which W16TEST runs too; NODEV16: printing and ports without a
+# printer and a modem, which W16TEST runs as well
 probe16 = $(call ow,$1.EXE,tools/$2/$2.c,-bt=windows -ml -3 -zW -we,windows,$3)
 $(eval $(call probe16,VDSPROBE,vdsprobe,import K_REGOPENKEY KERNEL.217 import K_REGENUMKEY KERNEL.216 \
 	import K_REGQUERYVALUEEX KERNEL.225 import K_REGCLOSEKEY KERNEL.220))
@@ -79,6 +80,8 @@ $(eval $(call probe16,DOSPROBE,dosprobe))
 $(eval $(call probe16,DIBPROBE,dibprobe))
 $(eval $(call probe16,LFNPROBE,lfnprobe))
 $(B)/LFNPROBE.EXE: tools/lfnprobe/lfnref.h
+$(eval $(call probe16,NODEV16,nodev16,import PRINTDLG COMMDLG.20 import COMMDLGEXTENDEDERROR COMMDLG.26))
+$(B)/NODEV16.EXE: tools/nodev16/nodevref.h
 $(eval $(call probe16,VDDPROBE,vddprobe))
 # The times of an open file, INT 21h AH=57h (docs/cleanroom/lfn.md): one
 # source, a Win16 and a DOS program

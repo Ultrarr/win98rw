@@ -243,7 +243,9 @@ its channel stays with the BIOS.
   - A held sector moves into the cache proper. If a round of the
     write-back is under way, it then does not count for a commit (section
     10): the sector may have moved to a place the round has passed.
-- The sorted list has room for as many entries as the cache proper. With
+- The sorted list has room for as many entries as the cache proper. It is
+  sorted by merging the stretches already in order, so sectors written one
+  after another cost one pass. With
   borrowed memory a round takes several lists, since sorting thousands of
   entries would hold the timer interrupt too long.
 - While programs read the disk (a read in the last 100 ms), the

@@ -4,9 +4,9 @@
  * files in the 16-bit layout), LZEXPAND (files packed by COMPRESS.EXE),
  * SHELL (its registry entries and ShellExecute), OLE2NLS (locale
  * queries), KEYBOARD (character set conversion and key mapping) and
- * COMMDLG (the file dialogs and GetFileTitle). Each entry we lack is a
- * stub that logs its name (spec16.c). Specification:
- * docs/cleanroom/win16-thunks.md, section 7.
+ * COMMDLG (the file dialogs and GetFileTitle; PrintDlg is in nodev16.c).
+ * Each entry we lack is a stub that logs its name (spec16.c).
+ * Specification: docs/cleanroom/win16-thunks.md, section 7.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "api16.h"
 #include <prsht.h>
@@ -731,6 +731,7 @@ static u32 file_dialog(struct w16frame *f, int save)
     n.lpstrDefExt = (LPCSTR)w16_lin(*(u32 *)(o + 56));
     BOOL ok = save ? CALL("COMDLG32.DLL", BOOL, GetSaveFileNameA, (LPOPENFILENAMEA), &n)
                    : CALL("COMDLG32.DLL", BOOL, GetOpenFileNameA, (LPOPENFILENAMEA), &n);
+    w16_cderr = CALL("COMDLG32.DLL", DWORD, CommDlgExtendedError, (void));
     *(u32 *)(o + 20) = n.nFilterIndex;
     *(u32 *)(o + 48) = (*(u32 *)(o + 48) & (OFN_ENABLEHOOK | OFN_ENABLETEMPLATE | OFN_ENABLETEMPLATEHANDLE)) | n.Flags;
     *(u16 *)(o + 52) = n.nFileOffset;
@@ -750,6 +751,8 @@ static u32 GetFileTitle16(struct w16frame *f)  /* (file, buffer, size) */
 static const struct w16entry commdlg_e[] = {
     { 1, 4, "GetOpenFileName", GetOpenFileName16, 0 },
     { 2, 4, "GetSaveFileName", GetSaveFileName16, 0 },
+    { 20, 4, "PrintDlg", PrintDlg16, 0 },                     /* nodev16.c */
+    { 26, 0, "CommDlgExtendedError", CommDlgExtendedError16, 0 },
     { 27, 10, "GetFileTitle", GetFileTitle16, 0 },
 };
 const struct w16builtin w16_commdlg = BUILTIN("COMMDLG", commdlg_e);

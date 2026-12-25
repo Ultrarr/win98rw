@@ -94,7 +94,7 @@ static void unlock(void) { __sync_lock_release(&lock_word); }
 
 /* ------------------------------------------------------- the table */
 
-static int fits(DWORD off, DWORD pitch, int wbytes, int h)
+static inline __attribute__((always_inline)) int fits_in(DWORD off, DWORD pitch, int wbytes, int h)
 {
     if (wbytes <= 0 || h <= 0 || (DWORD)wbytes > acc.max_wbytes || (DWORD)h > acc.max_h ||
         pitch > acc.max_pitch || pitch < (DWORD)wbytes)
@@ -103,6 +103,7 @@ static int fits(DWORD off, DWORD pitch, int wbytes, int h)
     const DWORD span = (DWORD)(h - 1) * pitch + (DWORD)wbytes;
     return off <= acc.vram_size && span <= acc.vram_size - off;
 }
+static __attribute__((noinline)) int fits(DWORD off, DWORD pitch, int wbytes, int h) { return fits_in(off, pitch, wbytes, h); }
 
 static int vlb_active, pci_video;
 static int tested;                  /* selftest done */
@@ -569,7 +570,7 @@ EXPORT void WINAPI W98RW_GdiScreenAway(void)
 /* where screen pixel (x, y) is in the card's memory; 0 if the screen is
  * not there (DirectDraw has the display: GDI draws into a shadow) */
 static inline int screen_bypp(void) { return (screen.bpp + 7) >> 3; }
-static int screen_off(int x, int y, DWORD *off)
+static inline __attribute__((always_inline)) int screen_at(int x, int y, DWORD *off)
 {
     if (!accel_on || drv_on || dd_owned || screen_away || !screen.is_screen || screen.bits < acc.vram ||
         screen.bits >= acc.vram + acc.vram_size)
@@ -577,6 +578,7 @@ static int screen_off(int x, int y, DWORD *off)
     *off = (DWORD)(screen.bits - acc.vram) + (DWORD)y * (DWORD)screen.pitch + (DWORD)x * (DWORD)screen_bypp();
     return 1;
 }
+static __attribute__((noinline)) int screen_off(int x, int y, DWORD *off) { return screen_at(x, y, off); }
 
 int accel_fill(const RECT *r, u32 v)
 {
@@ -620,7 +622,7 @@ int accel_expand(int x, int y, int w, int h, const u8 *rows, int pitch, u32 fg, 
 {
     const int bypp = screen_bypp(), bytes = (w + 7) >> 3;
     DWORD off;
-    if (!screen_off(x, y, &off) || !fits(off, (DWORD)screen.pitch, w * bypp, h) || bytes * h > ACCEL_ROWS_BYTES)
+    if (!screen_at(x, y, &off) || !fits_in(off, (DWORD)screen.pitch, w * bypp, h) || bytes * h > ACCEL_ROWS_BYTES)
         return 0;
     lock();
     const int ok = accel_on && tested && scratch && ops.expand_bpp >> bypp & 1;
@@ -628,7 +630,12 @@ int accel_expand(int x, int y, int w, int h, const u8 *rows, int pitch, u32 fg, 
         sync_locked();                  /* the last text's bits have been read */
         u8 *to = acc.vram + acc.vram_size;
         /* what is written past a row's end is the next one's */
-        if (bytes <= 4)
+        const int all = pitch == bytes ? bytes * h : bytes; /* rows that follow each other: at once */
+        if (all > bytes) {
+            const u32 *from = (const u32 *)rows, *const past = (const u32 *)(rows + all);
+            for (; from < past; to += 4)
+                *(volatile u32 *)to = *from++;
+        } else if (bytes <= 4)
             for (int r = h; ; to += bytes, rows += pitch) {
                 *(volatile u32 *)to = *(const u32 *)rows;
                 if (!--r)

@@ -43,6 +43,8 @@ void cd_error(DWORD e);                 /* for CommDlgExtendedError */
 #define IDS_FONTS       1046
 #define IDS_TRUETYPE    1047
 #define IDS_SCREENFONT  1048
+#define IDS_PRINTERR    1049
+#define IDS_NOPRINTER   1050
 
 /* one Open or Save As dialog (filedlg.c, olddlg.c) */
 struct fd {
