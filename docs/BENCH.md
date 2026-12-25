@@ -959,7 +959,8 @@ WAITPROB, median / worst in ms (`wait-slow`, 1 MiB/s):
   a burst pass. Without the limit (`wait-fast`) `main` takes 50 ms and the start 119.
 - **A small flush** took 275, 125 and 151 ms once in each of the three
   profiles on `main`, with a peer gap of at most 4 ms. The start had 8 ms at worst.
-  Only the caller waits. Watch this row in the next series.
+  Only the caller waits. The time is the [host's](#the-host-behind-a-flush), not the system's,
+  and so are the 197 ms of a large flush in `wait-plain`.
 - **Loading a DLL again** takes 0.40 ms against 0.28, and the longest gap
   grew from 13 to 21 ms. It is the same in all four profiles. Both are far
   below the 169 and 27 ms of the local series, so compare this row only within
@@ -983,6 +984,49 @@ Wine's 124 tests passed. [Full on `ce08798`](https://github.com/Ultrarr/win98rw/
 had passed every guest group too but failed 3 of the 124 Wine tests, a
 state of that revision. The 86Box checks and the NFS II SE race below do not
 depend on QEMU and were not repeated.
+
+### The host behind a flush
+
+`FlushFileBuffers` ends with a FLUSH CACHE to the drive. QEMU answers it
+only after `fdatasync` on the image, which on a host that is writing something else waits for
+that too. The I09 job had unpacked both builds just before, and its four long flushes
+fell between 22:39 and 22:40, one to two minutes later. So the pauses of 125 to 275 ms are the host's.
+Checked on 24 December 2026.
+
+GitHub's runner and the pinned QEMU, 79 boots of `WAITPROBE=1 DISKBG_BPS=0` on the
+486 with TSC, with `fdatasync` timed in the QEMU process and files of 200 MB written beside it
+([run](https://github.com/Ultrarr/win98rw/actions/runs/51689857132)). Flush of 32 KiB, ms:
+
+| Host | Build, drive | Boots | Median | Longest | Over 50 |
+|---|---|---:|---:|---:|---:|
+| Writing | `main` | 28 | 8.5 | 233 | 12 |
+| Writing | Start | 28 | 8.5 | 167 | 13 |
+| Writing | `main`, drive ignores FLUSH CACHE | 14 | 4.5 | 5 | 0 |
+| Quiet | `main` | 3 | 4 | 6 | 0 |
+| Quiet | Start | 3 | 3 | 4 | 0 |
+| Quiet | `main`, drive ignores FLUSH CACHE | 3 | 4 | 4 | 0 |
+
+- **Each long flush is one `fdatasync`.** On `main` the guest's time was the host's
+  plus 3 to 8 ms in all 31 boots. Whenever `fdatasync` took under 5 ms, the flush took at most 7. The flush of 2 MiB
+  went from 44 to 162–258 ms in the same way.
+- **The starting point is no better.** Its samples in I09 came out quick by chance.
+  Its clock lost time while the kernel waited ([#568](https://github.com/Ultrarr/win98rw/pull/568)), so it shows less than the host took.
+- **A quiet host** gave no long flush in [46 boots](https://github.com/Ultrarr/win98rw/actions/runs/51688463731), 11 ms at worst.
+- **300 flushes in one boot** on another busy host, QEMU 8.2.2, two VMs at once: up to 86 ms with
+  `fdatasync` up to 82 ms, and 12 ms at worst in the VM whose drive ignores FLUSH CACHE. Three VMs on a quiet host: 900
+  flushes, 10 ms at worst.
+- **Windows 98 SE** (QuickInstall micro, the same probe, plain 486, 20 MiB) sent no FLUSH CACHE in
+  a boot with 20 small flushes, so the host never holds it up. With `fdatasync` slowed to
+  200 ms, win98rw took 199 to 205 ms for each of its 20 flushes. SE took 19 to 251 ms, and 16 to 216 without the
+  delay: that is its own start-up, during which the probe runs. SE leaves the data in the drive's cache,
+  where a power cut loses it. win98rw keeps the command.
+
+[diskbg.sh](testing/win32.md#replaying-the-stage-0-probes), `cdpage.sh` and `wndgap.sh` now give QEMU their copy of the disk with
+`cache=unsafe`: the guest sends the same commands and QEMU answers FLUSH CACHE at once.
+`flushgap.sh` and `loadgap.sh` were never affected, as `faultdisk.py` does not write
+out either, and neither was `bench.sh`, whose changes go to a temporary overlay. The delays of
+[request 7](#h02b-request-7) are not explained by this: that is a write
+without a FLUSH CACHE.
 
 ### I09 on 86Box
 

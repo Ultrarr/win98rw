@@ -3,7 +3,8 @@
  * process counts and a high-priority thread sleeps 10 ms at a time, as in
  * LOADGAP. Then what a flush does to its file when others write, close,
  * reopen or end the caller meanwhile. "FLUSHGAP verify" reads the files
- * after a restart. Run through scripts/flushgap.sh on a disposable disk. */
+ * after a restart. "FLUSHGAP small" only times 100 flushes of 32 KiB. Run
+ * through scripts/flushgap.sh on a disposable disk. */
 #include <windows.h>
 #define GAP "FLUSHGAP"
 #include "gap.h"
@@ -93,6 +94,38 @@ static void small(void)
     }
     timed("small-commits", t);
     CloseHandle(h);
+}
+
+/* A small file written over and flushed again and again, each flush by
+ * itself: the middle one, the longest and how many took more than 50 ms.
+ * One flush is several requests to the disk, and a caller that comes back
+ * late from each of them loses that much every time. */
+#define COMMITS 100
+static void commits(void)
+{
+    static DWORD ms[COMMITS];
+    DWORD late50 = 0;
+    char line[160];
+    HANDLE h = file("C:\\FGAGAIN.DAT", CREATE_ALWAYS);
+    fill(10);
+    DWORD all = start_timing();
+    for (int i = 0; i < COMMITS; i++) {
+        SetFilePointer(h, 0, NULL, FILE_BEGIN);
+        put(h, 32768, 32768);
+        DWORD t = GetTickCount();
+        check(FlushFileBuffers(h), "flush");
+        DWORD one = since(GetTickCount(), t);
+        late50 += one > 50;
+        int k = i;
+        for (; k && ms[k - 1] > one; k--)
+            ms[k] = ms[k - 1];
+        ms[k] = one;
+    }
+    timed("32k-flushes", all);
+    CloseHandle(h);
+    wsprintfA(line, "FLUSHGAP %s32k-flush median_ms=%lu p90_ms=%lu worst_ms=%lu over_50=%lu of=%lu\r\n",
+              alone ? "alone " : "", ms[COMMITS / 2], ms[COMMITS * 9 / 10], ms[COMMITS - 1], late50, (DWORD)COMMITS);
+    debug_out(line);
 }
 
 /* ------------------------------------------- others during a flush */
@@ -281,10 +314,20 @@ void WINAPI start(void)
     debug_out("FLUSHGAP start\r\n");
     fill(0);
     Sleep(3000);                /* the desktop has settled */
+    int only = option("small");     /* the small files alone */
     alone = 1;
-    timings();
+    if (only)
+        commits();
+    else
+        timings();
     alone = 0;
     gap_start();
+    if (only) {
+        commits();
+        gap_stop();
+        debug_out("FLUSHGAP done\r\n");
+        ExitProcess(0);
+    }
     DWORD t = start_timing();
     Sleep(250);
     timed("idle", t);

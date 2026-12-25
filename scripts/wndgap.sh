@@ -24,7 +24,7 @@ fi
 probe_in_shell "$probe.EXE${ARGS:+ $ARGS}"
 probe_autoexec /T
 icount=${ICOUNT-5}
-timed "$machine_cpu" "$machine_ram" "$icount" "$log" -drive "$ide,file=$img"
+timed "$machine_cpu" "$machine_ram" "$icount" "$log" -drive "$disk"
 until_line "${LIMIT:-180}" "^$probe:? (done|FAIL)|panic:"
 stop
 printf '%sCFG cpu=%s ram=%s icount=%s\n' "$probe" "$machine_cpu" "$machine_ram" "$icount"
