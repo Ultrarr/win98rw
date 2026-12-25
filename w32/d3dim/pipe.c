@@ -43,6 +43,7 @@ void pipe_free(struct device *d)
     mem_free(d->tl);
     mem_free(d->clipc);
     mem_free(d->idx);
+    mem_free(d->ridx);
 }
 
 static BYTE *cmd_space(struct device *d, DWORD len)
@@ -698,7 +699,7 @@ static void copy_tl(struct device *d, const struct vsrc *s, DWORD nv)
  * 98 SE does: at the viewport, and in depth only with a depth buffer.
  * There z = 1 is outside, so that a flat polygon in the far plane is not
  * drawn (D3DPROBE, "far"). < 0: nothing is left, 0: nothing to clip. */
-static int clip_tl(struct device *d, const struct vsrc *s, DWORD nv)
+static int clip_tl(struct device *d, const struct vsrc *s, DWORD nv, const WORD *idx, DWORD ni)
 {
     struct tlv v;
     WORD all = 0xFFFF, any = 0;
@@ -707,13 +708,81 @@ static int clip_tl(struct device *d, const struct vsrc *s, DWORD nv)
     for (DWORD i = 0; i < nv; i++) {
         memcpy(&v, s->pos + i * s->pos_s, 16);
         WORD c = geom_screen_code(&v, (float)d->vp.dwX, (float)d->vp.dwY, x1, y1, depth);
+        d->clipc[i] = c;
+        if (idx)
+            continue;
         if (!(v.rhw > 0))
             return 0;                   /* no way back to clip space */
-        d->clipc[i] = c;
         all &= c;
         any |= c;
     }
+    /* the vertices between the indexed ones may hold anything */
+    for (DWORD i = 0; idx && i < ni; i++) {
+        memcpy(&v, s->pos + idx[i] * s->pos_s, 16);
+        if (!(v.rhw > 0))
+            return 0;
+        all &= d->clipc[idx[i]];
+        any |= d->clipc[idx[i]];
+    }
     return all ? -1 : any != 0;
+}
+
+/* Leave out the vertices before the first indexed one and after the last.
+ * Half-Life draws two triangles at a time from a buffer of 32768 vertices,
+ * the unused ones not even filled in. 0: an index is past the end, or there
+ * is no memory; then nothing changes. */
+static int vertices_in_use(struct device *d, struct vsrc *s, DWORD *nv, const WORD **idx, DWORD ni)
+{
+    DWORD lo = 65535, hi = 0;
+    for (DWORD i = 0; i < ni; i++) {
+        DWORD v = (*idx)[i];
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+    }
+    if (!ni || hi >= *nv)
+        return 0;
+    if (lo) {
+        if (ni > d->ridx_max) {
+            WORD *w = mem_grow(d->ridx, d->ridx_max * sizeof *w, (ni + 1024) * sizeof *w);
+            if (!w)
+                return 0;
+            d->ridx = w;
+            d->ridx_max = ni + 1024;
+        }
+        for (DWORD i = 0; i < ni; i++)
+            d->ridx[i] = (WORD)((*idx)[i] - lo);
+        *idx = d->ridx;
+        s->pos += lo * s->pos_s;
+        if (s->codes) s->codes += lo;
+        if (s->normal) s->normal += lo * s->normal_s;
+        if (s->diffuse) s->diffuse += lo * s->diffuse_s;
+        if (s->specular) s->specular += lo * s->specular_s;
+        for (int i = 0; i < s->ntex; i++)
+            if (s->tex[i]) s->tex[i] += lo * s->tex_s[i];
+    }
+    *nv = hi - lo + 1;
+    return 1;
+}
+
+/* Vertices that ProcessVertices left in clip space (objects.c, process).
+ * Returns 0 where the draw uses none of them. */
+static int copy_coded(struct device *d, const struct vsrc *s, DWORD nv, const WORD *idx, DWORD ni)
+{
+    WORD any = 0;
+    for (DWORD i = 0; i < (idx ? ni : nv); i++)
+        any |= s->codes[idx ? idx[i] : i];
+    if (!any)
+        return 0;
+    geom_update(d);
+    copy_tl(d, s, nv);
+    for (DWORD i = 0; i < nv; i++) {
+        struct tlv *t = &d->tl[i];
+        if ((d->clipc[i] = s->codes[i])) {
+            t->x = 2 * t->x - t->rhw;
+            t->y = 2 * t->y - t->rhw;
+        }
+    }
+    return 1;
 }
 
 HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *s, DWORD nv,
@@ -733,17 +802,27 @@ HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *s, D
     if (FAILED(hr))
         return hr;
     d->stats.dwVerticesProcessed += nv;
+    struct vsrc used = *s;
+    int in_range = !idx || vertices_in_use(d, &used, &nv, &idx, ni);
+    s = &used;
     if ((s->fvf & D3DFVF_POSITION_MASK) == D3DFVF_XYZRHW) {
-        if (d->drv->display && d->rs[D3DRENDERSTATE_CLIPPING] && !(flags & D3DDP_DONOTCLIP) && nv) {
+        if (s->codes) {
+            if (!in_range)
+                return ni ? DDERR_INVALIDPARAMS : D3D_OK;
             if (!pipe_tl_reserve(d, nv))
                 return DDERR_OUTOFMEMORY;
-            int clip = clip_tl(d, s, nv);
+            if (copy_coded(d, s, nv, idx, ni))
+                return draw_tlv(d, pt, nv, idx, ni, 0);
+        }
+        if (d->drv->display && !s->buffer && d->rs[D3DRENDERSTATE_CLIPPING] && nv) {
+            if (!pipe_tl_reserve(d, nv))
+                return DDERR_OUTOFMEMORY;
+            if (!in_range)
+                return ni ? DDERR_INVALIDPARAMS : D3D_OK;
+            int clip = clip_tl(d, s, nv, idx, ni);
             if (clip < 0)
                 return D3D_OK;
             if (clip) {
-                for (DWORD i = 0; idx && i < ni; i++)
-                    if (idx[i] >= nv)
-                        return DDERR_INVALIDPARAMS;
                 geom_update(d);
                 copy_tl(d, s, nv);
                 d->tl_screen = 1;
@@ -768,10 +847,8 @@ HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *s, D
         return draw_tl(d, pt, s, nv, idx, ni);
     }
     /* untransformed */
-    if (idx)
-        for (DWORD i = 0; i < ni; i++)
-            if (idx[i] >= nv)
-                return DDERR_INVALIDPARAMS;
+    if (!in_range)
+        return ni ? DDERR_INVALIDPARAMS : D3D_OK;
     if (!pipe_tl_reserve(d, nv))
         return DDERR_OUTOFMEMORY;
     geom_update(d);

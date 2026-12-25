@@ -9,7 +9,8 @@
  * /S draws the scenes with the RGB device instead, on a system memory
  * target. /P also logs the target of each scene as rows of pixels. /M gives
  * the device textures in system memory and a nonlocal target too: BASE for
- * the Rage Pro crashes on them on Windows 98 SE.
+ * the Rage Pro crashes on them on Windows 98 SE. /B draws only the scenes
+ * with clipped vertices and vertex buffers.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define COBJMACROS
 #define INITGUID
@@ -39,7 +40,7 @@ static IDirect3D7 *d3d;
 static IDirect3DDevice7 *dev;
 static IDirectDrawSurface7 *rt, *zb;
 static DWORD bpp = 16;
-static int soft, pixels, system_textures;
+static int soft, pixels, system_textures, only_buffers;
 
 #define SAY(...) do { wsprintfA(line, "D3DPROBE: " __VA_ARGS__); note(line); } while (0)
 
@@ -503,6 +504,137 @@ static void geometry_scenes(void)
     ok(IDirect3DDevice7_Clear(dev, 0, NULL, D3DCLEAR_ZBUFFER, 0, .5f, 0));
     end("viewport");
     IDirect3DDevice7_SetViewport(dev, &old);
+}
+
+static IDirect3DVertexBuffer7 *buffer(DWORD fvf, DWORD caps, DWORD n)
+{
+    D3DVERTEXBUFFERDESC d = { sizeof d, caps | (soft ? D3DVBCAPS_SYSTEMMEMORY : 0), fvf, n };
+    IDirect3DVertexBuffer7 *b = NULL;
+    ok(IDirect3D7_CreateVertexBuffer(d3d, &d, &b, 0));
+    return b;
+}
+
+static void *locked(IDirect3DVertexBuffer7 *b)
+{
+    void *p = NULL;
+    ok(IDirect3DVertexBuffer7_Lock(b, DDLOCK_WAIT, &p, NULL));
+    return p;
+}
+
+/* ProcessVertices with vertices outside the clip volume: what the buffer
+ * holds then, and what is drawn from it */
+static void buffer_scenes(void)
+{
+    static const struct lit in[] = {
+        { -1, -1, 2, 0xFFFF0000, 0, 0 }, { 0, 1.5f, 2, 0xFF00FF00, 1, 0 }, { 1, -1, 2, 0xFF0000FF, 0, 1 },
+        { -4, 0, 2, 0xFFFF0000, 0, 0 }, { 0, 1, 2, 0xFF00FF00, 1, 0 }, { 5, -1, 3, 0xFF0000FF, 0, 1 },
+        { -1, -1, -1, 0xFFFF0000, 0, 0 }, { 0, 1, 2, 0xFF00FF00, 1, 0 }, { 1, -1, 2, 0xFF0000FF, 0, 1 },
+        { -1, -1, 90, 0xFFFF0000, 0, 0 }, { 0, 1, 2, 0xFF00FF00, 1, 0 }, { 1, -1, 0, 0xFF0000FF, 0, 1 },
+    };
+    enum { N = sizeof in / sizeof *in };
+    static const struct { const char *name; DWORD caps, op; } ways[] = {
+        { "transform", 0, D3DVOP_TRANSFORM }, { "clip", 0, D3DVOP_TRANSFORM | D3DVOP_CLIP },
+        { "no clip buffer", D3DVBCAPS_DONOTCLIP, D3DVOP_TRANSFORM },
+        /* D3DVOP_CLIP into a no clip buffer crashes SE */
+    };
+    static WORD idx[] = { 9, 10, 11, 3, 4, 5 };
+    D3DMATRIX p = { 0 }, old;
+    p._11 = 1; p._22 = 2; p._33 = 1.02f; p._34 = 1; p._43 = -1.02f;
+    ok(IDirect3DDevice7_GetTransform(dev, D3DTRANSFORMSTATE_PROJECTION, &old));
+    ok(IDirect3DDevice7_SetTransform(dev, D3DTRANSFORMSTATE_PROJECTION, &p));
+    for (int k = 0; k < N; k += 3) {
+        begin();
+        ok(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLELIST, LIT, (void *)&in[k], 3, 0));
+        end(k == 0 ? "plain inside" : k == 3 ? "plain side" : k == 6 ? "plain behind" : "plain near");
+    }
+    for (int w = 0; w < 3; w++) {
+        failed = 0;
+        IDirect3DVertexBuffer7 *src = buffer(LIT, 0, N), *dst = buffer(TL, ways[w].caps, N);
+        struct lit *a = src ? locked(src) : NULL;
+        if (!a || !dst) {
+            SAY("buffer %s: %08lx", ways[w].name, failed);
+            continue;
+        }
+        for (int i = 0; i < N; i++)
+            a[i] = in[i];
+        ok(IDirect3DVertexBuffer7_Unlock(src));
+        begin();
+        HRESULT hr = IDirect3DVertexBuffer7_ProcessVertices(dst, ways[w].op, 0, N, src, 0, dev, 0);
+        SAY("process %s: %08lx", ways[w].name, hr);
+        struct tl *v = locked(dst);
+        for (int i = 0; v && i < N; i++)
+            SAY("%s %d: %d %d %d %d %08lx %08lx %d %d", ways[w].name, i, (int)(v[i].x * 16), (int)(v[i].y * 16),
+                (int)(v[i].z * 1024), (int)(v[i].rhw * 1024), v[i].c, v[i].s, (int)(v[i].u * 16), (int)(v[i].v * 16));
+        ok(IDirect3DVertexBuffer7_Unlock(dst));
+        if (ways[w].caps) {             /* BASE crashes SE on wild vertices */
+            end("buffer not drawn");
+            IDirect3DVertexBuffer7_Release(src);
+            IDirect3DVertexBuffer7_Release(dst);
+            continue;
+        }
+        ok(IDirect3DDevice7_DrawPrimitiveVB(dev, D3DPT_TRIANGLELIST, dst, 0, 3, 0));
+        end("buffer inside");
+        for (int k = 3; k < N; k += 3) {
+            begin();
+            ok(IDirect3DDevice7_DrawPrimitiveVB(dev, D3DPT_TRIANGLELIST, dst, k, 3, 0));
+            end(k == 3 ? "buffer side" : k == 6 ? "buffer behind" : "buffer near");
+        }
+        begin();
+        ok(IDirect3DDevice7_DrawIndexedPrimitiveVB(dev, D3DPT_TRIANGLELIST, dst, 0, N, idx, 6, 0));
+        end("buffer indexed");
+        begin();
+        ok(IDirect3DDevice7_DrawIndexedPrimitiveVB(dev, D3DPT_TRIANGLELIST, dst, 0, N, idx, 6, D3DDP_DONOTCLIP));
+        end("buffer indexed, no clip");
+        /* the same places of the buffer written by the program */
+        v = locked(dst);
+        for (int i = 0; v && i < 3; i++)
+            v[3 + i] = big[i];
+        ok(IDirect3DVertexBuffer7_Unlock(dst));
+        begin();
+        ok(IDirect3DDevice7_DrawPrimitiveVB(dev, D3DPT_TRIANGLELIST, dst, 3, 3, 0));
+        end("buffer written");
+        v = locked(dst);
+        if (v) {
+            v[3].x = -200;
+            v[4].x = 700;
+        }
+        ok(IDirect3DVertexBuffer7_Unlock(dst));
+        begin();
+        ok(IDirect3DDevice7_DrawPrimitiveVB(dev, D3DPT_TRIANGLELIST, dst, 3, 3, 0));
+        end("buffer written outside");
+        struct tl out[3] = { big[0], big[1], big[2] };
+        out[0].x = -200;
+        out[1].x = 700;
+        begin(); tri(D3DPT_TRIANGLELIST, out, 3); end("the same without a buffer");
+        begin();
+        ok(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLELIST, TL, out, 3, D3DDP_DONOTCLIP));
+        end("the same, no clip");
+        /* over vertices that ProcessVertices found inside */
+        WORD inside[3] = { 0, 2, 7 };
+        v = locked(dst);
+        for (int i = 0; v && i < 3; i++)
+            v[inside[i]] = out[i];
+        ok(IDirect3DVertexBuffer7_Unlock(dst));
+        begin();
+        ok(IDirect3DDevice7_DrawIndexedPrimitiveVB(dev, D3DPT_TRIANGLELIST, dst, 0, N, inside, 3, 0));
+        end("buffer written, inside ones");
+        begin();
+        ok(IDirect3DDevice7_DrawIndexedPrimitiveVB(dev, D3DPT_TRIANGLELIST, dst, 0, N, inside, 3, D3DDP_DONOTCLIP));
+        end("buffer written, inside ones, no clip");
+        /* a buffer mostly of rubbish, one triangle in use */
+        struct tl junk[64];
+        for (int i = 0; i < 64; i++)
+            junk[i] = (struct tl){ -900, 3000, 5, i & 1 ? 0 : -1, 0, 0, 0, 0 };
+        junk[20] = big[0]; junk[25] = big[1]; junk[30] = big[2];
+        junk[20].x = -100;
+        WORD few[3] = { 20, 25, 30 };
+        begin();
+        ok(IDirect3DDevice7_DrawIndexedPrimitive(dev, D3DPT_TRIANGLELIST, TL, junk, 64, few, 3, 0));
+        end("indexed, rubbish between");
+        IDirect3DVertexBuffer7_Release(src);
+        IDirect3DVertexBuffer7_Release(dst);
+    }
+    ok(IDirect3DDevice7_SetTransform(dev, D3DTRANSFORMSTATE_PROJECTION, &old));
 }
 
 static void texture_scenes(void)
@@ -973,6 +1105,7 @@ void __stdcall start(void)
     soft = has(cmd, 's');
     pixels = has(cmd, 'p');
     system_textures = has(cmd, 'm');
+    only_buffers = has(cmd, 'b');
     if (has(cmd, '3'))
         bpp = 32;
     WNDCLASSA wc = { 0 };
@@ -1006,12 +1139,15 @@ void __stdcall start(void)
             IDirect3DDevice7_GetCaps(dev, &caps);
             dump("device caps", &caps, sizeof caps);
             SAY("textures: %08lx", IDirect3DDevice7_EnumTextureFormats(dev, on_format, (void *)"texture"));
-            plain_scenes();
-            geometry_scenes();
-            texture_scenes();
-            validate();
+            if (!only_buffers) {
+                plain_scenes();
+                geometry_scenes();
+                texture_scenes();
+                validate();
+            }
+            buffer_scenes();
         }
-        if (!soft)
+        if (!soft && !only_buffers)
             targets();
         if (dev)
             IDirect3DDevice7_Release(dev);
@@ -1020,11 +1156,12 @@ void __stdcall start(void)
     }
     if (zb)
         IDirectDrawSurface7_Release(zb);
-    if (!soft) {
+    if (!soft && !only_buffers) {
         chain();
         old_ways();
     }
-    old_filters();
+    if (!only_buffers)
+        old_filters();
     IDirect3D7_Release(d3d);
     IDirectDraw7_RestoreDisplayMode(dd);
     IDirectDraw7_SetCooperativeLevel(dd, win, DDSCL_NORMAL);

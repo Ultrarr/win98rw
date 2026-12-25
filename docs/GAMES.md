@@ -27,7 +27,7 @@ setup program where it has one.
 | Winamp 2.9x, IrfanView 4.44 | MP3 playing, skins, preferences; [IrfanView's setup program](testing/games.md#irfanviews-setup-program), BMP and JPEG viewing | #65, #77, #638; the setup program needs `MFC42.DLL` | Winamp's browser window stays empty (it hosts Internet Explorer) |
 | 3DMark99 Max, 3DMark2000, PCMark2002 | the benchmarks on the software rasterizer, PCMark's HDD test | #134, #135, #137 | |
 | Grand Theft Auto (Windows version) | menu and game through SciTech WinDirect, as on Windows 98 | #132, #133 | [Anthology on Rage Pro](#gta-on-rage-pro-pci) (B14) |
-| Colin McRae Rally | Full installation, driving in colour and pause at Wellsford with the software HAL | [IOS linkage block and installation](#colin-mcrae-rally-kernel-panic) (B11) | compare exit code 13 and the earlier QMIXER.DLL fault |
+| Colin McRae Rally | Full installation, driving in colour and pause at Wellsford with the software HAL | [IOS linkage block and installation](#colin-mcrae-rally-kernel-panic) (B11); [Direct3D on the Rage Pro PCI](#direct3d-games-on-the-rage-pro-pci) with sound | exit code 13 cannot be compared: SE asks for the original disc |
 | System Shock 2 | Typical install and launcher exit | InstallShield broadcast, Toolhelp module list | the game itself is not run: its [SafeDisc 1 loader](#other-startup-failures) reads the interrupt table, and Windows 98 SE rejects the disc image too (B12) |
 | Need for Speed Porsche 3.0 | [PMMX Rage Pro](#porsche-full-quick-race), profile, full race, replay and exit | B13 | [3D initialisation](#other-startup-failures) on 486 |
 | StarCraft 1.00, Brood War 1.05 and 1.16.1 | [setup of both, custom games, a campaign briefing, save, load, exit and restart](#starcraft-and-brood-war), compared with Windows 98 SE | the character directory made with a trailing `\`, background palettes, `TAPI32.DLL`, the installer's colours, text and directory tree (B15) | multiplayer is not checked |
@@ -40,15 +40,15 @@ setup program where it has one.
 | MechWarrior 2: Mercenaries | setup, Smacker intro, menu and Instant Action in the earlier run. [#438 recheck](directx/ddraw-games.md#next-tasks) reached the sim without a sound card | #214 | [SB16 menu stop](plan/directx.md#f05a-mercenaries) under investigation. Setup rates the CD-ROM drive below 2X but Next works. |
 | Age of Wonders | InstallShield 5 setup, the launcher, the intro video (Indeo 3), menu, a campaign scenario | #215, #218 | |
 | Need for Speed II SE | intro, menu and race on the software renderer, including the 86Box GD5429 VLB with banked VBE and CIRRUSMM.DRV ([measurements](BENCH.md#nfs-ii-se-on-the-86box-gd5429)); intro, menu, race and exit on the 86Box Rage Pro PCI with ATIR3 and its HAL, the same DirectDraw calls as SE ([B09](directx/ddraw-games.md#need-for-speed-ii-se-and-iii-on-the-rage-pro-pci)); menu and play again on the 86Box S3 Trio64V2/DX and GD5429 with their Windows 98 drivers after the [surface changes](testing/s3.md#kinds-and-formats-of-surfaces-overlays) | #223, #244, #279, #280 | |
-| Need for Speed III | intro, menu, a race on the software renderer; menu, race and exit on the 86Box Rage Pro PCI with ATIR3 and its HAL, the same DirectDraw calls as SE ([B09](directx/ddraw-games.md#need-for-speed-ii-se-and-iii-on-the-rage-pro-pci)) | #223, #244 | on SE the game asks for its CD when the machine has no CD-ROM drive (an empty drive will do); win98rw's mouse did not move in the 86Box run, the keyboard did |
+| Need for Speed III | intro, menu, a race on the software renderer; menu, race and exit on the 86Box Rage Pro PCI with ATIR3 and its HAL, the same DirectDraw calls as SE ([B09](directx/ddraw-games.md#need-for-speed-ii-se-and-iii-on-the-rage-pro-pci)) | #223, #244 | [Direct3D on the Rage Pro PCI](#direct3d-games-on-the-rage-pro-pci) works; on SE the game asks for its CD when the machine has no CD-ROM drive (an empty drive will do); win98rw's mouse did not move in the 86Box run, the keyboard did |
 | Carmageddon (`CARM95.EXE`) | setup, menus, a race; menu and play again on the 86Box S3 Trio64V2/DX and GD5429 with their Windows 98 drivers after the [surface changes](testing/s3.md#kinds-and-formats-of-surfaces-overlays) | #226 | the car gains speed very slowly in QEMU, in the DOS version too; to be checked on hardware |
 | Carmageddon 2 | US CD: setup, the registration program, the launcher. GOG 2.1.0.28 (the 1998 executables without protection, GOG's wrapper DLLs removed): `CARMA2_SW.EXE` intro movies, menus, a race in 640x480x8 with DirectSound and the DirectInput keyboard, the race menu, Quit, a second start from Start > Run (on 4c79a5f) | #213, #569 | the CD's SafeDisc 1 loader takes ring 0 by writing to the interrupt table, which the kernel does not allow, and checks the disc in a way a CD image cannot pass; no CD music (the GOG copy plays OGG files through its own `WINMM.DLL`); `CARMA2_HW.EXE` needs 3dfx Glide (`glide2x`), which win98rw does not have |
 | Parkan | its installer with the program group; the intro and the cockpit | #225, #241 | starts only from a disc with its audio tracks (86Box, a real drive); the installer divides by zero on a machine that draws a frame in under 1 ms |
-| Unreal Gold (GOG 2.0.0.6, version 226) | the first-start settings window, the intro flight, menus, New Game, the first level of Return to Na Pali with walking, jumping, sound and music, quick save and load, exit, a second start from Start > Run and the save loaded again; software renderer, 640x480x16 and in a window; the same on Windows 98 SE | #609 | software renderer only: OpenGL and Glide are not there and the game's Direct3D was not tried. In the first start the picture behind "Initial Configuration" is blank ([details](#unreal-gold)) |
+| Unreal Gold (GOG 2.0.0.6, version 226) | the first-start settings window, the intro flight, menus, New Game, the first level of Return to Na Pali with walking, jumping, sound and music, quick save and load, exit, a second start from Start > Run and the save loaded again; software renderer, 640x480x16 and in a window; the same on Windows 98 SE | #609 | OpenGL and Glide are not there; [Direct3D on the Rage Pro PCI](#direct3d-games-on-the-rage-pro-pci) works. In the first start the picture behind "Initial Configuration" is blank ([details](#unreal-gold)) |
 | Age of Empires 1.0 and 1.0c | [setup, films, menus, a random map, save, load, exit, restart and the patch](#age-of-empires), the same on Windows 98 SE; CD music in 86Box | #617 | multiplayer was not tried; a match was not played to its end |
-| Tomb Raider II (Russian edition) | [setup, films, menu, the first level, save, load, exit and restart](#tomb-raider-ii), the same on Windows 98 SE; Direct3D on the software HAL; CD music in 86Box | #630 | later levels and the Rage Pro's Direct3D were not tried |
-| LEGO Rock Raiders (Russian edition) | [setup with DirectX Media, films, menu, the first training mission, a mission's end, save, load, exit and restart](#lego-rock-raiders), the same picture and speed as on Windows 98 SE; Direct3D Retained Mode on the software rasteriser | #633 | later missions and a 3D card were not tried; on SE the save itself was not compared |
-| Half-Life 1.0 | setup, the menu full screen and in a window, a new game on the software renderer: on 86Box with the audio tracks the tram ride runs with its CD music, 46 frames a second against SE's 50 (B06) | #225, B06 | a new game needs the disc's audio tracks (86Box, a real drive); the buttons of the difficulty menu show the background until the focus has passed over them |
+| Tomb Raider II (Russian edition) | [setup, films, menu, the first level, save, load, exit and restart](#tomb-raider-ii), the same on Windows 98 SE; Direct3D on the software HAL; CD music in 86Box | #630 | later levels were not tried; [Direct3D on the Rage Pro PCI](#direct3d-games-on-the-rage-pro-pci) works |
+| LEGO Rock Raiders (Russian edition) | [setup with DirectX Media, films, menu, the first training mission, a mission's end, save, load, exit and restart](#lego-rock-raiders), the same picture and speed as on Windows 98 SE; Direct3D Retained Mode on the software rasteriser | #633 | later missions were not tried; [Direct3D on the Rage Pro PCI](#direct3d-games-on-the-rage-pro-pci) works; on SE the save itself was not compared |
+| Half-Life 1.0 | setup, the menu full screen and in a window, a new game on the software renderer: on 86Box with the audio tracks the tram ride runs with its CD music, 46 frames a second against SE's 50 (B06) | #225, B06 | [Direct3D on the Rage Pro PCI](#direct3d-games-on-the-rage-pro-pci) works; a new game needs the disc's audio tracks (86Box, a real drive); the buttons of the difficulty menu show the background until the focus has passed over them |
 | X-COM Collector's Edition (UFO Defense, Terror from the Deep) | InstallShield 5 setup, both games: menu, the globe, a base; UFO Defense: an interception, a landing and a ground assault (equipment, two turns) | the first Flip without `DDFLIP_WAIT` of each frame is refused as on Windows 98 SE, and the game flips on its second try | Terror from the Deep battles not tried. A copy made without the setup needs its empty `MISSDAT` and `GAME_1`…`GAME_10` folders, or the game stops when a mission starts |
 | Dune Runner, Windows version | the CD's autorun and installer (a 16-bit DPMI program in a DOS window), its Start menu shortcuts, intro, menus, a race | #227, #228, #232, B05 | without a 320x240 mode (VBE in QEMU) the race runs in a 320x240 window drawn by GDI, as the game chooses; its menu, a window over it and Alt+Tab work. With `W98RW_DISPLAY=CIRRUSMM.DRV` (and `CIRRUSMM.DLL` in the system folder for its DirectDraw HAL) the race runs full screen at 320x240 with the right colours, as on SE with that driver (#496); without the HAL DLL it runs in the window. The "bail out" question is not shown |
 
@@ -253,6 +253,52 @@ Setup leaves its temporary files to the `[rename]` section of
 gone. It leaves their empty folders to `WINSTART.BAT`, which runs since [#719](https://github.com/Ultrarr/win98rw/pull/719).
 In that run "Browse" in the setup opened a "Save As" box and did not change
 the folder.
+
+### Direct3D games on the Rage Pro PCI
+
+25 December 2026, 86Box (56A5 board, Pentium MMX 200, 64 MiB, Rage Pro PCI with 4 MB),
+the desktop driver's own HAL (`W98RW_DDHAL=1`) at 640x480x16. BASE is ATI's
+later driver (`DrawPrimitives2`), ATIR3 the older one (execute buffers).
+Each game: start, menu, a level, exit, a second start.
+
+| Game | BASE | ATIR3 | Windows 98 SE on BASE |
+|---|---|---|---|
+| Tomb Raider II | works, save and load too | works | the same picture |
+| Need for Speed III (`nfs3.exe -d3d0`) | a race, the race menu | the same | the same |
+| Half-Life 1.0 (`-console +map c1a0`) | works | works | the same picture |
+| Colin McRae Rally, 8 MB on the card, SB16 | Wellsford, pause, quit to the menu; the program ends with 13 | [earlier](#rage-pro-direct3d-on-pentium-mmx) | asks for the original disc |
+| Unreal Gold, SB16 | intro, `Vortex2`, quick save and load | not tried | the same picture; `timedemo` in the first view 67.4 fps, win98rw 67.2 |
+| LEGO Rock Raiders (`LegoRR.exe -best`), SB16 | films, menu, the first training mission | not tried | the same picture |
+| 3DMark2000, 848x480x16 | game 1 and 2, CPU test | not tried | the same picture |
+
+With 4 MB Rally has too little memory for its textures on win98rw. 3DMark2000's fill
+rate test was stopped: it is too slow in the emulator. In Unreal's menus the
+text is black boxes on both systems. SE has no sound driver on this machine, so sound was heard on win98rw only.
+
+What the games needed:
+
+- Tomb Raider II lost the lower part of its frames on ATIR3: a scene now
+  [waits for the pending flip](cleanroom/d3dhal.md#execute-buffer-drivers).
+- Half-Life refused Direct3D: it wants
+  [the card's IDs](directx/ddraw.md#the-device-identifier) and
+  [a window that DirectDraw makes](directx/ddraw.md#focus-and-device-windows).
+- Rally and 3DMark2000 [draw a few vertices](cleanroom/d3dhal.md#clipping-vertices-that-are-already-transformed)
+  out of a buffer with rubbish in the rest.
+- Rally with sound crashed: its music opens [an open file](testing/sound.md)
+  with `mmioOpen`.
+- Unreal's textures were scrambled, copies failed with "Failed blt", and it
+  ran at half of SE's speed: [copies from system memory](directx/ddraw.md)
+  go to the driver, and it sees `DDSCAPS2_HINTSTATIC`.
+- Rock Raiders' films were black: AMSTREAM took the cooperative level of the
+  game's DirectDraw object. Its walking figures showed through the mission
+  window: software blits wait for the triangles.
+- A program that ended with a Direct3D device still open crashed in
+  the driver: the desktop's mode is restored
+  [before the DLLs are detached](directx/ddraw.md).
+- Text written to a console while the desktop is shown left stripes at the
+  top of the screen, where BASE maps B8000h to the frame buffer.
+
+Scripts and the machine: win98helpers `templates/cloud86box/d3dgames`.
 
 ### Alt+Tab in games
 

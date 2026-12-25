@@ -725,7 +725,13 @@ void native_leave_mode(void)
  * handle forms of alpha that their effect masks omit. */
 static int hal_can(LPDDHAL_BLTDATA d)
 {
-    DWORD f = d->dwFlags, c = hal_caps;
+    DWORD f = d->dwFlags, c = hal_caps, keys = native.caps.dwCKeyCaps;
+    const DWORD *rops = native.caps.dwRops;
+    if (d->lpDDSrcSurface && !(f & (DDBLT_COLORFILL | DDBLT_DEPTHFILL)) && !in_vram(d->lpDDSrcSurface)) {
+        c = hal_caps & DDCAPS_CANBLTSYSMEM ? native.caps.dwSVBCaps : 0;
+        keys = native.caps.dwSVBCKeyCaps;
+        rops = native.caps.dwSVBRops;
+    }
     if ((f & (DDBLT_ZBUFFER | DDBLT_ROTATIONANGLE)) ||
         ((f & DDBLT_DDFX) && d->bltFX.dwDDFX))
         return 0;
@@ -737,7 +743,7 @@ static int hal_can(LPDDHAL_BLTDATA d)
         return 0;
     if ((f & DDBLT_ROP) && d->bltFX.dwROP != SRCCOPY) {
         DWORD rop = d->bltFX.dwROP;
-        if (rop != SRCINVERT || !(native.caps.dwRops[rop >> 21] & (1u << ((rop >> 16) & 31))))
+        if (rop != SRCINVERT || !(rops[rop >> 21] & (1u << ((rop >> 16) & 31))))
             return 0;
     }
     DWORD src = f & (DDBLT_KEYSRC | DDBLT_KEYSRCOVERRIDE);
@@ -745,8 +751,8 @@ static int hal_can(LPDDHAL_BLTDATA d)
     if (src || dst) {
         if (!(c & DDCAPS_COLORKEY))
             return 0;
-        if ((src && !(native.caps.dwCKeyCaps & DDCKEYCAPS_SRCBLT)) ||
-            (dst && !(native.caps.dwCKeyCaps & DDCKEYCAPS_DESTBLT)))
+        if ((src && !(keys & DDCKEYCAPS_SRCBLT)) ||
+            (dst && !(keys & DDCKEYCAPS_DESTBLT)))
             return 0;
     }
     if ((d->rDest.right - d->rDest.left != d->rSrc.right - d->rSrc.left ||
@@ -758,9 +764,10 @@ static int hal_can(LPDDHAL_BLTDATA d)
 static DWORD PASCAL n_Blt(LPDDHAL_BLTDATA d)
 {
     LPDDHALSURFCB_BLT f = VSURF(Blt, SURFCB32_BLT);
-    /* the HAL blits between surfaces in video memory (DDK: the HAL is
-     * not given system memory surfaces unless its caps say so) */
-    if (f && in_vram(d->lpDDDestSurface) && (!d->lpDDSrcSurface || in_vram(d->lpDDSrcSurface)) && hal_can(d)) {
+    /* The HAL blits into video memory, from system memory only what its
+     * caps for that direction name (hal_can). BASE keeps some textures
+     * tiled: only its own copy puts the texels where the chip looks. */
+    if (f && in_vram(d->lpDDDestSurface) && hal_can(d)) {
         DWORD flags = d->dwFlags;
         /* a copy is a SRCCOPY raster operation, as drivers expect it */
         if (d->lpDDSrcSurface && !(d->dwFlags & DDBLT_COLORFILL) && !(d->dwFlags & DDBLT_ROP)) {
@@ -795,8 +802,12 @@ static DWORD PASCAL n_Blt(LPDDHAL_BLTDATA d)
         /* A busy blitter answers DDERR_WASSTILLDRAWING (BASE's Rage Pro
          * HAL while its previous fill or copy runs). With DDBLT_WAIT
          * DirectDraw asks again, as for Lock and Flip; a program's
-         * BltFast(WAIT) never sees the busy answer on Windows 98. */
-        if ((d->dwFlags & DDBLT_WAIT) && !(d->dwFlags & DDBLT_DONOTWAIT))
+         * BltFast(WAIT) never sees the busy answer on Windows 98, and no
+         * copy from system memory does, whatever its flags: DDBLT_ASYNC
+         * only lets BASE return before the copy ends (Unreal gives up
+         * on the error). */
+        if (((d->dwFlags & DDBLT_WAIT) && !(d->dwFlags & DDBLT_DONOTWAIT)) ||
+            (d->lpDDSrcSurface && !in_vram(d->lpDDSrcSurface)))
             UNTIL_DRAWN(handled, d->ddRVal, f(d));
         if (handled == DDHAL_DRIVER_HANDLED) {
             calls++;
@@ -1152,6 +1163,8 @@ static void take_table(void *to, DWORD size, const void *table)
     if (table)
         memcpy(to, table, *(const DWORD *)table < size ? *(const DWORD *)table : size);
 }
+
+const char *native_dll(void) { return native.name; }
 
 /* Repeat DDCREATEDRIVEROBJECT after ReEnable. Never resume an old
  * callback table if the new mode has no matching SetInfo. */

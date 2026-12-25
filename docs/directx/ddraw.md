@@ -42,11 +42,35 @@ also listed the DDK's way, in each surface's `lpAttachList`
 (`DDAL_IMPLICIT` for those created with it), so drivers walk them as
 they would on Windows 98; D3DIM's rasterizer finds mipmap levels there.
 
+### The device identifier
+
+With the HAL of a display driver `GetDeviceIdentifier` answers as on SE:
+`szDriver` is the driver's 32-bit DLL in lower case (`atid32ae.dll`),
+`szDescription` the card's name, the four IDs come from the PCI device and
+the version from the DLL's version resource. The GUID is
+{D7B70EE0-4340-11CF-B063-0020AFC2CD35} with its first DWORD XORed with the
+vendor, the second with the device, the third with the low part of the
+version and the last with the revision and the high part. The subsystem ID
+is taken into the third one; the emulated card has none, so that place is
+a guess. Half-Life's Direct3D renderer looks at the IDs.
+
+### Focus and device windows
+
+`DDSCL_SETFOCUSWINDOW` is given alone, or together with
+`DDSCL_CREATEDEVICEWINDOW | DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN`. The other
+two window flags need a focus window named before (`DDERR_NOFOCUSWINDOW`),
+and `CREATEDEVICEWINDOW` takes no window of the program. A new focus window
+is refused while exclusive (`DDERR_HWNDALREADYSET`), and `DDSCL_NORMAL`
+forgets it. The window that DirectDraw makes (class `DirectDrawDeviceWnd`,
+a topmost popup as large as the screen) belongs to the focus window, which
+keeps the focus and the keyboard. Half-Life starts Direct3D this way.
+`COOPWIN.EXE` (`tools/coopwin`) logs all this; its answers are SE's.
+
 ### Certification
 
 For compatibility, `GetCaps` reports `DDCAPS2_CERTIFIED` for every
 driver and the active HEL. `IDirectDraw7::GetDeviceIdentifier` reports
-`dwWHQLLevel = 1`. These are application-facing values. They make no
+`dwWHQLLevel = 1` (SE gives 0 for the ATI drivers). These are application-facing values. They make no
 claim about the signature of an installed file. The driver's callback
 tables, capability checks and the choice of blitter are unchanged.
 Windows 98 SE [distinguished the two Rage Pro packages](../cleanroom/ati-base.md#directdraw-certification).
@@ -117,7 +141,9 @@ screen is in [cleanroom/palette-colours.md](../cleanroom/palette-colours.md)
 Programs rely on the order: Age of Wonders' DirectDraw wrapper raises a
 flag around its own `SetDisplayMode` and leaves full screen on a
 `WM_DISPLAYCHANGE` that comes without it. When a program ends without
-releasing DirectDraw, the screen comes back from `DLL_PROCESS_DETACH` with
+releasing DirectDraw, the screen comes back before any DLL is detached (the
+driver's own DLLs must still work: ATI's 16-bit driver calls its Direct3D
+DLL when the mode changes) with
 every `WM_DISPLAYCHANGE` posted (its window procedures may be gone).
 
 While DirectDraw owns a different mode, `RestoreDisplayMode` and
@@ -625,6 +651,20 @@ report the HEL's caps for all three. Copies in every direction between
 system, local and nonlocal memory read back correctly on both systems,
 because the runtime emulates what the driver does not list.
 
+What the driver does list goes to it: with `DDCAPS_CANBLTSYSMEM` a copy
+from system to video memory that `dwSVBCaps`, `dwSVBCKeyCaps` and `dwSVBRops`
+allow is the driver's Blt. This matters for more than speed: BASE keeps
+some textures in 4x4 tiles, and only its own Blt or Lock puts the texels in
+the right order (Unreal's walls were scrambled when the CPU wrote them). For the
+same reason the HEL reaches video memory only between the driver's Lock
+and Unlock. That Lock also waits for triangles still being drawn, which
+`GetBltStatus` does not count (figures showed through Rock Raiders' mission
+window).
+
+The driver sees `dwCaps2` to `dwCaps4` in `lpSurfMore->ddsCapsEx`. BASE copies
+into a `DDSCAPS2_HINTSTATIC` texture by bus master, four times as fast: 40
+copies of 256x256x16 take 60 ms instead of 250 on both systems.
+
 ### Chains, mipmaps, lost surfaces and late releases
 
 `VMPROBE /L` (and `/L /D` for 16 bpp) makes and releases every kind of surface in
@@ -732,6 +772,8 @@ Lock and Flip; without it the program gets the busy answer. Worms
 Armageddon builds every menu panel that way and checks the result, so
 its menus stayed black on BASE until the runtime waited (VSPROBE on
 86Box; HALTEST's busy blitter check).
+A copy from system memory is always waited for, whatever the flags: SE never
+gives a busy answer for one, and Unreal stops with "Failed blt" on it.
 
 For a hosted driver the local surface record inherits the
 [desktop format](../cleanroom/ati-base.md#desktop-format-and-the-high-bit)
@@ -921,7 +963,6 @@ These differences from SE on such a driver are left:
   `DDSCL_ALLOWMODEX` `SetDisplayMode` fails, and the primary cannot be locked.
 - After a mode change SE loses surfaces that were made without a memory
   location. Here they stay, as those in `DDSCAPS_SYSTEMMEMORY` do on both.
-- `GetDeviceIdentifier` names our HEL instead of the driver.
 - The order of the mode list, and some bits of the HEL's own caps.
 
 ## Page flips

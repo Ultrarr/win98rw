@@ -589,6 +589,19 @@ static void t_hal(IDirectDraw *dd)
     HR(IDirectDraw_QueryInterface(dd, &IID_IDirectDraw7, (void **)&dd7), DD_OK);
     HR(IDirectDraw7_GetDeviceIdentifier(dd7, &id, 0), DD_OK);
     CHECK(id.dwWHQLLevel == 1, "DD7 certification level");
+    halcalls_fn caps2 = (halcalls_fn)(void *)GetProcAddress(th, "W16THAL_Caps2");
+    if (caps2 && !rect_heap) {
+        /* BASE copies a DDSCAPS2_HINTSTATIC texture by bus master */
+        DDSURFACEDESC2 hint = { .dwSize = sizeof hint, .dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT,
+                                .dwWidth = 65, .dwHeight = 32 };
+        hint.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY;
+        hint.ddsCaps.dwCaps2 = DDSCAPS2_HINTSTATIC;
+        IDirectDrawSurface7 *s = NULL;
+        HR(IDirectDraw7_CreateSurface(dd7, &hint, &s, NULL), DD_OK);
+        CHECK(caps2() == DDSCAPS2_HINTSTATIC, "the driver sees dwCaps2 %x", (unsigned)caps2());
+        if (s)
+            IDirectDrawSurface7_Release(s);
+    }
     IDirectDraw7_Release(dd7);
     t_no_gamma(a);
     IDirectDrawSurface *p = mk_primary(dd, 0);

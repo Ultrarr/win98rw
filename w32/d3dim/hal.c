@@ -238,6 +238,7 @@ HRESULT hal_scene(struct device *d, DWORD flag)
         pipe_rs(d, RS_SCENECAPTURE, flag == D3DHAL_SCENE_CAPTURE_START);
         return flag == D3DHAL_SCENE_CAPTURE_START ? DD_OK : pipe_flush(d, NULL, 0, 0);
     }
+    legacy_new_scene(d);
     if (!cb.SceneCapture)
         return DD_OK;
     D3DHAL_SCENECAPTUREDATA sc = { d->ctx, flag, DD_OK };

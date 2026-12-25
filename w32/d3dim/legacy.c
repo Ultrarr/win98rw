@@ -49,6 +49,7 @@ struct legacy_context {
     BYTE valid[64];
     DWORD batches;
     DWORD blend;                        /* the last TEXTUREMAPBLEND that stage 0 made */
+    FLATPTR drawn;                      /* where the target was at the last draw; 0: a new scene */
     ULONG_PTR ctx;
     D3DHAL_CALLBACKS cb;
     DDRAWI_DDRAWSURFACE_INT rt, zb;
@@ -361,6 +362,27 @@ static HRESULT instruction(struct legacy_context *l, struct _D3DHAL_RENDERPRIMIT
     return hr;
 }
 
+void legacy_new_scene(struct device *d) { d->legacy->drawn = 0; }
+
+/* After a flip the target may still be on the screen until the retrace.
+ * ATIR3 draws there all the same: Windows 98 SE waits before the first
+ * primitive, and so do we (docs/cleanroom/d3dhal.md). */
+static void wait_flip(struct device *d)
+{
+    FLATPTR at = d->rt->lpGbl->fpVidMem;
+    if (d->legacy->drawn == at)
+        return;
+    d->legacy->drawn = at;
+    IDirectDrawSurface7 *s;
+    if (FAILED(IUnknown_QueryInterface(d->target, &IID_IDirectDrawSurface7, (void **)&s)))
+        return;
+    DWORD start = GetTickCount();
+    while (IDirectDrawSurface7_GetFlipStatus(s, DDGFS_ISFLIPDONE) == DDERR_WASSTILLDRAWING &&
+           GetTickCount() - start < 1000)
+        ;
+    IDirectDrawSurface7_Release(s);
+}
+
 HRESULT legacy_draw(struct device *d, D3DPRIMITIVETYPE pt, const WORD *ix, DWORD np, DWORD nv)
 {
     if (!np)
@@ -380,6 +402,7 @@ HRESULT legacy_draw(struct device *d, D3DPRIMITIVETYPE pt, const WORD *ix, DWORD
      * The second coordinate set is not part of the execute-buffer ABI. */
     for (DWORD i = 0; i < nv; i++)
         memcpy(l->vertices + i, d->tl + i, sizeof *l->vertices);
+    wait_flip(d);
     HRESULT hr = states(d);
     if (FAILED(hr))
         return hr;

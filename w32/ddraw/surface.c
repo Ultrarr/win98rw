@@ -429,6 +429,11 @@ static void set_geometry(struct surface *s, DWORD w, DWORD h, const DDPIXELFORMA
     s->gbl.wHeight = (WORD)h;
     s->gbl.lPitch = pitch;
     s->gbl.ddpfSurface = *pf;
+    /* BASE bus masters into a DDSCAPS2_HINTSTATIC texture, four times as
+     * fast as its other copies */
+    s->more.ddsCapsEx.dwCaps2 = s->desc.ddsCaps.dwCaps2;
+    s->more.ddsCapsEx.dwCaps3 = s->desc.ddsCaps.dwCaps3;
+    s->more.ddsCapsEx.dwCaps4 = s->desc.ddsCaps.dwCaps4;
     set_format_flag(s);
 }
 
@@ -1480,14 +1485,14 @@ static void describe_dib(struct surface *s, struct surface_dib *bi)
 }
 
 /* a DC on the surface memory, through GDI32's W98RW_GdiWrapBits */
-static HDC make_dc(struct surface *s, const struct surface_dib *bi, HBITMAP *bmp, HBITMAP *old)
+static HDC make_dc(const struct bsurf *px, const struct surface_dib *bi, HBITMAP *bmp, HBITMAP *old)
 {
     static WRAPBITS wrap;
     if (!wrap)
         wrap = (WRAPBITS)(void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_GdiWrapBits");
     if (!wrap)
         return NULL;
-    HBITMAP b = wrap((const BITMAPINFO *)bi, s->bits, s->desc.lPitch, bi->screen_pal);
+    HBITMAP b = wrap((const BITMAPINFO *)bi, px->bits, px->pitch, bi->screen_pal);
     if (!b)
         return NULL;
     HDC dc = CreateCompatibleDC(NULL);
@@ -1507,9 +1512,17 @@ static void free_dc(HDC dc, HBITMAP bmp, HBITMAP old)
     DeleteObject(bmp);
 }
 
+static void dc_close(struct surface *s)
+{
+    if (s->dc_open && !surf_is_lost(s))
+        pixels_close(s);
+    s->dc_open = 0;
+}
+
 static void dc_release(struct surface *s)
 {
     free_dc(s->dc, s->dc_bmp, s->dc_old);
+    dc_close(s);
     pointer_release(s);
     s->dc = NULL;
     s->lcl.hDC = 0;
@@ -1534,9 +1547,15 @@ static HRESULT WINAPI s_GetDC(void *This, HDC *out)
         return DDERR_CANTCREATEDC;
     struct surface_dib bi;
     describe_dib(s, &bi);
-    s->dc = make_dc(s, &bi, &s->dc_bmp, &s->dc_old);
-    if (!s->dc)
+    struct bsurf px = bits_of(s);
+    s->dc_open = pixels_open(s, &px);
+    if (!(s->desc.ddsCaps.dwCaps & DDSCAPS_TEXTURE))
+        dc_close(s);                    /* only waited for the chip */
+    s->dc = make_dc(&px, &bi, &s->dc_bmp, &s->dc_old);
+    if (!s->dc) {
+        dc_close(s);
         return DDERR_CANTCREATEDC;
+    }
     if (gdi_page(s)) {
         hel_pointer(NULL);
         s->pointer_off = 1;
@@ -1685,18 +1704,22 @@ static int gdi_blt(struct surface *d, const RECT *dr, struct surface *s, const R
     int sw = sr->right - sr->left, sh = sr->bottom - sr->top;
     int ok = 0;
     LONG pitch = ((bi.h.biWidth * bi.h.biBitCount + 31) / 32) * 4;
-    if (!bi.screen_pal && pitch == s->desc.lPitch) {
+    struct bsurf px = bits_of(s);
+    int open = pixels_open(s, &px);
+    if (!bi.screen_pal && pitch == px.pitch) {
         /* The usual case needs neither a temporary DC nor a bitmap handle. */
-        ok = StretchDIBits(wdc, x, y, w, h, sr->left, sr->top, sw, sh, s->bits,
+        ok = StretchDIBits(wdc, x, y, w, h, sr->left, sr->top, sw, sh, px.bits,
                            (BITMAPINFO *)&bi, DIB_RGB_COLORS, SRCCOPY) > 0;
     } else {
         HBITMAP bmp, old;
-        HDC sdc = make_dc(s, &bi, &bmp, &old);
+        HDC sdc = make_dc(&px, &bi, &bmp, &old);
         if (sdc) {
             ok = StretchBlt(wdc, x, y, w, h, sdc, sr->left, sr->top, sw, sh, SRCCOPY) != 0;
             free_dc(sdc, bmp, old);
         }
     }
+    if (open)
+        pixels_close(s);
     ReleaseDC(hwnd, wdc);
     return ok;
 }

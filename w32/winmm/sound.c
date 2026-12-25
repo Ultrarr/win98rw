@@ -13,12 +13,13 @@ struct mmio {
     MMIOINFO i;                         /* buffer pointers as the program sees them */
     HANDLE f;                           /* disk file, or INVALID_HANDLE_VALUE for memory */
     LONG size;                          /* memory file: its length */
+    int direct;                         /* no buffer: the file's own position moves with each call */
     char own[MMIO_BUF];
 };
 
 static struct mmio *mm(HMMIO h) { return (struct mmio *)h; }
 static LONG pos_of(struct mmio *m) { return m->i.lBufOffset + (LONG)(m->i.pchNext - m->i.pchBuffer); }
-static int is_mem(struct mmio *m) { return m->f == INVALID_HANDLE_VALUE; }
+static int is_mem(struct mmio *m) { return m->i.fccIOProc == FOURCC_MEM; }
 
 static int flush(struct mmio *m)
 {
@@ -38,6 +39,15 @@ static void restart(struct mmio *m, LONG p)
     m->i.lDiskOffset = p;
 }
 
+static void own_buffer(struct mmio *m, LONG p)
+{
+    m->direct = 0;
+    m->i.pchBuffer = m->own;
+    m->i.cchBuffer = MMIO_BUF;
+    m->i.pchEndWrite = m->own + MMIO_BUF;
+    restart(m, p);
+}
+
 static LONG fill(struct mmio *m)        /* reads the next block at the current position */
 {
     if (is_mem(m))
@@ -53,6 +63,10 @@ static LONG fill(struct mmio *m)        /* reads the next block at the current p
     return (LONG)got;
 }
 
+/* Without a name adwInfo[0] is an open file, taken from its present
+ * position (Rally's music does this). As in Windows 98 SE it is not checked
+ * here, it has a buffer only with MMIO_ALLOCBUF, and mmioClose with
+ * MMIO_FHOPEN leaves it open. A file opened by name always has our buffer. */
 EXPORT HMMIO WINAPI mmioOpenA(LPSTR name, LPMMIOINFO info, DWORD flags)
 {
     if (flags & (MMIO_PARSE | MMIO_EXIST | MMIO_DELETE | MMIO_GETTEMP)) {
@@ -83,21 +97,27 @@ EXPORT HMMIO WINAPI mmioOpenA(LPSTR name, LPMMIOINFO info, DWORD flags)
     } else {
         DWORD acc = (flags & 3) == MMIO_WRITE ? GENERIC_WRITE : (flags & 3) == MMIO_READWRITE ?
                     GENERIC_READ | GENERIC_WRITE : GENERIC_READ;
-        m->f = CreateFileA(name, acc, FILE_SHARE_READ, NULL,
-                           flags & MMIO_CREATE ? CREATE_ALWAYS : OPEN_EXISTING, 0, NULL);
-        if (m->f == INVALID_HANDLE_VALUE) {
+        m->f = !name ? (HANDLE)(info ? info->adwInfo[0] : 0) :
+               CreateFileA(name, acc, FILE_SHARE_READ, NULL, flags & MMIO_CREATE ? CREATE_ALWAYS : OPEN_EXISTING, 0, NULL);
+        if (name && m->f == INVALID_HANDLE_VALUE) {
             HeapFree(GetProcessHeap(), 0, m);
             if (info)
                 info->wErrorRet = MMIOERR_FILENOTFOUND;
             return NULL;
         }
         m->i.fccIOProc = FOURCC_DOS;
-        m->i.pchBuffer = m->own;
-        m->i.cchBuffer = MMIO_BUF;
-        restart(m, 0);
-        m->i.pchEndWrite = m->i.pchBuffer + MMIO_BUF;
+        m->i.adwInfo[0] = (DWORD)m->f;
+        LONG at = name ? 0 : (LONG)SetFilePointer(m->f, 0, NULL, FILE_CURRENT);
+        if (at < 0)
+            at = 0;
+        if (name || flags & MMIO_ALLOCBUF)
+            own_buffer(m, at);
+        else {
+            m->direct = 1;
+            restart(m, at);
+        }
     }
-    m->i.dwFlags = flags & 3;
+    m->i.dwFlags = flags & (3 | MMIO_ALLOCBUF);
     m->i.hmmio = (HMMIO)m;
     if (info)
         info->wErrorRet = 0;
@@ -118,7 +138,7 @@ EXPORT MMRESULT WINAPI mmioClose(HMMIO h, UINT flags)
     if (!m)
         return MMSYSERR_INVALHANDLE;
     flush(m);
-    if (!is_mem(m))
+    if (!is_mem(m) && !(flags & MMIO_FHOPEN))
         CloseHandle(m->f);
     HeapFree(GetProcessHeap(), 0, m);
     return MMSYSERR_NOERROR;
@@ -130,6 +150,15 @@ EXPORT LONG WINAPI mmioRead(HMMIO h, HPSTR buf, LONG n)
     if (!m || n < 0)
         return -1;
     LONG done = 0;
+    if (m->direct) {
+        DWORD got;
+        LONG p = pos_of(m);
+        SetFilePointer(m->f, p, NULL, FILE_BEGIN);
+        if (!ReadFile(m->f, buf, (DWORD)n, &got, NULL))
+            return -1;
+        restart(m, p + (LONG)got);
+        return (LONG)got;
+    }
     while (done < n) {
         LONG a = (LONG)(m->i.pchEndRead - m->i.pchNext);
         if (a <= 0 && (is_mem(m) || (a = fill(m)) <= 0))
@@ -187,6 +216,8 @@ EXPORT LONG WINAPI mmioSeek(HMMIO h, LONG off, int origin)
         m->i.pchNext = m->i.pchBuffer + (np - m->i.lBufOffset);
     else
         restart(m, np);
+    if (m->direct)
+        SetFilePointer(m->f, np, NULL, FILE_BEGIN);
     return np;
 }
 
@@ -221,6 +252,8 @@ EXPORT MMRESULT WINAPI mmioAdvance(HMMIO h, LPMMIOINFO info, UINT flags)
     struct mmio *m = mm(h);
     if (!m)
         return MMSYSERR_INVALHANDLE;
+    if (m->direct)
+        return MMIOERR_UNBUFFERED;
     if (info)
         mmioSetInfo(h, info, 0);
     if (!is_mem(m)) {
@@ -247,7 +280,12 @@ EXPORT MMRESULT WINAPI mmioFlush(HMMIO h, UINT flags)
 
 EXPORT MMRESULT WINAPI mmioSetBuffer(HMMIO h, LPSTR buf, LONG n, UINT flags)
 {
-    return mm(h) ? MMSYSERR_NOERROR : MMSYSERR_INVALHANDLE;    /* keeps its own buffer */
+    struct mmio *m = mm(h);
+    if (!m)
+        return MMSYSERR_INVALHANDLE;
+    if (m->direct && n > 0)             /* any other keeps the buffer it has */
+        own_buffer(m, pos_of(m));
+    return MMSYSERR_NOERROR;
 }
 
 EXPORT FOURCC WINAPI mmioStringToFOURCCA(LPCSTR s, UINT flags)

@@ -669,6 +669,18 @@ static void check_mmio(void)
     CHECK(66, mmioDescend(m, &c2, &r2, MMIO_FINDCHUNK) == 0 && mmioRead(m, (char *)&g, 16) == 16 &&
               g.nSamplesPerSec == 8000, "mmioDescend fmt, mmioRead");
     mmioClose(m, 0);
+
+    /* a file that the program has opened: from its position on, unbuffered */
+    HANDLE file = CreateFileA("SNDTEST.TMP", GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    MMIOINFO by = { 0 };
+    char tag[4];
+    SetFilePointer(file, 8, NULL, FILE_BEGIN);
+    by.adwInfo[0] = (DWORD)file;
+    m = mmioOpenA(NULL, &by, MMIO_READ);
+    CHECK(67, m && mmioRead(m, tag, 4) == 4 && *(FOURCC *)tag == mmioFOURCC('W', 'A', 'V', 'E') &&
+              SetFilePointer(file, 0, NULL, FILE_CURRENT) == 12, "mmioOpen of a file handle");
+    CHECK(68, mmioClose(m, MMIO_FHOPEN) == 0 && SetFilePointer(file, 0, NULL, FILE_CURRENT) == 12, "mmioClose MMIO_FHOPEN");
+    CloseHandle(file);
     DeleteFileA("SNDTEST.TMP");
 }
 
