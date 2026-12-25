@@ -388,7 +388,7 @@ EXPORT DWORD WINAPI GetFullPathNameA(LPCSTR name, DWORD n, LPSTR buf, LPSTR *fil
 struct kfind {
     u32 magic, drive, dir, idx;
     u8 pat[11], attr;
-    u8 fattr, pad[3];
+    u8 fattr, pad, cms, pad2;       /* cms: 10 ms units on top of cdatetime */
     u32 size, datetime, cdatetime, adate;
     u8 name[11], lossy;             /* lossy: lname has "_" for what the code page lacks */
     char lname[260];                /* the long name (DOS code page), "" if none */
@@ -758,6 +758,13 @@ static void find_dta(void)
     }
 }
 
+static void ft_add(FILETIME *ft, u32 units)
+{
+    u32 lo = ft->dwLowDateTime + units;
+    ft->dwHighDateTime += lo < units;
+    ft->dwLowDateTime = lo;
+}
+
 static void kfind_to_find(const struct kfind *k, LPWIN32_FIND_DATAA fd)
 {
     memset(fd, 0, sizeof *fd);
@@ -765,6 +772,8 @@ static void kfind_to_find(const struct kfind *k, LPWIN32_FIND_DATAA fd)
     fd->nFileSizeLow = k->size;
     dos_to_ft((u16)(k->datetime >> 16), (u16)k->datetime, &fd->ftLastWriteTime);
     dos_to_ft((u16)(k->cdatetime >> 16), (u16)k->cdatetime, &fd->ftCreationTime);
+    if (k->cms < 200 && (fd->ftCreationTime.dwLowDateTime || fd->ftCreationTime.dwHighDateTime))
+        ft_add(&fd->ftCreationTime, k->cms * 100000u);
     dos_to_ft((u16)k->adate, 0, &fd->ftLastAccessTime);
     if (!fd->ftCreationTime.dwLowDateTime && !fd->ftCreationTime.dwHighDateTime)
         fd->ftCreationTime = fd->ftLastWriteTime;

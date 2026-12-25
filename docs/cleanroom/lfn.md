@@ -7,7 +7,8 @@ calling one and seeing whether it fails with AX=7100h. The kernel serves
 them on the drives it serves itself: the FAT volumes of its disks
 ([disk.md](disk.md)) and the drives of file system drivers, among them
 CD-ROM discs with Joliet names ([ifsmgr.md](ifsmgr.md),
-[isofs.md](isofs.md)). Code: `kernel/lfn.c`.
+[isofs.md](isofs.md)). Code: `kernel/lfn.c`. 16-bit Windows code has its own
+layer on Win32's files ([win16-thunks.md](win16-thunks.md#41-long-file-names)).
 
 Sources, all public: Ralf Brown's Interrupt List (INT 21h AX=7139h to
 71AAh and their tables), the Windows 95 SDK documentation "Using Long
@@ -193,8 +194,6 @@ name in upper case and no long name entry is written. Otherwise the alias gets t
 
 - Long names on drives DOS serves (the floppy drives): AX=7100h.
 - 7142h, 71A2h-71A5h.
-- Win16 programs keep getting AX=7100h from their INT 21h layer
-  (`w16/dos16.c`).
 
 ## Debugging
 

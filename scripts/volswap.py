@@ -127,7 +127,7 @@ def check(where, log):
                 r'There are differences between boot|This is mostly harmless|  ([3-9]|10):|  Not automatically|'
                 r'Free cluster summary wrong|  Auto-correcting|Leaving filesystem unchanged|\S+/part: |$', x)]:
             r.returncode = 0
-        want(r.returncode == 0, f'disk {n}: fsck.fat: {r.stdout}')
+        want(r.returncode == 0, f'disk {n}: fsck.fat: {r.stdout[:800]}')
         files = dict(files_of(n), **new)
         files.pop(gone, None)
         for name, data in files.items():

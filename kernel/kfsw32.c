@@ -63,7 +63,8 @@ struct kinfo { u32 attr, size, datetime, drive, serial, index; };
 struct kfind {
     u32 magic, drive, dir, idx;
     u8 pat[11], attr;
-    u8 fattr, gen, pad[2];          /* gen: of the volume (another disk in the drive: the search ends) */
+    u8 fattr, gen, cms, pad;        /* gen: of the volume (another disk in the drive: the search ends);
+                                     * cms: 10 ms units on top of cdatetime */
     u32 size, datetime, cdatetime, adate;
     u8 name[11], lossy;             /* lossy: lname has "_" for what the code page lacks (our drives only) */
     char lname[260];                /* the long name (DOS code page), "" if none */
@@ -276,6 +277,7 @@ static void ifs_kfind(struct kfind *kf, const struct ifs_found *f)
     kf->size = f->size;
     kf->datetime = f->datetime;
     kf->cdatetime = f->cdatetime;
+    kf->cms = 0;
     kf->adate = f->adate;
     memcpy(kf->name, f->name83, 11);
     memcpy(kf->lname, f->lname, sizeof kf->lname);
@@ -874,6 +876,7 @@ void kfs_vendor_call(struct regs *r)
         kf->size = e.size;
         kf->datetime = (u32)e.date << 16 | e.time;
         kf->cdatetime = (u32)e.cdate << 16 | e.ctime;
+        kf->cms = e.ctime_ms;
         kf->adate = e.adate;
         memcpy(kf->name, e.name, 11);
         static struct lname ln;

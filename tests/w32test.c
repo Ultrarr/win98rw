@@ -698,18 +698,19 @@ static volatile LONG conv_inside, conv_stop, conv_bad;
 static DWORD WINAPI th_convert(void *arg)
 {
     WCHAR *w = arg;
-    char *s = (char *)(w + CONV_N);
+    const WCHAR *low = w + CONV_N, *up = low + CONV_N;     /* the same letters in both cases */
+    char *s = (char *)(up + CONV_N);
     DWORD t0 = GetTickCount();  /* it ends by itself if nobody gets in to stop it */
-    while (!conv_stop && GetTickCount() - t0 < 4000) {
+    while (!conv_stop && GetTickCount() - t0 < 10000) {
         conv_inside = 1;
         int n = WideCharToMultiByte(1252, 0, w, CONV_N, s, CONV_N, NULL, NULL);
         conv_inside = 0;
         for (DWORD i = 0; i < CONV_N; i += 997)
             conv_bad |= n != CONV_N || (BYTE)s[i] != (0xA0 + i % 95);
         conv_inside = 2;
-        n = CompareStringW(LOCALE_USER_DEFAULT, NORM_IGNORECASE, w, CONV_N, w + 95, CONV_N - 95);
+        n = CompareStringW(LOCALE_USER_DEFAULT, NORM_IGNORECASE, low, CONV_N, up, CONV_N);
         conv_inside = 0;
-        conv_bad |= n != CSTR_GREATER_THAN;
+        conv_bad |= n != CSTR_EQUAL;
         conv_inside = 3;
         n = WideCharToMultiByte(CP_UTF7, 0, w, CONV_N, NULL, 0, NULL, NULL);
         conv_inside = 0;
@@ -720,11 +721,14 @@ static DWORD WINAPI th_convert(void *arg)
 
 static void convert_test(void)
 {
-    WCHAR *w = VirtualAlloc(NULL, 3 * CONV_N, MEM_COMMIT, PAGE_READWRITE);
+    WCHAR *w = VirtualAlloc(NULL, 7 * CONV_N, MEM_COMMIT, PAGE_READWRITE);
     if (!w)
         fail(150, "memory for a conversion");
-    for (DWORD i = 0; i < CONV_N; i++)
+    for (DWORD i = 0; i < CONV_N; i++) {
         w[i] = (WCHAR)(0xA0 + i % 95);
+        w[CONV_N + i] = (WCHAR)(0xE0 + i % 23);
+        w[2 * CONV_N + i] = (WCHAR)(0xC0 + i % 23);
+    }
     HANDLE t = CreateThread(NULL, 0, th_convert, w, 0, NULL);
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
     int found[4] = { 0 };
@@ -736,8 +740,14 @@ static void convert_test(void)
     conv_stop = 1;
     if (!t || WaitForSingleObject(t, 10000) != WAIT_OBJECT_0 || conv_bad)
         fail(150, "a conversion interrupted by another thread");
-    if (found[1] < 5 || found[2] < 1 || found[3] < 5)
+    if (found[1] < 5 || found[2] < 1 || found[3] < 5) {
+        char b[] = "W32TEST: found in a conversion, a comparison, UTF-7: 000 000 000\r\n";
+        for (int i = 1; i < 4; i++)
+            for (int k = 2, n = found[i]; k >= 0; k--, n /= 10)
+                b[sizeof b - 14 + 4 * (i - 1) + k] = (char)('0' + n % 10);
+        say(b);
         fail(150, "a long conversion or comparison stops the other threads");
+    }
     CloseHandle(t);
     VirtualFree(w, 0, MEM_RELEASE);
 }
