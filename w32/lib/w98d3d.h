@@ -45,6 +45,10 @@ typedef LPDDRAWI_DDRAWSURFACE_LCL (WINAPI *W98RW_DDSURFACELCL)(void *iface);   /
 /* changes whenever the surface's pixels may have changed (Unlock, Blt to
  * it, ReleaseDC, a new palette or palette entries) */
 typedef DWORD (WINAPI *W98RW_DDSURFACESTAMP)(LPDDRAWI_DDRAWSURFACE_LCL lcl);
+/* a counter that moves with every stamp, and when a palette is attached,
+ * a mipmap chain changes or a texture's priority or level of detail is
+ * set: while it stands still, what was read of the surfaces holds */
+typedef const DWORD *(WINAPI *W98RW_DDSURFACECHANGES)(void);
 /* the entries of the palette attached to a surface, NULL without one */
 typedef const PALETTEENTRY *(WINAPI *W98RW_DDSURFACEPALETTE)(LPDDRAWI_DDRAWSURFACE_LCL lcl);
 /* the surface is gone or lost (mode change) */

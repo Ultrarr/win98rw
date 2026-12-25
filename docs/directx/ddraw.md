@@ -1083,10 +1083,10 @@ DirectX 8.1 and Wine's tests):
 `DDRAW.DLL` has no 3D code. The first `QueryInterface` for a Direct3D
 interface (on the DirectDraw object, or a texture or device GUID on a
 surface) loads `D3DIM.DLL` and hands the call to its hooks
-(`w32/lib/w98d3d.h`); `D3DIM.DLL` reads surfaces through five private
+(`w32/lib/w98d3d.h`); `D3DIM.DLL` reads surfaces through six private
 exports (`W98RW_DDSurfaceLcl`, `W98RW_DDSurfaceStamp`,
 `W98RW_DDSurfacePalette`, `W98RW_DDSurfaceLost`,
-`W98RW_DDSurfaceManaged`). The stamp changes with
+`W98RW_DDSurfaceManaged`, `W98RW_DDSurfaceChanges`). The stamp changes with
 the pixels (Unlock, Blt, ReleaseDC), the colour key and the palette,
 including a palette inherited from the top level of a mipmap chain.
 Each palette has its own generation. An identical `SetEntries` call or

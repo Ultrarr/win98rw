@@ -532,6 +532,7 @@ static void att_sync(struct surface *s)
         next = n;
     }
     s->lcl.lpAttachList = next;
+    dd_changes++;
     if (next)
         s->lcl.dwFlags |= DDRAWISURF_ATTACHED;
     else
@@ -2362,6 +2363,7 @@ static HRESULT WINAPI s_SetPalette(void *This, IDirectDrawPalette *pi)
         pal_attach(p);
     struct palette *old = s->pal;
     s->pal = p;
+    dd_changes++;
     s->lcl.lpDDPalette = p ? &p->driver : NULL;
     if (old)
         pal_detach(old);
@@ -2713,6 +2715,7 @@ static HRESULT WINAPI s_Set##name(void *This, DWORD v)                          
     if (!(s->desc.ddsCaps.dwCaps2 & DD_MANAGED))                                \
         return DDERR_INVALIDPARAMS;                                             \
     s->field = v;                                                               \
+    dd_changes++;                                                               \
     return DD_OK;                                                               \
 }                                                                               \
 static HRESULT WINAPI s_Get##name(void *This, DWORD *v)                         \

@@ -61,11 +61,15 @@ static void mono3(float o[3])
     o[0] = o[1] = o[2] = y;
 }
 
+/* the bits of a float: its sign and its size against another one of the
+ * same sign compare as whole numbers, without the FPU's flags */
+static inline int bits(float f) { return ((union { float f; int i; }){ f }).i; }
+
 /* v scaled to the length len into o (may be v); a zero v leaves o alone */
 static inline void to_length(float o[3], const float v[3], float len)
 {
     float l2 = dot3(v, v);
-    if (l2 > 0) {
+    if (bits(l2) > 0) {
         float k = len / sqrtf_(l2);
         o[0] = v[0] * k; o[1] = v[1] * k; o[2] = v[2] * k;
     }
@@ -161,8 +165,31 @@ int geom_guard(const struct device *d, struct rectf *r)
     return d->drv->native && r->left < r->right && r->top < r->bottom;
 }
 
+/* The material of the light state handle, which the program may have
+ * changed. Only the lighting asks for it. */
+static void material_now(struct device *d)
+{
+    if (d->ver >= 7)
+        return;
+    struct material *m = d->lightstate[D3DLIGHTSTATE_MATERIAL] ? mat_by_handle(d->lightstate[D3DLIGHTSTATE_MATERIAL]) : NULL;
+    D3DMATERIAL7 n;
+    memset(&n, 0, sizeof n);
+    if (m) {
+        n.diffuse = m->m.diffuse;
+        n.ambient = m->m.ambient;
+        n.specular = m->m.specular;
+        n.emissive = m->m.emissive;
+        n.power = m->m.power;
+    }
+    if (memcmp(&n, &d->mat, sizeof n)) {
+        d->mat = n;
+        d->dirty |= DIRTY_LIGHTS;
+    }
+}
+
 void geom_update(struct device *d)
 {
+    material_now(d);
     if (d->dirty & (DIRTY_XFORM | DIRTY_VP)) {
         D3DMATRIX f;
         mat_mul(&d->m_wv, &d->world, &d->view);
@@ -237,7 +264,7 @@ void geom_update(struct device *d)
     d->dirty = 0;
 }
 
-static inline DWORD rd32(const BYTE *p) { DWORD v; memcpy(&v, p, 4); return v; }
+static inline DWORD rd32(const BYTE *p) { return *(const DWORD __attribute__((may_alias)) *)p; }
 
 static inline void unpack(DWORD c, float o[4])
 {
@@ -350,9 +377,6 @@ static const float *material_source(int src, const struct vsrc *s, const D3DCOLO
     return &mat->r;
 }
 
-/* the bits of a float: its sign and its size against another one of the
- * same sign compare as whole numbers, without the FPU's flags */
-static inline int bits(float f) { return ((union { float f; int i; }){ f }).i; }
 #define SIGN(f, to) ((DWORD)bits(f) >> 31 << (to))
 
 /* 0..1 as 0..255 to the nearest, as rgba_to_d3dcolor: 1.5 * 2^23 moves the

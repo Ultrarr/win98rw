@@ -96,7 +96,10 @@ static void append_record(struct device *d, BYTE op, const void *data, DWORD len
         d->cmd_len + len <= d->cmd_max) {
         D3DHAL_DP2COMMAND *c = (D3DHAL_DP2COMMAND *)(d->cmd + d->last_cmd);
         if (c->wStateCount < 0xFFFF) {
-            memcpy(d->cmd + d->cmd_len, data, len);
+            typedef DWORD __attribute__((may_alias)) part;
+            const part *from = data;    /* a record is one or two DWORDs */
+            for (DWORD i = 0; i < len / 4; i++)
+                ((part *)(d->cmd + d->cmd_len))[i] = from[i];
             d->cmd_len += len;
             c->wStateCount++;
             return;
@@ -576,23 +579,6 @@ static HRESULT before_draw(struct device *d)
         pipe_flush(batching, NULL, 0, 0);
     if (d->rs[D3DRENDERSTATE_ZENABLE] == D3DZB_USEW)
         send_winfo(d);
-    if (d->ver < 7) {
-        /* the material of the light state handle (it may have changed) */
-        struct material *m = d->lightstate[D3DLIGHTSTATE_MATERIAL] ? mat_by_handle(d->lightstate[D3DLIGHTSTATE_MATERIAL]) : NULL;
-        D3DMATERIAL7 n;
-        memset(&n, 0, sizeof n);
-        if (m) {
-            n.diffuse = m->m.diffuse;
-            n.ambient = m->m.ambient;
-            n.specular = m->m.specular;
-            n.emissive = m->m.emissive;
-            n.power = m->m.power;
-        }
-        if (memcmp(&n, &d->mat, sizeof n)) {
-            d->mat = n;
-            d->dirty |= DIRTY_LIGHTS;
-        }
-    }
     return d->drv->native ? hal_before_draw(d) : D3D_OK;
 }
 

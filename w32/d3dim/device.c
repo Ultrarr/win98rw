@@ -22,7 +22,7 @@ const IDirect3DDevice2Vtbl dev2_vt;
 const IDirect3DDevice3Vtbl dev3_vt;
 const IDirect3DDevice7Vtbl dev7_vt;
 
-struct device *dev_from(void *iface)
+static inline __attribute__((always_inline)) struct device *device_of(void *iface)
 {
     if (!iface)
         return NULL;
@@ -33,6 +33,7 @@ struct device *dev_from(void *iface)
     if (vt == &dev1_vt) return CONTAINING_RECORD(iface, struct device, i1);
     return NULL;
 }
+struct device *dev_from(void *iface) { return device_of(iface); }
 #define DEV(i) dev_from(i)
 
 static void *dev_iface(struct device *d)
@@ -1184,9 +1185,12 @@ static HRESULT WINAPI d_GetTextureStageState(void *This, DWORD stage, D3DTEXTURE
 
 static HRESULT WINAPI d_SetTextureStageState(void *This, DWORD stage, D3DTEXTURESTAGESTATETYPE t, DWORD v)
 {
-    struct device *d = DEV(This);
+    struct device *d = device_of(This);
     if (stage >= STAGES || (DWORD)t >= TSS_MAX || !t)
         return DDERR_INVALIDPARAMS;
+    /* games set the whole stage for every draw call: nothing new, for the driver either */
+    if (d->tss[stage][t] == v && d->dtss[stage][t] == v && !d->recording && t != D3DTSS_ADDRESS && t != D3DTSS_TEXTUREMAP)
+        return D3D_OK;
     dev_set_tss(d, stage, t, v);
     return D3D_OK;
 }

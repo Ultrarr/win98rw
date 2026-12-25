@@ -348,6 +348,7 @@ struct mirror {
     struct d3d *d3d;
     int nlev, skip;
     DWORD stamp[LEVELS], own;           /* of the levels copied, and of the copy after that */
+    DWORD seen;                         /* *dd_changes when it was last up to date */
     DWORD used;
 };
 static struct mirror *mirrors;
@@ -585,6 +586,12 @@ HRESULT hal_texture(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL l, DWORD memory,
         *out = l;
         return DD_OK;
     }
+    struct mirror *m = find(l);
+    if (m && m->seen == *dd_changes && !dd_lost(m->lcl)) {      /* most draw calls of a scene */
+        m->used = tick;
+        *out = m->lcl;
+        return DD_OK;
+    }
     LPDDRAWI_DDRAWSURFACE_LCL chain[LEVELS];
     DWORD prio, lod;
     int n = 0, skip = 0;
@@ -599,7 +606,6 @@ HRESULT hal_texture(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL l, DWORD memory,
     if (h && !(h->ddCaps.ddsCaps.dwCaps & DDSCAPS_MIPMAP))
         n = 1;
 
-    struct mirror *m = find(l);
     if (m && (m->nlev != n || m->skip != skip || dd_lost(m->lcl))) {
         drop(m);
         m = NULL;
@@ -633,9 +639,11 @@ HRESULT hal_texture(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL l, DWORD memory,
         m->own = dd_stamp(m->lcl);
         if (FAILED(hr)) {
             m->own--;                   /* again the next time */
+            m->seen = *dd_changes - 1;
             return hr;
         }
     }
+    m->seen = *dd_changes;
     *out = m->lcl;
     return DD_OK;
 }
@@ -649,7 +657,7 @@ static struct told {
     FLATPTR mem;
     LONG pitch;
     int keyed;
-    DDCOLORKEY key;
+    DDCOLORKEY key;                     /* zeros without one */
     DWORD used;                         /* the last batch that uses it: not told */
 } *told;
 static DWORD ntold;
@@ -698,7 +706,9 @@ static DWORD announce(LPDDRAWI_DDRAWSURFACE_LCL l, int *news)
     struct told now = { l, l->lpGbl->fpVidMem, l->lpGbl->lPitch, keyed(l), { 0, 0 }, 0 };
     if (now.keyed)
         now.key = l->ddckCKSrcBlt;
-    if (!memcmp(t, &now, offsetof(struct told, used)))
+    if (t->lcl == now.lcl && t->mem == now.mem && t->pitch == now.pitch && t->keyed == now.keyed &&
+        t->key.dwColorSpaceLowValue == now.key.dwColorSpaceLowValue &&
+        t->key.dwColorSpaceHighValue == now.key.dwColorSpaceHighValue)
         return h;
     pipe_surface_use(l);                /* the draws that wait mean the surface as it was */
     DDHAL_CREATESURFACEEXDATA cs = { 0, l->lpSurfMore->lpDD_lcl, l, DD_OK };

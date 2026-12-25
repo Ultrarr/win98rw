@@ -154,7 +154,10 @@ In the other direction DDRAW exports `W98RW_DDSurfaceLcl` (interface →
 `DDRAWI_DDRAWSURFACE_LCL`), `W98RW_DDSurfaceStamp` (changes when the
 pixels, colour key or palette change), `W98RW_DDSurfacePalette`,
 `W98RW_DDSurfaceLost` and `W98RW_DDSurfaceManaged` (priority and level
-of detail of a managed texture). `W98RW_DDSoftwareHAL` supplies the
+of detail of a managed texture). `W98RW_DDSurfaceChanges` points to a counter
+that moves with any of these for any surface: while it stands still a
+texture's copy in video memory needs no look at its levels before a draw
+call. `W98RW_DDSoftwareHAL` supplies the
 same software HAL setting used by DirectDraw's `GetCaps`.
 
 The software driver knows surfaces (textures, targets, Z buffers) by the DX7

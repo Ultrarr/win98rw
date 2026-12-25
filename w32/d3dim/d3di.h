@@ -56,6 +56,7 @@ extern W98RW_DDDRIVER3D dd_driver3d;
 extern W98RW_DDSOFTWAREHAL dd_soft_hal;
 extern W98RW_DDSURFACELCL dd_lcl;
 extern W98RW_DDSURFACESTAMP dd_stamp;
+extern const DWORD *dd_changes;         /* W98RW_DDSurfaceChanges */
 extern W98RW_DDSURFACEPALETTE dd_palette;
 extern W98RW_DDSURFACELOST dd_lost;
 extern W98RW_DDSURFACEMANAGED dd_managed;
