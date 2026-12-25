@@ -512,6 +512,7 @@ static inline void *user32_entry(const char *name)
 
 /* Direct3D (main.c): D3DIM.DLL, loaded on first use; NULL without it */
 const struct w98rw_d3dhooks *d3d_hooks(void);
+void d3d_sync(struct surface *s);       /* send the draws that wait and use s, NULL: all */
 int d3d_iid(REFIID riid);               /* 1: a Direct3D interface of DirectDraw, 2: of a surface */
 #define TOUCH(s) ((s)->uniq++)
 

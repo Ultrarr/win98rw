@@ -59,6 +59,29 @@ Rage 128) as it is.
   (indexed: `INDEXEDTRIANGLESTRIP`, `INDEXEDTRIANGLEFAN`). A clipped triangle is a
   `TRIANGLEFAN_IMM` with edge flags FFFFFFFFh and its vertices on a 4-byte boundary.
 
+### Batches
+
+The draw calls of a scene go to the driver together: one command buffer and
+one vertex buffer of 64 KiB (1980 vertices of 32 bytes). Each call of the
+driver can wait for the card, so this decides the speed: with a call for every
+draw 3DMark2000 ran at half of SE's frame rate. Measured with a program that
+logs the driver's calls.
+
+| Sends what waits | Leaves it waiting |
+|---|---|
+| `EndScene` | `Clear` (it goes in the stream), `SetViewport`, render states, `SetTexture` |
+| a draw with another vertex format | a draw of another primitive, indexed or not |
+| a full vertex buffer | `PreLoad`, creating a surface, `SetColorKey` |
+| `Lock`, `Blt` or `GetDC` of the target, the depth buffer or a texture in use | the same on a texture that no waiting draw uses, on an offscreen surface; `Lock` of the front buffer |
+| `Release` of a texture in use | `GetFlipStatus`, `GetBltStatus` |
+| `SetRenderTarget`, `ValidateDevice` | `GetRenderState` |
+
+A program's transformed vertices are copied into the buffer when there are few
+of them. Above a limit between 120 and 150, whatever their size, what waits is sent and they go at once
+from the program's memory. win98rw copies up to 128.
+win98rw also sends the batch before every change of the surfaces that it cannot
+assign to a texture, such as a mode change, and for a level of a mipmap that has no handle of its own.
+
 ### Vertices that the runtime transformed
 
 | Driver | Vertex format |

@@ -650,6 +650,7 @@ void dev_forget_handle(DWORD h)
  * behind. */
 void dev_all_contexts_gone(void)
 {
+    pipe_wait(NULL);
     for (; devices; devices = devices->next)
         if (devices->drv->display)
             context_destroy(devices);
@@ -658,6 +659,8 @@ void dev_all_contexts_gone(void)
 static void dev_destroy(struct device *d)
 {
     TRACE("device %p goes\n", d);
+    if (d->batch_drawn && !targets_lost(d))
+        pipe_flush(d, NULL, 0, 0);
     for (struct device **p = &devices; *p; p = &(*p)->next)
         if (*p == d) {
             *p = d->next;
@@ -830,7 +833,8 @@ static HRESULT WINAPI d_EndScene(void *This)
     if (!d->in_scene)
         return D3DERR_SCENE_NOT_IN_SCENE;
     d->in_scene = 0;
-    HRESULT hr = pipe_flush(d, NULL, 0, 0);
+    /* a DirectX 7 driver gets the end of the scene with the last draws */
+    HRESULT hr = d->drv->native ? D3D_OK : pipe_flush(d, NULL, 0, 0);
     if (d->drv->display) {
         HRESULT end = hal_scene(d, D3DHAL_SCENE_CAPTURE_END);
         return FAILED(hr) ? hr : end;

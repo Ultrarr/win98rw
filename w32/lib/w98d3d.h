@@ -32,6 +32,9 @@ struct w98rw_d3dhooks {
     void (*surface_gone)(void *slot, LPDDRAWI_DDRAWSURFACE_LCL lcl);
     /* a DirectDraw object goes away before its Direct3D object */
     void (*ddraw_gone)(void *slot);
+    /* DirectDraw is about to read, write, flip or lose a surface, or any
+     * of them (NULL): draw calls that wait in D3DIM go to the driver first */
+    void (*surface_use)(LPDDRAWI_DDRAWSURFACE_LCL lcl);
 };
 typedef const struct w98rw_d3dhooks *(WINAPI *W98RW_D3DHOOKS)(void);
 

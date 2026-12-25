@@ -87,6 +87,7 @@ DWORD tex_handle(LPDDRAWI_DDRAWSURFACE_LCL lcl)
 
 HRESULT tex_swap_handles(LPDDRAWI_DDRAWSURFACE_LCL a, LPDDRAWI_DDRAWSURFACE_LCL b)
 {
+    pipe_surface_use(NULL);
     DWORD ha = tex_handle(a), hb = tex_handle(b);
     if (!ha || !hb)
         return DDERR_OUTOFMEMORY;
@@ -108,6 +109,7 @@ void tex_surface_gone(LPDDRAWI_DDRAWSURFACE_LCL lcl)
     DWORD h = lcl->lpSurfMore->dwSurfaceHandle;
     if (tex_lcl(h) != lcl)
         return;
+    pipe_surface_use(lcl);
     legacy_surface_gone(lcl);
     hal_surface_gone(lcl, h);
     dev_surface_gone(lcl);

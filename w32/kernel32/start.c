@@ -449,7 +449,7 @@ static BOOL create_process(int cold, LPCSTR app, LPSTR cmd, BOOL inherit, DWORD 
     if (env)
         env_size(env);
     static char name[MAX_PATH], path[MAX_PATH], tail[260], olddir[MAX_PATH];
-    const char *c = skip_blanks(cmd ? cmd : "");
+    const char *c = skip_blanks(cmd ? cmd : ""), *first = c, *past;
     /* the program: app, or the first (maybe quoted) word of cmd */
     u32 n = 0;
     int quoted = *c == '"';
@@ -464,6 +464,7 @@ static BOOL create_process(int cold, LPCSTR app, LPSTR cmd, BOOL inherit, DWORD 
     name[n] = 0;
     if (app && *app)
         copy_cut(name, app, sizeof name);
+    past = c;
     c = skip_blanks(c);
     if (!name[0])
         return fail(ERROR_INVALID_PARAMETER);
@@ -491,6 +492,7 @@ static BOOL create_process(int cold, LPCSTR app, LPSTR cmd, BOOL inherit, DWORD 
         name[at++] = ' ';
         memcpy(name + at, c, (u32)(w - c));
         name[at + (w - c)] = 0;
+        past = w;
         c = skip_blanks(w);
         found = find_program(path, name);
     }
@@ -525,21 +527,34 @@ static BOOL create_process(int cold, LPCSTR app, LPSTR cmd, BOOL inherit, DWORD 
             ok = child ? 1 : dos_exec(comspec, args, env, &code);
         }
     } else if (prog_kind == 1) {
-        /* its command line as given; without one, the program's name in
-         * quotes, so that a path with blanks stays one word for the
-         * program's own parsing (MechWarrior 2's SPLASH.EXE starts
-         * "C:\Program Files\...\MERCSWIN.EXE" as lpApplicationName with
-         * no command line, and the game takes the second word of an
-         * unquoted name for a mission file) */
-        static char own[MAX_PATH + 3];
+        /* What the program sees as its command line, as on Windows 98 SE: the
+         * one given, without the blanks before a name that was taken from
+         * it. A name with blanks that had no quotes gets them, so that it
+         * stays one word (3DMark 99 starts "Result Browser.exe FILE").
+         * Without a command line, the program's path, in quotes if it has
+         * blanks (MechWarrior 2's SPLASH.EXE starts the game from
+         * "C:\Program Files" like that) */
         const char *line = cmd;
-        if (line)
-            line = skip_blanks(line);
-        if (!line || !*line) {
-            own[0] = '"';
-            strcpy_(own + 1, name);
-            strcpy_(own + strlen(own), "\"");
-            line = own;
+        char *own = NULL;
+        u32 len = cmd ? (u32)(past - first) : strlen(path);
+        if (cmd && !(app && *app))
+            line = first;
+        if (!cmd || (line == first && !quoted && !(app && *app))) {
+            const char *word = cmd ? first : path;
+            u32 blank = 0;
+            while (blank < len && word[blank] != ' ' && word[blank] != '\t')
+                blank++;
+            line = word;
+            if (blank < len) {
+                own = HeapAlloc(GetProcessHeap(), 0, strlen(word) + 3);
+                if (own) {
+                    own[0] = '"';
+                    memcpy(own + 1, word, len);
+                    own[len + 1] = '"';
+                    strcpy_(own + len + 2, word + len);
+                    line = own;
+                }
+            }
         }
         if ((si->dwFlags & STARTF_USESTDHANDLES) && inherit) {
             spawn_std[0] = si->hStdInput;
@@ -551,6 +566,8 @@ static BOOL create_process(int cold, LPCSTR app, LPSTR cmd, BOOL inherit, DWORD 
         if (child && si->lpTitle && ((flags & CREATE_NEW_CONSOLE) || cur_is_gui()))
             child->con_title = 1;
         klog("CreateProcess: %s -> %s\n", line, child ? "started" : "failed");
+        if (own)
+            HeapFree(GetProcessHeap(), 0, own);
         spawn_std_set = 0;
         ok = child != NULL;
         DWORD pc = flags & (IDLE_PRIORITY_CLASS | BELOW_NORMAL_PRIORITY_CLASS | NORMAL_PRIORITY_CLASS |

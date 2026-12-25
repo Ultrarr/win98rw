@@ -340,7 +340,7 @@ HRESULT hal_clear(struct device *d, RECT *r, DWORD flags, DWORD color, float z, 
 #define LEVELS 12
 
 struct mirror {
-    struct mirror *next;
+    struct mirror *next, *same;         /* same: the next one in its slot of the table */
     LPDDRAWI_DDRAWSURFACE_LCL src;      /* the program's texture; NULL: an orphan */
     LPDDRAWI_DDRAWSURFACE_LCL lcl;      /* the copy */
     IDirectDrawSurface7 *s;
@@ -351,16 +351,50 @@ struct mirror {
     DWORD used;
 };
 static struct mirror *mirrors;
-static DWORD tick;
+static DWORD tick;                      /* counts the draw calls */
+static int orphans;                     /* hal_ddraw_gone left some for sweep */
+
+/* The copies by their texture: every draw call looks for those of its
+ * textures, and a scene can have hundreds. */
+#define SLOTS 256
+static struct mirror *table[SLOTS];
+
+static struct mirror **slot(LPDDRAWI_DDRAWSURFACE_LCL l) { return &table[(DWORD)l * 0x9E3779B1u >> 24]; }
+
+static struct mirror *find(LPDDRAWI_DDRAWSURFACE_LCL l)
+{
+    struct mirror *m = *slot(l);
+    while (m && m->src != l)
+        m = m->same;
+    return m;
+}
+
+static void set_source(struct mirror *m, LPDDRAWI_DDRAWSURFACE_LCL l)
+{
+    if (m->src) {
+        struct mirror **p = slot(m->src);
+        while (*p != m)
+            p = &(*p)->same;
+        *p = m->same;
+    }
+    m->src = l;
+    if (l) {
+        m->same = *slot(l);
+        *slot(l) = m;
+    }
+}
 
 /* The copy holds no reference to the DirectDraw object that the program
  * could see: the one its surface took was given back (make), and is taken
  * again here. A DirectDraw object that has gone took the surface along:
  * only its shell is left to release. */
-static void drop(struct mirror **p)
+static void drop(struct mirror *m)
 {
-    struct mirror *m = *p;
+    struct mirror **p = &mirrors;
+    while (*p != m)
+        p = &(*p)->next;
     *p = m->next;
+    set_source(m, NULL);
     m->lcl->lpDDPalette = NULL;
     if (m->lcl->lpSurfMore->lpDD_lcl)
         IDirectDraw7_AddRef(m->dd);
@@ -370,50 +404,55 @@ static void drop(struct mirror **p)
 
 static void sweep(void)
 {
-    for (struct mirror **p = &mirrors; *p;)
-        if (!(*p)->src && !(*p)->lcl->lpSurfMore->lpDD_lcl)
-            drop(p);
+    if (!orphans)
+        return;
+    orphans = 0;
+    for (struct mirror *m = mirrors, *next; m; m = next) {
+        next = m->next;
+        if (!m->src && !m->lcl->lpSurfMore->lpDD_lcl)
+            drop(m);
         else
-            p = &(*p)->next;
+            orphans |= !m->src;
+    }
 }
 
 /* the DirectDraw object is about to free its surfaces */
 void hal_ddraw_gone(struct d3d *d3d)
 {
     for (struct mirror *m = mirrors; m; m = m->next)
-        if (m->d3d == d3d)
-            m->src = NULL;
+        if (m->d3d == d3d) {
+            set_source(m, NULL);
+            orphans = 1;
+        }
 }
 
 static void source_gone(LPDDRAWI_DDRAWSURFACE_LCL l)
 {
-    for (struct mirror **p = &mirrors; *p; p = &(*p)->next)
-        if ((*p)->src == l) {
-            drop(p);
-            return;
-        }
+    struct mirror *m = find(l);
+    if (m)
+        drop(m);
 }
 
 /* make room: the copy of the lowest priority, among those the one unused
  * for the longest time. 0: all are in use now */
 static int evict(void)
 {
-    struct mirror **best = NULL;
+    struct mirror *best = NULL;
     DWORD bprio = 0;
-    for (struct mirror **p = &mirrors; *p; p = &(*p)->next) {
+    for (struct mirror *m = mirrors; m; m = m->next) {
         DWORD prio = 0, lod;
-        if (!(*p)->src || (*p)->used == tick)
+        if (!m->src || m->used == tick)
             continue;
-        if (!dd_managed((*p)->src, &prio, &lod))
+        if (!dd_managed(m->src, &prio, &lod))
             prio = 0;
-        if (!best || prio < bprio || (prio == bprio && tick - (*p)->used > tick - (*best)->used)) {
-            best = p;
+        if (!best || prio < bprio || (prio == bprio && tick - m->used > tick - best->used)) {
+            best = m;
             bprio = prio;
         }
     }
     if (!best)
         return 0;
-    TRACE("HAL drops the copy of texture %p\n", (*best)->src);
+    TRACE("HAL drops the copy of texture %p\n", best->src);
     drop(best);
     return 1;
 }
@@ -422,12 +461,11 @@ void hal_evict_managed(void)
 {
     DWORD prio, lod;
     tick++;
-again:
-    for (struct mirror **p = &mirrors; *p; p = &(*p)->next)
-        if ((*p)->src && dd_managed((*p)->src, &prio, &lod)) {
-            drop(p);
-            goto again;
-        }
+    for (struct mirror *m = mirrors, *next; m; m = next) {
+        next = m->next;
+        if (m->src && dd_managed(m->src, &prio, &lod))
+            drop(m);
+    }
 }
 
 static HRESULT make(struct d3d *d3d, LPDDRAWI_DDRAWSURFACE_LCL top, int nlev, DWORD memory, struct mirror **out)
@@ -517,6 +555,7 @@ void hal_next_draw(void)
 }
 
 static DWORD announce(LPDDRAWI_DDRAWSURFACE_LCL l, int *news);
+static void mark(DWORD h);
 static int announce_palette(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL l, DWORD h);
 
 /* The driver itself copies a managed texture with all its levels, as on
@@ -530,6 +569,9 @@ static int texblt(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL to, LPDDRAWI_DDRAW
         return 0;
     D3DHAL_DP2TEXBLT b = { dst, src, { 0, 0 }, { 0, 0, from->lpGbl->wWidth, from->lpGbl->wHeight }, 0 };
     pipe_cmd(d, D3DDP2OP_TEXBLT, 1, &b, sizeof b);
+    mark(src);
+    mark(dst);
+    pipe_wait(d);
     return 1;
 }
 
@@ -557,12 +599,9 @@ HRESULT hal_texture(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL l, DWORD memory,
     if (h && !(h->ddCaps.ddsCaps.dwCaps & DDSCAPS_MIPMAP))
         n = 1;
 
-    struct mirror **p = &mirrors, *m;
-    while (*p && (*p)->src != l)
-        p = &(*p)->next;
-    m = *p;
+    struct mirror *m = find(l);
     if (m && (m->nlev != n || m->skip != skip || dd_lost(m->lcl))) {
-        drop(p);
+        drop(m);
         m = NULL;
     }
     int fresh = !m;
@@ -570,7 +609,7 @@ HRESULT hal_texture(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL l, DWORD memory,
         HRESULT hr = make(d->d3d, chain[skip], n, memory, &m);
         if (FAILED(hr))
             return hr;
-        m->src = l;
+        set_source(m, l);
         m->nlev = n;
         m->skip = skip;
     }
@@ -611,8 +650,10 @@ static struct told {
     LONG pitch;
     int keyed;
     DDCOLORKEY key;
+    DWORD used;                         /* the last batch that uses it: not told */
 } *told;
 static DWORD ntold;
+static DWORD batch = 1;                 /* counts the batches of commands (pipe.c) */
 /* and of its palette, in the same place: NULL if it has none */
 static struct told_palette { DWORD flags, n; PALETTEENTRY e[256]; } **told_pal;
 
@@ -654,11 +695,12 @@ static DWORD announce(LPDDRAWI_DDRAWSURFACE_LCL l, int *news)
         ntold = n;
     }
     struct told *t = told + h - 1;
-    struct told now = { l, l->lpGbl->fpVidMem, l->lpGbl->lPitch, keyed(l), { 0, 0 } };
+    struct told now = { l, l->lpGbl->fpVidMem, l->lpGbl->lPitch, keyed(l), { 0, 0 }, 0 };
     if (now.keyed)
         now.key = l->ddckCKSrcBlt;
-    if (!memcmp(t, &now, sizeof now))
+    if (!memcmp(t, &now, offsetof(struct told, used)))
         return h;
+    pipe_surface_use(l);                /* the draws that wait mean the surface as it was */
     DDHAL_CREATESURFACEEXDATA cs = { 0, l->lpSurfMore->lpDD_lcl, l, DD_OK };
     DWORD rc = hw.CreateSurfaceEx(&cs);
     HRESULT hr = hal_result(rc, cs.ddRVal);
@@ -673,6 +715,32 @@ static DWORD announce(LPDDRAWI_DDRAWSURFACE_LCL l, int *news)
     *news = 1;
     return h;
 }
+
+static void mark(DWORD h)
+{
+    if (h && h <= ntold)
+        told[h - 1].used = batch;
+}
+
+void hal_mark(struct device *d)
+{
+    mark(tex_handle(d->rt));
+    mark(tex_handle(d->zb));
+    mark(d->drs[D3DRENDERSTATE_TEXTUREHANDLE]);
+    for (DWORD i = 0; i < STAGES && i < d->drv->caps.wMaxTextureBlendStages; i++)
+        mark(d->dtss[i][D3DTSS_TEXTUREMAP]);
+    pipe_wait(d);
+}
+
+int hal_in_batch(LPDDRAWI_DDRAWSURFACE_LCL l)
+{
+    DWORD h = l->lpSurfMore->dwSurfaceHandle;
+    if (h && h <= ntold && told[h - 1].lcl == l)
+        return told[h - 1].used == batch;
+    return (l->ddsCaps.dwCaps & DDSCAPS_MIPMAP) != 0;   /* a level: only the top one has a handle */
+}
+
+void hal_batch_sent(void) { batch++; }
 
 /* The palette of a texture, with the colours, when either is new. The
  * driver keeps it by a number of ours: the surface's own. */

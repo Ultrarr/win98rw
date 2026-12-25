@@ -481,6 +481,7 @@ static HRESULT WINAPI dd_GetDisplayMode(void *This, void *out)
 
 static void leave_display(struct ddraw *dd, int restore)
 {
+    d3d_sync(NULL);
     for (struct surface *s = dd->surfaces; s; s = s->next)
         if (s->is_primary && s->chain)
             surf_gdi_page(s);
@@ -527,6 +528,7 @@ static HRESULT set_mode(struct ddraw *dd, DWORD w, DWORD h, DWORD bpp, DWORD ref
         return DDERR_NOCOOPERATIVELEVELSET;
     if (excl_owner && excl_owner != dd)
         return DDERR_NOEXCLUSIVEMODE;
+    d3d_sync(NULL);
     if (!bpp)
         bpp = (DWORD)disp.bpp;
     int i = hel_find_mode(w, h, bpp);

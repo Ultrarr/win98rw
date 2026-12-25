@@ -159,6 +159,9 @@ HRESULT hal_context(struct device *d);                      /* tell it of the ta
 HRESULT hal_target_now(struct device *d);
 HRESULT hal_before_draw(struct device *d);
 HRESULT hal_validate(struct device *d, DWORD *passes);
+void hal_mark(struct device *d);                            /* the waiting commands use the current target and textures */
+int hal_in_batch(LPDDRAWI_DDRAWSURFACE_LCL l);              /* they use l */
+void hal_batch_sent(void);
 
 /* legacy.c: execute buffers */
 LPD3DHAL_DRAWPRIMITIVESCB hal_draw_primitives(void);    /* of a DirectX 5 driver, or null */
@@ -442,6 +445,7 @@ struct device {
         int type;
         float pos[3], dir[3];           /* dir: towards the light (directional), spot axis */
         float diffuse[3], specular[3], ambient[3];
+        int ambient_on;                 /* ambient is not black */
         float range2, att0, att1, att2;
         float cos_theta, cos_phi, falloff;
     } *alights;
@@ -452,6 +456,10 @@ struct device {
     BYTE *vout;                         /* tl as a DrawPrimitives2 display driver gets it */
     DWORD vout_max;
     DWORD vout_fvf;                     /* what a draw's vertices have for it */
+    BYTE *batch;                        /* vertices of the draws that wait in cmd (display driver) */
+    DWORD batch_fvf, batch_n;
+    int batch_drawn;                    /* cmd has draws from batch */
+    DWORD vstart;                       /* the current draw's first vertex there */
     WORD *idx;
     DWORD idx_max;
     WORD *ridx;                         /* pipe_draw: indices from the first vertex in use */
@@ -486,6 +494,8 @@ void pipe_texmap(struct device *d, DWORD stage, DWORD h);    /* the texture a Dr
 HRESULT pipe_clear(struct device *d, DWORD n, const D3DRECT *r, DWORD flags, DWORD color, float z, DWORD stencil);
 void pipe_cmd(struct device *d, BYTE op, WORD count, const void *data, DWORD len);
 HRESULT pipe_flush(struct device *d, const void *verts, DWORD fvf, DWORD nverts);
+void pipe_wait(struct device *d);                           /* d's commands wait and use surfaces */
+void pipe_surface_use(LPDDRAWI_DDRAWSURFACE_LCL l);         /* send them before l, or any surface (NULL), changes */
 HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *src, DWORD nv,
                   const WORD *idx, DWORD ni, DWORD flags);
 /* draw from d->tl / d->clipc as geom_process left them */
@@ -503,8 +513,11 @@ DWORD fvf_of_vt(D3DVERTEXTYPE vt);
 /* geom.c */
 void fpu_for_device(const struct device *d);
 void geom_update(struct device *d);
-/* transform (and light) n vertices into d->tl from first; returns the AND
- * of the clip codes (non-zero: all outside one plane) */
+/* n vertices from first into out: positions and clip codes (returns the AND
+ * of the codes, non-zero: all outside one plane), then lighting, fog and
+ * texture coordinates; geom_process does both */
+DWORD geom_transform(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *out, WORD *codes);
+void geom_shade(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *out, int light);
 DWORD geom_process(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *out, WORD *codes,
                    int light);
 void geom_to_screen(struct device *d, struct tlv *t);

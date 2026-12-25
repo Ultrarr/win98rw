@@ -190,9 +190,12 @@ primitives become DrawPrimitives2 commands.
   (two pairs of texture coordinates); triangles entirely inside go as an
   `INDEXEDTRIANGLELIST2` command, those crossing the boundary are
   clipped.
-- Each draw call is sent right away (our choice: a software driver gains
+- The software driver gets each draw call right away (our choice: it gains
   nothing from batching, and the program may lock the target at any
-  moment).
+  moment). For a display driver the draw calls of a scene
+  [gather in one batch](../cleanroom/d3dhal.md#batches), and DDRAW tells D3DIM before it
+  touches a surface that the batch uses (`surface_use` in
+  `w32/lib/w98d3d.h`).
 
 ## State blocks (DirectX 7)
 

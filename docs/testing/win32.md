@@ -28,8 +28,21 @@ Check 142 copies W32TEST to `C:\W32 SP` and starts the copy with
 `CreateProcess(name, NULL, ...)`: a program name with a blank and no
 command line. The child must see its name in quotes as its whole command
 line, one word, as MechWarrior 2's `SPLASH.EXE` needs when it starts the
-game from `C:\Program Files`. The debug port shows each Win32 start as
+game from `C:\Program Files`. The second start gives the same path as the first words of the
+command line, without quotes. The debug port shows each Win32 start as
 `CreateProcess: <command line> -> started`.
+
+What `GetCommandLine` gives the child, measured on Windows 98 SE on 25 December 2026:
+
+| `CreateProcess` gets | The child sees |
+|---|---|
+| no program, a command line | the command line without the blanks at its beginning |
+| the same, and the name has blanks but no quotes (`RE SULT.EXE a`) | the name in quotes: `"RE SULT.EXE" a`, not its full path |
+| a program and a command line | the command line as it is, blanks at the beginning and an empty one included |
+| a program and `NULL` | the full path that was found, in quotes only if it has blanks |
+
+3DMark 99 starts `Result Browser.exe FILE` that way. Without the quotes its browser took the second word for the file and
+answered "Unsupported file type".
 
 Check 148 creates a mixed-case directory and a lowercase 8.3 file.
 On VFAT, FindFirstFileA must return the original spelling alongside

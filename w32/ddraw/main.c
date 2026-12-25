@@ -106,18 +106,27 @@ int d3d_iid(REFIID riid)
 
 /* D3DIM.DLL is loaded the first time a program asks for Direct3D, and
  * stays (our choice: Windows 98 keeps D3DIM loaded with DDRAW too) */
+static const struct w98rw_d3dhooks *hooks;
+
+/* Draw calls that Direct3D holds back go to the driver before s changes
+ * or is read; NULL: all of them */
+void d3d_sync(struct surface *s)
+{
+    if (hooks)
+        hooks->surface_use(s ? &s->lcl : NULL);
+}
+
 const struct w98rw_d3dhooks *d3d_hooks(void)
 {
-    static const struct w98rw_d3dhooks *h;
     static int tried;
     if (!tried) {
         tried = 1;
         HMODULE m = LoadLibraryA("D3DIM.DLL");
         W98RW_D3DHOOKS f = m ? (W98RW_D3DHOOKS)(void *)GetProcAddress(m, "W98RW_D3DHooks") : NULL;
-        h = f ? f() : NULL;
-        TRACE("D3DIM.DLL %s\n", h ? "loaded" : "not found");
+        hooks = f ? f() : NULL;
+        TRACE("D3DIM.DLL %s\n", hooks ? "loaded" : "not found");
     }
-    return h;
+    return hooks;
 }
 
 EXPORT BOOL WINAPI W98RW_DDSoftwareHAL(void) { return soft_hal(); }
