@@ -359,6 +359,7 @@ static u32 hook_base(u32 fn, int id, int drive, int res, int cp, struct ioreq *i
  * what KERNEL32 opens, the Win32 process */
 static u32 pid_of(int who) { return who == IFS_W32 ? range_win32() : range_dos(); }
 
+u8 fsd_used;                        /* a volume was mounted by a driver that is not the kernel's */
 static u32 calls;                   /* an FSD is at work (it may be waiting) */
 
 /* through the hooks; 0 or a DOS error */
@@ -535,6 +536,8 @@ static int mount(u32 d, int empty)
             n->vrp = vr;
             vr->fsd_hvol = rh;
             vr->fsd_entry = provs[i].fn;
+            if (!fatfsd_is(n->vf) && !isofs_is(n->vf))
+                fsd_used = 1;
             kprintf("ifs: %c: mounted by the FSD at %p\n", 'A' + d, provs[i].fn);
             break;
         }

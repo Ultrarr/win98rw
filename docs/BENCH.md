@@ -4426,6 +4426,8 @@ Milliseconds, the longer of the two gaps and the mean of the times.
 - **Checks.** `fatvol.sh` on FAT12 and FAT32 with 20 and 8 MiB and `volswap.sh` on FAT12, FAT16 and FAT32, both with VFAT.VXD, and
   all seven parts of `diskfault.sh` passed. A first version flushed a removable disk only after the call had returned. `volswap.sh` pulled the disk out in between and
   the new directory was missing.
+- **Cost** without such a driver, on the [bench](#results), 486 profile, one pair: a search +1.9%, opening +0.7%, reading 256 KiB +0.9%,
+  writing it +0.7%, a small file +0.4%, windows and program starts within 1%, 16 KiB more memory in use (5580 KiB).
 - **Not ours.** A start with ESDI_506.PDR, DISKTSD and VOLTRACK stops at the CD-ROM drive now and then when the host is busy: with six virtual machines on
   four processors in 7 of 9 starts on main and 6 of 9 now.
 - Not run: a physical disk or stick.

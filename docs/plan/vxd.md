@@ -160,7 +160,7 @@ one call at a time. The conditions, with the [results](../BENCH.md#a-driver-that
 | Termination | A program with three callers ended six times, a DOS window closed twice. Their files are closed and can be deleted |
 | Unload | FSDs are not unloaded. A restart in the middle of flushes leaves clean disks |
 | Memory | 24 callers wait with 0.2 to 0.3 MiB for all of them. The second stack takes 8 KiB while it is in use |
-| Uncontended cost | None for the kernel's own file systems. A write through VFAT on USB takes up to 10% longer alone |
+| Uncontended cost | Within 2% for the kernel's own file systems on the bench. A write through VFAT on USB takes up to 10% longer alone |
 
 DeviceIoControl stays synchronous in ordinary builds. No driver has been seen to
 block there, and the lab's stacks for it (G10b–d) stay off until one is.

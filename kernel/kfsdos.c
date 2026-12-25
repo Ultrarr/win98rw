@@ -676,6 +676,8 @@ static int int2f(struct regs *r)
     u8 ah = (u8)(r->eax >> 8);
     if (ah == 0x11 && boot.sda_seg) {
         int k;
+        if (!fsd_used)
+            return redirector(r);
         if (fsd_flushed(r, &k))
             return k;
         struct regs in = *r;

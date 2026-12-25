@@ -23,6 +23,7 @@ struct regs;
 int fsd_call(struct regs *r, u32 op, u32 h, u32 pos, void *buf, u32 n, u32 *got, int *k, int *ran);
 int fsd_has(u32 op, u32 h);         /* the caller made this call before and has not taken its result */
 int fsd_gate(struct regs *r);       /* a call may be made now; 1: r is someone else */
+extern u8 fsd_used;                 /* else the calls here have nothing to do */
 void fsd_flush_begin(int win32);    /* around a call that may change a removable disk */
 int fsd_flushed(struct regs *r, int *k);
 int fsd_flush_end(struct regs *r, const struct regs *in, int k);

@@ -654,7 +654,7 @@ static int ifs_vendor(struct regs *r, u32 base)
 {
     u32 op = r->eax;
     int k;
-    if (op == W98RW_FS_READ || op == W98RW_FS_WRITE)
+    if (!fsd_used || op == W98RW_FS_READ || op == W98RW_FS_WRITE)
         return ifs_vendor_op(r, base);
     if (fsd_flushed(r, &k))
         return k;
