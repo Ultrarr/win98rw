@@ -31,7 +31,7 @@ again, boot the sequence repeatedly:
 When the program that shows a DOS window ends, by `TerminateProcess` or
 on its own, KERNEL32 ends the DOS machines it created (INT 2Fh AX=D918h,
 BX = the machine, only for the machine that created it). The same happens
-when the desktop leaves. Until #825 the machine stayed: it kept its memory
+when the desktop leaves. Until #826 the machine stayed: it kept its memory
 and one of the eight places, and `DOSRUN` never handed the computer over.
 
 DOS keeps one table of open files for all machines, so the kernel does

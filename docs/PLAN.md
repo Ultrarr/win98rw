@@ -42,7 +42,7 @@ damage, preserve the [H01 test order](testing/win32.md#wine-sequence-through-d3d
 
 | Order | Task | What to verify |
 |---|---|---|
-| 1 | [DOS windows](plan/shell.md#h-desktop-tools) (H39) | Done ([#825](https://github.com/Ultrarr/win98rw/pull/825)). A DOS window [ended from outside](testing/dos.md#a-dos-window-ended-from-outside) takes its DOS machine, memory and open files along. |
+| 1 | [DOS windows](plan/shell.md#h-desktop-tools) (H39) | Done ([#826](https://github.com/Ultrarr/win98rw/pull/826)). A DOS window [ended from outside](testing/dos.md#a-dos-window-ended-from-outside) takes its DOS machine, memory and open files along. |
 | 2 | [G · storage](plan/vxd.md#g-storage-and-driver-packs) | The boot with ESDI_506.PDR and a CD drive hangs at times on a loaded host. Find the cause and repeat the boot in series. Then the pauses left in VFAT.VXD's directory calls and next to a DOS program. |
 | 3 | [B18, B19 · installers](plan/games.md#b-games) | Tomb Raider II's `D:\DATA\SETUP.EXE` stops with "Error 106". Repeat LEGO Rock Raiders' own setup since WININIT.INI is served (#677), and compare its loading time with SE. |
 | 4 | [Control Panel](plan/shell.md#h-desktop-tools) | Tab and the arrow keys do not move between the controls of its pages. |
