@@ -346,7 +346,10 @@ struct vm {
     u32 shadow[8];              /* text video memory while not focused */
     u8 *inst;                   /* instance data while not running */
     u8 io_wait;                 /* given up for the disk (kio.c): 1, 2 also until a Win32 thread can run */
+    u8 computes;                /* the last time it ran it took its whole slice */
     u32 io_gen;                 /* ... kio_gen then */
+    u32 commit;                 /* its DOS program's commit goes on: the state (kfsw32.c), else 0 */
+    u32 room;                   /* its DOS program's write waits for the cache: likewise */
     u8 vbase[2], icw1[2], step[2], vimr;    /* vpic.c */
     u8 tick_pending, kbd_pending, kbd_isr;
     u8 tick_isr;                /* a timer IRQ in service: 1 virtual, 2 also at the PIC */
@@ -440,6 +443,7 @@ void vm_map_low_all(uptr lin, u32 phys);
 void vm_inst_mod16(uptr lin, u16 clear, u16 set);  /* an instance word, in every VM */
 void vm_inst_put(uptr lin, const void *src, u32 n); /* instance bytes, in every VM */
 int vm_any_in_dos(void);                /* some VM is inside a DOS call */
+int vm_peer_computes(void);             /* another VM does not wait for anything */
 void vm_raise(struct regs *r, u32 irq);
 void vm_deliver_pending(struct regs *r);
 int vm_busy_above(struct vm *v, u32 irq);  /* a more urgent virtual line in service */
@@ -571,7 +575,8 @@ struct sched_hint {
     volatile struct w98rw_bankwin bank;     /* VFlatD's windows (vflat.h) */
     volatile u32 lent;                      /* HINT_LENT, HINT_SHORT: allocations call 32Ah first */
     volatile u32 cold;                      /* W98RW_COLD_BIT of the messages whose pages are known (cold.c), 0 while none had to go */
-    u8 rest[4096 - 28 - 64 - 24 - sizeof(struct w98rw_bankwin)];           /* the page holds nothing else */
+    volatile u32 removable;                 /* a file on a removable disk was written to: its close writes it out (kfs.c) */
+    u8 rest[4096 - 28 - 64 - 28 - sizeof(struct w98rw_bankwin)];           /* the page holds nothing else */
 };
 #define HINT_LENT 1u                        /* the disk cache has borrowed memory (bcache.c) */
 #define HINT_SHORT 2u                       /* the swap file will soon be needed and is not made, or grow (swap.c) */
@@ -639,8 +644,10 @@ u16 dpmi_nest_stack(u32 *top);
 u16 dpmi_nest_ret(u32 *off);
 void vmm_nest_pm_return(struct regs *r);
 int dpmi_ss_big(u16 sel);
+void dpmi_check_frame(struct regs *r);       /* before a return to a client: a frame the CPU takes */
 int dpmi_sys_handler(u8 vec);
 u32 vmm_map_phys_user(u32 phys, u32 n);
+u32 vmm_mapped_to(u32 phys, u32 last);
 int dpmi_debug_trap(struct regs *r);     /* vector 1: watchpoints (INT 31h 0B00h) */
 void vdd_pm_api(struct regs *r);                /* vdd.c */
 int vflat_available(void);
@@ -797,6 +804,7 @@ void kio_forget(u32 dev, u64 lba, u32 n);   /* written: a slot's copy is old */
 void kio_drop_all(void);
 void kio_timer(void);
 void kio_ended(int read, int result, u32 began);   /* ata.c: a background request ended (began: vtd_ms) */
+int kio_turn(struct regs *r);                      /* kfsw32.c: the others run between two parts of a long write */
 int kio_wait_write(struct regs *r, int spin);      /* kfsw32.c: a commit waits for the write-back's request */
 int kio_holds_writes(void);                 /* ata.c: hold the write-back's next run */
 int dpmi_io_block(struct regs *r, u32 gen, u32 rewind, u32 eax);   /* another thread runs */

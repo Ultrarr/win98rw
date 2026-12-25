@@ -1162,6 +1162,15 @@ u32 vmm_map_phys_user(u32 phys, u32 n)
     return c_map_phys(phys, n, 0);
 }
 
+/* the last byte of the VxDs' mapping that holds phys..last, or last itself */
+u32 vmm_mapped_to(u32 phys, u32 last)
+{
+    for (struct device_mapping *m = mappings; m; m = m->next)
+        if (phys >= m->first && last <= m->last)
+            return m->last;
+    return last;
+}
+
 /* _GetFreePageCount(flags): EAX = free pages, EDX = those that can be
  * locked (all: a locked page only takes a frame) */
 static u64 c_get_free_pages(u32 flags)

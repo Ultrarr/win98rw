@@ -87,6 +87,13 @@ static void tell_destroy(struct surface *s, struct surface *client)
     native_client = prev;
 }
 
+/* another RGB format than the screen's needs the driver's word */
+static int needs_word(const DDPIXELFORMAT *pf, DWORD type)
+{
+    return active && (pf->dwFlags & DDPF_RGB) && !screen_format(pf) &&
+           !(type & (DDSCAPS_TEXTURE | DDSCAPS_ZBUFFER));
+}
+
 /* CanCreateSurface: 0 when the driver has no opinion, else its answer is in *hr */
 static int driver_checks(DDSURFACEDESC *desc, BOOL different, HRESULT *hr)
 {
@@ -127,6 +134,9 @@ static int can_make(void)
     return own_vram || (dd_gbl.vmiData.dwNumHeaps && (dd_gbl.vmiData.pvmList[0].dwFlags & VIDMEM_ISLINEAR));
 }
 
+/* The driver's heaps are rectangular (S3MM.DRV): it places nothing itself. */
+int native_rectangular(void) { return active && !can_make() && dd_gbl.vmiData.dwNumHeaps; }
+
 /* the levels of a mipmap chain (mem_root) can share one block */
 static int claim(struct surface *owner, struct surface *s, DWORD size)
 {
@@ -158,6 +168,16 @@ static int claim_rows(struct surface *owner, struct surface *s)
            claim(owner, s, size);
 }
 
+/* The rows the driver chose are in the nonlocal heap, whose blocks have
+ * no owner: the driver frees them. */
+static int nonlocal_rows(struct surface *s)
+{
+    LONG pitch = s->gbl.lPitch;
+    DWORD size = surface_bytes(s->desc.dwWidth, s->desc.dwHeight, pitch, &s->desc.ddpfPixelFormat);
+    return size && pitch > 0 && (DWORD)pitch >= row_bytes(s->desc.dwWidth, &s->desc.ddpfPixelFormat) &&
+           agp_contains(s->gbl.fpVidMem) && agp_contains(s->gbl.fpVidMem + size - 1);
+}
+
 /* The driver chose the pitch and asks for dwBlockSizeX bytes in each of
  * dwBlockSizeY rows (S3MM.DRV, for an overlay). The memory is ours to
  * free, DestroySurface still tells the driver. */
@@ -187,17 +207,28 @@ static HRESULT place_block(struct surface *s)
     return DD_OK;
 }
 
-/* The members of an overlay chain in rectangular heaps. */
+/* The members of a chain in rectangular heaps: an overlay's or the
+ * primary's, whose first page the driver has already. */
 static HRESULT place_members(struct surface *root)
 {
     struct surface *s = root;
     do {
         HRESULT hr = DDERR_INVALIDPIXELFORMAT;
         s->hal_seen = 0;
-        if (s->gbl.fpVidMem == DDHAL_PLEASEALLOC_BLOCKSIZE)
+        if (s->is_primary) {
+            s->gbl.fpVidMem = (FLATPTR)disp.fb;
+            s->gbl.lPitch = disp.pitch;
+            hr = DD_OK;
+        } else if (s->gbl.fpVidMem == DDHAL_PLEASEALLOC_BLOCKSIZE && (!root->is_primary || s->gbl.lPitch == disp.pitch)) {
             hr = place_block(s);
+        }
         if (FAILED(hr)) {
             for (struct surface *u = root; u != s; u = u->chain) {
+                if (u->is_primary) {
+                    tell_destroy(u, native_client);
+                    clear_placement(u);
+                    continue;
+                }
                 DWORD off = (DWORD)u->gbl.fpVidMem - (DWORD)disp.fb;
                 native_forget(u);
                 vram_free(off);
@@ -223,7 +254,7 @@ HRESULT native_chain(struct surface *root)
     if (primary && (!(native.caps.ddsCaps.dwCaps & DDSCAPS_FLIP) || !VSURF(Flip, SURFCB32_FLIP)))
         return DDERR_NOFLIPHW;
     LPDDHAL_CREATESURFACE make = VCB(CreateSurface, CB32_CREATESURFACE);
-    int members = !primary && !can_make() && dd_gbl.vmiData.dwNumHeaps;
+    int members = native_rectangular();
     if ((!make && !primary) || !(can_make() || members))
         return primary ? DDERR_NOFLIPHW : DDERR_NOOVERLAYHW;
     DDSURFACEDESC desc = { 0 };
@@ -260,7 +291,7 @@ HRESULT native_chain(struct surface *root)
         s = s->chain;
     } while (s != root);
     DWORD r = driver_makes(make, root, &desc, list, n, &hr);
-    if (members && SUCCEEDED(hr))
+    if (members && SUCCEEDED(hr) && (!primary || root->chain->gbl.fpVidMem == DDHAL_PLEASEALLOC_BLOCKSIZE))
         return place_members(root);
     if (r != DDHAL_DRIVER_HANDLED || FAILED(hr)) {
         vram_discard(root);
@@ -374,23 +405,20 @@ static DDSURFACEDESC single_desc(const struct surface *s, DWORD caps)
     return desc;
 }
 
-/* another RGB format than the screen's needs the driver's word */
-static int needs_word(const DDPIXELFORMAT *pf, DWORD type)
-{
-    return active && (pf->dwFlags & DDPF_RGB) && !screen_format(pf) &&
-           !(type & (DDSCAPS_TEXTURE | DDSCAPS_ZBUFFER));
-}
-
 /* An offscreen flipping chain or a mipmap chain: one CanCreateSurface and
  * one CreateSurface with all its surfaces, root first, as Windows 98 SE
  * asks. The driver takes a block for each (BASE for flipping chains,
- * ATIR3) or one for all (BASE for mipmaps). S_FALSE: the runtime places
- * each of them; the driver's notes stay. */
-HRESULT native_list(struct surface *root, struct surface **part, int n)
+ * ATIR3) or one for all (BASE for mipmaps), of local memory or of the
+ * nonlocal heap. S_FALSE: the runtime places each of them; the driver's
+ * notes stay. */
+HRESULT native_list(struct surface *root, struct surface **part, int n, int nonlocal)
 {
     LPDDHAL_CREATESURFACE make = VCB(CreateSurface, CB32_CREATESURFACE);
     const DDPIXELFORMAT *pf = &root->desc.ddpfPixelFormat;
     DWORD caps = root->desc.ddsCaps.dwCaps & ~(DDSCAPS_FRONTBUFFER | DDSCAPS_LOCALVIDMEM);
+    DWORD memory = DDSCAPS_VIDEOMEMORY | (nonlocal ? DDSCAPS_NONLOCALVIDMEM : DDSCAPS_LOCALVIDMEM);
+    if (nonlocal)
+        caps |= DDSCAPS_NONLOCALVIDMEM;
     int texture = (caps & DDSCAPS_TEXTURE) != 0;
     int other = needs_word(pf, caps);
     BOOL different = (root->lcl.dwFlags & DDRAWISURF_HASPIXELFORMAT) != 0;
@@ -421,10 +449,11 @@ HRESULT native_list(struct surface *root, struct surface **part, int n)
     for (int i = 0; i < n; i++) {
         struct surface *s = part[i];
         list[i] = &s->lcl;
-        s->lcl.ddsCaps.dwCaps = (s->desc.ddsCaps.dwCaps & ~DDSCAPS_SYSTEMMEMORY) |
-                                DDSCAPS_LOCALVIDMEM | DDSCAPS_VIDEOMEMORY;
+        s->lcl.ddsCaps.dwCaps = (s->desc.ddsCaps.dwCaps & ~(DWORD)DDSCAPS_SYSTEMMEMORY) | memory;
         s->gbl.fpVidMem = 0;
         s->gbl.lPitch = 0;
+        if (nonlocal)
+            s->gbl.lpVidMemHeap = agp_vmemheap();
     }
     DWORD r = driver_makes(make, root, &desc, list, (DWORD)n, &hr);
     int placed = r == DDHAL_DRIVER_HANDLED && SUCCEEDED(hr), valid = placed;
@@ -433,7 +462,7 @@ HRESULT native_list(struct surface *root, struct surface **part, int n)
     /* Claim the front last, so no two members can share a block. */
     for (int i = n - 1; placed && i >= 0; i--) {
         part[i]->mem_root = root->chain || !i ? NULL : root;
-        valid = claim_rows(root, part[i]) && valid;
+        valid = (nonlocal ? nonlocal_rows(part[i]) : claim_rows(root, part[i])) && valid;
     }
     if (placed && valid) {
         calls++;
@@ -451,6 +480,7 @@ HRESULT native_list(struct surface *root, struct surface **part, int n)
             clear_placement(s);
         s->gbl.fpVidMem = 0;
         s->gbl.dwBlockSizeX = s->gbl.dwBlockSizeY = 0;
+        s->gbl.lpVidMemHeap = NULL;
         s->gbl.lPitch = s->desc.lPitch;
         s->hal_seen = s->gbl.dwReserved1 || s->lcl.dwReserved1;
     }
@@ -461,11 +491,22 @@ HRESULT native_list(struct surface *root, struct surface **part, int n)
 
 int native_nonlocal(void) { return active && agp_active(); }
 
+/* s has its address and pitch in the nonlocal heap. */
+void native_bind_nonlocal(struct surface *s, int by_driver)
+{
+    s->desc.lPitch = s->gbl.lPitch;
+    s->gbl.lpVidMemHeap = agp_vmemheap();
+    s->gbl_more.fpPhysicalVidMem = agp_device_address(s->gbl.fpVidMem);
+    s->bits = (BYTE *)s->gbl.fpVidMem;
+    s->nonlocal = by_driver ? 2 : 1;
+}
+
 /* An explicit request for nonlocal video memory (DDSCAPS_NONLOCALVIDMEM).
  * The driver checks it and may take the block itself from the nonlocal
  * heap (HeapVidMemAllocAligned); otherwise DirectDraw allocates it there.
  * The surface's lpVidMemHeap names the heap and its "global more" part
- * the address the card uses (SURFACE_PHYSICALVIDMEM). */
+ * the address the card uses (SURFACE_PHYSICALVIDMEM). S_FALSE: the driver
+ * put it in local memory instead (BASE, a texture that is a 3D target). */
 HRESULT native_place_nonlocal(struct surface *s)
 {
     if (!native_nonlocal())
@@ -475,12 +516,18 @@ HRESULT native_place_nonlocal(struct surface *s)
     const DDPIXELFORMAT *pf = &s->desc.ddpfPixelFormat;
     BOOL different = (s->lcl.dwFlags & DDRAWISURF_HASPIXELFORMAT) != 0;
     DDSURFACEDESC desc = single_desc(s, type | DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM);
-    if (different) {
+    if (type & DDSCAPS_ZBUFFER) {       /* as in native_place */
+        desc.dwFlags |= DDSD_ZBUFFERBITDEPTH;
+        desc.dwZBufferBitDepth = pf->dwZBufferBitDepth;
+    } else if (different) {
         desc.dwFlags |= DDSD_PIXELFORMAT;
         desc.ddpfPixelFormat = *pf;
     }
     HRESULT hr;
-    if (driver_checks(&desc, different, &hr) && FAILED(hr))
+    int checked = driver_checks(&desc, different, &hr);
+    if (needs_word(pf, type) && !checked)
+        return DDERR_INVALIDPIXELFORMAT;
+    if (FAILED(hr))
         return hr;
 
     DDRAWI_DDRAWSURFACE_GBL old_gbl = s->gbl;
@@ -498,6 +545,13 @@ HRESULT native_place_nonlocal(struct surface *s)
         return hr;
     }
     FLATPTR p = s->gbl.fpVidMem;
+    if (r == DDHAL_DRIVER_HANDLED && p && (s->lcl.ddsCaps.dwCaps & DDSCAPS_LOCALVIDMEM) && claim_rows(s, s)) {
+        s->gbl.lpVidMemHeap = old_gbl.lpVidMemHeap;
+        s->desc.lPitch = s->gbl.lPitch;
+        s->native_mem = 1;
+        calls++;
+        return S_FALSE;
+    }
     int by_driver = p && agp_contains(p) && s->gbl.lPitch > 0;
     if (!by_driver) {
         DWORD align = dd_gbl.vmiData.dwOffscreenAlign;
@@ -506,13 +560,16 @@ HRESULT native_place_nonlocal(struct surface *s)
         if (align < 8)
             align = 8;
         DWORD row = row_bytes(s->desc.dwWidth, pf);
-        if (!row || row > 0x7fffffffu - align)
+        const VIDMEM *v = agp_heap();
+        /* the heap names the surfaces that must not go there, as local
+         * ones do (vram_surface): BASE's no flipping chain */
+        if (!row || row > 0x7fffffffu - align || (caps & v->ddsCaps.dwCaps & v->ddsCapsAlt.dwCaps))
             p = 0;
         else {
             LONG pitch = (LONG)((row + align - 1) / align * align);
             DWORD size = surface_bytes(s->desc.dwWidth, s->desc.dwHeight, pitch, pf);
             s->gbl.lPitch = pitch;
-            p = size ? agp_alloc(size, align) : 0;
+            p = size ? agp_alloc(size, 0) : 0;   /* like a local one: only the pitch is aligned */
         }
     }
     if (!p) {
@@ -522,12 +579,8 @@ HRESULT native_place_nonlocal(struct surface *s)
         s->lcl = old_lcl;
         return DDERR_OUTOFVIDEOMEMORY;
     }
-    s->desc.lPitch = s->gbl.lPitch;
     s->gbl.fpVidMem = p;
-    s->gbl.lpVidMemHeap = agp_vmemheap();
-    s->gbl_more.fpPhysicalVidMem = agp_device_address(p);
-    s->bits = (BYTE *)p;
-    s->nonlocal = by_driver ? 2 : 1;
+    native_bind_nonlocal(s, by_driver);
     s->native_mem = r == DDHAL_DRIVER_HANDLED;
     calls++;
     return DD_OK;

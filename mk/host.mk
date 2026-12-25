@@ -13,7 +13,7 @@ define hosttest_bin
 DEPFILES += $(B)/host/$1.d
 $(B)/host/$1: $2 $4
 	@mkdir -p $(B)/host
-	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) $(HOSTDEPS) $3 -o $$@ $$(filter %.c,$$^)
+	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) $(HOSTDEPS) $3 -o $$@ $$(filter %.c,$2 $4)
 endef
 # Checks of code with 32-bit assembly: 32-bit like GDI32, and like it without
 # a frame pointer, which the ELF compiler keeps by default (the loops need

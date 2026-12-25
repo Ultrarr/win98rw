@@ -4326,7 +4326,7 @@ Windows 98 SE (two runs) on the same virtual drive. [All numbers](bench/h02b-flu
   256 KiB 13 and 17 in place of 9 and 10. The rest stayed.
 - **Left.** Writes past the cache still wait 32 KiB at a time. Those are the 48 ms above.
   Making them asynchronous needs a copy of the data, which costs a PIO drive or a
-  CF card more than it gives. USB disks, volumes of IFSMgr's and DOS programs flush as before.
+  CF card more than it gives. USB disks, volumes of IFSMgr's and DOS programs flushed as before; [no longer](#h02b-flushes-in-parts).
 - **Errors.** [diskfault.sh](testing/win32.md#disk-faults) passed on all three parts. The new part makes a write and
   a FLUSH CACHE fail while two threads flush and a third runs: each flush
   reports the error once and the next one writes the data. On main the third thread got no time, and of two
@@ -4341,6 +4341,53 @@ Windows 98 SE (two runs) on the same virtual drive. [All numbers](bench/h02b-flu
   10.82 → 11.14 ms (+3.0%, still in the cache), the rest within 0.5%. The kernel is 2 KiB larger, no more RAM is in use.
 - **Compatibility.** `check-kernel`, `test-kernel`, `test-kernel32` and `test-dpmi` passed on the 486 build,
   as did INIRACE and WRITEC with a check after a restart. Not run: a physical disk.
+
+### H02b flushes in parts
+
+A flush on a [USB disk](USB.md#mass-storage) or a volume of IFSMgr's, a DOS program's commit and disk reset, and the close that writes
+a removable disk out held everybody up until the drive was done. The first two now write [in parts](cleanroom/disk.md#10-waiting-for-the-disk-without-stopping-the-others)
+with the others in between, and a DOS program waits for the background write-back like a Win32 one. [flushgap.sh](testing/win32.md#pauses-while-files-are-flushed)
+with `DISK=` and `ARGS=dos`: QEMU 8.2.2, plain 486, 20 MiB, 12 ms a seek and 1536 KiB/s, main `a659fff` and the change, medians
+of three runs. [All numbers](bench/h02b-parts.json). Milliseconds.
+
+| | Longest gap of the peer, main | Now | Time next to the peer, main | Now | Alone, main | Now |
+|---|---:|---:|---:|---:|---:|---:|
+| Flush of 1 MiB, USB disk | 1578 | 41 | 1592 | 2380 | 1588 | 1616 |
+| 20 times 512 bytes and a flush, USB disk | 3117 | 87 | 4210 | 5780 | 3799 | 3898 |
+| Flush of 1 MiB, removable USB disk through IFSMgr | 1589 | 39 | 1602 | 2322 | 1581 | 1608 |
+| Its close (`CloseHandle`), which writes 1 MiB | 1582 | 46 | 1594 | 2355 | 1575 | 1614 |
+| `CopyFile` of 1 MiB on it | 1605 | 50 | 1802 | 3099 | 1624 | 2064 |
+| Flush of 1 MiB, IDE disk through IFSMgr | 857 | 25 | 871 | 1456 | 785 | 814 |
+| 20 times 512 bytes and a flush, the same disk | 1571 | 47 | 2524 | 3691 | 2173 | 2199 |
+| DOS: four times 256 KiB and a commit | 952 | 22 | 1493 | 1490 | – | – |
+| DOS: 20 times 512 bytes and a commit | 666 | 4 | 1157 | 1178 | – | – |
+| DOS: 1 MiB and a disk reset | 784 | 7 | 1297 | 1280 | – | – |
+| DOS with 8 MiB: four times 256 KiB and a commit | 964 | 42 | 1472 | 1794 | – | – |
+| DOS with 8 MiB: 1 MiB and a disk reset | 875 | 4 | 1372 | 1711 | – | – |
+
+- **The time next to a busy program grows** by up to 72% on USB disks and through IFSMgr. On main the other program got nothing
+  during the flush, now it gets a turn after every part. Alone the flushes take 1 to 3% longer (256 KiB through IFSMgr 9%).
+- **Copying a file that was just written** on a removable disk takes 2.06 s in place of 1.62 alone. The close of
+  the source takes over a second and the timer now runs during it, so the cache gives the memory back that it had borrowed and part of the source is read again. On an IDE disk it was so before.
+- **With 8 MiB** a DOS program's big writes go through the cache while another program computes, as those of Win32 programs do. 1 MiB
+  takes 0.3 s longer then.
+- **The lazy write-back** of these disks ran in every timer interrupt without a pause. It leaves the programs as much time as it took.
+- **Errors.** All seven parts of [diskfault.sh](testing/win32.md#disk-faults) passed. The first version lost the error of a failed write on
+  a USB disk: the retry succeeded and the flush said so. Now a failure since the start counts, as on IDE disks, and
+  `cachetest` compares every answer with the failures of the simulated disks. The new part `usbbusy` lets a write and a flush fail
+  while two threads flush. `volswap.sh`, which takes the disk out, passed too.
+- **Cost.** On the [bench](#results), 486 profile: writing 256 KiB +0.5%, a small file +0.2%, opening and reading within 0.1%, windows and program starts the same. The
+  start took 3.06 to 3.28 s on both in four pairs. The code is 4 KiB larger in the kernel and 512 bytes in KERNEL32,
+  together 8 KiB of memory in use (5564 KiB). The disk buffers are where they were.
+- **Compatibility.** `check-kernel` and the groups `main`, `usb` and `system` of `test-qemu.sh` passed on the 486 build. WRITEC passed `write`,
+  `verify` after a restart and `full`. Not run: a physical disk or stick.
+
+### H02a handle races again
+
+The nine cases of INIRACE (plain, `same`, `recycle`, `write`, `section`, `outkey`, `outsec`, `direct`, `back`) and the five of
+IOLIFE (`two`, `public`, `key`, `section`, `reject`) passed on the build with the [flushes in parts](#h02b-flushes-in-parts), each on a disk of its
+own with a clean `fsck.fat` after it. Eight of them need [a slower CPU](testing/win32.md#focused-file-controls) in QEMU to overlap at all. INIRACE `fault` needs a diagnostic
+kernel and was not repeated. A read that fails half way is covered by `shortwrite` and diskfault.sh.
 
 ### H03a forced loader overlap
 

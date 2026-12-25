@@ -139,6 +139,13 @@ int bc_flush(int dev);                             /* -1: all devices; 0 or -1 *
 enum { BC_OLD_WAY = -2, BC_FAILED = -1, BC_DONE = 0, BC_WAIT = 1 };
 u32 bc_commit_begin(u32 dev);                      /* 0: only bc_flush can do it */
 int bc_commit_step(u32 *state);                    /* BC_WAIT: again when a request ended */
+/* the same for a disk that only the kernel itself can write to (USB, IOS):
+ * the writing in parts */
+#define BC_PARTS 0x08000000u
+#define BC_PARTS_DEV(state) ((state) >> 20 & 15)
+u32 bc_parts_begin(u32 dev);                       /* 0: only bc_flush can do it */
+int bc_parts_step(u32 state, u32 max);             /* BC_WAIT: again when others have run */
+void bc_drain_tick(void);                          /* kfs_timer: a part, where bc_pump cannot */
 u32 bc_drain(u32 max, u32 max_ms);                 /* a part of the write-back: sectors written */
 u32 bc_capacity(void);                             /* sectors the cache can hold */
 void bc_forget(u32 dev, u32 lba, u32 n);           /* drop clean copies (after a write past the cache) */

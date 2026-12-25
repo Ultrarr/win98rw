@@ -1483,6 +1483,10 @@ run each command via W32RUN, followed by DONE. Require the corresponding
 done marker and no FAIL, panic or watchdog. Check the partition after
 each boot with `fsck.fat -nv`.
 
+On a fast host the races are over too soon (`no overlap`, MISSED). Then run QEMU with `-icount shift=8,sleep=off`
+(`shift=9` for IOLIFE `two`, `key` and `section`): the slower CPU gives the peer its turn. A line about a thread
+in system code for 5 s comes from that clock.
+
 - [INIRACE](../../tools/diskbg/inirace.c) needs over 2.5 MiB free.
   It relies on win98rw's lowest-free handle allocation and must **only**
   run here. A peer duplicates the opened file, closes the profile's
@@ -1521,9 +1525,9 @@ each boot with `fsck.fat -nv`.
   reopens the 2 MiB file. Boot the resulting disk again with `verify`
   to check every byte and EOF. Use a different copy for `full` and
   prefill it to about 1 MiB free. This mode needs 64 KiB to 8 MiB free
-  and no other writers. It expects failure with ERROR_DISK_FULL after
-  33279 of 65536 bytes and on a further one-byte append with zero
-  progress. Verify the prefix and restored free space after deletion.
+  and no other writers. It expects that a write of 65536 bytes with room
+  for 33279 and a one-byte append to the full disk fail with ERROR_DISK_FULL and [write
+  nothing](../cleanroom/disk.md), as on Windows 98. Verify the prefix and restored free space after deletion.
   Use `fault` on a fresh diagnostic copy for the error-with-progress
   case. In the FAT branch of W98RW_FS_WRITE, limit the second 32768-byte
   write at position and size 32768 to 511 bytes once. Match the probe
@@ -1537,7 +1541,7 @@ each boot with `fsck.fat -nv`.
 ### Disk faults
 
 `make CPU=486 B=build build/FAULTCHK.EXE build/FAULTDOS.COM`, then
-`scripts/diskfault.sh`, about three minutes. It boots a copy of `usb.img` with a new FAT16 disk
+`scripts/diskfault.sh`, about four minutes. It boots a copy of `usb.img` with a new FAT16 disk
 as D:, served by [faultdisk.py](../../scripts/faultdisk.py) over NBD.
 The probes write a command into `D:\FAULT.CMD`, and the server fails the next
 writes or FLUSH CACHE commands, or reads of the sector with a given
@@ -1550,7 +1554,7 @@ while two threads flush and a third must go on running. A build from before the
 `PARTS=silent` has one read and one write that the drive answers only after 20 s, longer than
 the kernel waits. The kernel has to [reset the channel](../cleanroom/disk.md#2-ata-disks-atac) and send them again. A build
 without that fails the write. `PARTS=usb` is a USB disk of the kernel's and `PARTS=usbfsd`
-a removable one through IFSMgr: a build that sends no [SYNCHRONIZE CACHE](../USB.md#mass-storage) reports success for the failed drive flush.
+a removable one through IFSMgr. `PARTS=usbbusy` is `busy` on the USB disk, whose [flushes go in parts](../cleanroom/disk.md#10-waiting-for-the-disk-without-stopping-the-others). A build that sends no [SYNCHRONIZE CACHE](../USB.md#mass-storage) reports success for the failed drive flush.
 Require `diskfault: PASS`. `B=` picks the build under
 test and `FAULTCHK=` the directory with the probes, so that an older build
 can be the control. [Results](../BENCH.md#h02b-disk-faults-on-the-ordinary-build).
@@ -1565,7 +1569,10 @@ timer. Then another thread closes the file, uses its handle again, writes
 on or ends the caller during a flush (`during=1` says that it got to run). The script stops
 the machine without a shutdown, runs `fsck.fat` and lets a second boot read all files (`VERIFY=0` leaves that out).
 Require `FLUSHGAP verify done` and no `FAIL`. `B=` picks the build, `EXE=` the probe for an older one and `RAM=` the MiB.
-Compare the sums of write and flush in pairs of runs. `ARGS=small VERIFY=0` only writes one file of 32 KiB and
+Compare the sums of write and flush in pairs of runs.
+`DISK=usb` writes to a USB disk of the kernel's, `usbfsd` to a removable one through IFSMgr and `fsd` to an IDE disk through IFSMgr. There
+`1m-close` and `1m-copy` time a close and `CopyFile`, which write a removable disk out. `ARGS=dos` runs [FLUSHDOS.COM](../../tools/diskbg/flushdos.asm)
+in a DOS window: commits of 256 KiB and of 512 bytes, then 1 MiB and a disk reset. `ARGS=small VERIFY=0` only writes one file of 32 KiB and
 flushes it, 100 times alone and 100 times next to the peer, and prints the median, the 90th percentile and the longest flush. The probe also runs on
 Windows 98 from the StartUp group, its lines go to port E9h. [Results](../BENCH.md#h02b-flush-in-the-background).
 

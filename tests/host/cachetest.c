@@ -104,6 +104,8 @@ static u8 *sector(u32 dev, u64 lba, u32 n)
     return (dev ? other_disk : medium) + lba * 512;
 }
 
+static u32 fails[2];                /* writes and flushes the disks refused */
+
 static void platters(u32 dev)
 {
     flushed |= 1u << dev;
@@ -119,13 +121,15 @@ void ata_quiesce(void)
         u32 dev = async_flush - 1;
         async_flush = completed = 0;
         if (flush_fails & (1u << dev))
-            bc_flush_failed(dev);
+            fails[dev]++, bc_flush_failed(dev);
         else
             platters(dev);
     }
     if (pending) {
         int error = failed & (1u << drive);
-        if (!error)
+        if (error)
+            fails[drive]++;
+        else
             memcpy(sector(drive, first, count), pending, count * 512);
         pending = NULL;
         completed = 0;
@@ -140,7 +144,7 @@ int ata_flush(u32 dev)
     flushes++;
     ata[dev].flushes++;
     if (flush_fails & (1u << dev))
-        return -1;
+        return fails[dev]++, -1;
     platters(dev);
     return 0;
 }
@@ -182,7 +186,7 @@ int disk_rw(u32 dev, u64 lba, u32 n, void *buf, int write)
         now += cost;
         transfers += n;
         if (failed & (1u << dev))
-            return -1;
+            return fails[dev]++, -1;
     } else {
         reads += n;
     }
@@ -204,7 +208,7 @@ int disk_rw(u32 dev, u64 lba, u32 n, void *buf, int write)
 }
 
 #define HINT_LENT 1u
-static struct { u32 lent; } sched_hint;
+static struct { u32 lent, removable; } sched_hint;
 #include "../../kernel/bcache.c"
 
 #ifndef BORROW
@@ -462,7 +466,7 @@ static void commits(void)
 {
     static u32 written[2][SECTORS];
     static struct { u32 state, dev, steps, failures, began[SECTORS]; } c[3];
-    u32 version = 1, done = 0, error = 0, old = 0, longest = 0;
+    u32 version = 1, done = 0, error = 0, old = 0, parts = 0, longest = 0;
     assert(!bc_flush(-1));
     for (u32 d = 0; d < 2; d++)
         for (u32 i = 0; i < SECTORS; i++)
@@ -559,9 +563,23 @@ static void commits(void)
                 c[k].dev = pick(2);
                 memcpy(c[k].began, written[c[k].dev], sizeof c[k].began);
                 c[k].steps = 0;
-                c[k].state = bc_commit_begin(c[k].dev);
+                c[k].failures = fails[c[k].dev];
+                c[k].state = pick(4) ? bc_commit_begin(c[k].dev) : bc_parts_begin(c[k].dev);
                 if (!c[k].state)
                     old++;
+                break;
+            }
+            if (c[k].state & BC_PARTS) {        /* in parts, by the caller itself */
+                int r = bc_parts_step(c[k].state, 1 + pick(64));
+                if (r == BC_WAIT && ++c[k].steps < 400)
+                    break;
+                assert(r != BC_WAIT && (r == BC_FAILED) == (fails[c[k].dev] != c[k].failures));
+                if (r == BC_DONE) {
+                    parts++;
+                    for (u32 i = 0; i < SECTORS; i++)
+                        assert(*(u32 *)(void *)&(c[k].dev ? other_disk : medium)[i * 512] >= c[k].began[i]);
+                }
+                c[k].state = 0;
                 break;
             }
             int r = bc_commit_step(&c[k].state);
@@ -590,8 +608,8 @@ static void commits(void)
     completed = 0;
     now += 2000;
     assert(!bc_flush(-1) && !bc_dirty_count() && !pins);
-    printf("commits: %u done, %u failed, %u the old way, at most %u steps\n", done, error, old, longest);
-    assert(done > 1000 && error > 50 && longest < 400);
+    printf("commits: %u done, %u in parts, %u failed, %u the old way, at most %u steps\n", done, parts, error, old, longest);
+    assert(done > 1000 && parts > 300 && error > 50 && longest < 400);
 }
 
 #ifdef BORROW

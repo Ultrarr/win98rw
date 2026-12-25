@@ -134,6 +134,14 @@ int share_clash(u32 a, u32 b)
     return ((a & b >> 2) | (b & a >> 2)) & 3;
 }
 
+/* f is changed; KERNEL32 hears of it when the close will have to write */
+static void wrote(struct fnode *f)
+{
+    f->flags |= F_WROTE;
+    if (vols[f->vol].rm)
+        sched_hint.removable = 1;
+}
+
 /* Before a change: the sector of the directory entry stays in the cache
  * until the change is in it. The program hears of a sector that cannot
  * be read while nothing has changed, not (or never) at its last close. */
@@ -141,7 +149,7 @@ int node_hold(struct fnode *f)
 {
     if (vols[f->vol].dead)
         return E_GEN;
-    f->flags |= F_WROTE;
+    wrote(f);
     if (f->flags & F_HELD)
         return 0;
     if (bc_hold(vols[f->vol].dev, f->pos.sec))
@@ -270,6 +278,13 @@ static int rm_sync(u32 vi)
     return bc_write_out(v->dev) || k ? E_GEN : 0;
 }
 
+/* the disk that the close of a handle to f writes to, or -1 (node_put) */
+int close_writes(const struct fnode *f)
+{
+    const struct vol *v = &vols[f->vol];
+    return f->refs == 1 && (f->flags & F_WROTE) && v->rm && !v->dead && !v->none ? (int)v->dev : -1;
+}
+
 void node_put(struct fnode *f)
 {
     if (!f || !f->used)
@@ -280,6 +295,12 @@ void node_put(struct fnode *f)
         kprintf("kfs: a closed file's directory entry could not be written\n");
     if ((f->flags & F_WROTE) && rm_sync(f->vol))
         kprintf("kfs: a closed file could not be written to the removable disk\n");
+    if ((f->flags & F_WROTE) && vols[f->vol].rm) {
+        sched_hint.removable = 0;
+        for (u32 i = 0; i < MAX_NODES; i++)
+            if (&nodes[i] != f && nodes[i].used && (nodes[i].flags & F_WROTE) && vols[nodes[i].vol].rm)
+                sched_hint.removable = 1;
+    }
     range_drop(&f->ranges, RANGE_ALL, RANGE_ALL);
     f->used = 0;
 }
@@ -307,8 +328,6 @@ u32 sync_all(void)
     return failed;
 }
 
-#define RUN_TICK 64                 /* at most this many sectors per tick */
-
 u32 flush_all(void)
 {
     u32 failed = sync_all();
@@ -317,7 +336,7 @@ u32 flush_all(void)
 
 /* IRQ 0: a second after the first change the cache goes out: in the
  * background where the disk works by interrupt (bc_pump), else a little at
- * each tick (about 2 ms of writing), so that the clock, the sound and the
+ * a tick, and then nothing for as long as that took, so that the clock, the sound and the
  * programs do not wait for the whole of it */
 void kfs_timer(void)
 {
@@ -331,7 +350,7 @@ void kfs_timer(void)
     if (bc_dirty_age() >= 1000) {
         sync_all();
         if (!bc_held() && !bc_pump())   /* in the background, by the disk's interrupt */
-            bc_drain(RUN_TICK, 2);
+            bc_drain_tick();
     } else if (!bc_dirty_count()) {
         bc_idle();
         if (!nodes_dirty)
@@ -1184,7 +1203,7 @@ int op_open(const char *full, u32 mode, u32 action, u8 attr, const struct lname 
     struct fnode *f = node_get(t.vi, &pos, &e);
     if (!f)
         return E_MANY;
-    f->flags |= F_WROTE;
+    wrote(f);
     *out = f;
     *taken = 2;
     return 0;

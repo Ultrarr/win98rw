@@ -139,11 +139,15 @@ programs:
   INT 2Fh AX=1681h, 1682h and 168Eh (critical sections and the window title).
   Check 29, where TESTVXD.VXD is loaded: its `Call_When_VM_Returns` hears of the end
   of an interrupt that 0300h simulates (`a VxD hears when an interrupt of 0300h returns`).
+  Check 31 in a DOS window: the B bit of a 32-bit client's `DS`, and an
+  exception handler that runs on a stack of the host's. It passes in a DOS box of Windows 98 SE too.
   `DPMITEST /B` is a program that breaks on
   purpose (its stack pointer is garbage when the timer interrupt
   arrives): the kernel log shows `dpmi: bad client memory at ...` and the
   fault report, the program ends and the DOS prompt comes back.
-  `DPMITEST /K` does the same with a stack that points into the kernel. A
+  `DPMITEST /K` does the same with a stack that points into the kernel, and
+  `DPMITEST /R` returns through the host to a `CS` that is no selector
+  (`dpmi: client general protection at ffff:00001234`). A
   `win98rw PANIC` or a hang there is the failure.
 - VMTEST: 1 no VM API, 2 a VM cannot be created, 3 file error in VM 1,
   4 error in the second VM, 5 the second VM did not exit, 6 the timer is

@@ -12,7 +12,7 @@ main_log() {
         'APMTEST: PASS' 'apm: BIOS 102, version 102' 'APMTEST: standby: asked, told, woke'
     # DPMITEST lets a CPU without CPUID's DE bit miss the watchpoint (86Box
     # does). QEMU's debug registers work, so here it is a failure
-    has 'DPMITEST: PASS' 'dpmi: bad client memory' 'dpmi: bad client memory at c0100ff4 (to be written' \
+    has 'DPMITEST: PASS' 'dpmi: bad client memory' 'dpmi: bad client memory at c0100ff4 (to be written' 'dpmi: client general protection at ffff:00001234' \
         "dpmi: VM [0-9]*'s host is gone" 'DPMITEST: a watchpoint (0B00h) triggered on a write' \
         'DPMITEST: a VxD hears when an interrupt of 0300h returns'
     never 'DPMITEST: no watchpoint hit'

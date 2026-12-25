@@ -26,7 +26,8 @@
 #define W98RW_FS_FIND_FIRST            0x42A
 #define W98RW_FS_FIND_NEXT             0x42B
 #define W98RW_FS_SPACE                 0x42C
-#define W98RW_FS_COMMIT                0x42D
+#define W98RW_FS_COMMIT                0x42D    /* EDX 0, or: */
+#define W98RW_COMMIT_CLOSE             1        /* only what the close of EBX would write (a removable disk) */
 #define W98RW_FS_VOLUME                0x42E
 #define W98RW_FS_ADDREF                0x42F
 

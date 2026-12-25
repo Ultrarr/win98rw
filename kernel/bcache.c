@@ -480,16 +480,15 @@ static u32 direct_since;            /* when a direct write left drain_devs set *
 /* Give a failed drive a second before trying it again in the
  * background. Other drives and explicit flushes need not wait. */
 static u32 delayed, failed_at[DISK_IOS0 + IOSDISK_MAX];
-static u8 failures[ATA_MAX];        /* counted for bc_commit_step */
+static u8 failures[DISK_IOS0 + IOSDISK_MAX];    /* counted for bc_commit_step, bc_parts_step */
 
 static void defer_write(u32 dev)
 {
     if (dev < DISK_IOS0 + IOSDISK_MAX) {
         failed_at[dev] = vtd_ms();
         delayed |= 1u << dev;
-    }
-    if (dev < ATA_MAX)
         failures[dev]++;
+    }
 }
 
 static void defer_writes(u32 devs)
@@ -1065,6 +1064,25 @@ static u32 bc_drain_(u32 max, u32 max_ms)
     return done;
 }
 
+/* kfs_timer: the write-back of a disk that keeps the kernel until it is
+ * done (USB, IOS). A part in the interrupt, then the programs have as long
+ * for themselves. None while a program has it done (parts_step). */
+#define TICK_PART 32                /* our choice: 16 KiB, about 20 ms on USB 1.1 */
+#define PARTS_MS 200                /* our choice: whoever began that comes back sooner, or is gone */
+static u32 parts_at = 0u - PARTS_MS;
+static u32 tick_rest, tick_at;      /* so many ms from tick_at on belong to the programs */
+
+void bc_drain_tick(void)
+{
+    u32 t0 = vtd_ms_seen();
+    if (t0 - tick_at < tick_rest || t0 - parts_at < PARTS_MS)
+        return;
+    t0 = vtd_ms();
+    bc_drain(TICK_PART, 2);
+    tick_at = vtd_ms();
+    tick_rest = tick_at - t0;
+}
+
 /* ------------------------------------------- background write-back
  * Where the disk's interrupt can move a request on by itself (ata.c), the
  * write-back does not hold the kernel: a run of dirty sectors (at most
@@ -1284,6 +1302,13 @@ u32 bc_commit_begin(u32 dev)
     return BC_COMMIT | dev << 28 | (u32)failures[dev] << 16 | rounds;
 }
 
+/* what was dirty when rounds was began is written */
+static int written_since(u16 began)
+{
+    s16 made = (s16)(rounds - began);
+    return (!ndirty && !flight_n) || made > 1 || (made == 1 && drain_i >= drain_n && scan >= nbcb && !flight_n);
+}
+
 static int commit_step(u32 *state)
 {
     u32 dev = BC_COMMIT_DEV(*state), bit = 1u << dev;
@@ -1293,8 +1318,7 @@ static int commit_step(u32 *state)
         return BC_FAILED;
     int going = ata_flushing(dev);
     if (!(*state & CB_FLUSH)) {
-        s16 made = (s16)(rounds - (u16)*state);
-        if ((!ndirty && !flight_n) || made > 1 || (made == 1 && drain_i >= drain_n && scan >= nbcb && !flight_n)) {
+        if (written_since((u16)*state)) {
             if (!(drain_devs & bit) && !going)
                 return BC_DONE;     /* and the drive flushed */
             *state = (*state & 0xFFFF0000u) | CB_FLUSH | (u16)(ata[dev].flushes - (drain_devs & bit ? 0 : 1));
@@ -1311,6 +1335,37 @@ static int commit_step(u32 *state)
         if (!pumping)
             return BC_OLD_WAY;
     }
+    return BC_WAIT;
+}
+
+/* A disk that cannot work in the background (USB, a disk of IOS's): a part
+ * of the write-back at each step, and the caller lets the others run between
+ * two. The state has the disk in bits 20-23, and as they were at the start
+ * its failures in bits 16-19 and the rounds in bits 0-15. The end is the
+ * drive's own flush. */
+#define PART_MS 10                  /* our choice: a part goes on until so much time has passed */
+_Static_assert(DISK_NONE <= 16, "the disk's four bits");
+
+u32 bc_parts_begin(u32 dev)
+{
+    if (dev >= DISK_NONE || (delayed & (1u << dev)))
+        return 0;
+    return BC_COMMIT | BC_PARTS | dev << 20 | (failures[dev] & 15u) << 16 | rounds;
+}
+
+static int parts_step(u32 state, u32 max)
+{
+    u32 dev = BC_PARTS_DEV(state), t0 = vtd_ms();
+    parts_at = t0;
+    do {
+        u32 n = written_since((u16)state) ? 0 : bc_drain_(max, PART_MS);
+        if ((failures[dev] ^ state >> 16) & 15)
+            return BC_FAILED;
+        if (written_since((u16)state))
+            return BC_DONE;
+        if (!n)
+            return BC_OLD_WAY;
+    } while (vtd_ms() - t0 < PART_MS);
     return BC_WAIT;
 }
 
@@ -1491,6 +1546,14 @@ int bc_commit_step(u32 *state)
 {
     busy++;
     int r = commit_step(state);
+    busy--;
+    return r;
+}
+
+int bc_parts_step(u32 state, u32 max)
+{
+    busy++;
+    int r = parts_step(state, max);
     busy--;
     return r;
 }

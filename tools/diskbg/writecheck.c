@@ -152,8 +152,8 @@ static void full(void)
     check(bytes >= 2 * CHUNK && bytes <= 8 * 1024 * 1024, "free space limit", bytes);
     scratch = CreateFileA(temp, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
     check(scratch != INVALID_HANDLE_VALUE, "create scratch", 0);
-    /* Stop one byte into a sector. The next WriteFile completes its first
-     * kernel call, then commits exactly 511 more bytes in the second. */
+    /* Stop one byte into a sector, with room for a half of the next
+     * WriteFile: as on Windows 98 none of it is written. */
     DWORD room = CHUNK + 511, at = 0;
     while (at < bytes - room) {
         DWORD n = bytes - room - at;
@@ -162,7 +162,8 @@ static void full(void)
         put(scratch, at, n, n);
         at += n;
     }
-    put(scratch, at, 2 * CHUNK, room);
+    put(scratch, at, 2 * CHUNK, 0);
+    put(scratch, at, room, room);
     equal(free_bytes(), 0, "full", bytes);
     put(scratch, bytes, 1, 0);
     check(FlushFileBuffers(scratch), "flush full", bytes);
@@ -174,7 +175,7 @@ static void full(void)
     scratch = INVALID_HANDLE_VALUE;
     check(DeleteFileA(temp), "delete scratch", bytes);
     equal(free_bytes(), bytes, "free space restored", bytes);
-    debug_out("WRITEC full short=33279 append=0 error=112\r\n");
+    debug_out("WRITEC full short=0 append=0 error=112\r\n");
 }
 
 /* Diagnostic kernel only. The second piece commits 511 bytes before

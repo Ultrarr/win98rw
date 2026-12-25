@@ -25,9 +25,16 @@ typedef struct {
 
 #define PG_UNCACHED 1
 #define PG_WRITECOMBINED 2
-#define GRAIN 8
 
-struct nlblock { DWORD off, size; int used; };
+/* The heap is managed as the local ones are (hel.c), as on SE. */
+#define GRAIN 4
+#define LEAST_REST 16
+
+struct nlblock {
+    DWORD off, size;
+    DWORD seq;                          /* when it became free as it is now */
+    int used;
+};
 
 static NLHEAP heap;
 static VIDMEM desc;                     /* the heap as DirectDraw lists it */
@@ -35,6 +42,7 @@ static DWORD size, pages;
 static BYTE *committed;                 /* one byte per page */
 static struct nlblock *blocks;
 static int nblocks, max_blocks;
+static DWORD free_seq;
 
 int agp_active(void) { return heap.fpGARTLin != 0; }
 const VIDMEM *agp_heap(void) { return agp_active() ? &desc : NULL; }
@@ -107,9 +115,7 @@ int agp_setup(const VIDMEM *t)
     pages = n;
     size = n << 12;
     nblocks = 1;
-    blocks[0].off = 0;
-    blocks[0].size = size;
-    blocks[0].used = 0;
+    blocks[0] = (struct nlblock){ 0, size, free_seq++, 0 };
     heap.dwFlags = (t->dwFlags & VIDMEM_ISRECTANGULAR) ? 2 : 1;
     heap.stride = (t->dwFlags & VIDMEM_ISRECTANGULAR) ? t->dwWidth : 0;
     heap.dwTotalSize = size;
@@ -158,33 +164,24 @@ static int commit(DWORD off, DWORD n)
     return 1;
 }
 
-/* Best fit, the lowest address among equals. The local heap takes the one
- * free the longest (hel.c), as SE does; here it was not compared. */
+/* Best fit, the block free for the longest time among equals (VMPROBE /A).
+ * An aligned surface may start inside its block. */
 FLATPTR agp_alloc(DWORD bytes, DWORD align)
 {
-    if (!agp_active() || !bytes || bytes > size)
+    if (align <= GRAIN)
+        align = 0;
+    if (!agp_active() || !bytes || bytes > size || align > size)
         return 0;
-    if (align < GRAIN)
-        align = GRAIN;
-    bytes = (bytes + GRAIN - 1) & ~(GRAIN - 1);
-    int best = -1;
-    DWORD best_size = 0, best_pad = 0;
-    for (int i = 0; i < nblocks; i++) {
-        struct nlblock *b = &blocks[i];
-        if (b->used)
-            continue;
-        DWORD pad = (align - (DWORD)(heap.fpGARTLin + b->off) % align) % align;
-        if (b->size < pad || b->size - pad < bytes)
-            continue;
-        if (best < 0 || b->size < best_size) {
-            best = i;
-            best_size = b->size;
-            best_pad = pad;
-        }
-    }
-    if (best < 0)
+    DWORD need = (bytes + align + GRAIN - 1) & ~(DWORD)(GRAIN - 1);
+    int i = -1;
+    for (int k = 0; k < nblocks; k++)
+        if (!blocks[k].used && blocks[k].size >= need &&
+            (i < 0 || blocks[k].size < blocks[i].size ||
+             (blocks[k].size == blocks[i].size && (LONG)(blocks[k].seq - blocks[i].seq) < 0)))
+            i = k;
+    if (i < 0)
         return 0;
-    if (nblocks + 2 > max_blocks) {
+    if (nblocks == max_blocks) {
         struct nlblock *n = HeapAlloc(GetProcessHeap(), 0, (DWORD)max_blocks * 2 * sizeof *n);
         if (!n)
             return 0;
@@ -193,23 +190,28 @@ FLATPTR agp_alloc(DWORD bytes, DWORD align)
         blocks = n;
         max_blocks *= 2;
     }
-    struct nlblock b = blocks[best];
-    if (!commit(b.off + best_pad, bytes))
+    if (!commit(blocks[i].off, need))
         return 0;
-    /* split into [pad][used][rest] */
-    struct nlblock parts[3];
-    int np = 0;
-    if (best_pad)
-        parts[np++] = (struct nlblock){ b.off, best_pad, 0 };
-    parts[np++] = (struct nlblock){ b.off + best_pad, bytes, 1 };
-    if (b.size - best_pad > bytes)
-        parts[np++] = (struct nlblock){ b.off + best_pad + bytes, b.size - best_pad - bytes, 0 };
-    memmove(&blocks[best + np], &blocks[best + 1], (DWORD)(nblocks - best - 1) * sizeof *blocks);
-    memcpy(&blocks[best], parts, (DWORD)np * sizeof *parts);
-    nblocks += np - 1;
-    FLATPTR p = heap.fpGARTLin + b.off + best_pad;
+    if (blocks[i].size - need >= LEAST_REST) {
+        memmove(&blocks[i + 2], &blocks[i + 1], (DWORD)(nblocks - i - 1) * sizeof *blocks);
+        nblocks++;
+        blocks[i + 1] = (struct nlblock){ blocks[i].off + need, blocks[i].size - need, free_seq++, 0 };
+        blocks[i].size = need;
+    }
+    blocks[i].used = 1;
+    FLATPTR p = heap.fpGARTLin + blocks[i].off;
+    if (align)
+        p = (p + align - 1) / align * align;
     memset((void *)p, 0, bytes);
     return p;
+}
+
+/* block i + 1 joins block i */
+static void merge_next(int i)
+{
+    blocks[i].size += blocks[i + 1].size;
+    nblocks--;
+    memmove(&blocks[i + 1], &blocks[i + 2], (DWORD)(nblocks - i - 1) * sizeof *blocks);
 }
 
 void agp_free(FLATPTR p)
@@ -218,18 +220,15 @@ void agp_free(FLATPTR p)
         return;
     DWORD off = (DWORD)(p - heap.fpGARTLin);
     for (int i = 0; i < nblocks; i++) {
-        if (blocks[i].off != off || !blocks[i].used)
+        if (off < blocks[i].off || off - blocks[i].off >= blocks[i].size || !blocks[i].used)
             continue;
         blocks[i].used = 0;
-        if (i + 1 < nblocks && !blocks[i + 1].used) {
-            blocks[i].size += blocks[i + 1].size;
-            memmove(&blocks[i + 1], &blocks[i + 2], (DWORD)(nblocks - i - 2) * sizeof *blocks);
-            nblocks--;
-        }
+        blocks[i].seq = free_seq++;
+        if (i + 1 < nblocks && !blocks[i + 1].used)
+            merge_next(i);
         if (i > 0 && !blocks[i - 1].used) {
-            blocks[i - 1].size += blocks[i].size;
-            memmove(&blocks[i], &blocks[i + 1], (DWORD)(nblocks - i - 1) * sizeof *blocks);
-            nblocks--;
+            blocks[i - 1].seq = blocks[i].seq;
+            merge_next(i - 1);
         }
         return;
     }

@@ -165,8 +165,8 @@ static void busy(void)
     large(h, 262144);
     before = turns;
     result("busy, failed transfer", commit(h), 1);
-    result("others waited", turns == before, 0);
     result("busy, commit again", commit(h), 0);
+    result("others waited", turns == before, 0);
     fault("flush 1");
     large(h, 524288);
     result("busy, failed drive flush", commit(h), 1);

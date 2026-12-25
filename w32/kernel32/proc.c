@@ -49,9 +49,10 @@ static const volatile struct {
     struct w98rw_bankwin bank;      /* the windows of a banked frame buffer (kernel/vflat.h) */
     u32 lent;                       /* an allocation calls 32Ah first (k32_lent) */
     u32 cold;                       /* messages whose pages are known (32Dh) */
+    u32 removable;                  /* a file on a removable disk was written to (k32_removable) */
 } *hint;
 static const u32 not_lent;
-const volatile u32 *k32_lent = &not_lent;
+const volatile u32 *k32_lent = &not_lent, *k32_removable = &not_lent;
 
 /* 64 KiB for a new process until its program runs: the DLLs' DllMain
  * runs on it, so it is below 2 GiB, where Windows 98 keeps a process's
@@ -131,8 +132,10 @@ void proc_init(void)
     u32 h = 0;
     if (k32_vcall(W98RW_SCHED_HINT, &h, &k32_cpu_sig, &k32_cpu_features, NULL, NULL) == 0)
         hint = (void *)h;
-    if (hint)
+    if (hint) {
         k32_lent = &hint->lent;
+        k32_removable = &hint->removable;
+    }
     exc_init();
     nls_open_code();
 }

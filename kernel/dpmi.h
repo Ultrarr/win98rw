@@ -194,7 +194,7 @@ struct dpmi_host {
     u8 vif;                         /* the client's virtual interrupt flag */
     u32 vif_off_ms;                 /* when it was cleared (vtd_ms) */
     u16 up_sel;                     /* the locked stack for interrupts and callbacks from real mode */
-    u16 exc_sel;                    /* the locked stack for a 16-bit client's exception handlers */
+    u16 exc_sel;                    /* the locked stack for exception handlers: a 16-bit or a DOS VM's client */
     /* a 16-bit client's DTA (1Ah, sel 0: DOS's own) and its INT 21h call */
     u16 dta_sel;
     u32 dta_off;

@@ -341,14 +341,16 @@ extern struct ddraw *all_dd;
  * and DestroySurface. The DirectDraw lock serializes these calls. */
 extern struct surface *native_client;
 HRESULT native_chain(struct surface *root);
-HRESULT native_list(struct surface *root, struct surface **part, int n); /* S_FALSE as for native_place */
+HRESULT native_list(struct surface *root, struct surface **part, int n, int nonlocal); /* S_FALSE as for native_place */
 HRESULT native_flip(struct surface *front, struct surface *target, DWORD flags);
 void native_primary(struct surface *s);  /* a driver without heaps learns of the primary */
 void native_vidmem(DWORD caps, DWORD *total, DWORD *freeb); /* adds what the driver manages itself */
 HRESULT native_place(struct surface *s);  /* S_FALSE leaves placement to the runtime */
 int native_dx7(void);                   /* the driver has DirectX 7's callbacks */
 int native_nonlocal(void);              /* a nonlocal heap is in place */
+int native_rectangular(void);           /* the driver's heaps are rectangular */
 HRESULT native_place_nonlocal(struct surface *s);
+void native_bind_nonlocal(struct surface *s, int by_driver);
 void native_release_nonlocal(struct surface *s);
 void native_release(struct surface *s);
 void native_forget(struct surface *s);  /* DestroySurface for a surface with hal_seen */

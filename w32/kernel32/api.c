@@ -320,7 +320,11 @@ BOOL handle_close_by(struct proc *p, HANDLE h)
     return handle_close(h);
 }
 
-EXPORT BOOL WINAPI CloseHandle(HANDLE h) { return handle_close_by(cur, h); }
+__attribute__((noinline)) EXPORT BOOL WINAPI CloseHandle(HANDLE h)
+{
+    CLOSE_AHEAD(h, K32_WAITS());
+    return handle_close_by(cur, h);
+}
 
 /* ------------------------------------------------------ process, modules */
 
