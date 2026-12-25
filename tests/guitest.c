@@ -1810,8 +1810,16 @@ void __stdcall start(void)
                 while (PeekMessageA(&pm, NULL, 0, 0, PM_REMOVE))
                     DispatchMessageA(&pm);
             t0 = GetTickCount() - t0;
-            TerminateProcess(pi.hProcess, 0);
-            WaitForSingleObject(pi.hProcess, 10000);
+            /* "exit" ends it: a DOS machine outlives a killed window */
+            HWND dw = FindWindowA("W98RW_DosPrompt", NULL);
+            for (const char *k = "EXIT\r"; *k; k++) {
+                LPARAM code = 1 | (LPARAM)MapVirtualKeyA((UINT)*k, 0) << 16;
+                PostMessageA(dw, WM_KEYDOWN, (WPARAM)*k, code);
+                PostMessageA(dw, WM_KEYUP, (WPARAM)*k, code | (LPARAM)0xC0000000);
+                Sleep(100);
+            }
+            if (WaitForSingleObject(pi.hProcess, 20000) != WAIT_OBJECT_0)
+                fail(105, "COMMAND.COM did not end");
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
             if (t0 > 1000)
