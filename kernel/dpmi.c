@@ -674,7 +674,7 @@ int dpmi_trap(struct regs *r)
         }
         if (vec == 0x21 && ((r->eax >> 8) & 0xFF) == 0x35) {
             r->es = H->pmvec_sel[r->eax & 0xFF];
-            r->ebx = sel_big((u16)r->cs) ? H->pmvec_off[r->eax & 0xFF] : (r->ebx & 0xFFFF0000u) | LO16(H->pmvec_off[r->eax & 0xFF]);
+            r->ebx = sel_big((u16)r->cs) || (DOSHOST && H->cl.bits32) ? H->pmvec_off[r->eax & 0xFF] : (r->ebx & 0xFFFF0000u) | LO16(H->pmvec_off[r->eax & 0xFF]);
             return 1;
         }
         if (vec == 0x21 && ((r->eax >> 8) & 0xFF) == 0x4C) {
@@ -767,10 +767,14 @@ static void enter_pm(struct regs *r)
     }
     u16 cs = new_sel((u32)H->cl.rm_cs << 4, 0xFFFF, 0xFA, 0);
     H->cl.cs0 = cs;
-    u16 ds = new_sel((u32)r->v86_ds << 4, 0xFFFF, 0xF2, 0);
-    u16 ss = r->ss == r->v86_ds ? ds : new_sel((u32)r->ss << 4, 0xFFFF, 0xF2, 0);
-    u16 es = new_sel((u32)H->cl.psp << 4, 0xFF, 0xF2, 0);
-    H->cl.env_sel = H->cl.env_seg ? new_sel((u32)H->cl.env_seg << 4, 0xFFFF, 0xF2, 0) : 0;
+    /* A 32-bit client's DS, SS and ES have the B bit, as on Windows 98:
+     * DOS/4GW reads a program's INT 21h AH=25h by the B bit of its DS, and
+     * lost a vector set with DS = the PSP (the start of GLIDE2X.OVL). */
+    u8 big = H->cl.bits32 ? 0x4 : 0;
+    u16 ds = new_sel((u32)r->v86_ds << 4, 0xFFFF, 0xF2, big);
+    u16 ss = r->ss == r->v86_ds ? ds : new_sel((u32)r->ss << 4, 0xFFFF, 0xF2, big);
+    u16 es = new_sel((u32)H->cl.psp << 4, 0xFF, 0xF2, big);
+    H->cl.env_sel = H->cl.env_seg ? new_sel((u32)H->cl.env_seg << 4, 0xFFFF, 0xF2, big) : 0;
     if (H->cl.env_sel)
         poke16(((uptr)H->cl.psp << 4) + 0x2C, H->cl.env_sel);
     H->active = 1;
@@ -788,12 +792,15 @@ static void enter_pm(struct regs *r)
         H->nup = H->nirqf = 0;
         if (mem_alloc(UP_STACK, &lin))
             H->up_sel = new_sel(lin, UP_STACK - 1, 0xF2, H->cl.bits32 ? 0x4 : 0);
-        /* and for a 16-bit client's exception handlers (DPMI 0.9: they run
-         * on a locked stack of the host's). Borland's RTM writes below
-         * the faulting SS:SP from its handler (a far call to its segment
-         * loader); on the client's own stack that overwrote the frame. */
-        if (!H->cl.bits32 && mem_alloc(UP_STACK, &lin))
-            H->exc_sel = new_sel(lin, UP_STACK - 1, 0xF2, 0);
+        /* and for a client's exception handlers (DPMI 0.9: they run on a
+         * locked stack of the host's, as on Windows 98). Borland's RTM writes
+         * below the faulting SS:SP from its handler (a far call to its segment
+         * loader); on the client's own stack that overwrote the frame.
+         * DOS/4GW's handler is 16-bit code and finds the frame with BP: on
+         * the program's flat stack it faulted for ever and never printed its
+         * report. The Win32 programs' keep their stack. */
+        if ((!H->cl.bits32 || DOSHOST) && mem_alloc(UP_STACK, &lin))
+            H->exc_sel = new_sel(lin, UP_STACK - 1, 0xF2, big);
     }
     kprintf("dpmi: %u-bit client, PSP %x, VM %u, entering protected mode%s\n",
             H->cl.bits32 ? 32 : 16, H->cl.psp, vm_cur->id, nested ? ", nested" : "");

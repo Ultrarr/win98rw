@@ -377,10 +377,14 @@ int isr_dispatch(struct regs *r)
     } else {
         dispatch(r);
     }
+    if (to_vm && !(r->eflags & EFL_VM) && (r->cs & 3) != 3)
+        dpmi_check_frame(r);        /* what a client's stack said */
     if (!((r->eflags & EFL_VM) || (r->cs & 3) == 3))
         return 0;                   /* back to ring 0 (VxD code) */
     vm_deliver_pending(r);
     dpmi_null_exit(r);
+    if (!(r->eflags & EFL_VM))
+        dpmi_check_frame(r);
     if ((r->eflags & EFL_VM) || dpmi_ss_big((u16)r->ss))
         return 0;
     u32 lin = (u32)espfix_frame;

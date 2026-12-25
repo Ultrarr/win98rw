@@ -240,14 +240,26 @@ program in a DOS window nothing is allocated.
   This leaves room for the rest of the system when a game such as
   System Shock keeps requesting blocks until the host refuses.
   0500h still reports the machine's free memory.
-- Exceptions: handlers set with 0202h/0203h get DPMI 0.9's frame on the
-  client stack (return address to the host, error code, CS:EIP, EFLAGS,
-  SS:ESP) and return with RETF; the host resumes at the frame, which the
-  handler may change. A handler that chains to the host's own (the one
+- The first `DS`, `SS` and `ES` of a 32-bit client have the B bit, as on
+  Windows 98 (the PSP's selector too). DOS/4GW goes by it when a program
+  sets an interrupt vector (DPMITEST check 31).
+- 0800h maps physical memory into the client's own range. When a VxD has
+  mapped more of the same aperture, the mapping is as long as the VxD's:
+  Voodoo 3's `GLIDE2X.OVL` [uses more than it asks for](cleanroom/3dfx.md#glide-for-dos-programs).
+- Exceptions: handlers set with 0202h/0203h get DPMI 0.9's frame on a
+  locked stack of the host, as on Windows 98 (16 KiB here, 4 KiB there;
+  DOS/4GW's handler is 16-bit code and needs an `ESP` below 64 KiB to print
+  its error report; DPMITEST check 31). The frame holds the return
+  address to the host, the error code, CS:EIP, EFLAGS and SS:ESP. The
+  handler returns with RETF; the host resumes at the frame, which it
+  may have changed. A handler that chains to the host's own (the one
   0202h gave) sends exceptions 0-5 and 7 on to the client's
   protected-mode interrupt handler; any other ends the client with the
   fault report. System Shock's 3D code divides by zero now and then and
   skips the instruction in its own handler.
+- A client that sends the host back to a `CS:EIP` or `SS` the CPU does
+  not take (an IRET frame of garbage through a default handler) ends with
+  the fault report, as Windows 98 ends the program (`DPMITEST /R`).
 - 0E00h/0E01h: the coprocessor status (present, its type) and emulation
   (the FPU is used as it is).
 - 000Dh allocates one of the first 16 LDT descriptors by selector
