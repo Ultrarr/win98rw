@@ -809,6 +809,7 @@ come. The function then does its work as always and finds them in the cache. So 
   come with it (`W98TT_Ahead`): in the Liberation fonts many Cyrillic letters are composites of Latin ones. The first
   such window also brings in the code that paints the frame (`frame_ahead`). USER32 and GDI32 keep it together (`FRAME_CODE` in `w32/lib/mini.h`), so its
   place and size do not matter.
+- `TextOut` and `ExtTextOut`, once: GDI32's code for text drawn pixel by pixel (`PIXEL_TEXT` in `draw.c`).
 
 An interrupt that wakes a waiter while the running thread is inside a system
 DLL cannot switch there. The kernel tries again at the next timer tick.
