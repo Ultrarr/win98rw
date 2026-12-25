@@ -204,7 +204,7 @@ Left:
 - [x] A swap file that grows. Done ([#794](https://github.com/Ultrarr/win98rw/pull/794)): [the others run meanwhile](BENCH.md#a-swap-file-that-grows), so 8 MiB more stop them for
   1 to 6 ms instead of 41 to 58, SE 17 to 33, and a view of a new mapping for 2 to 17 (the first up to 122) instead of 3000. Two threads that brought in
   swapped pages could also take each other's reads and hardly get on: fixed.
-- [x] FM.EXE's first window was slow again, 84 ms: USER32 had grown. Done ([#PRNUM](https://github.com/Ultrarr/win98rw/pull/PRNUM)): [the code for a window's title](BENCH.md#code-that-a-windows-title-needs)
+- [x] FM.EXE's first window was slow again, 84 ms: USER32 had grown. Done ([#797](https://github.com/Ultrarr/win98rw/pull/797)): [the code for a window's title](BENCH.md#code-that-a-windows-title-needs)
   is kept together and read ahead, 14 ms (SE 24), and when the program ends 5 instead of 98.
 - [x] First starts from a slow disk or CD. Done ([#683](https://github.com/Ultrarr/win98rw/pull/683)): [a program found along PATH, a font's first text
   and loads from a CD](BENCH.md#first-starts-path-fonts-and-cds) stop others for 3 to 17 ms instead of 36 to 1010, SE 10 to 24.
