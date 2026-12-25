@@ -71,3 +71,22 @@ PCI.dll` otherwise).
 `W98RW_GART` (page "win98rw Settings", row GART) is `AUTO` by default:
 the miniport loads when the system has an AGP display adapter. `ON`
 loads it on any board with a known host bridge, `OFF` never.
+
+## The nonlocal heap under random load (A08)
+
+`VMPROBE /A` works in the driver's nonlocal heap: it makes and releases textures, mipmap chains and plain surfaces in random
+order (`/An` sets the sequence, `/D` 16 bpp), leaves holes of equal size, loses and restores surfaces, asks
+for every kind of surface with every kind of memory, and repeats that with local memory full. 25 December 2026, 86Box P3B-F with a Rage Pro AGP, SE against win98rw
+([#806](https://github.com/Ultrarr/win98rw/pull/806)):
+
+| Probe | BASE | ATIR3 |
+|---|---|---|
+| `/A`, `/A /D`, `/A1` | 9,990 lines equal | 10,017 lines equal |
+| `/L`, `/L /D` | equal but for the heap's address in four lines | 3,874 lines equal |
+| `/C`, `/C /D` | YUY2 with a wrong bit count, driver's caps | YUY2 with a wrong bit count, driver's caps |
+
+Before, the heap took the lowest of equal blocks and rounded to 8 bytes, nonlocal surfaces were never lost, mipmap levels were placed
+one by one, and ATIR3's textures went to nonlocal memory first. The [rules](../cleanroom/gart.md#7-directdraw-nonlocal-heaps) are in the specification.
+
+`HALTEST /T` passes with BASE. `D3DTEST` ends with FAIL 1168 there ("DirectDraw caps disagree with the HAL device
+list"), before this change too. It has not been looked into.

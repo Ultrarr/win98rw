@@ -595,24 +595,28 @@ Without a reservation it clears the nonlocal caps and returns
 [HALTEST /N and NLPROBE](../testing/gart.md) distinguish the simulated
 heap from one supplied by an installed driver.
 
-Placement with a nonlocal heap follows SE on Rage Pro AGP with BASE
-(`NLPROBE /B`, 8 and 16 bpp, 86Box 440BX):
+Placement with a nonlocal heap follows SE on Rage Pro AGP
+(`NLPROBE /B` and `VMPROBE /A`, 8 and 16 bpp, 86Box 440BX):
 
 | Request | SE and win98rw |
 |---|---|
-| `TEXTURE`, `TEXTURE \| VIDEOMEMORY` | nonlocal first, even with local memory free; local when the nonlocal heap is full |
+| `TEXTURE`, `TEXTURE \| VIDEOMEMORY`, BASE | nonlocal first, even with local memory free; local when the nonlocal heap is full |
+| The same, ATIR3 | local first; nonlocal when local memory is full |
 | `TEXTURE \| VIDEOMEMORY \| LOCALVIDMEM` | local only |
 | `OFFSCREENPLAIN`, with or without `VIDEOMEMORY` | local; never nonlocal unless `NONLOCALVIDMEM` is named |
 | plain surface with local memory full | system memory without a location, `DDERR_OUTOFVIDEOMEMORY` with `VIDEOMEMORY` |
 
 The driver's heap descriptions did not decide this: BASE lists the local
 heap with caps 0 and the nonlocal heap with caps 214h, so both accept
-textures. Mipmap levels and attached surfaces follow the memory of the
-first surface. Textures that the runtime keeps in system memory
+textures, and ATIR3's are the same but for the nonlocal caps (614h). Nor do the drivers' caps bits. ATIR3's order is the one the SDK
+documents. win98rw uses BASE's order for a driver with DirectX 7's
+callbacks (`CreateSurfaceEx`): inferred from these two drivers only.
+A mipmap chain goes to one kind of memory as a whole. Textures that the runtime keeps in system memory
 (managed textures, the software Direct3D HAL) stay there. With no
-nonlocal heap, placement is unchanged. Whether SE tries local memory or
-fails when the nonlocal heap is full was not measured. HALTEST /N checks
-the first three rows on `W16AGP.DRV`.
+nonlocal heap, placement is unchanged. HALTEST /N checks
+all rows but BASE's on `W16AGP.DRV`, which has no DirectX 7 callbacks.
+
+The nonlocal heap is managed [as SE does](../cleanroom/gart.md#7-directdraw-nonlocal-heaps): like a linear local one.
 
 The blit caps for each direction (`dwSVBCaps`, `dwVSBCaps`, `dwSSBCaps`
 and their ROP masks) are the driver's when a driver HAL is active, as on
@@ -637,7 +641,8 @@ BASE and with ATIR3 on Rage Pro PCI (86Box) and with CIRRUSMM (QEMU). SE's rules
   video memory if the whole chain fits, else to system memory. Managed textures and
   those of the software Direct3D HAL stay in system memory.
 - A surface without a kind reaches the driver without `OFFSCREENPLAIN`. If DirectDraw
-  places it, the pitch is a multiple of the driver's `dwOffscreenAlign`.
+  places it, the pitch is a multiple of the driver's `dwOffscreenAlign`, on a
+  driver with rectangular heaps (S3MM.DRV) of 8. The same holds for `3DDEVICE` alone.
 - The video memory of a lost surface is free at once: when an object enters exclusive mode
   and on Alt+Tab away, also when the display mode stays. Returning to the desktop's own mode
   loses nothing.
@@ -645,7 +650,11 @@ BASE and with ATIR3 on Rage Pro PCI (86Box) and with CIRRUSMM (QEMU). SE's rules
 - A `ZBUFFER` request without a depth is `DDERR_INVALIDPARAMS` from `IDirectDraw` and `IDirectDraw2`.
 
 `VMPROBE /C` differs only in YUY2 requests with a wrong bit count, whose short pitches are
-[not copied](../cleanroom/ati-base.md#fourcc-codes-that-the-driver-does-not-list). The nonlocal heap's choice among equal blocks was not compared.
+[not copied](../cleanroom/ati-base.md#fourcc-codes-that-the-driver-does-not-list).
+
+The same probe on the [S3](../testing/s3.md#random-load-chains-and-late-releases) and on the
+[Rage Pro AGP](../testing/gart.md#the-nonlocal-heap-under-random-load-a08) with both ATI drivers gives SE's lines too, and
+`VMPROBE /A` does it for the nonlocal heap.
 
 ## Blitters
 

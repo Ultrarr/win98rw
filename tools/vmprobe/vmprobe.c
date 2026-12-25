@@ -34,6 +34,12 @@
  * free video memory changed; then surfaces wider than a new mode are
  * restored. 640x480x8, or 16 with /D. /H and /E open the hardware or
  * the emulation alone.
+ *
+ * /A does /R's kind of log for the nonlocal (AGP) heap: hand-made holes of
+ * equal and nearly equal size, then random sequences with much and with
+ * little memory left, then lost surfaces. The second place is the offset
+ * from the heap's first surface. /An takes other random sequences, /D is
+ * 16 bpp.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define COBJMACROS
 #define DIRECTDRAW_VERSION 0x0700
@@ -50,10 +56,11 @@ static char line[320];
 static IDirectDraw2 *dd;
 static IDirectDraw7 *dd7;
 static BYTE *base;                      /* the primary's first byte */
+static DWORD counted = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY;
 
 static DWORD vfree(DWORD *total)
 {
-    DDSCAPS c = { DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY };
+    DDSCAPS c = { counted };
     DWORD t = 0, f = 0;
     HRESULT hr = IDirectDraw2_GetAvailableVidMem(dd, &c, &t, &f);
     if (total)
@@ -326,10 +333,11 @@ static void flush_out(void)
 static void put(void)
 {
     int n = lstrlenA(line);
-    if (nout + (DWORD)n > sizeof out)
+    if (nout + (DWORD)n >= sizeof out)
         flush_out();
     for (int i = 0; i < n; i++)
         out[nout++] = line[i];
+    out[nout] = 0;
 }
 
 static DWORD row;                       /* bytes from a row to the next */
@@ -498,6 +506,195 @@ static void rects(DWORD run)
     random_heap("random low", 10 * run + 5, 600, 300, 12, 200);
     rtitle("end");
     IDirectDrawSurface_Release(p);
+    flush_out();
+}
+
+/* ------------------------------------------------ the nonlocal heap, /A */
+
+#define NLPLAIN (DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM)
+#define NLTEX (DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM)
+
+static DWORD nlkind = NLPLAIN;          /* or NLTEX: ATIR3 has only textures there */
+static int amake(int i, DWORD w, DWORD h) { return rmake_caps(i, w, h, nlkind); }
+
+static void random_agp(const char *name, DWORD start, int steps, DWORD wmax, DWORD hmax, DWORD keep, DWORD left)
+{
+    rtitle(name);
+    /* all but `left` bytes taken by surfaces 2048 bytes wide */
+    for (int i = SLOTS - 1; left && vfree(NULL) > left + (2048u << 10) && i >= (int)keep; i--)
+        if (!amake(i, 1024, 1024))
+            break;
+    seed = start;
+    for (int k = 0; k < steps; k++) {
+        int i = (int)rnd(keep);
+        if (slot[i])
+            rfree(i);
+        else {
+            DWORD h = 1 + rnd(hmax), w = 1 + rnd(wmax);
+            if (rnd(3))
+                amake(i, w, h);
+            else
+                rmake_caps(i, 8u << rnd(5), 8u << rnd(5), NLTEX);
+        }
+    }
+}
+
+/* textures and mipmaps by the kind of memory they name: where they go */
+static void kinds_of_memory(void)
+{
+    static const DWORD mem[] = { 0, DDSCAPS_VIDEOMEMORY, DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM,
+                                 DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM };
+    static const DWORD kind[] = { DDSCAPS_TEXTURE, DDSCAPS_TEXTURE | DDSCAPS_MIPMAP | DDSCAPS_COMPLEX, DDSCAPS_OFFSCREENPLAIN };
+    for (int k = 0; k < 3; k++)
+        for (int m = 0; m < 4; m++) {
+            IDirectDrawSurface *s;
+            DDSCAPS c = { 0 };
+            HRESULT hr = make(64, 64, kind[k] | mem[m], &s);
+            if (s)
+                IDirectDrawSurface_GetCaps(s, &c);
+            DWORD nonlocal = vfree(NULL), was = counted;
+            counted = DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM;
+            wsprintfA(line, "texture %lx: %lx caps %lx, %lu, local %lu\r\n", kind[k] | mem[m], hr, c.dwCaps, nonlocal, vfree(NULL));
+            counted = was;
+            put();
+            if (s)
+                IDirectDrawSurface_Release(s);
+        }
+}
+
+static void agp(DWORD run)
+{
+    IDirectDrawSurface *p = prim();
+    DWORD t = 0, f = 0;
+    counted = DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM;
+    f = vfree(&t);
+    wsprintfA(line, "== nonlocal: free %lu of %lu\r\n", f, t);
+    put();
+    if (!t || f == 0xFFFFFFFF || (make(64, 1, NLPLAIN, &slot[0]) && make(64, 1, nlkind = NLTEX, &slot[0]))) {
+        flush_out();
+        return;
+    }
+    DDSURFACEDESC d = { 0 };
+    d.dwSize = sizeof d;
+    IDirectDrawSurface_Lock(slot[0], NULL, &d, DDLOCK_WAIT, NULL);
+    IDirectDrawSurface_Unlock(slot[0], NULL);
+    base = d.lpSurface;
+    row = 1;
+    rtitle("widths");
+    static const DWORD ws[] = { 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 33, 63, 65 };
+    for (int i = 0; i < 15; i++)
+        amake(i, ws[i], 3);
+    for (int i = 0; i < 15; i++)
+        rmake_caps(15 + i, ws[i], 3, NLTEX);
+    rtitle("mipmaps and chains");
+    for (int i = 0; i < 6; i++)
+        rmake_caps(i, 16u << i % 4, 32, NLTEX | DDSCAPS_MIPMAP | DDSCAPS_COMPLEX);
+    rfree(1); rfree(3); rfree(2);
+    rmake_caps(6, 32, 32, NLTEX | DDSCAPS_MIPMAP | DDSCAPS_COMPLEX);
+    for (int i = 10; i < 13; i++) {
+        DDSURFACEDESC c = { 0 };
+        c.dwSize = sizeof c;
+        c.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_BACKBUFFERCOUNT;
+        c.dwWidth = 100;
+        c.dwHeight = 20;
+        c.dwBackBufferCount = 2;
+        c.ddsCaps.dwCaps = NLPLAIN | DDSCAPS_FLIP | DDSCAPS_COMPLEX;
+        HRESULT hr = IDirectDraw2_CreateSurface(dd, &c, &slot[i], NULL);
+        wsprintfA(line, "c %d chain %lx, %lu\r\n", i, hr, vfree(NULL));
+        put();
+    }
+    rfree(11); amake(13, 100, 20); rfree(12); rfree(10);
+    for (int k = 0; k < 4; k++) {       /* equal holes: oldest, newest, lowest or highest */
+        static const BYTE order[4][4] = { { 1, 3, 5, 7 }, { 7, 5, 3, 1 }, { 5, 1, 7, 3 }, { 3, 7, 1, 5 } };
+        rtitle("equal holes");
+        for (int i = 0; i < 10; i++)
+            amake(i, 128, 64);
+        for (int i = 0; i < 4; i++)
+            rfree(order[k][i]);
+        for (int i = 0; i < 5; i++)
+            amake(20 + i, 128, 64);
+        rfree(21); rfree(23); rfree(20);
+        for (int i = 0; i < 3; i++)
+            amake(30 + i, 128, 60);
+    }
+    rtitle("holes made by a split and by a merge");
+    for (int i = 0; i < 12; i++)
+        amake(i, 128, 32);
+    rfree(1); rfree(5); amake(20, 128, 16); rfree(8); rfree(9); amake(21, 128, 48); rfree(3);
+    for (int i = 0; i < 5; i++)
+        amake(22 + i, 128, 16);
+    rtitle("small rests");
+    for (int i = 0; i < 8; i++) {
+        amake(20, 256, 8); amake(21, 64, 1);
+        rfree(20);
+        amake(22, 256 * 8 - 8 * (DWORD)i, 1);
+        amake(23, 8, 1); amake(24, 8, 1);
+        rfree(21); rfree(22); rfree(23); rfree(24);
+    }
+    random_agp("random large", 10 * run + 1, 300, 500, 300, 40, 0);
+    random_agp("random middle", 10 * run + 2, 600, 200, 100, 120, 0);
+    random_agp("random small", 10 * run + 3, 800, 64, 64, 300, 0);
+    random_agp("little left, large", 10 * run + 4, 400, 500, 300, 60, 1u << 20);
+    random_agp("little left, small", 10 * run + 5, 800, 200, 60, 300, 1u << 18);
+    rtitle("kinds of memory");
+    kinds_of_memory();
+    rtitle("kinds of memory when local memory is full");
+    static IDirectDrawSurface *most[MAXS];
+    DWORD n = 0;
+    while (n < MAXS && !make(256, 256, VID | DDSCAPS_LOCALVIDMEM, &most[n]))
+        n++;
+    while (n < MAXS && !make(64, 16, VID | DDSCAPS_LOCALVIDMEM, &most[n]))
+        n++;
+    kinds_of_memory();
+    while (n) {
+        n--;
+        IDirectDrawSurface_Release(most[n]);
+    }
+    rtitle("kinds of memory when the heap is full");
+    for (int i = SLOTS - 1; i > 300 && amake(i, 1024, 1024); i--)
+        ;
+    for (int i = 0; i < 8; i++) {
+        HRESULT hr = make(256, 256, i & 1 ? DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY : DDSCAPS_TEXTURE, &slot[i]);
+        DDSCAPS c = { 0 };
+        if (!hr)
+            IDirectDrawSurface_GetCaps(slot[i], &c);
+        wsprintfA(line, "texture %d: %lx caps %lx, %lu\r\n", i, hr, c.dwCaps, vfree(NULL));
+        put();
+    }
+    kinds_of_memory();
+    for (int i = 0; i < 8; i++)
+        if (slot[i]) {
+            IDirectDrawSurface_Release(slot[i]);
+            slot[i] = NULL;
+        }
+    rfree(SLOTS - 1);
+    amake(SLOTS - 1, 1024, 1019);       /* the first level alone would fit */
+    kinds_of_memory();
+    rtitle("lost surfaces");
+    for (int i = 0; i < 6; i++)
+        amake(i, 128, 64);
+    rmake_caps(7, 64, 32, NLTEX | DDSCAPS_MIPMAP | DDSCAPS_COMPLEX);
+    DWORD bpp = d.ddpfPixelFormat.dwRGBBitCount;
+    mode(640, 480, bpp == 8 ? 16 : 8);
+    for (int i = 0; i < 6; i++) {
+        wsprintfA(line, "lost %d: %lx, %lu\r\n", i, IDirectDrawSurface_IsLost(slot[i]), vfree(NULL));
+        put();
+    }
+    rmake_caps(6, 64, 32, NLTEX | DDSCAPS_MIPMAP | DDSCAPS_COMPLEX);
+    amake(10, 128, 64);
+    rfree(1);
+    amake(11, 128, 64);
+    mode(640, 480, bpp);
+    for (int i = 0; i < 12; i++)
+        if (slot[i]) {
+            HRESULT hr = IDirectDrawSurface_Restore(slot[i]);
+            wsprintfA(line, "restore %d: %lx, %lu\r\n", i, hr, vfree(NULL));
+            put();
+        }
+    amake(12, 128, 64);
+    rtitle("end");
+    if (p)
+        IDirectDrawSurface_Release(p);
     flush_out();
 }
 
@@ -1280,11 +1477,13 @@ void __stdcall start(void)
     HRESULT hr = IDirectDraw2_SetCooperativeLevel(dd, win, DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN);
     wsprintfA(line, "VMPROBE: exclusive %08lx", hr);
     note(line);
-    if (has(cmd, 'n') || has(cmd, 'c') || has(cmd, 'l')) {
+    if (has(cmd, 'n') || has(cmd, 'c') || has(cmd, 'l') || has(cmd, 'a')) {
         DWORD bpp = has(cmd, 'd') ? 16 : 8;
         mode(640, 480, bpp);
         if (has(cmd, 'n'))
             neighbours(bpp);
+        else if (has(cmd, 'a'))
+            agp(number(cmd, 'a'));
         else if (has(cmd, 'l')) {
             DWORD run = 10 * number(cmd, 'l');
             IDirectDrawSurface *p = prim();

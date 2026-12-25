@@ -213,8 +213,9 @@ allocation, `UpdateNonLocalHeap`) and `ddrawi.h`/`dmemmgr.h`.
   `fpGARTDev`, the address the card uses in the aperture. Without a GART
   the runtime clears the three nonlocal caps; a request for nonlocal
   memory then fails with `DDERR_NONONLOCALVIDMEM`.
-- **Surfaces.** Only a request that names `DDSCAPS_NONLOCALVIDMEM` (with
-  `DDSCAPS_VIDEOMEMORY`) goes to the heap. The driver's
+- **Surfaces.** A request that names `DDSCAPS_NONLOCALVIDMEM` (with
+  `DDSCAPS_VIDEOMEMORY`) goes to the heap, and a texture that names no
+  kind of video memory [can go there](../directx/ddraw.md#video-memory-heap). The driver's
   `CreateSurface` sees the caps and the heap in `lpVidMemHeap`; it may
   take the block itself (`HeapVidMemAllocAligned`), otherwise the
   runtime allocates it. The surface's `fpVidMem` is the linear address,
@@ -225,8 +226,7 @@ allocation, `UpdateNonLocalHeap`) and `ddrawi.h`/`dmemmgr.h`.
 - **win98rw** (`w32/ddraw/agp.c`, `native.c`). The heap is reserved
   through vendor API 464h when the driver's HAL starts and freed (467h)
   at a mode change or when the driver goes; pages are committed with
-  465h the first time a block reaches them. The allocator is best fit
-  with the driver's offscreen or texture alignment (at least 8 bytes).
+  465h the first time a block reaches them. The heap follows the rules below.
   `GetAvailableVidMem` with `DDSCAPS_NONLOCALVIDMEM` returns the heap's
   size and free bytes. The caps stay clear until the heap is reserved.
 - **Windows 98 SE** with ATI's BASE driver on a Rage Pro AGP (86Box,
@@ -235,6 +235,24 @@ allocation, `UpdateNonLocalHeap`) and `ddrawi.h`/`dmemmgr.h`.
   `3DHAL` key only after `DirectDrawCreate`, which fits the driver
   learning them from `UpdateNonLocalHeap`
   ([ati-base.md](ati-base.md#local-and-nonlocal-video-memory)).
+- **The heap's rules on SE**, from the outside: `VMPROBE /A` with BASE and
+  ATIR3 on the same machine makes and releases surfaces in random order and
+  logs address, pitch and free bytes.
+  - Best fit; among equal blocks the one that has been free for the longest
+    time. Sizes are rounded to 4 bytes, and a rest under 16 bytes stays with the
+    block. These are the rules of a [linear local heap](../directx/ddraw.md#video-memory-heap).
+  - Where the runtime finds the place only the pitch is aligned, not the start.
+  - The heap's `ddsCaps` and `ddsCapsAlt` name what may not lie in it (BASE 214h:
+    primary, flip, back buffer): an offscreen flipping chain in nonlocal
+    memory is `DDERR_OUTOFVIDEOMEMORY`.
+  - A mipmap chain is one `CreateSurface` with the whole list, as in local memory.
+  - The driver may choose local memory: BASE puts a texture that is also a
+    `3DDEVICE` there, and the surface then has the local caps.
+  - An RGB format other than the screen's for anything but a texture or a depth
+    buffer needs the driver's `CanCreateSurface`, as in local memory; else it is
+    `DDERR_INVALIDPIXELFORMAT` (ATIR3).
+  - Nonlocal surfaces are lost with the local ones, their bytes are free at once,
+    and `Restore` works only in the mode they were made in.
 - **Test** (`wdm.img`): `W16AGP.DRV` is `tests/w16disp.asm` with a
   1 MiB heap (`19h`: linear, nonlocal, write combining). Its HAL DLL
   `W16THAL.DLL` answers `GetDriverInfo`, records `UpdateNonLocalHeap`
@@ -244,3 +262,5 @@ allocation, `UpdateNonLocalHeap`) and `ddrawi.h`/`dmemmgr.h`.
   a nonlocal plain surface and texture, writes and reads them, copies
   local to nonlocal and back, gets `DDERR_OUTOFVIDEOMEMORY` for a
   surface larger than the heap and all the bytes back after release.
+  It also checks the choice between equal holes, textures with local memory
+  free and full, and lost surfaces, their bytes and `Restore`.

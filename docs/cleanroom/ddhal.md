@@ -227,6 +227,10 @@ pixel. They were found on half of the steps and checked on the other half. `w32/
 - Two free neighbours from different cuts stay apart, so a request can fail although they would hold it
   together. When everything is released the heap is one rectangle again.
 
+The primary's flipping chain lies in these heaps too. The driver gets one `CreateSurface` with the front and
+all back buffers and answers `DDHAL_PLEASEALLOC_BLOCKSIZE` for the back buffers (S3MM.DRV), and DirectDraw finds each a
+place: 307,200 bytes at 640×480×8. The front keeps the screen's own page.
+
 The host test `recttest` (`make check-ddraw`) repeats the random sequences of the probe and compares
 checksums of the places with SE's; `recttest LOG` replays a log of `VMPROBE /R`.
 

@@ -158,7 +158,7 @@ Done (#487). `NLPROBE /B` on SE and win98rw with BASE on Rage Pro AGP:
 all 18 Blt/BltFast copies between system, local and nonlocal memory
 matched. Two differences were fixed: win98rw reported the HEL's
 SVB/VSB/SSB caps instead of the driver's, and placed textures with no
-memory kind in local memory where SE uses the nonlocal heap first
+memory kind in local memory where SE uses the nonlocal heap first with BASE
 ([ddraw.md](../directx/ddraw.md#video-memory-heap)). HALTEST /N checks both.
 
 #### Second start on AGP
