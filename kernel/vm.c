@@ -466,6 +466,7 @@ static void vm_switch(struct regs *r, struct vm *next)
     if (vm_trace)
         kprintf("vm: %u(%u) -> %u(%u) at %x:%x\n", v->id, v->state, next->id, next->state, next->regs.cs, next->regs.eip);
     v->regs = *r;
+    v->computes = slice_used >= (s32)SLICE;
     inst_save(v);
     ebda_carry(v, next);
     vm_cur = next;
@@ -604,10 +605,22 @@ void vm_io_wake(struct regs *r)
     for (u32 i = 0; i < MAX_VMS; i++) {
         struct vm *w = &vms[i];
         if (w != vm_cur && w->io_wait && w->io_gen != kio_gen && eligible(w)) {
+            struct vm *v = vm_cur;
+            u8 computes = v->computes;
             vm_switch(r, w);
+            v->computes |= computes;    /* cut short by the drive */
             return;
         }
     }
+}
+
+/* kfsdos.c, as dpmi_peer_computes: another VM uses all the time it gets */
+int vm_peer_computes(void)
+{
+    for (u32 i = 0; i < MAX_VMS; i++)
+        if (&vms[i] != vm_cur && vms[i].computes && eligible(&vms[i]))
+            return 1;
+    return 0;
 }
 
 /* vm_dos_gate with no other VM to run: a VM inside DOS that waits for
@@ -1893,6 +1906,8 @@ static void vm_fork(struct regs *r)
         text_reset(c, 1);
     if (c->dosbox)
         vmouse_vm_created(c);           /* its INT 33h is the kernel's */
+    c->commit = c->room = 0;
+    c->computes = 0;
     c->state = VM_READY;
     c->regs = *r;
     v86_iret(&c->regs);

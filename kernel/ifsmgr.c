@@ -1003,6 +1003,12 @@ int ifs_set_time(u32 h, u32 which, u32 datetime, u32 ms)
     return mcall(ih, HM_FILETIMES, IFSFN_FILETIMES, &ir);
 }
 
+void *ifs_node(u32 h)
+{
+    struct ih *ih = file_get(h);
+    return ih ? fatfsd_node(ih->hf.read, ih->fh) : NULL;
+}
+
 int ifs_commit(u32 h)
 {
     struct ih *ih = file_get(h);

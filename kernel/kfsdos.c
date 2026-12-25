@@ -411,6 +411,10 @@ static int redirector(struct regs *r)
         break;
     }
     case 0x20:                      /* DOS writes out its buffers (INT 21h AH=0Dh): so do we */
+        /* what waits for the first disk's round is written for all ATA
+         * disks; the others run meanwhile, and little is left for the rest */
+        if (kfs_on && ata_count && commit(r, &vm_cur->commit, 1, &k))
+            return 1;
         ifs_flush();
         if (kfs_on)
             flush_all();
@@ -504,6 +508,11 @@ static int redirector(struct regs *r)
     }
     case 0x06: {                    /* close */
         u16 n = peek16(V(esdi)), flags = peek16(V(esdi + 5));
+        const struct fnode *file = fsd ? ifs_node(h) : f;
+        int dev = n == 1 && file ? close_writes(file) : -1;
+        if (dev >= 0 && commit_parts(r, &vm_cur->commit, (u32)dev, 0, &k))
+            return 1;
+        k = 0;                      /* the close tries again */
         if (n)
             poke16(V(esdi), --n);
         if (flags & 0x4000) {       /* time set by INT 21h AX=5701h */
@@ -538,12 +547,22 @@ static int redirector(struct regs *r)
         }
         break;
     }
-    case 0x07:                      /* commit */
-        if (fsd)
+    case 0x07: {                    /* commit: the other VMs run while the disk works */
+        struct fnode *file = fsd ? ifs_node(h) : f;
+        u32 *keep = &vm_cur->commit;
+        if (!file) {
             k = ifs_commit(h);
-        else if ((flush_all() & 1u << vols[f->vol].dev) || vols[f->vol].dead)
+            break;
+        }
+        u32 dev = vols[file->vol].dev;
+        if (fsd ? commit_parts(r, keep, dev, 0, &k) : commit(r, keep, 1u << dev, &k))
+            return 1;
+        if (vols[file->vol].dead)
             k = E_GEN;
+        if (fsd)
+            k = k ? 0x1D : ifs_commit(h);
         break;
+    }
     case 0x08: case 0x09: {         /* read, write CX bytes at the DTA */
         u32 pos = peek32(V(esdi + 0x15)), n = r->ecx & 0xFFFF, done = 0, size = 0;
         if (fn == 0x08) {
@@ -556,7 +575,14 @@ static int redirector(struct regs *r)
         else if ((k = range_no(f, esdi, range_dos(), pos, n, 1)) != 0)
             ;
         else if (n) {
+            bc_others(n >= 8192 && vm_peer_computes());
+            if (room_wait(r, &vm_cur->room, vols[f->vol].dev, n)) {
+                bc_others(0);
+                return 1;
+            }
+            vm_cur->room = 0;
             k = node_write(f, pos, (u8 *)V(dta), n, &done);
+            bc_others(0);
             write_paced(done);
         } else
             k = node_truncate(f, pos);

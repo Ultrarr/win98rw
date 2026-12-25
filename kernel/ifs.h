@@ -67,6 +67,7 @@ int ifs_stat(u32 h, struct ifs_stat *s);
 int ifs_get_time(u32 h, u32 which, u32 *datetime, u32 *ms);
 int ifs_set_time(u32 h, u32 which, u32 datetime, u32 ms);   /* FT_* (files.h), date << 16 | time, 10 ms units */
 int ifs_commit(u32 h);
+void *ifs_node(u32 h);              /* the file (kfs.c) behind a handle of our FAT FSD, else NULL */
 int ifs_ref(u32 h);                 /* one more reference (DuplicateHandle) */
 int ifs_close(u32 h);               /* a file or a search; the last reference closes it */
 void ifs_owner(u32 h, int who);     /* of a search, which is DOS's else */

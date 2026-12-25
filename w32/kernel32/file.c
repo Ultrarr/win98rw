@@ -243,6 +243,15 @@ LOCALCALL int kio_pathop(LPCSTR name, u32 op, u32 *ecx, u32 *edx, u32 *edi, u32 
     return (int)e;
 }
 
+LOCALCALL void close_ahead(HANDLE h, u32 wait)
+{
+    struct hobj *o = h_file(h, KIO);
+    if (o) {
+        u32 b = o->dos, d = W98RW_COMMIT_CLOSE;
+        kio_call(W98RW_FS_COMMIT | wait, &b, NULL, &d, NULL, NULL);
+    }
+}
+
 int kio_close(u32 kh)
 {
     u32 c = 0;
@@ -997,6 +1006,7 @@ __attribute__((noinline)) EXPORT BOOL WINAPI CopyFileA(LPCSTR from, LPCSTR to, B
     if (!error && GetFileTime(s, NULL, NULL, &ft))
         SetFileTime(d, NULL, NULL, &ft);
     CloseHandle(s);
+    CLOSE_AHEAD(d, wait);
     CloseHandle(d);
     if (error) {
         DeleteFileA(to);
@@ -1074,7 +1084,11 @@ EXPORT long WINAPI _hwrite(HFILE h, LPCCH buf, long n)
 
 EXPORT UINT WINAPI _lwrite(HFILE h, LPCCH buf, UINT n) { return (UINT)_hwrite(h, buf, (long)n); }
 
-EXPORT HFILE WINAPI _lclose(HFILE h) { return CloseHandle((HANDLE)(UINT_PTR)h) ? 0 : HFILE_ERROR; }
+__attribute__((noinline)) EXPORT HFILE WINAPI _lclose(HFILE h)
+{
+    CLOSE_AHEAD((HANDLE)(UINT_PTR)h, K32_WAITS());
+    return CloseHandle((HANDLE)(UINT_PTR)h) ? 0 : HFILE_ERROR;
+}
 
 /* OpenFile looks for a name that does not start with a drive, a
  * backslash or a dot where SearchPath does, "DIR\FILE" too (SE; in

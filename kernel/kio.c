@@ -313,6 +313,14 @@ int kio_wait_write(struct regs *r, int spin)
     return wait_end(r, gen);
 }
 
+/* The caller did a part of its work and what is left is in its state: if
+ * somebody else can run, they do (1), and the call is made again at the
+ * caller's next turn. It waits for nothing, so its gen is an old one. */
+int kio_turn(struct regs *r)
+{
+    return !is_off() && kio_ctx.kind && give_up(r, kio_gen - 1);
+}
+
 /* After the probe: KIO_GO (do the call), KIO_AGAIN (probe once more: the
  * read is in) or KIO_SWITCHED (r is someone else now). */
 int kio_probe_end(struct regs *r, u32 tries)

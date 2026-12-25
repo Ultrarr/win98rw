@@ -3,14 +3,17 @@
  * process counts and a high-priority thread sleeps 10 ms at a time, as in
  * LOADGAP. Then what a flush does to its file when others write, close,
  * reopen or end the caller meanwhile. "FLUSHGAP verify" reads the files
- * after a restart. "FLUSHGAP small" only times 100 flushes of 32 KiB. Run
- * through scripts/flushgap.sh on a disposable disk. */
+ * after a restart. "FLUSHGAP small" only times 100 flushes of 32 KiB,
+ * "FLUSHGAP dos" the flushes of FLUSHDOS.COM in a DOS window. With "d:" before
+ * the other word (or alone) the files are on D:. Run through
+ * scripts/flushgap.sh on a disposable disk. */
 #include <windows.h>
 #define GAP "FLUSHGAP"
 #include "gap.h"
 
 static BYTE data[1024 * 1024], back[65536];
 
+static int on_d;                    /* the files are on D: */
 static int alone;                   /* no peer: how long the calls take by themselves */
 
 static DWORD start_timing(void) { return alone ? GetTickCount() : begin(); }
@@ -29,9 +32,18 @@ static DWORD timed(const char *label, DWORD start)
 /* what byte i of the file with this seed is */
 static BYTE at(DWORD seed, DWORD i) { return (BYTE)(i * 7 + (i >> 8) + (i >> 16) * 3 + seed); }
 
+static const char *place(const char *name)
+{
+    static char path[MAX_PATH];
+    lstrcpyA(path, name);
+    if (on_d)
+        path[0] = 'D';
+    return path;
+}
+
 static HANDLE file(const char *name, DWORD how)
 {
-    HANDLE h = CreateFileA(name, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, how,
+    HANDLE h = CreateFileA(place(name), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, how,
                            FILE_ATTRIBUTE_NORMAL, NULL);
     check(h != INVALID_HANDLE_VALUE, name);
     return h;
@@ -81,6 +93,20 @@ static void pair(const char *name, const char *label, DWORD seed, DWORD bytes, D
     CloseHandle(h);
     wsprintfA(what, "FLUSHGAP %s%s-sum ms=%lu\r\n", alone ? "alone " : "", label, a + b);
     debug_out(what);
+}
+
+/* 1 MiB and the close, which writes it out on a removable disk */
+static void closed(void)
+{
+    fill(6);
+    HANDLE h = file("C:\\FGPAST.DAT", CREATE_ALWAYS);
+    put(h, 1048576, 65536);
+    DWORD t = start_timing();
+    CloseHandle(h);
+    timed("1m-close", t);
+    t = start_timing();
+    check(CopyFileA(place("C:\\FGPAST.DAT"), on_d ? "D:\\FGCOPY.DAT" : "C:\\FGCOPY.DAT", FALSE), "copy");
+    timed("1m-copy", t);
 }
 
 static void small(void)
@@ -284,6 +310,83 @@ static void last(void)
     debug_out("FLUSHGAP done\r\n");
 }
 
+/* ------------------------------------------- a DOS program's flushes */
+
+static void until_mark(int n)
+{
+    char name[] = "C:\\FGD0.MRK";
+    name[6] = (char)('0' + n);
+    DWORD t = GetTickCount();
+    while (GetFileAttributesA(place(name)) == INVALID_FILE_ATTRIBUTES) {
+        check(GetTickCount() - t < 60000, "the DOS program");
+        Sleep(20);
+    }
+}
+
+static void dos(void)
+{
+    static STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    char cmd[] = "DOSPRMPT.EXE C:\\FLUSHDOS.COM";
+    DWORD t, code = 1;
+    si.cb = sizeof si;
+    check(CreateProcessA(NULL, cmd, NULL, NULL, FALSE, 0, NULL, place("C:\\"), &si, &pi), "FLUSHDOS.COM");
+    until_mark(0);
+    t = start_timing();
+    until_mark(1);
+    timed("dos-256k-commits", t);
+    t = start_timing();
+    until_mark(2);
+    timed("dos-small-commits", t);
+    t = start_timing();
+    until_mark(3);
+    timed("dos-disk-reset", t);
+    check(WaitForSingleObject(pi.hProcess, 60000) == WAIT_OBJECT_0 && GetExitCodeProcess(pi.hProcess, &code) && !code,
+          "the DOS program's end");
+}
+
+static void dos_large(const char *name)
+{
+    HANDLE h = file(name, OPEN_EXISTING);
+    DWORD n, wrong = 0;
+    check(GetFileSize(h, NULL) == 1048576, "size");
+    for (DWORD i = 0; i < 1048576; i += n) {
+        check(ReadFile(h, back, 32768, &n, NULL) && n == 32768, "read");
+        for (DWORD k = 0; k < n; k++)
+            wrong += back[k] != (BYTE)(k * 7 + (k >> 8));
+    }
+    CloseHandle(h);
+    check(!wrong, name);
+}
+
+static void dos_verify(void)
+{
+    dos_large("C:\\FGDOS.DAT");
+    dos_large("C:\\FGDOSR.DAT");
+    HANDLE h = file("C:\\FGDOSS.DAT", OPEN_EXISTING);
+    check(GetFileSize(h, NULL) == 20 * 512, "size");
+    CloseHandle(h);
+    debug_out("FLUSHGAP verify done\r\n");
+}
+
+/* is this word on the command line, after the program's name? */
+static int word(const char *w)
+{
+    char c[MAX_PATH];
+    int k = lstrlenA(w);
+    lstrcpynA(c, GetCommandLineA(), sizeof c);
+    for (char *p = c; *p; p++)
+        if (*p == ' ' && (p[k + 1] == ' ' || !p[k + 1])) {
+            char old = p[k + 1];
+            p[k + 1] = 0;
+            int same = !lstrcmpiA(p + 1, w);
+            p[k + 1] = old;
+            if (same)
+                return 1;
+        }
+    return 0;
+}
+
 static void verify(void)
 {
     same("C:\\FGCLOSE.DAT", 1, 262144);
@@ -301,20 +404,35 @@ static void timings(void)
     pair("C:\\FGLARGE.DAT", "1m", 8, 1048576, 32768);
     pair("C:\\FGPARTS.DAT", "128k-calls", 8, 1048576, 131072);
     pair("C:\\FGPAST.DAT", "one-call", 6, 1048576, 1048576);
+    closed();
     small();
 }
 
 void WINAPI start(void)
 {
     gap_init();
-    if (option("verify")) {
-        verify();
+    on_d = word("d:");
+    if (word("verify")) {
+        if (word("dos"))
+            dos_verify();
+        else
+            verify();
         ExitProcess(0);
     }
     debug_out("FLUSHGAP start\r\n");
     fill(0);
     Sleep(3000);                /* the desktop has settled */
-    int only = option("small");     /* the small files alone */
+    if (word("dos")) {
+        gap_start();
+        DWORD t0 = start_timing();
+        Sleep(250);
+        timed("idle", t0);
+        dos();
+        gap_stop();
+        debug_out("FLUSHGAP done\r\n");
+        ExitProcess(0);
+    }
+    int only = word("small");       /* the small files alone */
     alone = 1;
     if (only)
         commits();

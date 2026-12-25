@@ -146,24 +146,55 @@ static int find_step(const char *full, u8 attr, struct kfind *kf, struct vol **v
 }
 #define KFIND_IFS 0x444E4649        /* "IFND": dir is the ifs search handle */
 
+#define PART_SHORT 32               /* our choice: 16 KiB take a USB 1.1 stick about 20 ms */
+#define PART_LONG 128
 #define SHORT_MS 4                  /* our choice: too short a wait for the disk to hand the CPU over */
 
-/* 42Dh. A caller that may wait (kio.c) lets the write-back work in the
- * background while others run, and its call is made again whenever a
- * request ended, with the state of bc_commit_step in ECX. 1: r is someone
+/* Everything a disk that cannot work in the background (USB, IFSMgr's) has
+ * to get is written in parts, and others run between them. *keep is the
+ * state of bc_parts_step, 0 at the first call. drive: its own flush comes
+ * last. 1: r is someone else now. Else *k: 0 or an error. */
+int commit_parts(struct regs *r, u32 *keep, u32 dev, int drive, int *k)
+{
+    u32 state = *keep;
+    int step = BC_OLD_WAY;
+    if (!state && !(sync_all() & 1u << dev))
+        state = bc_parts_begin(dev);
+    u32 max = PART_SHORT;
+    while (state && (step = bc_parts_step(state, max)) == BC_WAIT) {
+        *keep = state;
+        if (kio_turn(r))
+            return 1;
+        max = PART_LONG;            /* nobody else can run now */
+    }
+    *keep = 0;
+    if (step == BC_OLD_WAY)
+        step = bc_flush_errors(-1) & 1u << dev ? BC_FAILED : BC_DONE;
+    else if (step == BC_DONE && drive && bc_flush_drive(dev))
+        step = BC_FAILED;
+    *k = step == BC_DONE ? 0 : E_GEN;
+    return 0;
+}
+
+/* 42Dh, and a DOS program's commit. A caller that may wait (kio.c) lets the
+ * write-back work in the background while others run, and its call is made
+ * again whenever a request ended, with the state of bc_commit_step in *keep:
+ * ECX of a Win32 thread, the VM's own of a DOS program. 1: r is someone
  * else now. Else *k is the result: an error if anything failed on
  * one of the disks devices since the first call, whoever's it was. */
-static int commit(struct regs *r, u32 state, u32 devices, int *k)
+int commit(struct regs *r, u32 *keep, u32 devices, int *k)
 {
-    u32 failed = 0, t0 = vtd_ms();
+    u32 failed = 0, t0 = vtd_ms(), state = *keep, dev = (u32)__builtin_ctz(devices);
+    if (state ? state & BC_PARTS : dev >= ATA_MAX && kio_ctx.kind && !(devices & (devices - 1)))
+        return commit_parts(r, keep, state ? BC_PARTS_DEV(state) : dev, 1, k);
     if (!state) {
         failed = sync_all() & devices;
-        if (kio_ctx.kind == KIO_THREAD && !failed && !(devices & (devices - 1)))
-            state = bc_commit_begin((u32)__builtin_ctz(devices));
+        if (kio_ctx.kind && !failed && !(devices & (devices - 1)))
+            state = bc_commit_begin(dev);
     }
     int step = BC_OLD_WAY;
     while (state && (step = bc_commit_step(&state)) == BC_WAIT) {
-        r->ecx = state;
+        *keep = state;
         int w = kio_wait_write(r, vtd_ms() - t0 < SHORT_MS);
         if (w == KIO_SWITCHED)
             return 1;
@@ -174,17 +205,45 @@ static int commit(struct regs *r, u32 state, u32 devices, int *k)
     }
     if (step == BC_OLD_WAY)
         step = (failed | bc_flush_errors(-1)) & devices ? BC_FAILED : BC_DONE;
-    r->ecx = 0;
+    *keep = 0;
     *k = step == BC_DONE ? 0 : E_GEN;
     return 0;
 }
 
-/* 424h, before anything of a write of n bytes is done: a caller that may
- * wait waits until the cache has room for it below the mark of
- * write_paced, and some more so that a program that reads and writes in
- * turn does not move the heads for every part, while the write-back works in the background and others
- * run. The call is made again then, as after its other waits, with EDI = ROOM_WAIT, the number of this
- * open (another file may have the handle by now) and the rounds so far.
+/* 42Dh on a handle of IFSMgr's: a file of our FAT FSD is written in parts
+ * first, then the FSD gets its commit. As commit. */
+static int ifs_commit_parts(struct regs *r, u32 h, int *k)
+{
+    void *node = ifs_node(h);
+    int closing = r->edx == W98RW_COMMIT_CLOSE, dev = !node ? -1 : closing ? close_writes(node) : (int)vols[((struct fnode *)node)->vol].dev;
+    if (kio_ctx.kind != KIO_THREAD)
+        dev = -1;
+    else if (r->ecx & BC_PARTS && r->ecx & BC_COMMIT)
+        dev = (int)BC_PARTS_DEV(r->ecx);    /* made again: the handle may be closed by now */
+    else
+        r->ecx = 0;
+    *k = 0;
+    if (dev >= 0 && commit_parts(r, &r->ecx, (u32)dev, 0, k))
+        return 1;
+    r->ecx = 0;
+    if (closing)
+        *k = 0;                     /* the close tries again */
+    else if (dev < 0 || node)
+        *k = *k ? 0x1D : ifs_commit(h);
+    else if (!*k && bc_flush_drive((u32)dev))
+        *k = 0x1D;
+    return 0;
+}
+
+/* 424h, and a DOS program's write, before anything of a write of n bytes to
+ * the disk dev is done: a caller that may wait waits until the cache has
+ * room for it below the mark of write_paced, and some more so that a program
+ * that reads and writes in turn does not move the heads for every part,
+ * while the write-back works in the background and others run. The call is
+ * made again then, as after its other waits, with *keep = ROOM_WAIT, the
+ * number of this open (another file may have the handle by now) and the
+ * rounds so far: EDI of a Win32 thread, the VM's own of a DOS program (there
+ * without the number).
  * 1: r is someone else now. After ROOM_TRIES (others keep the cache full)
  * or without a background write-back write_paced writes, as ever. */
 #define ROOM_WAIT 0x80000000u
@@ -192,24 +251,23 @@ static int commit(struct regs *r, u32 state, u32 devices, int *k)
 #define ROOM_MORE 1024              /* our choice: 512 KiB */
 #define ROOM_GEN(h) ((u32)((h)->gen & 0x7FFF) << 16)
 #define ROOM_RAN 0x8000u            /* someone else ran while this call waited */
-#define ROOM_ROUNDS(edi) ((edi) & ROOM_WAIT ? (edi) & 0x7FFF : 0)
-static int room_wait(struct regs *r, const struct kh *h, u32 n)
+#define ROOM_ROUNDS(keep) ((keep) & ROOM_WAIT ? (keep) & 0x7FFF : 0)
+int room_wait(struct regs *r, u32 *keep, u32 dev, u32 n)
 {
     u32 need = n / 512 + 8;
-    if (!bc_over(need) || kio_ctx.kind != KIO_THREAD || !bc_dirty_count() || bc_past(n / 512) ||
-        vols[nodes[h->node].vol].dev >= ATA_MAX)
+    if (!bc_over(need) || !kio_ctx.kind || !bc_dirty_count() || bc_past(n / 512) || dev >= ATA_MAX)
         return 0;
     u32 mark = bc_mark(), t0 = vtd_ms();
-    u32 ran = r->edi & ROOM_RAN;
+    u32 ran = *keep & ROOM_RAN;
     mark -= mark / 8 < ROOM_MORE ? mark / 8 : ROOM_MORE;
-    while (bc_dirty_count() && bc_dirty_count() + need > mark && ROOM_ROUNDS(r->edi) < ROOM_TRIES) {
+    while (bc_dirty_count() && bc_dirty_count() + need > mark && ROOM_ROUNDS(*keep) < ROOM_TRIES) {
         if (!bc_pump())
             break;
-        r->edi = (r->edi + 1) | ROOM_RAN;   /* for the call made again after a switch */
+        *keep = (*keep + 1) | ROOM_WAIT | ROOM_RAN;   /* for the call made again after a switch */
         int w = kio_wait_write(r, vtd_ms() - t0 < SHORT_MS);
         if (w == KIO_SWITCHED)
             return 1;
-        r->edi = (r->edi & ~ROOM_RAN) | ran;
+        *keep = (*keep & ~ROOM_RAN) | ran;
         if (w == KIO_GO)
             break;
     }
@@ -511,7 +569,10 @@ static int ifs_vendor(struct regs *r, u32 base)
         }
         break;
     }
-    case W98RW_FS_COMMIT: k = ifs_commit(h); break;
+    case W98RW_FS_COMMIT:
+        if (ifs_commit_parts(r, h, &k))
+            return 1;
+        break;
     case W98RW_FS_VOLUME: {
         u32 p = base + r->esi, serial;
         if (!mm_user_ok(p, 11, 1)) {
@@ -769,7 +830,7 @@ void kfs_vendor_call(struct regs *r)
             if (kio_ctx.kind == KIO_THREAD && vols[f->vol].dev < ATA_MAX && !write_cached(f, h->pos, n))
                 KIO_GATE(r, write_ahead(f, h->pos, n), { bc_hint(0); return; });
             bc_others(n >= 8192 && kio_ctx.kind == KIO_THREAD && dpmi_peer_computes());
-            if (room_wait(r, h, n)) {
+            if (kio_ctx.kind == KIO_THREAD && room_wait(r, &r->edi, vols[f->vol].dev, n)) {
                 bc_others(0);
                 bc_hint(0);
                 return;
@@ -940,19 +1001,24 @@ void kfs_vendor_call(struct regs *r)
     case W98RW_FS_COMMIT: {
         /* Keep the global flush but report only errors on this disk.
          * Handle zero requests a commit of all disks. */
-        u32 devices = ~0u, dead = 0, state = 0;
+        u32 devices = ~0u, dead = 0;
+        int closing = r->edx == W98RW_COMMIT_CLOSE;
         if (kio_ctx.kind == KIO_THREAD && (r->ecx & BC_COMMIT)) {
-            state = r->ecx;         /* made again: the handle may be closed by now */
-            devices = 1u << BC_COMMIT_DEV(state);
+            /* made again: the handle may be closed by now */
+            devices = 1u << (r->ecx & BC_PARTS ? BC_PARTS_DEV(r->ecx) : BC_COMMIT_DEV(r->ecx));
         } else if (r->ebx) {
+            r->ecx = 0;
             if (!h) {
                 k = E_HANDLE;
                 break;
             }
+            if (closing && close_writes(&nodes[h->node]) < 0)
+                break;
             devices = 1u << vols[nodes[h->node].vol].dev;
             dead = vols[nodes[h->node].vol].dead;
-        }
-        if (commit(r, state, devices, &k))
+        } else
+            r->ecx = 0;
+        if (closing ? commit_parts(r, &r->ecx, (u32)__builtin_ctz(devices), 0, &k) : commit(r, &r->ecx, devices, &k))
             return;
         if (dead)
             k = E_GEN;
