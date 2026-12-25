@@ -197,14 +197,15 @@ static void update_dc_done(struct wnd *w, HDC dc)
     }
 }
 
-/* GDI32: is h the foreground window or inside it (RealizePalette) */
+/* GDI32: is h the foreground window or inside it (RealizePalette)? The
+ * screen's own DC is not, so nothing it realizes reaches the hardware
+ * palette while a window is active (PALPROBE /W on Windows 98 SE) */
 static BOOL WINAPI in_foreground(HWND h)
 {
     struct wnd *w = W(h);
     if (!w || !active_w)
         return TRUE;
-    w = root_of(w);
-    return w == active_w || w == desktop;
+    return root_of(w) == active_w;
 }
 
 /* GDI32 asks again for a window DC's visible part (W98RW_GdiVisHook) */

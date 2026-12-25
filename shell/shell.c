@@ -1401,19 +1401,30 @@ static int bar_behind;
 #define W98RW_HSHELL_WINDOWED 0x7F02
 
 
-/* The bar goes behind an active window that covers the whole screen (a
- * full-screen game) or belongs to one (the dialog of Blizzard's updater on
- * its black screen), as Windows 98's taskbar does, and comes back on top
- * when another window is active. Checked on activation, when USER32 says
- * that a window grew to the screen or left it, and with the clock. */
+static int covers_screen(HWND w)
+{
+    RECT r;
+    return IsWindowVisible(w) && !IsIconic(w) && GetWindowRect(w, &r) && r.left <= 0 && r.top <= 0 &&
+           r.right >= GetSystemMetrics(SM_CXSCREEN) && r.bottom >= GetSystemMetrics(SM_CYSCREEN);
+}
+
+static HWND over_screen;        /* the last window that covered the screen */
+
+/* The bar goes behind a window that covers the whole screen (a full-screen
+ * game) and stays there while that window covers it, also when a dialog, a
+ * message of InstallShield's setup programs or another program is active,
+ * until the bar itself is activated, as Windows 98's taskbar does
+ * (SCRPROBE /B /S). Checked on activation, when USER32 says that a window
+ * grew to the screen or left it, and with the clock. */
 static void bar_fullscreen_check(void)
 {
     HWND f = GetForegroundWindow();
-    int cover = 0;
-    RECT r;
-    for (; !cover && f && f != bar && f != desk; f = GetWindow(f, GW_OWNER))
-        cover = IsWindowVisible(f) && GetWindowRect(f, &r) && r.left <= 0 && r.top <= 0 && r.right >= GetSystemMetrics(SM_CXSCREEN) &&
-                r.bottom >= GetSystemMetrics(SM_CYSCREEN);
+    for (HWND o = f; o && o != bar && o != desk; o = GetWindow(o, GW_OWNER))
+        if (covers_screen(o)) {
+            over_screen = o;
+            break;
+        }
+    int cover = f != bar && covers_screen(over_screen);
     if (cover == bar_behind)
         return;
     bar_behind = cover;
@@ -1448,6 +1459,8 @@ static void bar_click(HWND w, int x)
 
 static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 {
+    if (m == WM_ACTIVATE && LOWORD(wp) != WA_INACTIVE)
+        bar_fullscreen_check();     /* Start over a full-screen window: the bar comes to the front */
     if (dosmode_msg && m == dosmode_msg) {
         /* MS-DOS mode: AUTOEXEC.BAT runs DOSMODE.BAT and starts us again */
         ExitWindowsEx(EWX_SHUTDOWN, 0);
@@ -1472,6 +1485,8 @@ static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
             break;
         case HSHELL_WINDOWACTIVATED & 0x7fff: active = t; task_add(t); bar_fullscreen_check(); break;
         case W98RW_HSHELL_FULLSCREEN:
+            if (t != bar && t != desk) over_screen = t;
+            /* fall through */
         case W98RW_HSHELL_WINDOWED: bar_fullscreen_check(); return 0;
         case HSHELL_REDRAW: task_icon_forget(t); task_changed(t); return 0;
         case HSHELL_LANGUAGE: bar_changed(); return 0;

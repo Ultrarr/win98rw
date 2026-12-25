@@ -46,7 +46,9 @@ colour of a brush that is not dithered:
   logical palette selected: the entry where `RealizePalette` put entry
   i; an i past the palette's end counts as entry 0.
 - `PALETTERGB` with the default palette: as a plain RGB colour. With a
-  logical palette: as a bitmap's colour (below).
+  logical palette: the nearest entry of that palette to the colour as it
+  is, in brushes, pens, text, `SetPixel` and `GetNearestColor` alike
+  (PALPROBE `/W`: 56 blues 4 or 5 apart all keep their entry).
 - A plain RGB colour ignores the selected logical palette.
 
 ## Dithered brushes
@@ -93,8 +95,8 @@ of 33×33×33). Bitmaps are never dithered.
   takes the nearest entry of the logical palette alone (never a static
   colour, not even for black or white), the first entry on a tie. A
   pixel of more than 8 bits is measured from the middle of its 15-bit cell
-  ((v AND F8h) OR 4 per channel), and so is `PALETTERGB`; an entry of a
-  colour table as it is. `SetDIBits` and `CreateDIBitmap` use the
+  ((v AND F8h) OR 4 per channel); an entry of a colour table and a
+  `PALETTERGB` colour as they are. `SetDIBits` and `CreateDIBitmap` use the
   palette of the DC they get, too.
 
 ## Where a logical palette goes
@@ -144,6 +146,38 @@ SMACKW32 (Smacker films) realizes an all-black `PC_NOCOLLAPSE` palette in
 the background before a film. When win98rw treated it as a foreground
 one, StarCraft: Brood War's first mission briefing after the start stayed
 black.
+
+### What the other windows hear
+
+PALPROBE `/W`, windows of two processes with palettes of 236 colours of
+their own between the static ones:
+
+- When a palette realized in the active window or its child changes the
+  hardware palette, every top-level window gets `WM_PALETTECHANGED` with
+  that window as wParam, itself, hidden, disabled and minimized ones too:
+  those of the same thread during the call, the others later. Realized
+  again without a change it sends nothing. `WM_PALETTEISCHANGING` is not
+  sent.
+- A window that is activated gets `WM_QUERYNEWPALETTE` first.
+- In a window behind the active one, one that the active window owns or
+  that owns it, and in the screen's own DC, `RealizePalette` gives the
+  entries the places they would have in front, changes nothing in the
+  hardware palette and sends nothing.
+- `RealizePalette` returns the number of entries the first time in front;
+  the number of its own (not static) colours the first time behind and each
+  time the palette goes from behind to the front or back; 0 again.
+- When the process that filled the hardware palette ends, the desktop's
+  colours come back and `WM_PALETTECHANGED` names the desktop window.
+
+InstallShield 5 paints the background of its full-screen window with a
+`PALETTERGB` brush. Its colour (0, 128, 128) and one of its wizard's
+picture, (0, 135, 135), are in the same 15-bit cell. win98rw measured from
+the middle of the cell and took the picture's, so every place uncovered
+after the picture had been shown became lighter.
+
+Still different: a palette realized behind and then selected with
+`bForceBackground` in front returns 0 on SE and keeps its places, 235 here;
+in two more cases the number returned differs (235 and 52 on SE, 236 here).
 
 ## DirectDraw's palette
 

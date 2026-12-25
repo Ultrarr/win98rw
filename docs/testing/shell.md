@@ -340,12 +340,12 @@ visible top-level window starts or stops covering the screen
 behind within 150 ms when the active window grows to the screen or past
 it, and a window one row or column smaller, or the size of the work area,
 does not count. It comes in front again when the window shrinks or is
-minimized. The differences:
+minimized. While the window covers the screen the bar stays behind also when
+another window is active, such as a message of a setup program; it comes in
+front only while it is active itself (`SHELL /T` check 58). The differences:
 
 | Case | SE | win98rw |
 |---|---|---|
-| an inactive window grows to the screen | the bar goes behind | when it is activated |
-| another window is activated while the full-screen one is visible | the bar stays behind until it is activated itself | it comes in front |
 | the full-screen window becomes one row shorter | stays behind | comes in front |
 | the window is hidden or destroyed | in front at once | within 600 ms |
 

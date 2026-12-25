@@ -917,7 +917,12 @@ void gdi_over_points(struct dc *d, const POINT *p, int n)
 
 /* USER32: whether a window is the foreground window or inside it */
 static BOOL (WINAPI *in_foreground)(HWND);
-EXPORT void WINAPI W98RW_GdiForegroundHook(BOOL (WINAPI *fn)(HWND)) { in_foreground = fn; }
+static void (WINAPI *palette_tell)(HWND);      /* sends WM_PALETTECHANGED */
+EXPORT void WINAPI W98RW_GdiForegroundHook(BOOL (WINAPI *fn)(HWND), void (WINAPI *tell)(HWND))
+{
+    in_foreground = fn;
+    palette_tell = tell;
+}
 
 /* the DC of window w (client area or whole window) follows the window
  * from now on; clip (screen coordinates) stays part of it */
@@ -1915,16 +1920,17 @@ void pal_words(const struct dc *d, const RGBQUAD *q, int n, int screen, WORD *w)
 
 /* the entries of q that differ from the hardware palette go there: the DAC
  * and the colour caches stay as they are when nothing changes (programs
- * realize their palette at every paint) */
-static void pal_load(const RGBQUAD *q)
+ * realize their palette at every paint). 1: some did */
+static int pal_load(const RGBQUAD *q)
 {
     int lo = 0, hi = 255;
     while (lo < 256 && !memcmp(&q[lo], &screen_pal[lo], sizeof q[0])) lo++;
     if (lo == 256)
-        return;
+        return 0;
     while (!memcmp(&q[hi], &screen_pal[hi], sizeof q[0])) hi--;
     disp_set_pal(lo, hi - lo + 1, &q[lo]);
     W98RW_GdiPalettePid = GetCurrentProcessId();
+    return 1;
 }
 
 /* The places in the hardware palette that belong to the palette in the
@@ -1971,6 +1977,24 @@ static UINT realize_behind(struct gpal *p)
     return n;
 }
 
+/* What RealizePalette returns when p is realized as how: every entry the
+ * first time in front and after a change of the palette; its own colours
+ * when it was behind and is in front now, or the other way; 0 again.
+ * Programs repaint when it is not 0. */
+enum { PAL_FRONT = 1, PAL_BEHIND };
+static UINT realized_now(struct gpal *p, int how)
+{
+    int was = p->realized, n = 0;
+    if (was == how)
+        return 0;
+    p->realized = (u8)how;
+    if (!was && how == PAL_FRONT)
+        return (UINT)p->n;
+    for (int i = 0; i < p->n; i++)
+        n += p->own[i];
+    return (UINT)n;
+}
+
 /* the selected palette goes into the hardware palette, each entry where
  * pal_place puts it, as Windows does for the foreground window */
 EXPORT UINT WINAPI RealizePalette(HDC h)
@@ -1980,29 +2004,29 @@ EXPORT UINT WINAPI RealizePalette(HDC h)
     struct gpal *p = pal(d->pal);
     if (!p || d->pal == stock(DEFAULT_PALETTE) || !d->s->pal_is_screen)
         return 0;
-    /* a window behind the foreground one realizes in the background: its
-     * colours map to what the hardware palette has, nothing changes there
+    /* a window behind the foreground one: its entries have the places they
+     * would have in front, and nothing changes in the hardware palette
      * (InstallShield 5's full-screen window repaints with a black palette
      * under its wizard panel, whose picture keeps its colours) */
-    if (d->hwnd && in_foreground && !in_foreground(d->hwnd))
-        return 0;
-    if (d->pal_bg)
+    int behind = d->hwnd && in_foreground && !in_foreground(d->hwnd);
+    if (!behind && d->pal_bg)
         return d->s->is_screen ? realize_behind(p) : 0;
     pal_place(p);
+    UINT n = realized_now(p, behind ? PAL_BEHIND : PAL_FRONT);
+    if (behind)
+        return n;
     RGBQUAD q[256];
     memcpy(q, screen_pal, sizeof q);
     memset(claimed, 0, sizeof claimed);
     for (int i = 0; i < p->n; i++)
         if (p->own[i])
             claimed[p->slot[i]] = 1, q[p->slot[i]] = pe_quad(p->e[i]);
-    pal_load(q);
+    int changed = pal_load(q);
     p->map_gen = screen_pal_gen;    /* only its own entries changed, no static colour */
     pal_cur = d->pal;
-    /* the number of entries placed: every entry the first time and after a
-     * change of the palette, none when their places are known already */
-    int n = p->realized ? 0 : p->n;
-    p->realized = 1;
-    return (UINT)n;
+    if (changed && d->hwnd && palette_tell)
+        palette_tell(d->hwnd);
+    return n;
 }
 
 /* USER32, when process pid ends: if it was the last to put its colours

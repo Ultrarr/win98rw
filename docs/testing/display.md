@@ -604,7 +604,11 @@ in several places, with equal colours, `PC_NOCOLLAPSE`, `PC_RESERVED` and
 (`bForceBackground`) and with `SYSPAL_NOSTATIC`, and logs what
 `RealizePalette` returned, where each entry went (`to`) and which entry
 each hardware colour came from (`system`). Its log is the same on SE and
-on win98rw. The run without switches also realizes a black palette in the
+on win98rw. `/W` logs which windows of two
+processes hear of a palette, and the entries `PALETTERGB` brushes, pens and text
+take among 56 near blues; the pictures of the calls are the same on both except for
+three numbers ([what the other windows hear](../cleanroom/palette-colours.md#what-the-other-windows-hear)).
+GUITEST check 300 holds the main cases. The run without switches also realizes a black palette in the
 foreground and in the background over a DirectDraw palette. The
 results are in
 [directx/ddraw.md](../directx/ddraw.md#the-primarys-palette-and-gdi)

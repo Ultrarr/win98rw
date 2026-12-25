@@ -680,6 +680,28 @@ static void test_steps(void)
         SetForegroundWindow(test_wnd);
         bar_fullscreen_check();
         if (!bar_behind) FAIL(53, "the bar did not go behind a full-screen window");
+        /* a message over that window, not owned by it, leaves the bar there;
+         * the bar itself comes to the front */
+        HWND over = CreateWindowExA(0, "STATIC", "a message", WS_POPUP | WS_VISIBLE, 100, 100, 80, 40, NULL, NULL, inst, NULL);
+        DWORD lock = 0;             /* the other program has the last word otherwise */
+        SystemParametersInfoA(SPI_GETFOREGROUNDLOCKTIMEOUT, 0, &lock, 0);
+        SystemParametersInfoA(SPI_SETFOREGROUNDLOCKTIMEOUT, 0, NULL, 0);
+        Sleep(20);
+        SetForegroundWindow(over);
+        if (GetForegroundWindow() != over) FAIL(58, "the message did not get the foreground");
+        bar_fullscreen_check();
+        if (!bar_behind) FAIL(58, "the bar came over a full-screen window with a message");
+        SetForegroundWindow(bar);
+        bar_fullscreen_check();
+        if (bar_behind) FAIL(58, "the active bar stayed behind a full-screen window");
+        SetForegroundWindow(over);
+        bar_fullscreen_check();
+        if (!bar_behind) FAIL(58, "the bar stayed over a full-screen window once it was not active");
+        DestroyWindow(over);
+        SetForegroundWindow(test_wnd);
+        bar_fullscreen_check();
+        if (!bar_behind) FAIL(58, "the bar did not go behind the full-screen window again");
+        SystemParametersInfoA(SPI_SETFOREGROUNDLOCKTIMEOUT, 0, (void *)lock, 0);
         PostMessageA(test_wnd, WM_CLOSE, 0, 0);
         return;
     }

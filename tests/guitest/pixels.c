@@ -1180,6 +1180,83 @@ void test_dib_words(HDC screen)
     DeleteDC(dc);
 }
 
+static HWND pal_from;
+static int pal_heard;
+
+static LRESULT CALLBACK pal_proc(HWND h, UINT m, WPARAM w, LPARAM l)
+{
+    if (m == WM_PALETTECHANGED)
+        pal_from = (HWND)w, pal_heard++;
+    return DefWindowProcA(h, m, w, l);
+}
+
+/* A palette realized in the active window: PALETTERGB finds the entry
+ * nearest to the colour itself (InstallShield's background and a colour of
+ * its wizard's picture share a 15-bit cell), the other windows hear of the
+ * change once, and a window behind changes nothing. As PALPROBE /W shows on
+ * Windows 98 SE. */
+void test_palette_windows(void)
+{
+    static struct { WORD version, n; PALETTEENTRY e[3]; } lp = { 0x300, 3, { { 0, 135, 135, 0 }, { 0, 128, 129, 0 }, { 9, 9, 200, 0 } } };
+    static const COLORREF ask[] = { 0x02000000 | RGB(0, 128, 129), 0x02000000 | RGB(0, 135, 135), 0x02000000 | RGB(0, 130, 130) };
+    static const COLORREF want[] = { RGB(0, 128, 129), RGB(0, 135, 135), RGB(0, 128, 129) };
+    WNDCLASSA wc = { 0 };
+    char b[100];
+    wc.lpfnWndProc = pal_proc;
+    wc.hInstance = GetModuleHandleA(NULL);
+    wc.lpszClassName = "GUITEST palette";
+    RegisterClassA(&wc);
+    HWND behind = CreateWindowExA(0, wc.lpszClassName, "", WS_POPUP | WS_VISIBLE, 200, 20, 40, 40, NULL, NULL, wc.hInstance, NULL);
+    HWND hidden = CreateWindowExA(0, wc.lpszClassName, "", WS_POPUP, 200, 20, 40, 40, NULL, NULL, wc.hInstance, NULL);
+    HWND w = CreateWindowExA(WS_EX_TOPMOST, "STATIC", "", WS_POPUP | WS_VISIBLE, 20, 20, 40, 40, NULL, NULL, wc.hInstance, NULL);
+    SetForegroundWindow(w);
+    pump();
+    HPALETTE p = CreatePalette((LOGPALETTE *)&lp);
+    lp.e[0].peRed = 77;
+    HPALETTE other = CreatePalette((LOGPALETTE *)&lp);
+    HDC dc = GetDC(w), back = GetDC(behind);
+    HPALETTE old = SelectPalette(dc, p, FALSE);
+    pal_heard = 0;
+    UINT n = RealizePalette(dc), again = RealizePalette(dc);
+    if (n != 3 || again || pal_heard != 2 || pal_from != w) {
+        wsprintfA(b, "RealizePalette %u, %u: %d messages from %p, not 2 from %p", n, again, pal_heard, pal_from, w);
+        fail(300, b);
+    }
+    for (int i = 0; i < 3; i++) {
+        RECT r = { 4, 4, 12, 12 };
+        HBRUSH br = CreateSolidBrush(ask[i]);
+        FillRect(dc, &r, br);
+        DeleteObject(br);
+        COLORREF got = GetPixel(dc, 6, 6);
+        if (got != want[i] || GetNearestColor(dc, ask[i]) != want[i]) {
+            wsprintfA(b, "brush %08lX with a palette is %06lX, not %06lX", ask[i], got, want[i]);
+            fail(300, b);
+        }
+    }
+    HPALETTE back_old = SelectPalette(back, other, FALSE);
+    PALETTEENTRY e[256], after[256];
+    GetSystemPaletteEntries(dc, 0, 256, e);
+    n = RealizePalette(back);
+    again = RealizePalette(back);
+    GetSystemPaletteEntries(dc, 0, 256, after);
+    if (n != 3 || again || pal_heard != 2 || palette_hash(e, 256) != palette_hash(after, 256)) {
+        wsprintfA(b, "RealizePalette behind the active window: %u, %u, %d messages", n, again, pal_heard);
+        fail(300, b);
+    }
+    SelectPalette(back, back_old, FALSE);
+    SelectPalette(dc, old, FALSE);
+    ReleaseDC(behind, back);
+    ReleaseDC(w, dc);
+    DeleteObject(p);
+    DeleteObject(other);
+    DestroyWindow(w);
+    DestroyWindow(behind);
+    DestroyWindow(hidden);
+    UnregisterClassA(wc.lpszClassName, wc.hInstance);
+    RECT all = { 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
+    RedrawWindow(NULL, &all, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+}
+
 /* A window with holes copied onto itself: every visible pixel is one of
  * before, whichever way it all moves */
 void test_copy_around(void)
