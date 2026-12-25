@@ -76,6 +76,7 @@ The numeric ranges are the limits enforced by the Control Panel.
 | `HWCURSOR` | `1`, `0` | GDI32 | hardware cursor |
 | `OVERLAY` | `1`, `0` | GDI32 | the chip's overlay |
 | `DDHAL` | `1`, `0` | DDRAW | DirectDraw on the chip driver |
+| `FPS` | `0`, `1`, `2`, `3` | DDRAW | the [frame counter](directx/framerate.md) of full-screen programs: off, the rate in the corner of the screen, a report in `C:\FPS.TXT`, both. Read when a program starts |
 | `MODEX` | `0`, `1` | GDI32 | `1`: VGA Mode X in place of VBE modes of 320x240, 320x400, 360x240, 360x480 at 8 bpp |
 | `D3DHAL` | `0`, `1` | D3DIM, DDRAW | the software device shown as a HAL ([directx/d3d.md](directx/d3d.md)) |
 | `D3DTEXMEM` | 0–262144 KiB, default 0 | D3DIM | the [budget for texture copies](directx/d3d.md). Zero uses a quarter of total physical memory, at least 1 MiB. |

@@ -53,6 +53,8 @@ $(eval $(call hosttest_bin,chiptest,tests/host/chiptest.c $(VIDEO_CHIPS),-includ
 $(eval $(call hosttest_bin,recttest,tests/host/recttest.c,-DRECT_HOST))
 # DirectDraw's DXT1 to DXT5 blocks
 $(eval $(call hosttest_bin,dxttest,tests/host/dxttest.c w32/ddraw/dxt.c,,w32/ddraw/dxt.h))
+# the frame counter
+$(eval $(call hosttest_bin,frtest,tests/host/frtest.c w32/lib/framerate.c,,w32/lib/framerate.h))
 # MPGFILE's MPEG-1 decoders against FFmpeg's decoding of the test files
 $(eval $(call hosttest_bin,mpgtest,tests/host/mpgtest.c $(addprefix w32/mpgfile/,video.c audio.c demux.c),-DMPG_HOST,w32/mpgfile/mpg.h tests/host/mpghost.h))
 $(foreach t,walktest pix16test pix24test,$(eval $(call hosttest32,$t)))
@@ -94,7 +96,7 @@ run_each = set -e; for t in $^; do $$t; done
 KERNEL_CHECKS := vflattest vbanktest settingtest cachetest borrowtest msdtest shortwrite writeyield-0 writeyield-1 writeyield-default
 check-kernel: $(addprefix $(B)/host/,$(KERNEL_CHECKS))
 check-gdi32: $(addprefix $(B)/host/,banktest walktest pix16test pix24test chiptest)
-check-ddraw: $(addprefix $(B)/host/,recttest dxttest)
+check-ddraw: $(addprefix $(B)/host/,recttest dxttest frtest)
 check-registry: $(B)/host/cregtest
 check-sound: $(B)/host/mixtest
 check-input: $(B)/host/joytest

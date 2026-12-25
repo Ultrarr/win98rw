@@ -93,8 +93,10 @@ always gives the same wrapper, so the program can compare pointers; the
 wrapper goes when `Release` returns 0.
 
 `tools/dxlog/dxlog.c` has the log (one line per call, written at once, so
-it survives a crash of the game), the table of wrappers, the formatting,
-loading the real DLL and a wrapped class factory for `DllGetClassObject`.
+it survives a crash of the game) and the formatting. `wrap.c` has the table of
+wrappers, loading the real DLL and a wrapped class factory for
+`DllGetClassObject`. The [frame counter for Windows 95 and 98](framerate.md#on-windows-95-and-98)
+uses it too.
 `ddraw.c`, `dsound.c` and `dinput.c` are the exported functions.
 
 Limits: calls the game makes through pointers it got from an enumeration
