@@ -5,6 +5,9 @@
 # with QEMU and the disk servers.
 #
 #   probe_disk [IMAGE]          the copy
+#   $disk                       its -drive. The host does not write the copy out when the
+#                               guest sends FLUSH CACHE: that took up to 0.3 s on a busy
+#                               host (docs/BENCH.md, "The host behind a flush")
 #   probe_room MIB              a new disk with its files and MIB MiB of free room
 #   probe_in_shell COMMAND      what [Startup] of SHELL.INI runs
 #   probe_autoexec ARGUMENTS [LINE...]  AUTOEXEC.BAT: the LINEs, SET="NAME=VALUE ..."
@@ -20,6 +23,7 @@ tmp=$(mktemp -d) || exit 1
 pid= servers=()
 trap 'kill $pid "${servers[@]}" 2>/dev/null; wait 2>/dev/null; rm -rf "$tmp"' EXIT
 img=$tmp/c.img m=$tmp/c.img@@32256 log=$tmp/debug.log
+disk=$ide,cache=unsafe,file=$img
 machine_cpu=${QCPU:-486} machine_ram=${RAM:-20}
 
 probe_disk() { cp --sparse=always "${1:-$b/bench.img}" "$img" || exit 1; }

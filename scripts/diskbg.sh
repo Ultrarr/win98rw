@@ -47,7 +47,7 @@ args=()
 if [[ -n ${WAIT_PC_LOG:-} ]]; then
     args+=(-chardev "file,id=pc,path=$WAIT_PC_LOG" -device isa-debugcon,iobase=0xe8,chardev=pc)
 fi
-timed "$qcpu" "$ram" "${ICOUNT:-}" "$log" "${args[@]}" -drive "$ide,file=$img,index=0,throttling.bps-total=$bps"
+timed "$qcpu" "$ram" "${ICOUNT:-}" "$log" "${args[@]}" -drive "$disk,index=0,throttling.bps-total=$bps"
 until_line "${DISKBG_TIMEOUT:-600}" "^$probe (done|FAIL)|panic:" || echo "FAIL: no $probe done"
 stop
 diskwait=on
