@@ -140,7 +140,7 @@ Windows 98.
 
 ## D. DirectInput speed
 
-Done (#PRNUM): the calls that games make are [timed against SE](../directx/dinput.md#speed-against-windows-98-se).
+Done (#847): the calls that games make are [timed against SE](../directx/dinput.md#speed-against-windows-98-se).
 Reading the keyboard and the mouse with nothing new costs a fifth or less of
 what it did and about what SE takes; event notification wakes with the input. Calls that
 bring news stay 1 to 2.4 us longer than SE's, which works in the interrupt.
