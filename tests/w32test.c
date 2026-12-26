@@ -692,7 +692,9 @@ static void sse_invalid(void *arg)
 }
 
 /* A long call into KERNEL32 that converts or compares text does not hold the
- * others up (vendor API 325h): a thread that becomes ready finds it under way. */
+ * others up (vendor API 325h): a thread that becomes ready finds it under way.
+ * The length differs from round to round: rounds as long as the Sleep(10) of
+ * convert_test would have it look at the same place each time. */
 #define CONV_N 0x20000
 static volatile LONG conv_inside, conv_stop, conv_bad;
 static DWORD WINAPI th_convert(void *arg)
@@ -700,21 +702,23 @@ static DWORD WINAPI th_convert(void *arg)
     WCHAR *w = arg;
     const WCHAR *low = w + CONV_N, *up = low + CONV_N;     /* the same letters in both cases */
     char *s = (char *)(up + CONV_N);
-    DWORD t0 = GetTickCount();  /* it ends by itself if nobody gets in to stop it */
+    DWORD rnd = 1, t0 = GetTickCount();     /* it ends by itself if nobody gets in to stop it */
     while (!conv_stop && GetTickCount() - t0 < 10000) {
+        rnd = rnd * 1664525 + 1013904223;
+        int len = CONV_N / 2 + (int)((rnd >> 8) % (CONV_N / 2));
         conv_inside = 1;
-        int n = WideCharToMultiByte(1252, 0, w, CONV_N, s, CONV_N, NULL, NULL);
+        int n = WideCharToMultiByte(1252, 0, w, len, s, len, NULL, NULL);
         conv_inside = 0;
-        for (DWORD i = 0; i < CONV_N; i += 997)
-            conv_bad |= n != CONV_N || (BYTE)s[i] != (0xA0 + i % 95);
+        for (int i = 0; i < len; i += 997)
+            conv_bad |= n != len || (BYTE)s[i] != (0xA0 + i % 95);
         conv_inside = 2;
-        n = CompareStringW(LOCALE_USER_DEFAULT, NORM_IGNORECASE, low, CONV_N, up, CONV_N);
+        n = CompareStringW(LOCALE_USER_DEFAULT, NORM_IGNORECASE, low, len, up, len);
         conv_inside = 0;
         conv_bad |= n != CSTR_EQUAL;
         conv_inside = 3;
-        n = WideCharToMultiByte(CP_UTF7, 0, w, CONV_N, NULL, 0, NULL, NULL);
+        n = WideCharToMultiByte(CP_UTF7, 0, w, len, NULL, 0, NULL, NULL);
         conv_inside = 0;
-        conv_bad |= n < CONV_N;
+        conv_bad |= n < len;
     }
     return 0;
 }
@@ -734,7 +738,13 @@ static void convert_test(void)
     int found[4] = { 0 };
     for (int i = 0; i < 300 && (found[1] < 5 || found[2] < 1 || found[3] < 5); i++) {
         Sleep(10);
-        found[conv_inside]++;
+        /* the thread itself has to be in KERNEL32: where a call holds the
+         * others up they run as soon as it returns, before conv_inside is 0 */
+        CONTEXT c;
+        c.ContextFlags = CONTEXT_CONTROL;
+        if (SuspendThread(t) == 0xFFFFFFFF || !GetThreadContext(t, &c) || ResumeThread(t) != 1)
+            fail(150, "where a thread that converts is");
+        found[c.Eip >= 0x80000000 ? conv_inside : 0]++;
     }
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
     conv_stop = 1;
