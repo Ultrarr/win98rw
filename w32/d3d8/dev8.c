@@ -1,5 +1,6 @@
 /* D3D8.DLL: IDirect3DDevice8 on the common core.
  * SPDX-License-Identifier: GPL-2.0-or-later */
+#pragma GCC optimize("O2")      /* the DLL is built for size, but programs call these all the time */
 #include "d3d8i.h"
 
 #include "../d3dc/device.h"
@@ -476,12 +477,12 @@ static struct shader *vs_of(struct dev *d, DWORD h)
 static HRESULT WINAPI SetVertexShader(IDirect3DDevice8 *This, DWORD h)
 {
     struct dev *d = DEV(This);
-    struct shader none = { 0 }, *v = h & 1 ? vs_of(d, h) : &none;
-    if (!v)
+    const struct shader *v = h & 1 ? vs_of(d, h) : NULL;
+    if ((h & 1) && !v)
         return D3DERR_INVALIDCALL;
-    dc_set_vs(&d->dc, v->vs);
-    dc_set_decl(&d->dc, v->vs ? NULL : v->decl);
-    dc_set_fvf(&d->dc, h & 1 ? 0 : h);
+    dc_set_vs(&d->dc, v ? v->vs : NULL);
+    dc_set_decl(&d->dc, v && !v->vs ? v->decl : NULL);
+    dc_set_fvf(&d->dc, v ? 0 : h);
     d->cur_vs = h;
     return D3D_OK;
 }

@@ -3,6 +3,7 @@
  * or another one needs is sent before it: programs set far more than they
  * draw with, and often what was there already.
  * SPDX-License-Identifier: GPL-2.0-or-later */
+#pragma GCC optimize("O2")      /* the DLL is built for size, but every draw call comes through here */
 #include "core.h"
 
 #define BIT(s) (1u << ((s) % 32))

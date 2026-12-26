@@ -54,9 +54,16 @@ struct vs_run {
     int a0[VS_LANES][4], aL;
     int n;                      /* vertices now, 1 for a shader that is alone */
     const struct vs_consts *c;
+    /* from draw to draw, as small ones are many */
+    DWORD out_used;             /* outputs written since they had their first values */
+    BYTE in_type[VS_INPUTS];    /* 1 + the DT_* whose missing components an input has, 0 if none */
 };
-/* the registers a shader reads or that are read after it but that nobody
- * writes, for all vertices of a draw */
+/* a register from one place to another */
+struct vs_vec { DWORD v[4]; } __attribute__((may_alias, aligned(4)));
+static inline void vs_copy(void *to, const void *from) { *(struct vs_vec *)to = *(const struct vs_vec *)from; }
+
+/* the outputs that are read after the shader but not written by it, for
+ * all vertices of a draw */
 void vs_start(const struct dc_vs *vs, struct vs_run *R, const struct vs_consts *c);
 /* n vertices: inputs in R->r[R_IN..], results in R->r[R_OUT..] */
 void vs_exec(const struct dc_vs *vs, struct vs_run *R, int n);

@@ -117,7 +117,7 @@ static void load(struct vs_run *R, const struct vs_src *s, int row, float (*tmp)
         a->step = 0;
     } else {
         for (int i = 0; i < n; i++)
-            memcpy(tmp[i], constant(R, reg + R->a0[i][s->relc]), 16);
+            vs_copy(tmp[i], constant(R, reg + R->a0[i][s->relc]));
         a->p = tmp[0];
         a->step = 4;
     }
@@ -390,7 +390,7 @@ static void compute(const struct dc_vs *vs, const struct vs_ins *in, struct vs_r
         goto by_component;
     spread:                             /* constants only: rare, so the first as if of the vertices */
         for (int i = 0; i < n; i++)
-            memcpy(t + i * 4, a[0].p, 16);
+            vs_copy(t + i * 4, a[0].p);
         a[0].p = t;
         a[0].step = 4;
     by_component: {
@@ -408,7 +408,7 @@ static void compute(const struct dc_vs *vs, const struct vs_ins *in, struct vs_r
             swap(&a[0], &a[1]);
         if (!a[0].step) {
             for (int i = 0; i < n; i++)
-                memcpy(t + i * 4, a[0].p, 16);
+                vs_copy(t + i * 4, a[0].p);
             a[0].p = t;
             a[0].step = 4;
         }
@@ -427,7 +427,7 @@ static void compute(const struct dc_vs *vs, const struct vs_ins *in, struct vs_r
         const int op = in->op, rows = op == OP_M4x4 || op == OP_M3x4 ? 4 : op == OP_M3x2 ? 2 : 3;
         if (!a[0].step) {
             for (int i = 0; i < n; i++)
-                memcpy(t + i * 4, a[0].p, 16);
+                vs_copy(t + i * 4, a[0].p);
             a[0].p = t;
             a[0].step = 4;
         }
@@ -476,18 +476,19 @@ static void preset(vs_reg *out, int r, int n)
         { 0, 0, 0, 1 }, { 0, 0, 0, 1 }, { 0, 0, 0, 1 }, { 0, 0, 0, 1 },
     };
     for (int i = 0; i < n; i++)
-        memcpy(out[r][i], first[r], 16);
+        vs_copy(out[r][i], first[r]);
 }
 
 void vs_start(const struct dc_vs *vs, struct vs_run *R, const struct vs_consts *c)
 {
     R->c = c;
-    for (int r = 0; r < VS_OUTS; r++)
-        if (!(vs->out_written & (1u << r)))
+    if (!R->out_used)                   /* new */
+        R->out_used = (1u << VS_OUTS) - 1;
+    DWORD again = R->out_used & ~vs->out_written;
+    for (int r = 0; again; r++, again >>= 1)
+        if (again & 1)
             preset(R->r + R_OUT, r, VS_LANES);
-    for (int r = 0; r < VS_INPUTS; r++)
-        if (vs->in_read & (1u << r))
-            memset(R->r[R_IN + r], 0, sizeof(vs_reg));
+    R->out_used = vs->out_written | 1u << O_POS;
 }
 
 void vs_exec(const struct dc_vs *vs, struct vs_run *R, int n)

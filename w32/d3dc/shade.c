@@ -241,13 +241,28 @@ static void swap_constants(struct dc_dev *d, int back)
         swap_declared(vs, c);
 }
 
+/* what an input register has of the components that no vertex brings:
+ * read_input leaves them alone */
+#define DT_NONE 0xFE
+static void first_values(struct vs_run *R, DWORD reg, int type)
+{
+    static const float missing[2][4] = { { 0, 0, 0, 1 } };      /* of an element; without one zeros */
+    if (R->in_type[reg] == type)
+        return;
+    R->in_type[reg] = (BYTE)type;
+    for (int i = 0; i < VS_LANES; i++)
+        vs_copy(R->r[R_IN + reg][i], missing[type == DT_NONE + 1]);
+}
+
 static HRESULT start(struct shade *h, struct dc_dev *d, const struct dc_decl *dl, const struct src *s, DWORD first,
                      DWORD nv)
 {
-    memset(h, 0, sizeof *h);
+    DWORD fed = 0;
     h->d = d;
     h->vs = d->st.vs;
     h->nv = nv;
+    h->nidx = h->nin = 0;
+    h->hr = DC_OK;
     if (!d->run && !(d->run = mem_alloc(sizeof *d->run)))
         return DC_OUTOFMEMORY;
     h->R = d->run;
@@ -262,9 +277,12 @@ static HRESULT start(struct shade *h, struct dc_dev *d, const struct dc_decl *dl
         h->in[h->nin].p = s->base[e->stream] + first * step + e->offset;
         h->in[h->nin].step = step;
         h->in[h->nin++].to = h->R->r[R_IN + reg];
-        for (int k = 0; k < VS_LANES; k++)      /* what the element does not have */
-            h->R->r[R_IN + reg][k][3] = 1;
+        fed |= 1u << reg;
+        first_values(h->R, reg, e->type + 1);
     }
+    for (DWORD r = 0, none = h->vs->in_read & ~fed; none; r++, none >>= 1)
+        if (none & 1)
+            first_values(h->R, r, DT_NONE + 1);
     tl_setup(d, &h->t);
     h->nout = O_T0 + h->t.ntex;
     return DC_OK;
@@ -305,7 +323,7 @@ static void run(struct shade *h, DWORD v, int n)
         for (int i = n - 1; i >= 0; i--) {
             run(h, v + (DWORD)i, 1);
             for (int r = R_OUT; r < R_OWN && i; r++)
-                memcpy(h->R->r[r][i], h->R->r[r][0], 16);
+                vs_copy(h->R->r[r][i], h->R->r[r][0]);
         }
         return;
     }
@@ -339,7 +357,7 @@ static int get_vertex(struct shade *h, DWORD v, cvert *out)
     }
     const float *from = raw_part(h, part) + v % VS_LANES * 4;
     for (int r = 0; r < h->nout; r++)
-        memcpy((*out)[r], from + r * VS_LANES * 4, 16);
+        vs_copy((*out)[r], from + r * VS_LANES * 4);
     return 1;
 }
 
@@ -483,7 +501,7 @@ static HRESULT shade(struct shade *h, DWORD pt, const WORD *idx, DWORD ni)
         /* no primitive uses those outside, but the back end looks at them */
         for (int i = 0; i < n; i++)
             if (d->codes[v + (DWORD)i])
-                memcpy(d->tl + (v + (DWORD)i) * stride, (const float[4]){ h->t.vx, h->t.vy, h->t.vz0, 1 }, 16);
+                vs_copy(d->tl + (v + (DWORD)i) * stride, (const float[4]){ h->t.vx, h->t.vy, h->t.vz0, 1 });
     }
     if (all)
         return DC_OK;                   /* nothing to see */
@@ -524,7 +542,7 @@ HRESULT process_shader(struct dc_dev *d, const struct dc_decl *dl, const struct 
         project(&h.t, h.R->r[R_OUT][0], 4, VS_LANES * 4, n, tl);
         for (int i = 0; i < n; i++, out += od.size) {
             const BYTE *from = tl + (DWORD)i * h.t.stride;
-            memcpy(out, from, 16);
+            vs_copy(out, from);
             for (int k = 1; k < od.n; k++) {
                 const struct dc_elem *e = &od.e[k];
                 if (e->usage == DU_COLOR)

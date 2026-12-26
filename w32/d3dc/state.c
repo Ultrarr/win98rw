@@ -2,6 +2,7 @@
  * Nothing goes to the back end here: a setter notes what changed, and sync.c
  * sends it before the next call that needs it.
  * SPDX-License-Identifier: GPL-2.0-or-later */
+#pragma GCC optimize("O2")      /* the DLL is built for size, but programs call these all the time */
 #include "core.h"
 
 float *transform_ptr(struct dc_state *s, DWORD w)
@@ -17,9 +18,6 @@ float *transform_ptr(struct dc_state *s, DWORD w)
     return NULL;
 }
 
-/* ---------------------------------------------------------------- state */
-
-struct dc_state *target(struct dc_dev *d) { return d->recording ? &d->recording->s : &d->st; }
 
 void dc_record_rs(struct dc_dev *d, DWORD s, DWORD v)
 {

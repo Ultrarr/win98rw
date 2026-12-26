@@ -2,6 +2,7 @@
  * fixed function path through the back end's IDirect3DDevice7. shade.c has the
  * vertex shader path.
  * SPDX-License-Identifier: GPL-2.0-or-later */
+#pragma GCC optimize("O2")      /* the DLL is built for size, but every draw call comes through here */
 #include "core.h"
 
 static DWORD prim_vertices(DWORD pt, DWORD n)

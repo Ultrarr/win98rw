@@ -44,7 +44,8 @@ static inline float as_f(DWORD v) { union { DWORD u; float f; } x; x.u = v; retu
 
 /* state.c */
 float *transform_ptr(struct dc_state *s, DWORD which);          /* NULL: no such one */
-struct dc_state *target(struct dc_dev *d);                      /* the device's state, or the block's being recorded */
+/* the device's state, or that of the block being recorded */
+static inline struct dc_state *target(struct dc_dev *d) { return d->recording ? &d->recording->s : &d->st; }
 void hold(struct dc_dev *d, void **slot, void *obj);            /* a slot of the state with a reference */
 void set_decl(struct dc_decl **slot, struct dc_decl *x);
 void set_vs(struct dc_vs **slot, struct dc_vs *v);
