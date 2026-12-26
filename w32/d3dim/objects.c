@@ -351,17 +351,16 @@ static HRESULT WINAPI v_TransformVertices(void *This, DWORD n, D3DTRANSFORMDATA 
     geom_update(d);
     DWORD and_ = ~0u, or_ = 0;
     LONG x0 = 0x7FFFFFFF, y0 = 0x7FFFFFFF, x1 = -0x7FFFFFFF, y1 = -0x7FFFFFFF;
+    struct vsrc s = { .fvf = D3DFVF_XYZ, .pos = td->lpIn, .pos_s = td->dwInSize };
+    struct tlv tl[64];
+    WORD codes[64];
     for (DWORD i = 0; i < n; i++) {
+        if (!(i % 64))
+            geom_process(d, &s, i, n - i < 64 ? n - i : 64, tl, codes, 0);
         const D3DLVERTEX *in = (const D3DLVERTEX *)((const BYTE *)td->lpIn + i * td->dwInSize);
         D3DTLVERTEX *o = (D3DTLVERTEX *)((BYTE *)td->lpOut + i * td->dwOutSize);
-        struct vsrc s;
-        memset(&s, 0, sizeof s);
-        s.fvf = D3DFVF_XYZ;
-        s.pos = (const BYTE *)in;
-        s.pos_s = 12;
-        struct tlv t;
-        WORD code;
-        geom_process(d, &s, 0, 1, &t, &code, 0);
+        struct tlv t = tl[i % 64];
+        WORD code = codes[i % 64];
         and_ &= code;
         or_ |= code;
         o->sx = t.x; o->sy = t.y; o->sz = t.z; o->rhw = t.rhw;

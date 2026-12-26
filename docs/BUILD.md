@@ -211,7 +211,7 @@ See [memory results](BENCH.md#optional-device-modules) and
   for 32-bit C probes and test programs, including `W32PROBE.EXE`, and
   the C test drivers. They use the same instruction set on all three builds.
 - **Code chosen at run time stays.** The DirectDraw blitters, the
-  DirectSound mixer and the Direct3D rasterizer still pick their loops by
+  DirectSound mixer and Direct3D (rasterizer, transformation and lighting) still pick their loops by
   CPUID when they load (`W98RW_DDCPU`, `W98RW_D3DCPU` still force a
   slower path for tests). A build may leave out what can never be picked:
   the Pentium MMX and Pentium II builds have no x87 copy loop in

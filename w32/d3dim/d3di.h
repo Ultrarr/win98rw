@@ -63,7 +63,7 @@ extern W98RW_DDSURFACELOST dd_lost;
 extern W98RW_DDSURFACEMANAGED dd_managed;
 
 /* CPU features (main.c) */
-extern int cpu_mmx, cpu_level;          /* level: 4 = 486, 5 = Pentium, 6 = P6 class */
+extern int cpu_mmx, cpu_sse, cpu_level; /* level: 4 = 486, 5 = Pentium, 6 = P6 class */
 
 /* ---------------------------------------------------------------- math */
 
@@ -400,11 +400,30 @@ struct shading {
     int norm, points, fog;              /* points: not only directional lights */
     struct shiny hi;
     float amb[4];
-    float fog_start, fog_end, fog_range, fog_dens;
+    float fog_start, fog_end, fog_dens;
     int fog_linear, range_fog;
+    float fog_by;                       /* 255 / the length of a linear fog */
     struct texout to[2];
     int tneed, plain_tex, sets_as_given;
-    int simple;                         /* for shade_far and shade_near */
+    int carry, carried;                 /* CARRY_*: what geom.c copies; and has, for this draw's strides */
+    int tint;                           /* of the material the vertices' colours are nothing (0), the diffuse one alone (1), more (2) */
+    int glow;                           /* a light with a place has an ambient colour */
+    /* made with the lights (lights_turn): */
+    float shrink, eye[3];               /* the viewer: its place, or its direction when it is far */
+    float all[3], dark[3];              /* all the ambient light, and with it the colour where no light shines */
+    DWORD alpha;
+    const struct gloss *gloss;
+};
+#define CARRY_UV0 1
+#define CARRY_UV1 2
+#define CARRY_DIFFUSE 4
+#define CARRY_SPECULAR 8
+
+/* what geom_transform goes by, made with the matrices */
+struct xform {
+    const float (*m)[4];
+    float k[6];                         /* the scales of x, y, z on the screen and what is added */
+    int easy, plain;                    /* no side of the clip volume lies inside the viewport; they are the viewport's */
 };
 
 /* The interfaces of a device. Behind each stands the device itself, so
@@ -511,9 +530,17 @@ struct device {
         int ambient_on;                 /* ambient is not black */
         float range2, att0, att1, att2;
         float cos_theta, cos_phi, falloff;
-        float back[3];                  /* dir for a normal of the model (directional lights, geom.c) */
-        float half2;                    /* the square of dir + the direction of a far viewer */
+        /* the same where the vertices are, with what they have in common (light.c, lights_turn) */
+        float to[3], at[3];             /* dir and pos */
+        float lv;                       /* the product of to and the direction of a far viewer */
+        float near2, fade[3];           /* range2, att0 to att2 */
+        int even;                       /* it does not fade */
+        float gives[3], shines[3], glows[3];    /* diffuse, specular, ambient */
     } *alights;
+    struct xform xform;
+    int turned;                         /* the lights: 1 where the vertices are, 2 in camera space, 0 not yet */
+    int coloured;                       /* and their colours have the material's (light.c, lights_colour) */
+    int normals;                        /* m_nrm belongs to m_wv */
     struct shading shade;
     struct tlv *tl;                     /* transformed vertices */
     int tl_screen;                      /* clipped vertices are on the screen, not in clip space */
@@ -602,10 +629,11 @@ DWORD fvf_of_vt(D3DVERTEXTYPE vt);
 /* geom.c */
 void fpu_for_device(const struct device *d);
 void geom_update(struct device *d);
-/* n vertices from first into out: positions and clip codes (returns the AND
- * of the codes, non-zero: all outside one plane), then lighting, fog and
- * texture coordinates; geom_process does both */
-DWORD geom_transform(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *out, WORD *codes);
+/* n vertices from first into out: positions and clip
+ * codes (returns the AND of the codes, non-zero: all outside one plane), then
+ * lighting, fog and texture coordinates; geom_process does both */
+DWORD geom_transform(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *out, WORD *codes, int light);
+DWORD geom_draw(struct device *d, const struct vsrc *s, DWORD n, int light, DWORD always);
 void geom_shade(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *out, int light);
 DWORD geom_process(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *out, WORD *codes,
                    int light);
