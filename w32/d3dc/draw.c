@@ -142,13 +142,17 @@ static const BYTE *convert(struct dc_dev *d, const struct dc_decl *dl, const str
  * it become its first. The program's own do when there is nothing to change. */
 static const WORD *rebase(struct dc_dev *d, const void *idx, int idx32, DWORD ni, DWORD minv, DWORD nv)
 {
-    if (!idx32 && !minv) {
-        const WORD *from = idx;
-        int last = (int)nv - 1, out = 0;
-        for (DWORD i = 0; i < ni; i++)
-            out |= last - from[i];
-        if (out >= 0)
-            return from;
+    if (!idx32 && !minv && nv <= 0x8000) {
+        /* two at a time: from the last vertex with the high bit set, that
+         * bit is left when the index is no larger; larger than 7FFFh it
+         * shows by itself */
+        const DWORD *from = idx, last = ((nv - 1) | 0x8000) * 0x10001;
+        DWORD in = ~0u, odd = ni & 1 ? ((const WORD *)idx)[ni - 1] : 0;
+        for (DWORD i = 0; i < ni / 2; i++)
+            in &= (last - from[i]) & ~from[i];
+        in &= (last - odd) & ~odd;
+        if ((in & 0x80008000) == 0x80008000)
+            return idx;
     }
     if (!grow((void **)&d->idx, &d->idx_max, ni + 1, 2, 0))
         return NULL;

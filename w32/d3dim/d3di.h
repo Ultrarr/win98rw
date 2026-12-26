@@ -552,6 +552,7 @@ struct device {
 #define DIRTY_VP 4
 #define DIRTY_MAT 8
 #define DIRTY_SHADE 16                  /* fog, highlights, texture coordinates */
+#define DIRTY_WORLD 32                  /* the world matrix alone */
 
 struct device *dev_from(void *iface);
 HRESULT dev_create(struct d3d *d3d, int ver, IUnknown *d3d_iface, REFCLSID guid, IUnknown *surf, void **out);
