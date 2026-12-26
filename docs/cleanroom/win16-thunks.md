@@ -97,6 +97,18 @@ return to the caller, ESP has advanced by the number of argument
 bytes the 16-bit routine popped with RETF. The caller can still use
 the saved values before restoring ESP from EBP.
 
+The 16-bit side may look back at its caller. ATI's
+[OpenGL driver](opengl.md) for the Rage 128 follows EBP to the caller's
+frame, takes its EBX, ESI and EDI from [EBP-4], [EBP-8] and [EBP-0Ch], and
+from there calls flat code with the caller's stack. So when EBP is inside
+the copied bytes, QT_Thunk writes these three registers into the copy,
+points the 16-bit EBP at the same place in it, and passes the caller's
+EBX, ESI, EDI and flat DS and ES. If ESI is a place on the caller's stack
+that our own code uses by then, the copy gets a place 400h bytes further
+down (our choice). Flat code may write to the original while the 16-bit
+routine writes to the copy: only bytes that changed in the copy go back.
+W16TEST 155 checks the frame and DS.
+
 On Windows 98 SE, reserve the 40h bytes, push 55554444h and AAAAh,
 save ESP, push one WORD and call USER.179 (GetSystemMetrics) through
 QT_Thunk. Indices 0 and 1 returned 640 and 480 in AX. In both calls

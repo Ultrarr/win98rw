@@ -683,6 +683,42 @@ static double now(void)
     return (double)t.QuadPart * 1000.0 / (double)f.QuadPart;
 }
 
+/* As a game loads a level: new textures, each drawn once, then all of
+ * them again and again. */
+static void texture_speed(void)
+{
+    enum { COUNT = 200, SIZE = 128 };
+    static GLuint name[COUNT];
+    int n, k = 0;
+    double t = now(), u = t;
+    glEnable(GL_TEXTURE_2D);
+    glColor3f(1, 1, 1);
+    glGenTextures(COUNT, name);
+    for (n = 0; n < COUNT && now() - t < 10000; n++) {
+        glBindTexture(GL_TEXTURE_2D, name[n]);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, SIZE, SIZE, 0, GL_RGBA, GL_UNSIGNED_BYTE, pix);
+        rect(0, 0, 64, 64, 1, 1);
+        if (n % 50 == 49) {
+            glFinish();
+            out("GLPROBE: speed: textures %d to %d: %d us each", n - 49, n + 1, (int)((now() - u) * 20));
+            u = now();
+        }
+    }
+    for (t = now(); now() - t < 2000; k++) {
+        for (int i = 0; i < n; i++) {
+            glBindTexture(GL_TEXTURE_2D, name[i]);
+            rect((float)(i % 20) * 16, (float)(i / 20) * 16, (float)(i % 20) * 16 + 16, (float)(i / 20) * 16 + 16, 1, 1);
+        }
+        SwapBuffers(gdc);
+    }
+    glFinish();
+    out("GLPROBE: speed: %d frames with %d textures in 10 s", (int)(k * 10000.0 / (now() - t)), n);
+    glDeleteTextures(n, name);
+    glDisable(GL_TEXTURE_2D);
+}
+
 static void speed(void)
 {
     double t = now();
@@ -716,6 +752,7 @@ static void speed(void)
     }
     glFinish();
     out("GLPROBE: speed: %d empty frames in 10 s", (int)(n * 10000.0 / (now() - t)));
+    texture_speed();
 }
 
 void WINAPI start(void)

@@ -413,6 +413,10 @@ Sound Blaster 16 на обеих системах 126,0 против 130,2, на
   [известных отличий](cleanroom/d3dhal.md#what-still-differs). На Rage Pro PCI через BASE проверены
   [шесть игр и 3DMark2000](GAMES.md#direct3d-games-on-the-rage-pro-pci). С драйверами
   других видеокарт и на ноутбуках проверок ещё не было.
+- OpenGL работает через [драйвер OpenGL видеокарты](cleanroom/opengl.md), как в Windows 98.
+  На Rage Pro, Rage 128, Savage4, Banshee и Voodoo 3 в 86Box проверены
+  [Quake II](GAMES.md#quake-ii-with-opengl) и своя проба. Программного OpenGL для карт без
+  такого драйвера, `GLU32.DLL` и объёмных шрифтов нет.
 - В 86Box прошли проверки [ATI Rage Pro PCI и AGP, LT Pro AGP и XL PCI](plan/display.md#c-rage-and-agp),
   [S3 Trio64V2/DX и Cirrus GD5429](plan/display.md#e-other-display-drivers).
   [Свободная видеопамять S3](testing/s3.md#free-video-memory-as-on-windows-98-se-e02)

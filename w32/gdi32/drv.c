@@ -1253,10 +1253,14 @@ static void esc_trace(int code, int n, const u32 *in, int no, const u32 *out, in
            iv[2], iv[3], iv[4], iv[5], no, r, ov[0], ov[1], ov[2], ov[3], ov[4], ov[5]);
 }
 
+/* Control takes no counts and may read and write past ours: this much
+ * after the buffers is cleared too */
+#define ESC_SLACK 1024
 int drv_escape(int code, int n, const void *in, int no, void *out)
 {
     static u8 *buf;
     static u32 buf16;
+    static int in_used = ESC_MAX, out_used = ESC_MAX;   /* the last call's, not cleared yet */
     if (!fn_control || n < 0 || n > ESC_MAX || no < 0 || no > ESC_MAX)
         return 0;
     if (!buf) {
@@ -1265,12 +1269,15 @@ int drv_escape(int code, int n, const void *in, int no, void *out)
     }
     if (code == 3075 /* DCICOMMAND: DirectDraw */)
         drv_dev_ddraw();
-    memset(buf, 0, 2 * ESC_MAX);
-    /* Control takes no count, and SE lets it read on in the caller's
-     * memory: Rendition's VeriteGL passes 4 for a number with a program's
-     * name behind it. 1 KiB more, as far as it can be read. */
+    memset(buf, 0, (u32)imax(in_used, imin(n + ESC_SLACK, ESC_MAX)));
+    memset(buf + ESC_MAX, 0, (u32)imax(out_used, imin(no + ESC_SLACK, ESC_MAX)));
+    in_used = imin(n + ESC_SLACK, ESC_MAX);
+    out_used = imin(no + ESC_SLACK, ESC_MAX);
+    /* SE lets Control read on in the caller's memory: Rendition's
+     * VeriteGL passes 4 for a number with a program's name behind it. As
+     * much more as can be read. */
     if (in) {
-        int all = imin(n + 1024, ESC_MAX);
+        int all = imin(n + ESC_SLACK, ESC_MAX);
         while (all > n && IsBadReadPtr(in, (UINT)all))
             all = imax(n, (int)(((u32)in + (u32)all - 1) & ~0xFFFu) - (int)(u32)in);
         memcpy(buf, in, (u32)all);

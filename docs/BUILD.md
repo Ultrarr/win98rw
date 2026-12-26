@@ -88,6 +88,7 @@ Success requires the expected markers and emulator exit status.
 | `test-ddraw` | DXTEST, windowed 16 bpp, the [frame counter](directx/framerate.md) and HALTEST on W16DISP |
 | `test-ddraw-hal` | HALTEST on W16DISP, W16BANK, W16RECT and W16HIGH including offscreen memory, the VGA bank reserved by TESTVXD (`/B /A`), desktop return, a second program that changes the mode (`/2`) and gamma |
 | `test-d3d` | D3DTEST, D3D8TEST, D3D9TEST and RMTEST on the VBE desktop, then the first three on W16H555, whose screen has [another 16-bit format than its mode list](directx/d3d8.md#the-two-16-bit-formats) and no mode of 32 bits |
+| `test-opengl` | GLTEST: [OPENGL32.DLL](cleanroom/opengl.md#checks) with our own OpenGL driver on W16DISP, then on a display driver without one |
 | `test-input` | DITEST: DINPUT and DINPUT8 with [typed keys and a moved mouse](directx/dinput.md) |
 | `test-w16` | Driver installation and W16TEST, including repeated loads of W16FAIL, opening W16MID through W16DLG and LFNPROBE ([long file names](cleanroom/win16-thunks.md#41-long-file-names)), NODEV16 ([printing and ports](cleanroom/no-printer.md#16-bit-code)) and TIMEPRBW ([times of files](cleanroom/lfn.md#the-times-of-an-open-file)) |
 | `test-sound` | SNDTEST, DSTEST and RECTEST on Sound Blaster 16 |

@@ -677,6 +677,24 @@ static HRESULT kind_allowed(const DDSURFACEDESC2 *d)
     return DD_OK;
 }
 
+/* The caps that name a place in a flipping chain, for a request without
+ * one (docs/directx/ddraw.md, "What no driver changes"). ATI's OpenGL
+ * driver makes the back buffer of a full-screen window this way. */
+static HRESULT role_allowed(int ver, const DDSURFACEDESC2 *d)
+{
+    DWORD caps = d->ddsCaps.dwCaps, role = caps & (DDSCAPS_FRONTBUFFER | DDSCAPS_BACKBUFFER);
+    if ((caps & (DDSCAPS_COMPLEX | DDSCAPS_FLIP | DDSCAPS_MIPMAP)) == DDSCAPS_COMPLEX &&
+        !(d->ddsCaps.dwCaps2 & DDSCAPS2_CUBEMAP))
+        return DDERR_INVALIDCAPS;
+    if ((caps & DDSCAPS_VISIBLE) || ((caps & DDSCAPS_PRIMARYSURFACE) && (caps & DDSCAPS_OFFSCREENPLAIN)))
+        return DDERR_INVALIDCAPS;
+    if ((role && ver != 1) || role == (DDSCAPS_FRONTBUFFER | DDSCAPS_BACKBUFFER))
+        return DDERR_INVALIDCAPS;
+    const DWORD not_back = DDSCAPS_PRIMARYSURFACE | DDSCAPS_OFFSCREENPLAIN | DDSCAPS_OVERLAY | DDSCAPS_PALETTE |
+                           DDSCAPS_ZBUFFER | DDSCAPS_FLIP;
+    return (caps & DDSCAPS_BACKBUFFER) && (caps & not_back) ? DDERR_INVALIDCAPS : DD_OK;
+}
+
 /* What Windows 98 SE asks the driver's caps before it looks at the format
  * or the memory (docs/directx/ddraw.md, "What the driver's caps rule out").
  * The HEL and our own chip drivers have all of these caps. With the
@@ -748,6 +766,9 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
      * and RGB with DDPF_ALPHAPIXELS are pixel formats of other surfaces. */
     if ((caps & DDSCAPS_ALPHA) || (d.dwFlags & DDSD_ALPHABITDEPTH))
         return DDERR_INVALIDPARAMS;
+    HRESULT role = role_allowed(ver, &d);
+    if (FAILED(role))
+        return role;
     if (!(caps & DDSCAPS_PRIMARYSURFACE)) {
         HRESULT hr = kind_allowed(&d);
         if (SUCCEEDED(hr) && (caps & DDSCAPS_TEXTURE) && (caps & DDSCAPS_SYSTEMMEMORY) &&
@@ -767,8 +788,6 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
             return DDERR_INVALIDPARAMS;
     } else
         nback = 0;
-    if (caps & DDSCAPS_BACKBUFFER)
-        return DDERR_INVALIDCAPS;          /* made only with a flipping chain */
 
     /* IDirectDraw7: the surface's pixels in the program's memory */
     int own_memory = ver == 7 && (d.dwFlags & DDSD_LPSURFACE) && (caps & DDSCAPS_SYSTEMMEMORY) &&

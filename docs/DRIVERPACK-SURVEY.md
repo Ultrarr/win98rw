@@ -106,7 +106,8 @@ the `VMD` device (000Ch), VMM's `Call_When_VM_Returns`, `Suspend_VM`,
 and `VMM_GetVxDLocationList`, `V86MMGR_Get_VM_Flat_Sel` and `VTD_Delay`
 ([cleanroom/vxd-services.md](cleanroom/vxd-services.md) 18), and GDI32's
 `GetGlyphOutlineA`, `GetRasterizerCaps`, `GetRandomRgn` and
-`SwapBuffers` for OpenGL drivers (bitmap fonts only, no OpenGL).
+`SwapBuffers`. `OPENGL32.DLL` runs the [OpenGL drivers](cleanroom/opengl.md)
+of the Rage Pro, Rage 128, Savage4, Banshee and Voodoo 3 packages.
 
 What still blocks:
 
@@ -115,8 +116,7 @@ What still blocks:
 2. Single VxDs: the vendors' own devices
    (PowerVR Kyro, Trident, Cirrus 546x). `PCI` (0043h, 3dfx Voodoo 3/5):
    Done (#636).
-3. Win32: `DCIMAN32.DLL`, SETUPAPI INF functions in setup programs,
-   `OPENGL32.DLL` for the OpenGL drivers' helper DLLs.
+3. Win32: `DCIMAN32.DLL`, SETUPAPI INF functions in setup programs.
 
 ### Sound (41 folders)
 
