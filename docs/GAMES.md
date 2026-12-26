@@ -52,6 +52,38 @@ setup program where it has one.
 | X-COM Collector's Edition (UFO Defense, Terror from the Deep) | InstallShield 5 setup, both games: menu, the globe, a base; UFO Defense: an interception, a landing and a ground assault (equipment, two turns) | the first Flip without `DDFLIP_WAIT` of each frame is refused as on Windows 98 SE, and the game flips on its second try | Terror from the Deep battles not tried. A copy made without the setup needs its empty `MISSDAT` and `GAME_1`…`GAME_10` folders, or the game stops when a mission starts |
 | Dune Runner, Windows version | the CD's autorun and installer (a 16-bit DPMI program in a DOS window), its Start menu shortcuts, intro, menus, a race | #227, #228, #232, B05 | without a 320x240 mode (VBE in QEMU) the race runs in a 320x240 window drawn by GDI, as the game chooses; its menu, a window over it and Alt+Tab work. With `W98RW_DISPLAY=CIRRUSMM.DRV` (and `CIRRUSMM.DLL` in the system folder for its DirectDraw HAL) the race runs full screen at 320x240 with the right colours, as on SE with that driver (#496); without the HAL DLL it runs in the window. The "bail out" question is not shown |
 
+### The same games on both systems
+
+26 December 2026, after the DirectX pass (#847 to #853): d853174e, from Fallout on with [#854](#need-for-speed-iiis-intro-film). Windows 98 SE is the
+[reference image](BENCH.md#the-reference-image). QEMU 8.2, `-cpu pentium,mmx=on -m 64 -vga cirrus`, a Sound Blaster 16, SE's `CIRRUSMM` driver on
+both systems, the same keys. Frames a second from [`fpscount`](directx/framerate.md#on-windows-95-and-98) next to the game under `-icount shift=3`.
+One run each: differences of 1 to 2 % are not a result. Rows marked * ran without `-icount`; there the host's load shows and only a
+rate that the game itself limits compares.
+
+| Game | What was played | SE | win98rw |
+|---|---|---:|---:|
+| Quake II | `base1`, standing at the start, 640x480x8 | 11.3 | 11.3 |
+| Need for Speed II SE | menu, race, pause, exit; primary unlocks a second in the race | 130.3 | 128.3 |
+| Need for Speed III, software | film, menu, race, pause, exit; the race | 14.8 | 14.6 |
+| Unreal Gold, software | `timedemo 1` in `Vortex2` | 6.47 | 7.16 |
+| Fallout | films, new game, inventory, character, map, save, load, exit; film | 15.0 | 15.0 |
+| the same | its loop when nothing moves (small updates) | 1900 | 1720 |
+| Carmageddon 2, software | films, menu, a race; the first 5 s of the race | 11.0 | 10.9 |
+| Carmageddon | films, menu, a race; the first 10 s of the race | 20.1 | 20.9 |
+| Dungeon Keeper | film, menu, map, level 1, standing at the start (win98rw reaches the game's limit) | 18.9 | 20.0 |
+| UFO Defense * | menu, globe, base, time, a UFO found; the globe | 50 to 58 | 59 to 62 |
+| Terror from the Deep * | menu, globe, base; the globe | 50 to 58 | 59 to 62 |
+| Dune Runner * | film, menu, the driving test at 320x240 (the game's limit) | 31 | 31 |
+| Doom II | `-timedemo demo1`, realtics (fewer is faster) | 391 | 388 |
+| Duke Nukem 3D, no sound | E1L1, standing at the start, `dnrate`, exit | 101 | 99 |
+
+- All of them ran without a new fault. The one large lag was the [intro film](#need-for-speed-iiis-intro-film) of Need for Speed III.
+- Fallout redraws without a limit while nothing moves; win98rw makes 9 % fewer of these updates. Films and play look the same. The cause was not looked for.
+- Duke Nukem 3D with sound was not compared: on SE it does not find the Sound Blaster in QEMU. In its VESA mode SE's screen stayed black; both ran in the chained mode.
+- Dungeon Keeper copied by hand stops at Start New Game on SE too.
+- `Carma2_SW.exe` started from a batch file appears in the counter's report under its short name on win98rw (`CARMA2~2.EXE`), on SE under the long one. The game does not mind.
+- The scripts are in the private helper repository, `templates/qemu/gamesrun`.
+
 ### Need for Speed III's intro film
 
 On the software renderer in QEMU (Pentium MMX profile, SB16, `CIRRUSMM.DRV` on both systems) the film kept its 15 frames a second on
