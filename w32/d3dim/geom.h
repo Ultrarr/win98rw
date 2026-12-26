@@ -67,6 +67,27 @@ static inline void fpu_back(WORD cw)
         __asm__ volatile("fldcw %0" :: "m"(cw));
 }
 
+/* sse.c: the same four at a time */
+DWORD transform_sse(const struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *t, WORD *codes,
+                    const struct xform *x, int carry);
+void light_sse(const struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *t, struct shading *q);
+void fog_sse(const BYTE *p, DWORD step, DWORD n, struct tlv *t, const float *k);
+/* geom.c: a vertex in clip space that is not plainly inside */
+DWORD place_edge(const struct device *d, struct tlv *t, const struct xform *x);
+
+#define AT_ONCE 32                      /* vertices that the lights go through together */
+/* light.c: x to a power, by the square of x between cut2 and 1; below nothing shows */
+#define GLOSS 128
+struct gloss {
+    float power, half;                  /* half of it, for the square */
+    float cut2, per, low;               /* entry = square * per - low (highlight counts on the order) */
+    int steep;                          /* not from the table */
+    float t[GLOSS + 1][2];              /* the value and the slope */
+};
+/* what stands behind q for a draw with these vertices; returns q->carried */
+int geom_shading(struct device *d, const struct vsrc *s, int light);
+/* geom.c: the matrix for normals, which only light and some coordinates need */
+void normals_update(struct device *d);
 /* light.c: the enabled lights in camera space */
 void lights_update(struct device *d);
 /* geom.c: the position in camera space of a vertex with several matrices, and the weight of each */

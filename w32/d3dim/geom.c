@@ -128,6 +128,12 @@ static void world_update(struct device *d)
 {
     mat_mul(&d->m_wv, &d->world, &d->view);
     mat_mul(&d->m_clip, &d->m_wv, &d->m_pf);
+    d->normals = 0;
+}
+
+void normals_update(struct device *d)
+{
+    d->normals = 1;
     if (!mat_invert3(d->m_nrm, &d->m_wv)) {
         memset(d->m_nrm, 0, sizeof d->m_nrm);
         d->m_nrm[0][0] = d->m_nrm[1][1] = d->m_nrm[2][2] = 1;
@@ -146,6 +152,7 @@ void geom_update(struct device *d)
         DWORD vb = d->ver == 7 ? d->rs[D3DRENDERSTATE_VERTEXBLEND] : 0;
         d->nblend = vb >= D3DVBLEND_1WEIGHT && vb <= D3DVBLEND_3WEIGHTS ? (int)vb + 1 : 1;
         if (d->nblend > 1) {
+            normals_update(d);
             d->m_wvn[0] = d->m_wv;
             memcpy(d->m_nrmn[0], d->m_nrm, sizeof d->m_nrm);
             for (int k = 1; k < d->nblend; k++) {
@@ -200,13 +207,24 @@ void geom_update(struct device *d)
             d->edge[2] = (r.bottom - d->vp_off[1]) / d->vp_scale[1];
             d->edge[3] = (r.top - d->vp_off[1]) / d->vp_scale[1];
         }
+        const float *e = d->edge;
+        d->xform = (struct xform){
+            .m = (const float (*)[4])(d->nblend > 1 ? &d->m_pf : &d->m_clip),
+            .k = { d->vp_scale[0], d->vp_scale[1], d->vp_scale[2], d->vp_low[0], d->vp_low[1], d->vp_off[2] },
+            .easy = e[0] <= -1 && e[1] >= 1 && e[2] <= -1 && e[3] >= 1 && !d->nuplanes,
+            .plain = e[0] == -1 && e[1] == 1 && e[2] == -1 && e[3] == 1 && !d->nuplanes,
+        };
     } else if (d->dirty & DIRTY_WORLD) {
         world_update(d);                /* the usual change, one for each object of a scene */
     }
     if (d->dirty & DIRTY_LIGHTS)
         lights_update(d);
-    if (d->dirty & (DIRTY_LIGHTS | DIRTY_SHADE))
+    if (d->dirty & (DIRTY_LIGHTS | DIRTY_SHADE | DIRTY_XFORM))
         d->shade.fvf = 0;
+    if (d->dirty)
+        d->turned = 0;
+    if (d->dirty & ~(DIRTY_WORLD | DIRTY_VP))
+        d->coloured = 0;
     d->dirty = 0;
 }
 
@@ -246,84 +264,172 @@ static inline void to_viewport(struct tlv *t, float iw, const float k[6])
                      : "memory", "st(1)", "st(2)", "st(3)", "st(4)", "st(5)", "st(6)", "st(7)");
 }
 
-/* Positions and clip codes. A vertex with a code stays in clip space in
- * x/y/z/rhw: the screen mapping needs w > 0, and comes after the clipping */
-static DWORD transform_single(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *t, WORD *codes)
+/* The clip code of a vertex in clip space. plain: the sides are the
+ * viewport's, and the signs of w - |x| and so on show without the FPU */
+static DWORD clip_code(const struct device *d, const struct tlv *t, int plain)
 {
-    int blend = d->nblend > 1;
-    const float (*m)[4] = (const float (*)[4])(blend ? &d->m_pf : &d->m_clip);
-    float e0 = d->edge[0], e1 = d->edge[1], e2 = d->edge[2], e3 = d->edge[3];
-    /* no side lies inside the viewport: -w <= x, y <= w and 0 <= z <= w is enough */
-    int wide = e0 <= -1 && e1 >= 1 && e2 <= -1 && e3 >= 1 && !d->nuplanes;
-    /* the sides are the viewport's: the signs of w - |x| and so on show without the FPU */
-    int plain = e0 == -1 && e1 == 1 && e2 == -1 && e3 == 1 && !d->nuplanes;
-    const float k[6] = { d->vp_scale[0], d->vp_scale[1], d->vp_scale[2], d->vp_low[0], d->vp_low[1], d->vp_off[2] };
-    const BYTE *pos = s->pos + first * s->pos_s;
-    DWORD and_ = 0xFFFF;
-    for (DWORD i = 0; i < n; i++, t++, pos += s->pos_s) {
-        const float *p = (const float *)pos;
-        float pc[3], bw[4], iw;
-        if (blend) {
-            blend_position(d, s, p, pc, bw);
-            p = pc;
-        }
-        mul_row4(p, m, &t->x);
-        __asm__ volatile("fld1\n\tfdivs %1" : "=t"(iw) : "m"(t->rhw));
-        typedef DWORD __attribute__((may_alias)) word;
-        const word *b = (const word *)t;
-        if (wide && (int)b[3] > 0 && (b[0] & 0x7FFFFFFF) <= b[3] && (b[1] & 0x7FFFFFFF) <= b[3] && b[2] <= b[3]) {
-            codes[i] = 0;
-            and_ = 0;
-            to_viewport(t, iw, k);
-            continue;
-        }
-        if (plain && (int)b[3] > 0) {
-            DWORD w = b[3], c = 0;
-            if ((b[0] & 0x7FFFFFFF) > w)
-                c = (int)b[0] < 0 ? 1 : 2;
-            if ((b[1] & 0x7FFFFFFF) > w)
-                c |= (int)b[1] < 0 ? 8 : 4;
-            if ((int)b[2] > (int)w)
-                c |= 32;
-            else if (b[2] > 0x80000000)
-                c |= 16;
-            if (c) {
-                codes[i] = (WORD)c;
-                and_ &= c;
-                continue;
-            }
-        }
-        float cx = t->x, cy = t->y, cz = t->z, cw = t->rhw;
-        /* a side's bit is the sign of the distance; + 0 makes -0 inside */
-        DWORD c = SIGN(cx - e0 * cw, 0) | SIGN(e1 * cw - cx, 1) | SIGN(e3 * cw - cy, 2) | SIGN(cy - e2 * cw, 3) |
-                  SIGN(cz + 0.0f, 4) | SIGN(cw - cz, 5);
-        for (int u = 0; u < d->nuplanes; u++) {
-            const float *pl = d->uplane[u];
-            if (cx * pl[0] + cy * pl[1] + cz * pl[2] + cw * pl[3] < 0)
-                c |= C_USER0 << u;
-        }
-        codes[i] = (WORD)c;
-        and_ &= c;
-        if (!c)
-            to_viewport(t, iw, k);
+    typedef DWORD __attribute__((may_alias)) word;
+    const word *b = (const word *)t;
+    if (plain && (int)b[3] > 0) {
+        DWORD w = b[3], c = 0;
+        if ((b[0] & 0x7FFFFFFF) > w)
+            c = (int)b[0] < 0 ? C_LEFT : C_RIGHT;
+        if ((b[1] & 0x7FFFFFFF) > w)
+            c |= (int)b[1] < 0 ? C_BOTTOM : C_TOP;
+        if ((int)b[2] > (int)w)
+            c |= C_BACK;
+        else if (b[2] > 0x80000000)
+            c |= C_FRONT;
+        if (c)
+            return c;
     }
-    return n ? and_ : 0;
+    float cx = t->x, cy = t->y, cz = t->z, cw = t->rhw;
+    /* a side's bit is the sign of the distance; + 0 makes -0 inside */
+    DWORD c = SIGN(cx - d->edge[0] * cw, 0) | SIGN(d->edge[1] * cw - cx, 1) | SIGN(d->edge[3] * cw - cy, 2) |
+              SIGN(cy - d->edge[2] * cw, 3) | SIGN(cz + 0.0f, 4) | SIGN(cw - cz, 5);
+    for (int u = 0; u < d->nuplanes; u++) {
+        const float *pl = d->uplane[u];
+        if (cx * pl[0] + cy * pl[1] + cz * pl[2] + cw * pl[3] < 0)
+            c |= C_USER0 << u;
+    }
+    return c;
+}
+
+/* A vertex that is not plainly inside: its code; on the screen without one.
+ * It divides again: a division under way over a call would be stored first,
+ * for every vertex, and nothing else could be done meanwhile. */
+DWORD place_edge(const struct device *d, struct tlv *t, const struct xform *x)
+{
+    DWORD c = clip_code(d, t, x->plain);
+    if (!c)
+        to_viewport(t, 1.0f / t->rhw, x->k);
+    return c;
+}
+
+/* Positions and clip codes. A vertex with a code stays in clip space in
+ * x/y/z/rhw: the screen mapping needs w > 0, and comes after the clipping.
+ * While the FPU divides for one vertex, its texture coordinates and, when
+ * there is no light, its colours are copied: a loop for each of the usual
+ * vertices (carry, CARRY_*). All of them have their elements at the same
+ * distance from the position in every vertex. */
+typedef DWORD __attribute__((may_alias)) word;
+#define AT(e) ((const word *)(pos + (ptrdiff_t)(e)))
+static inline __attribute__((always_inline)) DWORD transform_loop(const struct device *d, const struct vsrc *s, DWORD first, DWORD n,
+                            struct tlv *t, WORD *codes, const struct xform *x, const int carry)
+{
+    const BYTE *pos = s->pos + first * s->pos_s;
+    const ptrdiff_t uv0 = s->tex[0] - s->pos, uv1 = s->tex[1] - s->pos, dif = s->diffuse - s->pos, spe = s->specular - s->pos;
+    DWORD and_ = 0xFFFF;
+    for (WORD *end = codes + n; codes < end; codes++) {
+        float iw;
+        mul_row4((const float *)pos, x->m, &t->x);
+        __asm__ volatile("fld1\n\tfdivs %1" : "=t"(iw) : "m"(t->rhw));
+        word *o = (word *)t;
+        if (carry & CARRY_UV0) {
+            DWORD a = AT(uv0)[0], b = AT(uv0)[1];
+            o[6] = a; o[7] = b;
+        }
+        if (carry & CARRY_UV1) {
+            DWORD a = AT(uv1)[0], b = AT(uv1)[1];
+            o[8] = a; o[9] = b;
+        } else if (carry)
+            o[8] = o[9] = 0;
+        if (carry & CARRY_DIFFUSE)
+            o[4] = *AT(dif);
+        if (carry & CARRY_SPECULAR)
+            o[5] = *AT(spe);
+        else if (carry & CARRY_DIFFUSE)
+            o[5] = 0;
+        /* no side lies inside the viewport (easy): -w <= x, y <= w and 0 <= z <= w is
+         * enough. Twice a float's bits, as whole numbers, are twice those of |x| */
+        DWORD w = o[3];
+        if (x->easy && (int)w > 0 && o[0] * 2 <= w * 2 && o[1] * 2 <= w * 2 && o[2] <= w) {
+            *codes = 0;
+            and_ = 0;
+            to_viewport(t, iw, x->k);
+        } else {
+            DWORD c = place_edge(d, t, x);
+            *codes = (WORD)c;
+            and_ &= c;
+        }
+        pos += s->pos_s;
+        t++;
+    }
+    return and_;
+}
+#undef AT
+
+#define LOOP(c) case c: return transform_loop(d, s, first, n, t, codes, x, c)
+static DWORD transform_x87(const struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *t, WORD *codes,
+                           const struct xform *x, int carry)
+{
+    switch (carry) {
+    LOOP(CARRY_UV0);
+    LOOP(CARRY_UV0 | CARRY_UV1);
+    LOOP(CARRY_UV0 | CARRY_DIFFUSE);
+    LOOP(CARRY_UV0 | CARRY_DIFFUSE | CARRY_SPECULAR);
+    LOOP(CARRY_UV0 | CARRY_UV1 | CARRY_DIFFUSE);
+    LOOP(CARRY_UV0 | CARRY_UV1 | CARRY_DIFFUSE | CARRY_SPECULAR);
+    default: return transform_loop(d, s, first, n, t, codes, x, 0);
+    }
+}
+#undef LOOP
+
+/* the same with the positions in several world matrices */
+static DWORD transform_blend(const struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *t, WORD *codes,
+                             const struct xform *x)
+{
+    float pc[AT_ONCE][3], bw[4];
+    struct vsrc in_view = { .pos = (const BYTE *)pc, .pos_s = sizeof *pc };
+    DWORD and_ = 0xFFFF;
+    for (DWORD part; n; n -= part, first += part, codes += part, t += part) {
+        part = n < AT_ONCE ? n : AT_ONCE;
+        for (DWORD i = 0; i < part; i++)
+            blend_position(d, s, (const float *)(s->pos + (first + i) * s->pos_s), pc[i], bw);
+        and_ &= (cpu_sse && x->easy && part > 3 ? transform_sse : transform_x87)(d, &in_view, 0, part, t, codes, x, 0);
+    }
+    return and_;
 }
 
 /* the clip bits that all the vertices share: with any, nothing is seen */
-DWORD geom_transform(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *out, WORD *codes)
+DWORD geom_transform(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *out, WORD *codes, int light)
 {
+    if (!n)
+        return 0;
     WORD cw = fpu_single();
-    DWORD r = transform_single(d, s, first, n, out, codes);
+    const struct xform *x = &d->xform;
+    int carry = geom_shading(d, s, light);
+    DWORD r = d->nblend > 1 ? transform_blend(d, s, first, n, out, codes, x) :
+              (cpu_sse && x->easy && n > 3 ? transform_sse : transform_x87)(d, s, first, n, out, codes, x, carry);
     fpu_back(cw);
     return r;
 }
 
 DWORD geom_process(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *out, WORD *codes, int light)
 {
-    DWORD r = geom_transform(d, s, first, n, out, codes);
+    DWORD r = geom_transform(d, s, first, n, out, codes, light);
     geom_shade(d, s, first, n, out, light);
     return r;
+}
+
+/* The vertices of a draw into d->tl: in parts, whose vertices are still in
+ * the processor's cache for the light. As long as all are outside one plane
+ * the light waits; when it stays so, it is only needed for a draw without
+ * clipping (always). Returns the clip bits that all of them share. */
+DWORD geom_draw(struct device *d, const struct vsrc *s, DWORD n, int light, DWORD always)
+{
+    DWORD and_ = 0xFFFF, lit = 0;
+    for (DWORD at = 0, part; at < n; at += part) {
+        part = n - at < 64 ? n - at : 64;
+        and_ &= geom_transform(d, s, at, part, d->tl + at, d->clipc + at, light);
+        if (!and_) {
+            geom_shade(d, s, lit, at + part - lit, d->tl + lit, light);
+            lit = at + part;
+        }
+    }
+    if (always && lit < n)
+        geom_shade(d, s, lit, n - lit, d->tl + lit, light);
+    return n ? and_ : 0;
 }
 
 /* ------------------------------------------------------------ clipping */

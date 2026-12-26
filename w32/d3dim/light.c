@@ -172,82 +172,10 @@ static inline DWORD to_255(float f)
     return i <= 0 ? 0 : i >= 0x3F800000 ? 255 : (DWORD)bits(f * 255.0f + 12582912.0f) & 255;
 }
 
-static inline DWORD to_color(float r, float g, float b)
-{
-    return to_255(r) << 16 | to_255(g) << 8 | to_255(b);
-}
-
-/* The light that a vertex gets, as sums over the lights: for the ambient,
- * diffuse and specular colour. Point lights cost two divisions and a root:
- * a light behind the surface that has no ambient part gives nothing and
- * is left before them. */
-struct sums { float a[3], d[3], s[3]; };
-
-static void light_vertex(const struct device *d, const float pc[3], const float nn[3], const float view[3], int spec_on,
-                         struct sums *o)
-{
-    o->a[0] = o->a[1] = o->a[2] = o->d[0] = o->d[1] = o->d[2] = o->s[0] = o->s[1] = o->s[2] = 0;
-    for (const struct alight *a = d->alights, *end = a + d->nactive; a < end; a++) {
-        float L[3], att = 1, nl;
-        if (a->type == D3DLIGHT_DIRECTIONAL) {
-            L[0] = a->dir[0]; L[1] = a->dir[1]; L[2] = a->dir[2];
-            nl = dot3(nn, L);
-        } else {
-            L[0] = a->pos[0] - pc[0]; L[1] = a->pos[1] - pc[1]; L[2] = a->pos[2] - pc[2];
-            float d2 = dot3(L, L);
-            if (bits(d2) > bits(a->range2))
-                continue;
-            nl = dot3(nn, L);
-            if (bits(nl) <= 0 && !a->ambient_on)
-                continue;
-            float dist = sqrtf_(d2);
-            if (bits(dist) > 0) {
-                float il = 1.0f / dist;
-                L[0] *= il; L[1] *= il; L[2] *= il;
-                nl = dot3(nn, L);
-            }
-            float den = a->att0 + a->att1 * dist + a->att2 * d2;
-            att = bits(den) > 0 ? 1.0f / den : 1;
-            if (a->type == D3DLIGHT_SPOT) {
-                /* the spot axis points away from the light: a->dir is its negation */
-                float rho = dot3(L, a->dir);
-                if (rho <= a->cos_phi)
-                    continue;
-                if (rho < a->cos_theta) {
-                    float t2 = (rho - a->cos_phi) / (a->cos_theta - a->cos_phi);
-                    att *= a->falloff == 1.0f ? t2 : powf_(t2, a->falloff);
-                }
-            }
-        }
-        if (a->ambient_on) {
-            o->a[0] += a->ambient[0] * att;
-            o->a[1] += a->ambient[1] * att;
-            o->a[2] += a->ambient[2] * att;
-        }
-        if (bits(nl) <= 0)
-            continue;
-        o->d[0] += a->diffuse[0] * nl * att;
-        o->d[1] += a->diffuse[1] * nl * att;
-        o->d[2] += a->diffuse[2] * nl * att;
-        if (spec_on) {
-            float h[3] = { L[0] + view[0], L[1] + view[1], L[2] + view[2] };
-            float hl = dot3(h, h);
-            if (hl > 0) {
-                float nh = dot3(nn, h) / sqrtf_(hl);
-                if (nh > 0) {
-                    float f = powf_(nh, d->mat.power) * att;
-                    for (int j = 0; j < 3; j++)
-                        o->s[j] += a->specular[j] * f;
-                }
-            }
-        }
-    }
-}
-
 /* bits for a number in memory: not through the FPU */
 static inline int raw(const void *p) { return *(const int __attribute__((may_alias)) *)p; }
 
-/* The angle to a light: the product of two directions, and 0 when it is not positive */
+/* The product of two directions, and 0 when it is not positive */
 static inline int facing(const float *n, const float *l, float *nl)
 {
     __asm__ volatile("flds (%0)\n\tfmuls (%1)\n\tflds 4(%0)\n\tfmuls 4(%1)\n\tflds 8(%0)\n\tfmuls 8(%1)\n\t"
@@ -256,58 +184,44 @@ static inline int facing(const float *n, const float *l, float *nl)
     return raw(nl) > 0;
 }
 
-/* A normal of length one. Rotated normals mostly have it already, but for
- * the last bits: 1 / root is known for the squares next to 1. */
-static void unit_normal(float n[3])
+/* o = a + b * c for three numbers, and by one number for all three. The
+ * colour ones add 1.5 * 2^23 to the sum, for pack */
+#define BY3 "flds 8(%2)\n\tfmuls 8(%3)\n\tflds (%2)\n\tfmuls (%3)\n\tflds 4(%2)\n\tfmuls 4(%3)\n\t"
+#define BY1 "flds (%3)\n\tflds (%2)\n\tfmul %%st(1), %%st\n\tflds 4(%2)\n\tfmul %%st(2), %%st\n\tflds 8(%2)\n\tfmulp %%st, %%st(3)\n\t"
+#define SUM3 "fxch %%st(1)\n\tfadds (%1)\n\tfxch %%st(1)\n\tfadds 4(%1)\n\tfxch %%st(2)\n\tfadds 8(%1)\n\tfxch %%st(1)\n\t"
+#define STORE "fstps (%0)\n\tfstps 8(%0)\n\tfstps 4(%0)"
+#define ROUND "fadds %4\n\tfxch %%st(2)\n\tfadds %4\n\tfxch %%st(1)\n\tfadds %4\n\tfxch %%st(2)\n\t" \
+              "fstps (%0)\n\tfstps 4(%0)\n\tfstps 8(%0)"
+#define ADD_MUL(name, by, store)                                                                                        \
+    static inline void name(float *o, const float *a, const float *b, const float *c)                                  \
+    {                                                                                                                   \
+        __asm__ volatile(by SUM3 store :: "r"(o), "r"(a), "r"(b), "r"(c), "m"(round1)                                   \
+                         : "memory", "st", "st(1)", "st(2)");                                                           \
+    }
+static const float round1 = 12582912.0f;
+ADD_MUL(add_mul1, BY1, STORE)
+ADD_MUL(add_mul3, BY3, STORE)
+ADD_MUL(colour_mul1, BY1, ROUND)
+ADD_MUL(colour_mul3, BY3, ROUND)
+
+/* o = a * k */
+static inline void mul1(float *o, const float *a, const float *k)
 {
-    enum { FROM = 0x3F7FFFF0, KNOWN = 32 };
-    static float k[KNOWN];
-    float l2;
-    facing(n, n, &l2);
-    DWORD i = (DWORD)raw(&l2) - FROM;
-    if (i < KNOWN) {
-        int b = raw(&k[i]);
-        if (!b)
-            k[i] = 1.0f / sqrtf_(l2);
-        if (b != 0x3F800000) {
-            n[0] *= k[i]; n[1] *= k[i]; n[2] *= k[i];
-        }
-    } else
-        to_length(n, n, 1);
+    __asm__ volatile("flds (%2)\n\tflds (%1)\n\tfmul %%st(1), %%st\n\tflds 4(%1)\n\tfmul %%st(2), %%st\n\tfxch %%st(2)\n\tfmuls 8(%1)\n\t"
+                     "fxch %%st(1)\n\tfstps (%0)\n\tfstps 8(%0)\n\tfstps 4(%0)"
+                     :: "r"(o), "r"(a), "r"(k) : "memory", "st", "st(1)", "st(2)");
 }
 
-/* o = a + b * c for three numbers, and by one number for all three */
-static inline void add_mul3(float *o, const float *a, const float *b, const float *c)
-{
-    __asm__ volatile("flds (%2)\n\tfmuls (%3)\n\tflds 4(%2)\n\tfmuls 4(%3)\n\tflds 8(%2)\n\tfmuls 8(%3)\n\t"
-                     "fxch %%st(2)\n\tfadds (%1)\n\tfxch %%st(1)\n\tfadds 4(%1)\n\tfxch %%st(2)\n\tfadds 8(%1)\n\t"
-                     "fxch %%st(1)\n\tfstps (%0)\n\tfstps 8(%0)\n\tfstps 4(%0)"
-                     :: "r"(o), "r"(a), "r"(b), "r"(c) : "memory", "st", "st(1)", "st(2)");
-}
-static inline void add_mul1(float *o, const float *b, const float *c)
-{
-    __asm__ volatile("flds (%2)\n\tflds (%1)\n\tfmul %%st(1), %%st\n\tflds 4(%1)\n\tfmul %%st(2), %%st\n\tflds 8(%1)\n\tfmulp %%st, %%st(3)\n\t"
-                     "fxch %%st(1)\n\tfadds (%0)\n\tfxch %%st(1)\n\tfadds 4(%0)\n\tfxch %%st(2)\n\tfadds 8(%0)\n\t"
-                     "fxch %%st(1)\n\tfstps (%0)\n\tfstps 8(%0)\n\tfstps 4(%0)"
-                     :: "r"(o), "r"(b), "r"(c) : "memory", "st", "st(1)", "st(2)");
-}
-
-/* Roots and powers for the light by tables: right to five digits, where a
+/* Roots and quotients for the light by tables: right to five digits, where a
  * colour needs three. The FPU takes 100 clocks for a root and a division. */
-static float root_t[512], part_t[256], log_t[256][2], exp_t[256];
+static float root_t[512], part_t[256];
 
 static __attribute__((noinline)) void light_tables(void)
 {
     union { DWORD i; float f; } u;
     for (int i = 255; i >= 0; i--) {    /* each entry is for the middle of its numbers */
-        float log;
         u.i = 0x3F804000 + (i << 15);
         part_t[i] = 1.0f / u.f;
-        /* the logarithm to the base 2 is a line here: number * [0] + [1] */
-        __asm__("fld1\n\tfxch %%st(1)\n\tfyl2x" : "=t"(log) : "0"(u.f));
-        log_t[i][0] = 1.442695f / u.f;
-        log_t[i][1] = log - 1.442695f;
-        exp_t[i] = powf_(2.0f, (float)i / 256.0f);
     }
     for (int i = 511; i >= 0; i--) {
         u.i = 0x40004000 + (i << 15);
@@ -351,352 +265,700 @@ static inline void point_light(struct point *v, const float *att)
     }
 }
 
-/* (n / root of h2) to the power p, for n, h2 > 0; 0 when it is less than
- * 2^-16. The logarithm of the quotient: that of n less half of h2's. */
-static inline float shine(const float *n, const float *h2, const float *p)
+/* A light in the middle of a model often does not fade: one root */
+static inline void point_even(struct point *v)
 {
-    static const float k[5] = { -0.5f, 49152.0f, 0.693147f, 1.0f };
-    DWORD i = (DWORD)raw(n), j = (DWORD)raw(h2);
-    struct { DWORD a, b; int e; union { DWORD i; float f; } v, k; } w =
-        { (i & 0x7FFFFF) | 0x3F800000, (j & 0x7FFFFF) | 0x3F800000, 127 + (int)(j >> 23) - 2 * (int)(i >> 23), {0}, {0} };
-    __asm__ volatile("flds (%0)\n\tfmuls (%1)\n\tflds 4(%0)\n\tfmuls (%2)\n\tfildl 8(%0)\n\tfadds 4(%2)\n\t"
-                     "fxch %%st(2)\n\tfadds 4(%1)\n\tfxch %%st(1)\n\tfaddp %%st, %%st(2)\n\tfxch %%st(1)\n\t"
-                     "fmuls (%4)\n\tfaddp %%st, %%st(1)\n\tfmuls (%3)\n\tfsts 12(%0)\n\tfadds 4(%4)\n\tfstps 16(%0)"
-                     :: "r"(&w), "r"(log_t[i >> 15 & 255]), "r"(log_t[j >> 15 & 255]), "r"(p), "r"(k)
-                     : "memory", "st", "st(1)", "st(2)");
-    if (w.v.i > 0xC1800000)
-        return 0;
-    int q = (int)w.k.i - 0x47400000;    /* the last bit of w.k is 1/256 */
-    w.a = (DWORD)raw(&exp_t[q & 255]) + ((DWORD)(q >> 8) << 23);
-    float r;
-    __asm__ volatile("flds 16(%1)\n\tfsubs 4(%2)\n\tfsubrs 12(%1)\n\tfmuls 8(%2)\n\tfadds 12(%2)\n\tfmuls (%1)"
-                     : "=t"(r) : "r"(&w), "r"(k) : "memory");
-    return r;
+    static const float k[2] = { 0.5f, 1.5f };
+    v->guess.i = root_guess(&v->square);
+    __asm__ volatile("flds 8(%0)\n\tfmul %%st(0)\n\tfmuls (%0)\n\tfmuls (%1)\n\tfsubrs 4(%1)\n\tfmuls 8(%0)\n\tfsts 12(%0)\n\t"
+                     "fmuls 4(%0)\n\tfstps 16(%0)"
+                     :: "r"(v), "r"(k) : "memory", "st");
 }
 
-/* The light when not all is directional or there are highlights: sums for
- * the diffuse and the specular colour. The light's direction and the half
- * vector are not worked out: with the viewer's direction V and the light's
- * L, both of length one, n * (L + V) = n * L + n * V and the square of
- * L + V is 2 + 2 * L * V. */
-static __attribute__((noinline)) void add_lights(float *sum, float *spec, const struct device *d, const float *pos,
-                     const float *nn, const struct shiny *hi)
+/* ----------------------------------------------------------- highlights */
+
+/* x to the power of a material, for 0 < x <= 1. x is the product of a
+ * normal with a vector that has to be made as long as one; its square needs a
+ * quotient for that and no root, so the table goes by the square, between
+ * cut2, below which nothing shows, and 1. A scene has a few materials: the
+ * tables of the last ones stay. */
+static struct gloss gloss_t[8];
+
+static __attribute__((noinline)) const struct gloss *gloss_new(float power)
 {
-    float pc[3], V[3] = { 0, 0, -1 }, nv = 0;
-    mul_row3(pos, (const float (*)[4])&d->m_wv, pc);
-    if (hi->on) {
-        if (hi->local) {
-            float p2;
-            facing(pc, pc, &p2);
-            if (raw(&p2) > 0) {
-                float k = -by_root(&p2);
-                V[0] = pc[0] * k; V[1] = pc[1] * k; V[2] = pc[2] * k;
-            }
-        }
-        facing(nn, V, &nv);
+    static DWORD next;
+    struct gloss *g = &gloss_t[next++ & 7];
+    float half = power * 0.5f, cut2 = powf_(2.0f, -12.0f / half), step = (1 - cut2) * (1.0f / GLOSS);
+    g->power = power;
+    g->half = half;
+    g->steep = half < 1;                /* no line anywhere near 0 */
+    g->cut2 = cut2;
+    g->per = 1 / step;
+    g->low = cut2 / step;
+    float below = 0;                    /* the slope at an entry: from its neighbours */
+    float at = powf_(cut2, half);
+    for (int i = 0; i <= GLOSS; i++) {
+        float above = powf_(cut2 + (float)(i + 1) * step, half);
+        g->t[i][0] = at;
+        g->t[i][1] = i ? (above - below) * 0.5f : above - at;
+        below = at;
+        at = above;
     }
-    for (const struct alight *a = d->alights, *end = a + d->nactive; a < end; a++) {
-        float L[3], f, lv;
-        struct point v;
-        const float *to = a->dir;
-        if (a->type == D3DLIGHT_DIRECTIONAL) {
-            if (!facing(nn, a->dir, &f))
-                continue;
-            v.n1 = f;
-            v.att = 1;
-        } else {
+    return g;
+}
+
+const struct gloss *gloss_of(float power)
+{
+    for (int i = 0; i < 8; i++)
+        if (raw(&gloss_t[i].power) == raw(&power))
+            return &gloss_t[i];
+    return gloss_new(power);
+}
+
+/* The highlight of a light: nl and nv are the normal's products with the
+ * directions to the light and to the viewer, lv that of these two, whose sum
+ * h has the square 2 + 2 lv. by is (n.h / |h|) to the power. 0: nothing
+ * shows, as in most places of a model. */
+struct high { float nl, nv, lv, nh, square, half2, least, guess, at, whole, by; };
+static inline int highlight(struct high *h, const struct gloss *g)
+{
+    static const float two = 2.0f;
+    __asm__ volatile("flds (%0)\n\tfadds 4(%0)\n\tflds 8(%0)\n\tfadd %%st(0)\n\tfxch %%st(1)\n\tfsts 12(%0)\n\tfmul %%st(0)\n\t"
+                     "fxch %%st(1)\n\tfadds %2\n\tfsts 20(%0)\n\tfmuls (%1)\n\tfxch %%st(1)\n\tfstps 16(%0)\n\tfstps 24(%0)"
+                     :: "r"(h), "r"(&g->cut2), "m"(two) : "memory", "st", "st(1)");
+    int i = raw(&h->half2);
+    if (raw(&h->nh) <= 0 || i <= 0 || raw(&h->square) <= raw(&h->least))
+        return 0;
+    *(int __attribute__((may_alias)) *)&h->guess = raw(&part_t[i >> 15 & 255]) - (int)(((DWORD)i >> 23) - 127) * 0x800000;
+    if (!g->steep) {
+        __asm__ volatile("flds 20(%0)\n\tfmuls 28(%0)\n\tfsubrs %2\n\tfmuls 28(%0)\n\tfmuls 16(%0)\n\tfmuls 4(%1)\n\tfsubs 8(%1)\n\t"
+                         "fsts 32(%0)\n\tfadds %3\n\tfstps 36(%0)"
+                         :: "r"(h), "r"(&g->cut2), "m"(two), "m"(round1) : "memory", "st");
+        i = raw(&h->whole) - 0x4B400000;
+        if ((DWORD)i <= GLOSS) {
+            __asm__ volatile("flds 36(%0)\n\tfsubs %2\n\tfsubrs 32(%0)\n\tfmuls 4(%1)\n\tfadds (%1)\n\tfstps 40(%0)"
+                             :: "r"(h), "r"(g->t[i]), "m"(round1) : "memory", "st");
+            return 1;
+        }
+    }
+    h->by = powf_(h->square / h->half2, g->half);       /* also for a normal longer than one */
+    return 1;
+}
+
+/* ------------------------------------------------------------ the lights */
+
+/* The lights where the vertices are, so that no vertex and no normal has to
+ * go through a matrix: a world and view matrix that only turns, moves and
+ * scales evenly by s leaves angles as they are, and distances are s times as
+ * long. A normal's angle to a direction is then its product with the
+ * direction turned back; without NORMALIZENORMALS a normal counts 1/s of its
+ * length (shrink). in_view: the vertices are in camera space already.
+ * Returns 0 when the matrix is not such a one. */
+static int lights_turn(struct device *d, struct shading *q, int in_view)
+{
+    static const float same[3][3] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } }, here[3];
+    const float (*m)[3] = in_view ? same : (const float (*)[3])d->m_nrm;
+    struct alight *a = d->alights, *end = a + d->nactive;
+    q->shrink = 1;
+    if (!q->norm && !q->points && !q->hi.on) {
+        /* directions alone, with normals as they are, go with any matrix */
+        for (; a < end; a++)
+            for (int j = 0; j < 3; j++)
+                facing(m[j], a->dir, &a->to[j]);
+        return 1;
+    }
+    const float *at = in_view ? here : &d->m_wv._41;
+    float s2 = dot3(m[0], m[0]), off = s2 * 1e-5f, s = 1;
+    if (s2 <= 0 || fabsf_(dot3(m[1], m[1]) - s2) > off || fabsf_(dot3(m[2], m[2]) - s2) > off ||
+        fabsf_(dot3(m[0], m[1])) > off || fabsf_(dot3(m[0], m[2])) > off || fabsf_(dot3(m[1], m[2])) > off)
+        return 0;
+    if (fabsf_(s2 - 1) > 2e-6f) {
+        float len = sqrtf_(s2);
+        s = 1 / len;
+        if (!q->norm)
+            q->shrink = len;
+    }
+    for (int j = 0; j < 3; j++)
+        q->eye[j] = q->hi.local ? -dot3(m[j], at) : -m[j][2] * s;
+    for (; a < end; a++) {
+        for (int j = 0; j < 3; j++)
+            a->to[j] = dot3(m[j], a->dir) * s;
+        a->lv = dot3(a->to, q->eye);    /* for a far viewer */
+        if (a->type == D3DLIGHT_DIRECTIONAL)
+            continue;
+        float away[3] = { a->pos[0] - at[0], a->pos[1] - at[1], a->pos[2] - at[2] };
+        for (int j = 0; j < 3; j++)
+            a->at[j] = dot3(m[j], away);
+        a->near2 = a->range2 / (s * s);
+        a->near2 = a->near2 < 3e38f ? a->near2 : 3e38f;
+        a->fade[0] = a->att0;
+        a->fade[1] = a->att1 * s;
+        a->fade[2] = a->att2 * s * s;
+    }
+    return 1;
+}
+
+/* The colours take with them what is the same for all vertices: the
+ * material and 255. No matrix changes them. */
+static void lights_colour(struct device *d, struct shading *q)
+{
+    static const float whole = 255.0f;
+    float md[3], ms[3], ma[3];
+    if (!raw(&root_t[0]))
+        light_tables();
+    mul1(md, q->md, &whole);
+    mul1(ms, q->ms, &whole);
+    mul1(ma, q->ma, &whole);
+    for (int j = 0; j < 3; j++)
+        q->all[j] = q->amb[j];
+    for (struct alight *a = d->alights, *end = a + d->nactive; a < end; a++) {
+        /* what a light that does not fade is divided by goes in too */
+        a->even = !raw(&a->att1) && !raw(&a->att2);
+        float by = a->even && a->type != D3DLIGHT_DIRECTIONAL && a->att0 > 0 ? 1 / a->att0 : 1;
+        for (int j = 0; j < 3; j++) {
+            a->gives[j] = a->diffuse[j] * (q->tint ? 1 : md[j]) * by;
+            if (q->hi.on)
+                a->shines[j] = a->specular[j] * (q->tint > 1 ? 1 : ms[j]) * by;
+            if (a->ambient_on)
+                a->glows[j] = a->ambient[j] * (q->tint > 1 ? 1 : ma[j]) * by;
+            if (a->type == D3DLIGHT_DIRECTIONAL)
+                q->all[j] += a->ambient[j];
+        }
+    }
+    /* what the vertices have where no light shines */
+    for (int j = 0; j < 3; j++)
+        q->dark[j] = q->tint > 1 ? 0 : q->me[j] * whole + ma[j] * q->all[j];
+    q->alpha = to_255(q->md[3]) << 24;
+    if (q->hi.on)
+        q->gloss = gloss_of(q->hi.power);
+}
+
+/* Three colours as whole numbers in the last bits of floats, for 0 to 255
+ * and with 1.5 * 2^23 added, into one number */
+static inline DWORD pack(const float *c)
+{
+    const int zero = 0x4B400000;
+    int r = raw(&c[0]) - zero, g = raw(&c[1]) - zero, b = raw(&c[2]) - zero;
+    if ((DWORD)(r | g | b) > 255) {
+        /* the bits, not the differences: far below zero these overflow */
+        r = raw(&c[0]) < zero ? 0 : r > 255 ? 255 : r;
+        g = raw(&c[1]) < zero ? 0 : g > 255 ? 255 : g;
+        b = raw(&c[2]) < zero ? 0 : b > 255 ? 255 : b;
+    }
+    return (DWORD)(r << 16 | g << 8 | b);
+}
+
+/* a colour of a vertex as three floats, 0 to 255 */
+static inline void bytes3(float o[3], DWORD c)
+{
+    int v[3] = { (int)(c >> 16 & 255), (int)(c >> 8 & 255), (int)(c & 255) };
+    __asm__ volatile("fildl (%1)\n\tfildl 4(%1)\n\tfildl 8(%1)\n\tfxch %%st(2)\n\tfstps (%0)\n\tfstps 4(%0)\n\tfstps 8(%0)"
+                     :: "r"(o), "r"(v) : "memory", "st", "st(1)", "st(2)");
+}
+
+/* a normal of length one, if it is not so already but for less than
+ * 1/65536, which shows in no colour: n, or o */
+static inline const float *unit(const float *n, float *o)
+{
+    float l2;
+    facing(n, n, &l2);
+    if ((DWORD)raw(&l2) - 0x3F7FFF00 <= 0x180 || raw(&l2) <= 0)
+        return n;
+    float k = by_root(&l2);
+    mul1(o, n, &k);
+    return o;
+}
+
+typedef DWORD __attribute__((may_alias)) word;
+#define NEXT(p, by) ((p) = (void *)((BYTE *)(p) + (by)))
+
+/* Directional lights without highlights, the most usual. Vertices in a row
+ * with the same normal and colour (a billboard, a flat wall) are lit once. */
+static inline __attribute__((always_inline)) void light_far(const struct device *d, const struct vsrc *s, DWORD first, DWORD n,
+                                                            struct tlv *t, const struct shading *q, const int tint)
+{
+    static const DWORD none[3];
+    const struct alight *lights = d->alights, *end = lights + d->nactive;
+    const word *b = s->normal ? (const word *)(s->normal + first * s->normal_s) : none;
+    const word *vc = tint ? (const word *)(s->diffuse + first * s->diffuse_s) : NULL;
+    DWORD normal_s = s->normal ? s->normal_s : 0, k0 = ~b[0], k1 = 0, k2 = 0, kc = 0, lit = 0;
+    static const float nothing[3];
+    const float *start = tint ? nothing : q->dark, dark[3] = { q->dark[0] + round1, q->dark[1] + round1, q->dark[2] + round1 };
+    const DWORD unlit = pack(dark);
+    for (; n; n--, t++, NEXT(b, normal_s)) {
+        DWORD c = tint ? *vc : 0;
+        if (b[0] != k0 || b[1] != k1 || b[2] != k2 || (tint && c != kc)) {
+            float sum[3], nn[3], nl[2];
+            const float *p = (const float *)b, *from = start, *gives = NULL;
+            k0 = b[0]; k1 = b[1]; k2 = b[2];
+            if (q->norm)
+                p = unit(p, nn);
+            /* the last light waits in gives and nl[1], to be added with the rounding */
+            for (const struct alight *a = lights; a < end; a++)
+                if (facing(p, a->to, nl)) {
+                    if (gives) {
+                        add_mul1(sum, from, gives, &nl[1]);
+                        from = sum;
+                    }
+                    gives = a->gives;
+                    ((word *)nl)[1] = ((word *)nl)[0];
+                }
+            lit = unlit;
+            if (tint)
+                kc = c;
+            if (gives) {
+                if (tint) {
+                    float vb[3];
+                    bytes3(vb, c);
+                    add_mul1(sum, from, gives, &nl[1]);
+                    colour_mul3(sum, q->dark, vb, sum);
+                } else
+                    colour_mul1(sum, from, gives, &nl[1]);
+                lit = pack(sum);
+            }
+            lit |= tint ? c & 0xFF000000 : q->alpha;
+        }
+        t->diffuse = lit;
+        t->specular = 0xFF000000;
+        if (tint)
+            NEXT(vc, s->diffuse_s);
+    }
+}
+static __attribute__((noinline)) void light_far_plain(const struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *t,
+                                                      const struct shading *q)
+{
+    light_far(d, s, first, n, t, q, 0);
+}
+static __attribute__((noinline)) void light_far_tint(const struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *t,
+                                                     const struct shading *q)
+{
+    light_far(d, s, first, n, t, q, 1);
+}
+
+/* Any lights: one after the other goes through a few vertices, whose sums
+ * wait here. e: the direction to the viewer, nv: the normal's product with it. */
+struct lit { float sum[3], spec[3], glow[3], n[3], e[3], nv; };
+
+static void lit_start(const struct vsrc *s, DWORD first, DWORD n, struct lit *w, const struct shading *q)
+{
+    static const float none[3];
+    const float *b = s->normal ? (const float *)(s->normal + first * s->normal_s) : none;
+    const float *p = (const float *)(s->pos + first * s->pos_s);
+    DWORD normal_s = s->normal ? s->normal_s : 0;
+    int shorter = raw(&q->shrink) != 0x3F800000;
+    for (; n; n--, w++, NEXT(b, normal_s), NEXT(p, s->pos_s)) {
+        const word *dark = (const word *)q->dark;
+        word *o = (word *)w;
+        if (q->tint == 1)
+            o[0] = o[1] = o[2] = 0;
+        else {
+            o[0] = dark[0]; o[1] = dark[1]; o[2] = dark[2];
+        }
+        o[3] = o[4] = o[5] = o[6] = o[7] = o[8] = 0;
+        const float *v = b;
+        if (q->norm)
+            v = unit(v, w->n);
+        else if (shorter) {
+            mul1(w->n, v, &q->shrink);
+            v = w->n;
+        }
+        if (v != w->n) {
+            const word *from = (const word *)v;
+            o[9] = from[0]; o[10] = from[1]; o[11] = from[2];
+        }
+        if (!q->hi.on)
+            continue;
+        const float *e = q->eye;
+        if (q->hi.local) {
+            float l[3], l2;
             __asm__ volatile("flds (%0)\n\tfsubs (%1)\n\tflds 4(%0)\n\tfsubs 4(%1)\n\tflds 8(%0)\n\tfsubs 8(%1)\n\t"
                              "fxch %%st(2)\n\tfstps (%2)\n\tfstps 4(%2)\n\tfstps 8(%2)"
-                             :: "r"(a->pos), "r"(pc), "r"(L) : "memory", "st", "st(1)", "st(2)");
-            __asm__ volatile("flds (%1)\n\tfmuls (%0)\n\tflds 4(%1)\n\tfmuls 4(%0)\n\tflds 8(%1)\n\tfmuls 8(%0)\n\t"
-                             "flds (%1)\n\tfmul %%st(0)\n\tflds 4(%1)\n\tfmul %%st(0)\n\tflds 8(%1)\n\tfmul %%st(0)\n\t"
-                             "fxch %%st(2)\n\tfaddp %%st, %%st(1)\n\tfxch %%st(4)\n\tfaddp %%st, %%st(3)\n\tfaddp %%st, %%st(3)\n\t"
-                             "faddp %%st, %%st(1)\n\tfxch %%st(1)\n\tfstps (%2)\n\tfstps 4(%2)"
-                             :: "r"(nn), "r"(L), "r"(&v) : "memory", "st", "st(1)", "st(2)", "st(3)", "st(4)", "st(5)");
-            if (raw(&v.square) > raw(&a->range2) || raw(&v.angle) <= 0)
-                continue;
-            point_light(&v, &a->att0);
-            f = v.n1 * v.att;
-            to = L;
+                             :: "r"(e), "r"(p), "r"(l) : "memory", "st", "st(1)", "st(2)");
+            if (facing(l, l, &l2)) {
+                float by = by_root(&l2);
+                mul1(w->e, l, &by);
+            } else
+                o[12] = o[13] = o[14] = 0;
+            e = w->e;
         }
-        add_mul1(sum, a->diffuse, &f);
-        if (!hi->on)
+        facing(w->n, e, &w->nv);
+    }
+}
+
+static void lit_direction(const struct alight *a, DWORD n, struct lit *w, const struct shading *q)
+{
+    struct high h;
+    for (; n; n--, w++) {
+        if (!facing(w->n, a->to, &h.nl))
             continue;
-        facing(to, V, &lv);
-        float h2 = 2.0f + 2.0f * (to == L ? lv * v.by : lv), nh = v.n1 + nv;
-        if (raw(&h2) > 0 && raw(&nh) > 0) {
-            float g = shine(&nh, &h2, &hi->power);
-            if (raw(&g)) {
-                g *= v.att;
-                add_mul1(spec, a->specular, &g);
-            }
-        }
+        add_mul1(w->sum, w->sum, a->gives, &h.nl);
+        if (!q->hi.on)
+            continue;
+        h.nv = w->nv;
+        h.lv = a->lv;
+        if (q->hi.local)
+            facing(w->e, a->to, &h.lv);
+        if (highlight(&h, q->gloss))
+            add_mul1(w->spec, w->spec, a->shines, &h.by);
     }
 }
 
-/* to_color; the three at once when all are between 0 and 1 */
-static inline DWORD to_color3(float *c)
+/* how much of a spot light comes to where rho is the cosine of the angle
+ * between its axis and the direction to the vertex */
+static float spot_part(const struct alight *a, float rho)
 {
-    static const float to[2] = { 255.0f, 12582912.0f };
-    const DWORD most = 0x3F7FFFFF;
-    typedef DWORD __attribute__((may_alias)) word;
-    const word *w = (const word *)c;
-    if (w[0] - 1 < most && w[1] - 1 < most && w[2] - 1 < most) {
-        __asm__ volatile("flds (%0)\n\tfmuls (%1)\n\tflds 4(%0)\n\tfmuls (%1)\n\tflds 8(%0)\n\tfmuls (%1)\n\t"
-                         "fxch %%st(2)\n\tfadds 4(%1)\n\tfxch %%st(1)\n\tfadds 4(%1)\n\tfxch %%st(2)\n\tfadds 4(%1)\n\t"
-                         "fxch %%st(1)\n\tfstps (%0)\n\tfstps 8(%0)\n\tfstps 4(%0)"
-                         :: "r"(c), "r"(to) : "memory", "st", "st(1)", "st(2)");
-        return (w[0] & 255) << 16 | (w[1] & 255) << 8 | (w[2] & 255);
-    }
-    return to_color(c[0], c[1], c[2]);
-}
-
-/* The usual vertex: one matrix, directional and point lights or
- * none, linear fog by the depth or none, texture coordinates as given
- * (struct shading, simple). All of the light but the angle is worked out
- * before the loop, and whole numbers are moved while the FPU divides. */
-
-/* Directional lights, and the direction of a far viewer (eye), turned back
- * by the normals' matrix once, so that no normal has to go through it: the
- * angle is the same dot product. Returns whether the matrix leaves the
- * lengths of normals in proportion; *k: by how much it shrinks them. */
-static int turn_lights(const struct device *d, float *k, float eye[3])
-{
-    const float (*m)[3] = (const float (*)[3])d->m_nrm;
-    for (int j = 0; j < 3; j++)
-        eye[j] = -m[j][2];
-    for (int i = 0; i < d->nactive; i++) {
-        struct alight *a = &d->alights[i];
-        for (int j = 0; j < 3; j++)
-            a->back[j] = dot3(m[j], a->dir);
-        a->half2 = 2.0f - 2.0f * a->dir[2];
-    }
-    float s = dot3(m[0], m[0]), off = s * 1e-5f;
-    if (!(s > 0 && fabsf_(dot3(m[1], m[1]) - s) < off && fabsf_(dot3(m[2], m[2]) - s) < off &&
-          fabsf_(dot3(m[0], m[1])) < off && fabsf_(dot3(m[0], m[2])) < off && fabsf_(dot3(m[1], m[2])) < off))
+    if (rho <= a->cos_phi)
         return 0;
-    *k = 1 / sqrtf_(s);
-    return 1;
+    if (rho >= a->cos_theta)
+        return 1;
+    float part = (rho - a->cos_phi) / (a->cos_theta - a->cos_phi);
+    return a->falloff == 1.0f ? part : powf_(part, a->falloff);
 }
 
-/* The vertices a loop of the two below goes through */
-struct walk {
-    const BYTE *pos, *normal, *dif, *spe, *uv0, *uv1;
-    DWORD pos_s, normal_s, dif_s, spe_s, uv0_s, uv1_s;
-};
+/* The vector to a point light, its square and its product with the normal:
+ * keep has the vector stored */
+#define POINT_AT(keep0, keep1, keep2)                                                                                   \
+    __asm__ volatile("flds (%0)\n\tfsubs (%1)\n\tflds 4(%0)\n\tfsubs 4(%1)\n\tflds 8(%0)\n\tfsubs 8(%1)\n\t"                   \
+                     "fld %%st(2)\n\tfmul %%st(0)\n\tfld %%st(2)\n\tfmul %%st(0)\n\tfld %%st(2)\n\tfmul %%st(0)\n\t"           \
+                     "fxch %%st(5)\n\t" keep0 "fmuls (%2)\n\tfxch %%st(4)\n\t" keep1 "fmuls 4(%2)\n\t"                 \
+                     "fxch %%st(3)\n\t" keep2 "fmuls 8(%2)\n\tfxch %%st(1)\n\tfaddp %%st, %%st(2)\n\t"                 \
+                     "fxch %%st(3)\n\tfaddp %%st, %%st(2)\n\tfaddp %%st, %%st(3)\n\tfaddp %%st, %%st(1)\n\t"           \
+                     "fxch %%st(1)\n\tfstps (%3)\n\tfstps 4(%3)"                                                        \
+                     :: "r"(a->at), "r"(p), "r"(w->n), "r"(&v) : "memory", "st", "st(1)", "st(2)", "st(3)", "st(4)", "st(5)")
 
-static struct walk walk_from(const struct vsrc *s, DWORD first)
+static void lit_point(const struct alight *a, const struct vsrc *s, DWORD first, DWORD n, struct lit *w)
 {
-    static const DWORD white = 0xFFFFFFFF, none[3];
-    const BYTE *zero = (const BYTE *)none;
-    struct walk w = { s->pos + first * s->pos_s, zero, (const BYTE *)&white, zero, zero, zero, s->pos_s, 0, 0, 0, 0, 0 };
-    if (s->normal)
-        w.normal = s->normal + first * (w.normal_s = s->normal_s);
-    if (s->diffuse)
-        w.dif = s->diffuse + first * (w.dif_s = s->diffuse_s);
-    if (s->specular)
-        w.spe = s->specular + first * (w.spe_s = s->specular_s);
-    if (s->ntex > 0)
-        w.uv0 = s->tex[0] + first * (w.uv0_s = s->tex_s[0]);
-    if (s->ntex > 1)
-        w.uv1 = s->tex[1] + first * (w.uv1_s = s->tex_s[1]);
-    return w;
-}
-
-/* One vertex's colours, fog and texture coordinates go out, then the next one */
-static inline __attribute__((always_inline)) void put(struct walk *w, const struct shading *q,
-                            const float (*wv)[4], struct tlv *t, DWORD vd, DWORD vs)
-{
-    typedef DWORD __attribute__((may_alias)) word;
-    const word *a = (const word *)w->uv0, *b = (const word *)w->uv1;
-    word *o = (word *)&t->u0;
-    if (q->fog) {
-        const float *p = (const float *)w->pos;
-        float f = q->fog_end - ROW(wv, p[0], p[1], p[2], 2);
-        __asm__ volatile("fdivs %1" : "+t"(f) : "m"(q->fog_range));
-        t->diffuse = vd;
-        o[0] = a[0]; o[1] = a[1]; o[2] = b[0]; o[3] = b[1];
-        t->specular = (vs & 0xFFFFFF) | to_255(f) << 24;
-    } else {
-        t->diffuse = vd;
-        t->specular = vs;
-        o[0] = a[0]; o[1] = a[1]; o[2] = b[0]; o[3] = b[1];
-    }
-    w->pos += w->pos_s; w->normal += w->normal_s; w->dif += w->dif_s; w->spe += w->spe_s;
-    w->uv0 += w->uv0_s; w->uv1 += w->uv1_s;
-}
-
-/* The colour the lights leave where none shines, times by */
-static void dark_side(float dark[3], const struct device *d, const struct shading *q, float by)
-{
-    for (int j = 0; j < 3; j++) {
-        float a = q->amb[j];
-        for (int i = 0; i < d->nactive; i++)
-            if (d->alights[i].ambient_on)
-                a += d->alights[i].ambient[j];
-        dark[j] = (q->me[j] + q->ma[j] * a) * by;
+    const float *p = (const float *)(s->pos + first * s->pos_s);
+    int near2 = raw(&a->near2);
+    for (; n; n--, w++, NEXT(p, s->pos_s)) {
+        struct point v;
+        POINT_AT("", "", "");
+        if (raw(&v.square) > near2 || raw(&v.angle) <= 0)
+            continue;
+        if (a->even) {
+            point_even(&v);
+            add_mul1(w->sum, w->sum, a->gives, &v.n1);
+        } else {
+            point_light(&v, a->fade);
+            float f = v.n1 * v.att;
+            add_mul1(w->sum, w->sum, a->gives, &f);
+        }
     }
 }
 
-/* Directional lights only. Vertices in a row with the same normal and
- * colours (a billboard, a flat wall) are lit once, unless a viewer nearby
- * sees highlights. The viewer is turned back like the lights then, which
- * needs normals in proportion: 0 when they are not, and nothing is done. */
-static __attribute__((noinline)) int shade_far(const struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *t,
-                     struct shading *q)
+/* the same for a spot light, one with an ambient colour, or highlights */
+static void lit_place(const struct alight *a, const struct vsrc *s, DWORD first, DWORD n, struct lit *w, const struct shading *q)
 {
-    typedef DWORD __attribute__((may_alias)) word;
-    static const float round = 12582912.0f;
-    const int zero = 0x4B400000;        /* its bits: a colour is added at their end */
-    const struct alight *lights = d->alights, *end = lights + (s->normal ? d->nactive : 0);
-    struct walk w = walk_from(s, first);
-    float dark[3], full[3], eye[3], even = 1, shrink = 1, stretch = 1, by = 0;
-    int near_ = q->hi.on && q->hi.local, proportional = turn_lights(d, &even, eye), known = 0, coloured = q->from_v1 | q->from_v2;
-    DWORD k0 = 0, k1 = 0, k2 = 0, kd = 0, ks = 0, lit = 0, gloss = 0xFF000000, alpha = to_255(q->md[3]) << 24;
-    if (near_) {
-        if (!proportional)
-            return 0;
-        const float *at = &d->m_wv._41;
-        for (int j = 0; j < 3; j++)     /* where the viewer is among the vertices */
-            eye[j] = -dot3((const float *)d->m_nrm + 3 * j, at);
-        shrink = even;
-        stretch = 1 / even;
+    const float *p = (const float *)(s->pos + first * s->pos_s);
+    for (; n; n--, w++, NEXT(p, s->pos_s)) {
+        struct { struct point v; float l[3]; } u;
+#define v u.v
+        POINT_AT("fsts 28(%3)\n\t", "fsts 32(%3)\n\t", "fsts 36(%3)\n\t");
+        if (raw(&v.square) > raw(&a->near2) || (raw(&v.angle) <= 0 && !a->ambient_on))
+            continue;
+        if (raw(&v.square) > 0)
+            point_light(&v, a->fade);
+        else {                          /* the light is in the vertex */
+            v.by = v.n1 = 0;
+            v.att = a->fade[0] > 0 ? 1 / a->fade[0] : 1;
+        }
+        if (a->even)
+            v.att = 1;
+        float lp;
+        if (a->type == D3DLIGHT_SPOT) {
+            facing(u.l, a->to, &lp);
+            float part = spot_part(a, lp * v.by);
+            if (!raw(&part))
+                continue;
+            v.att *= part;
+        }
+        if (a->ambient_on)
+            add_mul1(w->glow, w->glow, a->glows, &v.att);
+        if (raw(&v.n1) <= 0)
+            continue;
+        float f = v.n1 * v.att;
+        add_mul1(w->sum, w->sum, a->gives, &f);
+        if (!q->hi.on)
+            continue;
+        facing(u.l, q->hi.local ? w->e : q->eye, &lp);
+        struct high h = { .nl = v.n1, .nv = w->nv, .lv = lp * v.by };
+        if (highlight(&h, q->gloss)) {
+            h.by *= v.att;
+            add_mul1(w->spec, w->spec, a->shines, &h.by);
+        }
+#undef v
     }
-    dark_side(dark, d, q, 255.0f);
-    for (int j = 0; j < 3; j++)
-        full[j] = q->md[j] * 255.0f;
-    if (!q->norm)
-        even = 1;
-    if (q->hi.on && !raw(&root_t[0]))
-        light_tables();
-    for (struct tlv *e = t + n; t < e; t++) {
-        const word *b = (const word *)w.normal;
-        if (coloured) {
-            DWORD vd = *(const word *)w.dif, vs = *(const word *)w.spe;
-            if (!known || (q->from_v1 && vd != kd) || (q->from_v2 && vs != ks)) {
-                known = 0;
-                kd = vd; ks = vs;
-                if (q->from_v1)
-                    unpack(vd, q->cd);
-                if (q->from_v2)
-                    unpack(vs, q->cs);
-                dark_side(dark, d, q, 255.0f);
+}
+
+/* the sums become colours */
+static void lit_colours(const struct vsrc *s, DWORD k, DWORD n, struct lit *w, struct tlv *t, struct shading *q)
+{
+    for (; n; n--, k++, w++, t++) {
+        DWORD c = q->tint && s->diffuse ? rd32(s->diffuse + k * s->diffuse_s) : 0xFFFFFFFF;
+        float o[3];
+        DWORD alpha = q->alpha, high = 0xFF000000;
+        if (q->tint > 1) {
+            unpack(c, q->cd);
+            unpack(s->specular ? rd32(s->specular + k * s->specular_s) : 0, q->cs);
+            for (int j = 0; j < 3; j++) {
+                o[j] = (q->me[j] + q->ma[j] * (q->all[j] + w->glow[j]) + q->md[j] * w->sum[j]) * 255.0f + round1;
+                w->spec[j] *= q->ms[j] * 255.0f;
+            }
+            alpha = to_255(q->md[3]) << 24;
+        } else {
+            if (q->tint) {
+                float vb[3];
+                bytes3(vb, c);
+                add_mul3(o, q->dark, vb, w->sum);
+                alpha = c & 0xFF000000;
+            } else {
+                o[0] = w->sum[0]; o[1] = w->sum[1]; o[2] = w->sum[2];
+            }
+            if (q->glow) {
+                o[0] += w->glow[0]; o[1] += w->glow[1]; o[2] += w->glow[2];
+            }
+            o[0] += round1; o[1] += round1; o[2] += round1;
+        }
+        t->diffuse = pack(o) | alpha;
+        if (q->hi.on) {
+            o[0] = w->spec[0] + round1; o[1] = w->spec[1] + round1; o[2] = w->spec[2] + round1;
+            high |= pack(o);
+        }
+        t->specular = high;
+    }
+}
+
+/* The way to the viewer and the first light together: the root for the
+ * vector's length is one long chain of products, each waiting for the last,
+ * and the products of the light with the normal and the vector fit between.
+ * v as for point_even; two gets both products, the second by the length. */
+static inline void eye_and_light(struct point *v, const float *l, const float *n, const float *to, float *two)
+{
+    static const float k[2] = { 0.5f, 1.5f };
+    v->guess.i = root_guess(&v->square);
+    __asm__ volatile("flds 8(%0)\n\tfmul %%st(0)\n\tflds (%2)\n\tfmuls (%3)\n\tflds 4(%2)\n\tfmuls 4(%3)\n\t"
+                     "fxch %%st(2)\n\tfmuls (%0)\n\tflds 8(%2)\n\tfmuls 8(%3)\n\tflds (%1)\n\tfmuls (%3)\n\t"
+                     "fxch %%st(2)\n\tfmuls %5\n\tfxch %%st(4)\n\tfaddp %%st, %%st(3)\n\tflds 4(%1)\n\tfmuls 4(%3)\n\t"
+                     "fxch %%st(4)\n\tfsubrs %6\n\tflds 8(%1)\n\tfmuls 8(%3)\n\tfxch %%st(2)\n\tfaddp %%st, %%st(4)\n\t"
+                     "fmuls 8(%0)\n\tfxch %%st(4)\n\tfaddp %%st, %%st(2)\n\tfxch %%st(2)\n\tfstps (%4)\n\tfaddp %%st, %%st(1)\n\t"
+                     "fxch %%st(1)\n\tfsts 12(%0)\n\tfmul %%st, %%st(1)\n\tfmuls 4(%0)\n\tfxch %%st(1)\n\tfstps 4(%4)\n\tfstps 16(%0)"
+                     :: "r"(v), "r"(l), "r"(n), "r"(to), "r"(two), "m"(k[0]), "m"(k[1])
+                     : "memory", "st", "st(1)", "st(2)", "st(3)", "st(4)", "st(5)");
+}
+
+/* Directional lights with highlights, one vertex after the other */
+static __attribute__((noinline)) void light_high(const struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *t,
+                                                 const struct shading *q)
+{
+    static const float none[3];
+    const struct alight *lights = d->alights, *end = lights + d->nactive;
+    const float *b = s->normal ? (const float *)(s->normal + first * s->normal_s) : none;
+    const float *p = (const float *)(s->pos + first * s->pos_s);
+    const word *vc = q->tint && s->diffuse ? (const word *)(s->diffuse + first * s->diffuse_s) : NULL;
+    DWORD normal_s = s->normal ? s->normal_s : 0;
+    int shorter = raw(&q->shrink) != 0x3F800000;
+    const float *start = q->tint ? none : q->dark, dark[3] = { q->dark[0] + round1, q->dark[1] + round1, q->dark[2] + round1 };
+    const DWORD unlit = pack(dark);
+    for (; n; n--, t++, NEXT(b, normal_s), NEXT(p, s->pos_s)) {
+        struct { struct point v; float l[3]; } u;
+        struct high h;
+        float nn[3], sum[3], spec[3], nl, last, first_two[2];
+        /* the last light, and its highlight, wait to be added with the rounding */
+        const float *from = start, *gives = NULL, *high = none, *shines = NULL, *normal = b;
+        if (q->norm)
+            normal = unit(b, nn);
+        else if (shorter) {
+            mul1(nn, b, &q->shrink);
+            normal = nn;
+        }
+        if (q->hi.local) {
+#define v u.v
+            const struct { float at[3]; } *a = (const void *)q->eye;
+            const struct { const float *n; } to = { normal }, *w = &to;
+            POINT_AT("fsts 28(%3)\n\t", "fsts 32(%3)\n\t", "fsts 36(%3)\n\t");
+            if (raw(&v.square) > 0)
+                eye_and_light(&v, u.l, normal, lights->to, first_two);
+            else {
+                v.by = v.n1 = first_two[1] = 0;
+                facing(normal, lights->to, first_two);
+            }
+            h.nv = v.n1;
+#undef v
+        } else
+            facing(normal, q->eye, &h.nv);
+        for (const struct alight *a = lights; a < end; a++) {
+            int again = q->hi.local && a == lights;     /* from eye_and_light */
+            const word *is = again ? (const word *)first_two : (const word *)&nl;
+            if (!again)
+                facing(normal, a->to, &nl);
+            if (raw(is) <= 0)
+                continue;
+            if (gives) {
+                add_mul1(sum, from, gives, &last);
+                from = sum;
+            }
+            gives = a->gives;
+            *(word *)&h.nl = *(word *)&last = is[0];
+            *(word *)&h.lv = again ? is[1] : *(const word *)&a->lv;
+            if (q->hi.local && !again) {
+                facing(u.l, a->to, &h.lv);
+                h.lv *= u.v.by;
+            }
+            if (shines) {               /* h.by is the light's before */
+                add_mul1(spec, high, shines, &h.by);
+                high = spec;
+                shines = NULL;
+            }
+            if (highlight(&h, q->gloss))
+                shines = a->shines;
+        }
+        DWORD c = vc ? *vc : 0xFFFFFFFF, lit = unlit, shine = 0xFF000000;
+        if (vc)
+            NEXT(vc, s->diffuse_s);
+        if (gives && vc) {
+            float vb[3];
+            bytes3(vb, c);
+            add_mul1(sum, from, gives, &last);
+            colour_mul3(sum, q->dark, vb, sum);
+            lit = pack(sum);
+        } else if (gives) {
+            colour_mul1(sum, from, gives, &last);
+            lit = pack(sum);
+        }
+        if (shines) {
+            colour_mul1(spec, high, shines, &h.by);
+            shine |= pack(spec);
+        } else if (high == spec) {
+            for (int j = 0; j < 3; j++)
+                spec[j] += round1;
+            shine |= pack(spec);
+        }
+        t->diffuse = lit | (vc ? c & 0xFF000000 : q->alpha);
+        t->specular = shine;
+    }
+}
+#undef POINT_AT
+
+/* s: the vertices where the lights are (lights_turn) */
+static void light_x87(const struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *t, struct shading *q)
+{
+    if (!q->points && q->tint < 2) {
+        if (q->hi.on && d->nactive)
+            light_high(d, s, first, n, t, q);
+        else if (q->tint && s->diffuse)
+            light_far_tint(d, s, first, n, t, q);
+        else
+            light_far_plain(d, s, first, n, t, q);
+        return;
+    }
+    struct lit w[AT_ONCE];
+    for (DWORD part; n; n -= part, first += part, t += part) {
+        part = n < AT_ONCE ? n : AT_ONCE;
+        lit_start(s, first, part, w, q);
+        for (const struct alight *a = d->alights, *end = a + d->nactive; a < end; a++)
+            if (a->type == D3DLIGHT_DIRECTIONAL)
+                lit_direction(a, part, w, q);
+            else if (a->type == D3DLIGHT_POINT && !q->hi.on && !a->ambient_on)
+                lit_point(a, s, first, part, w);
+            else
+                lit_place(a, s, first, part, w, q);
+        lit_colours(s, first, part, w, t, q);
+    }
+}
+
+/* ------------------------------------------ fog and texture coordinates */
+
+/* The fog goes into the specular colour's alpha. It is linear by the depth
+ * mostly: one product, from 0 to 255. s: as the program gave it, or in
+ * camera space (in_view) */
+static inline void fog_put(struct tlv *t, const float *f)
+{
+    int i = raw(f) - 0x4B400000;
+    if ((DWORD)i > 255)
+        i = raw(f) < 0x4B400000 ? 0 : 255;
+    ((BYTE *)&t->specular)[3] = (BYTE)i;
+}
+
+static __attribute__((noinline)) void fog_shade(const struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *t,
+                                                const struct shading *q, int in_view)
+{
+    const float *p = (const float *)(s->pos + first * s->pos_s);
+    const float (*m)[4] = (const float (*)[4])&d->m_wv;
+    float k[5];
+    if (q->fog_linear && !q->range_fog) {
+        for (int i = 0; i < 3; i++)
+            k[i] = -(in_view ? (float)(i == 2) : m[i][2]) * q->fog_by;
+        k[3] = (q->fog_end - (in_view ? 0 : m[3][2])) * q->fog_by;
+        k[4] = round1;
+        if (cpu_sse && n > 1) {
+            fog_sse((const BYTE *)p, s->pos_s, n, t, k);
+            return;
+        }
+        for (; n; n--, t++, NEXT(p, s->pos_s)) {
+            float f;
+            __asm__ volatile("flds (%0)\n\tfmuls (%1)\n\tflds 4(%0)\n\tfmuls 4(%1)\n\tflds 8(%0)\n\tfmuls 8(%1)\n\t"
+                             "fxch %%st(2)\n\tfaddp %%st, %%st(1)\n\tfaddp %%st, %%st(1)\n\tfadds 12(%1)\n\tfadds 16(%1)\n\tfstps (%2)"
+                             :: "r"(p), "r"(k), "r"(&f) : "memory", "st", "st(1)", "st(2)");
+            fog_put(t, &f);
+        }
+        return;
+    }
+    DWORD mode = d->rs[D3DRENDERSTATE_FOGVERTEXMODE];
+    for (; n; n--, t++, NEXT(p, s->pos_s)) {
+        float pc[3], dist, f;
+        const float *v = p;
+        if (!in_view) {
+            mul_row3(p, m, pc);
+            v = pc;
+        }
+        dist = v[2];
+        if (q->range_fog)
+            dist = sqrtf_(dot3(v, v));
+        f = q->fog_linear ? (q->fog_end - dist) * q->fog_by
+                          : fog_factor(mode, q->fog_start, q->fog_end, q->fog_dens, dist) * 255.0f;
+        f += round1;
+        fog_put(t, &f);
+    }
+}
+
+/* Coordinates through a texture matrix, or generated; view: the vertices in
+ * camera space, with normals of length one, when a stage asks for them */
+static __attribute__((noinline)) void sets_shade(const struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *t,
+                                                 const struct shading *q, const struct vsrc *view)
+{
+    static const float none[3];
+    for (DWORD k = 0; k < n; k++, t++) {
+        const float *pc = view ? (const float *)(view->pos + k * view->pos_s) : none;
+        const float *nn = view && view->normal ? (const float *)(view->normal + k * view->normal_s) : none;
+        texout_vertex(&q->to[0], s, first + k, pc, nn, q->hi.local, &t->u0, &t->v0);
+        texout_vertex(&q->to[1], s, first + k, pc, nn, q->hi.local, &t->u1, &t->v1);
+    }
+}
+
+/* A few vertices in camera space: for world and view matrices that change
+ * angles, for several of them, and for generated texture coordinates */
+struct in_view { float pos[3], n[3], unit[3]; };
+
+static void to_view(const struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct in_view *o, int made)
+{
+    for (DWORD k = first; n; n--, k++, o++) {
+        const float *p = (const float *)(s->pos + k * s->pos_s), *b = s->normal ? (const float *)(s->normal + k * s->normal_s) : NULL;
+        o->n[0] = o->n[1] = o->n[2] = 0;
+        if (d->nblend > 1) {
+            float bw[4];
+            blend_position(d, s, p, o->pos, bw);
+            for (int m = 0; b && m < d->nblend; m++)
                 for (int j = 0; j < 3; j++)
-                    full[j] = q->md[j] * 255.0f;
-                alpha = to_255(q->md[3]) << 24;
-            }
+                    o->n[j] += bw[m] * (b[0] * d->m_nrmn[m][0][j] + b[1] * d->m_nrmn[m][1][j] + b[2] * d->m_nrmn[m][2][j]);
+        } else {
+            mul_row3(p, (const float (*)[4])&d->m_wv, o->pos);
+            if (b)
+                mul_normal(b, (const float (*)[3])d->m_nrm, o->n);
         }
-        if (near_ | !known || b[0] != k0 || b[1] != k1 || b[2] != k2) {
-            const float *p = (const float *)w.normal, *v = p;
-            float sum[3] = { 0, 0, 0 }, spec[3] = { 0, 0, 0 }, nn[3], c[3], nl, nv, l2, k = even, to_eye[3];
-            known = 1;
-            k0 = b[0]; k1 = b[1]; k2 = b[2];
-            if (q->norm) {
-                if (!proportional) {
-                    mul_normal(p, d->m_nrm, nn);
-                    v = nn;
-                }
-                facing(v, v, &l2);
-                /* a length that is off by less than 1/65536 shows in no colour */
-                if ((DWORD)raw(&l2) - 0x3F7FFF00 > 0x180 && raw(&l2) > 0)
-                    k /= sqrtf_(l2);
-            }
-            if (near_) {
-                const float *at = (const float *)w.pos;
-                to_eye[0] = eye[0] - at[0]; to_eye[1] = eye[1] - at[1]; to_eye[2] = eye[2] - at[2];
-                facing(to_eye, to_eye, &l2);
-                by = raw(&l2) > 0 ? by_root(&l2) : 0;
-                facing(p, to_eye, &nv);
-                nv *= k * stretch * by;
-                by *= shrink;
-            } else if (q->hi.on) {
-                facing(p, eye, &nv);
-                nv *= k;
-            }
-            for (const struct alight *a = lights; a < end; a++) {
-                if (!facing(p, a->back, &nl))
-                    continue;
-                nl *= k;
-                add_mul1(sum, a->diffuse, &nl);
-                if (!q->hi.on)
-                    continue;
-                float half2 = a->half2;
-                if (near_) {
-                    facing(a->back, to_eye, &half2);
-                    half2 = 2.0f + 2.0f * half2 * by;
-                }
-                nl += nv;
-                if (raw(&half2) > 0 && raw(&nl) > 0) {
-                    float g = shine(&nl, &half2, &q->hi.power);
-                    if (raw(&g))
-                        add_mul1(spec, a->specular, &g);
-                }
-            }
-            /* c = dark + full * sum, as whole numbers */
-            __asm__ volatile("flds (%2)\n\tfmuls (%3)\n\tflds 4(%2)\n\tfmuls 4(%3)\n\tflds 8(%2)\n\tfmuls 8(%3)\n\t"
-                             "fxch %%st(2)\n\tfadds (%1)\n\tfxch %%st(1)\n\tfadds 4(%1)\n\tfxch %%st(2)\n\tfadds 8(%1)\n\t"
-                             "fxch %%st(1)\n\tfadds (%4)\n\tfxch %%st(2)\n\tfadds (%4)\n\tfxch %%st(1)\n\tfadds (%4)\n\t"
-                             "fxch %%st(2)\n\tfstps (%0)\n\tfstps 4(%0)\n\tfstps 8(%0)"
-                             :: "r"(c), "r"(dark), "r"(full), "r"(sum), "r"(&round) : "memory", "st", "st(1)", "st(2)");
-            int cr = raw(&c[0]) - zero, cg = raw(&c[1]) - zero, cb = raw(&c[2]) - zero;
-            if ((DWORD)(cr | cg | cb) > 255) {
-                /* the bits, not the differences: far below zero these overflow */
-                cr = raw(&c[0]) < zero ? 0 : cr > 255 ? 255 : cr;
-                cg = raw(&c[1]) < zero ? 0 : cg > 255 ? 255 : cg;
-                cb = raw(&c[2]) < zero ? 0 : cb > 255 ? 255 : cb;
-            }
-            lit = (DWORD)(cr << 16 | cg << 8 | cb) | alpha;
-            if (q->hi.on) {
-                spec[0] *= q->ms[0]; spec[1] *= q->ms[1]; spec[2] *= q->ms[2];
-                gloss = to_color3(spec) | 0xFF000000;
-            }
+        if (made) {
+            o->unit[0] = o->unit[1] = o->unit[2] = 0;
+            to_length(o->unit, o->n, 1);
         }
-        put(&w, q, (const float (*)[4])&d->m_wv, t, lit, gloss);
-    }
-    return 1;
-}
-
-/* Point lights, highlights that shade_far does not do, or no light at all */
-static __attribute__((noinline)) void shade_near(const struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *t,
-                     struct shading *q)
-{
-    typedef DWORD __attribute__((may_alias)) word;
-    struct walk w = walk_from(s, first);
-    DWORD alpha = to_255(q->md[3]) << 24;
-    float base[3];
-    if (q->light) {
-        if (!raw(&root_t[0]))
-            light_tables();
-        dark_side(base, d, q, 1);
-    }
-    for (struct tlv *e = t + n; t < e; t++) {
-        DWORD vd = *(const word *)w.dif, vs = *(const word *)w.spe;
-        if (q->light) {
-            float nn[3] = { 0, 0, 0 }, sum[3] = { 0, 0, 0 }, spec[3] = { 0, 0, 0 }, c[3];
-            if (s->normal) {
-                mul_normal((const float *)w.normal, d->m_nrm, nn);
-                if (q->norm)
-                    unit_normal(nn);
-            }
-            add_lights(sum, spec, d, (const float *)w.pos, nn, &q->hi);
-            if (q->from_v1)
-                unpack(vd, q->cd);
-            if (q->from_v2)
-                unpack(vs, q->cs);
-            if (q->from_v1 | q->from_v2) {
-                dark_side(base, d, q, 1);
-                alpha = to_255(q->md[3]) << 24;
-            }
-            add_mul3(c, base, q->md, sum);
-            vd = to_color3(c) | alpha;
-            vs = 0xFF000000;
-            if (q->hi.on) {
-                c[0] = q->ms[0] * spec[0]; c[1] = q->ms[1] * spec[1]; c[2] = q->ms[2] * spec[2];
-                vs |= to_color3(c);
-            }
-        } else if (!s->specular)
-            vs = 0;
-        put(&w, q, (const float (*)[4])&d->m_wv, t, vd, vs);
     }
 }
 
@@ -704,6 +966,7 @@ static void shading_from_states(struct device *d, const struct vsrc *s, int ligh
 {
     struct shading *q = &d->shade;
     const DWORD *rs = d->rs;
+    d->turned = d->coloured = 0;
     q->fvf = s->fvf;
     q->light = light;
     q->tneed = texout_setup(d, s, q->to);
@@ -722,111 +985,128 @@ static void shading_from_states(struct device *d, const struct vsrc *s, int ligh
     q->fog_end = as_float(rs[D3DRENDERSTATE_FOGEND]);
     q->fog_dens = as_float(rs[D3DRENDERSTATE_FOGDENSITY]);
     q->fog_linear = rs[D3DRENDERSTATE_FOGVERTEXMODE] == D3DFOG_LINEAR && q->fog_end != q->fog_start;
-    q->fog_range = q->fog_end - q->fog_start;
+    q->fog_by = 255.0f / (q->fog_linear ? q->fog_end - q->fog_start : 1);
 
     /* material sources */
     int cv = rs[D3DRENDERSTATE_COLORVERTEX] && d->ver == 7;        /* before DirectX 7 lit vertices take the material only */
     q->from_v1 = q->from_v2 = 0;
 #define FROM(state, part) material_source(cv ? (int)rs[state] : 0, s, &d->mat.part, q->cd, q->cs, &q->from_v1, &q->from_v2)
     q->md = FROM(D3DRENDERSTATE_DIFFUSEMATERIALSOURCE, diffuse);
-    q->ms = FROM(D3DRENDERSTATE_SPECULARMATERIALSOURCE, specular);
+    q->hi = (struct shiny){ d->mat.power, light && rs[D3DRENDERSTATE_SPECULARENABLE] && d->mat.power > 0,
+                            rs[D3DRENDERSTATE_LOCALVIEWER] != 0 };
+    /* without highlights the vertices' second colour, the usual source, is not looked at */
+    q->ms = q->hi.on ? FROM(D3DRENDERSTATE_SPECULARMATERIALSOURCE, specular) : &d->mat.specular.r;
     q->ma = FROM(D3DRENDERSTATE_AMBIENTMATERIALSOURCE, ambient);
     q->me = FROM(D3DRENDERSTATE_EMISSIVEMATERIALSOURCE, emissive);
 #undef FROM
-    q->hi = (struct shiny){ d->mat.power, light && rs[D3DRENDERSTATE_SPECULARENABLE] && d->mat.power > 0,
-                            rs[D3DRENDERSTATE_LOCALVIEWER] != 0 };
     q->norm = rs[D3DRENDERSTATE_NORMALIZENORMALS] != 0;
     unpack(rs[D3DRENDERSTATE_AMBIENT], q->amb);
     if (d->drv->color_model == D3DCOLOR_MONO)
         mono3(q->amb);
 
-    int easy = 1;
-    q->points = 0;
+    q->tint = !(q->from_v1 | q->from_v2) ? 0 :
+              q->md == q->cd && q->ma == &d->mat.ambient.r && q->me == &d->mat.emissive.r && q->ms == &d->mat.specular.r ? 1 : 2;
+    q->points = q->glow = 0;
     for (int i = 0; light && i < d->nactive; i++)
         if (d->alights[i].type != D3DLIGHT_DIRECTIONAL) {
             q->points = 1;
-            easy &= d->alights[i].type == D3DLIGHT_POINT && !d->alights[i].ambient_on;
+            q->glow |= d->alights[i].ambient_on;
         }
-    q->simple = q->plain_tex && !q->tneed && easy && (!q->fog || (q->fog_linear && !q->range_fog));
-}
 
-/* Any vertex */
-static __attribute__((noinline)) void shade_any(const struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *t,
-                     struct shading *q)
-{
-    const float (*wv)[4] = (const float (*)[4])&d->m_wv;
-    const float *md = q->md, *ma = q->ma, *me = q->me, *ms = q->ms, *amb = q->amb;
-    int nb = d->nblend, light = q->light, need_pc = q->fog || q->tneed || nb > 1 || q->points || (q->hi.on && q->hi.local);
-    DWORD alpha = to_255(md[3]) << 24;  /* unless it is the vertex's */
-    int need_n = (light || (q->tneed & 2)) && s->normal;
-    float pc[3] = { 0, 0, 0 }, nn[3] = { 0, 0, 0 }, bw[4];
-    for (DWORD k = first; k < first + n; k++, t++) {
-        DWORD vd = s->diffuse ? rd32(s->diffuse + k * s->diffuse_s) : 0xFFFFFFFF;
-        DWORD vs = s->specular ? rd32(s->specular + k * s->specular_s) : 0;
-        if (need_pc) {
-            const float *p = (const float *)(s->pos + k * s->pos_s);
-            if (nb > 1)
-                blend_position(d, s, p, pc, bw);
-            else
-                mul_row3(p, wv, pc);
-        }
-        if (need_n) {
-            const float *p = (const float *)(s->normal + k * s->normal_s);
-            if (nb > 1) {
-                nn[0] = nn[1] = nn[2] = 0;
-                for (int b = 0; b < nb; b++)
-                    for (int j = 0; j < 3; j++)
-                        nn[j] += bw[b] * (p[0] * d->m_nrmn[b][0][j] + p[1] * d->m_nrmn[b][1][j] +
-                                          p[2] * d->m_nrmn[b][2][j]);
-            } else
-                mul_normal(p, d->m_nrm, nn);
-            if (q->norm || (q->tneed & 2))
-                unit_normal(nn);
-        }
-        if (light) {
-            if (q->from_v1)
-                unpack(vd, q->cd);
-            if (q->from_v2)
-                unpack(vs, q->cs);
-            float view[3] = { 0, 0, -1 };
-            if (q->hi.on && q->hi.local)
-                to_length(view, pc, -1);
-            struct sums l;
-            light_vertex(d, pc, nn, view, q->hi.on, &l);
-            float r = me[0] + ma[0] * (amb[0] + l.a[0]) + md[0] * l.d[0];
-            float g = me[1] + ma[1] * (amb[1] + l.a[1]) + md[1] * l.d[1];
-            float b = me[2] + ma[2] * (amb[2] + l.a[2]) + md[2] * l.d[2];
-            vd = to_color(r, g, b) | (md == &d->mat.diffuse.r ? alpha : to_255(md[3]) << 24);
-            vs = q->hi.on ? to_color(ms[0] * l.s[0], ms[1] * l.s[1], ms[2] * l.s[2]) | 0xFF000000 : 0xFF000000;
-        } else if (!s->specular)
-            vs = 0;                     /* also where the fog is not from here */
-        if (q->fog) {
-            float dist = q->range_fog ? sqrtf_(dot3(pc, pc)) : pc[2];
-            float f = q->fog_linear ? (q->fog_end - dist) / q->fog_range
-                                    : fog_factor(d->rs[D3DRENDERSTATE_FOGVERTEXMODE], q->fog_start, q->fog_end, q->fog_dens, dist);
-            vs = (vs & 0xFFFFFF) | to_255(f) << 24;
-        }
-        t->diffuse = vd;
-        t->specular = vs;
-        if (q->sets_as_given)
-            plain_uv(t, s, k);
-        else {
-            texout_vertex(&q->to[0], s, k, pc, nn, q->hi.local, &t->u0, &t->v0);
-            texout_vertex(&q->to[1], s, k, pc, nn, q->hi.local, &t->u1, &t->v1);
-        }
+    /* what geom.c can copy on its way */
+    q->carry = 0;
+    if (q->plain_tex && s->ntex && d->nblend < 2) {
+        q->carry = CARRY_UV0 | (s->ntex > 1 ? CARRY_UV1 : 0);
+        if (!light && s->diffuse)
+            q->carry |= CARRY_DIFFUSE | (s->specular ? CARRY_SPECULAR : 0);
     }
 }
 
-/* Colours, fog and texture coordinates */
-static void shade_single(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *t, int light)
+int geom_shading(struct device *d, const struct vsrc *s, int light)
 {
     struct shading *q = &d->shade;
     if (q->fvf != s->fvf || q->light != light)
         shading_from_states(d, s, light);
-    if (!q->simple || d->nblend > 1)
-        shade_any(d, s, first, n, t, q);
-    else if (!light || q->points || !shade_far(d, s, first, n, t, q))
-        shade_near(d, s, first, n, t, q);
+    DWORD by = s->pos_s;
+    q->carried = q->carry && s->tex_s[0] == by && (!(q->carry & CARRY_UV1) || s->tex_s[1] == by) &&
+                 (!(q->carry & CARRY_DIFFUSE) || s->diffuse_s == by) && (!(q->carry & CARRY_SPECULAR) || s->specular_s == by)
+                 ? q->carry : 0;
+    return q->carried;
+}
+
+/* the colours of vertices without light, and the coordinates as they are,
+ * where geom.c has not copied them */
+static __attribute__((noinline)) void copy_rest(const struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *t,
+                                                int colours, int sets)
+{
+    for (DWORD k = first; n; n--, k++, t++) {
+        if (colours) {
+            t->diffuse = s->diffuse ? rd32(s->diffuse + k * s->diffuse_s) : 0xFFFFFFFF;
+            t->specular = s->specular ? rd32(s->specular + k * s->specular_s) : 0;
+        }
+        if (sets)
+            plain_uv(t, s, k);
+    }
+}
+
+static void light(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *t)
+{
+    (cpu_sse && d->shade.tint < 2 && n > 1 ? light_sse : light_x87)(d, s, first, n, t, &d->shade);
+}
+
+/* Colours, fog and texture coordinates, but for what geom_transform has
+ * copied for the same vertices */
+static void shade_single(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *t, int lit)
+{
+    struct shading *q = &d->shade;
+    int colours = !lit && !(q->carried & CARRY_DIFFUSE), sets = q->sets_as_given && !(q->carried & CARRY_UV0);
+    if (colours || sets)
+        copy_rest(d, s, first, n, t, colours, sets);
+    if (!d->normals && (lit || q->tneed))
+        normals_update(d);
+    if (lit && !d->coloured) {
+        lights_colour(d, q);
+        d->coloured = 1;
+    }
+    if (lit && !d->turned)
+        d->turned = d->nblend < 2 && lights_turn(d, q, 0) ? 1 : 1 + lights_turn(d, q, 1);
+    int view = (lit && d->turned == 2) || (q->fog && d->nblend > 1), made = !q->sets_as_given;
+    if (!view && !(made && q->tneed)) {
+        if (lit)
+            light(d, s, first, n, t);
+        if (made)
+            sets_shade(d, s, first, n, t, q, NULL);
+        if (q->fog)
+            fog_shade(d, s, first, n, t, q, 0);
+        return;
+    }
+    struct in_view o[AT_ONCE];
+    struct vsrc v = *s, u;
+    v.pos = (const BYTE *)o->pos;
+    v.pos_s = v.normal_s = sizeof *o;
+    if (s->normal)
+        v.normal = (const BYTE *)o->n;
+    u = v;
+    if (s->normal)
+        u.normal = (const BYTE *)o->unit;
+    for (DWORD part; n; n -= part, first += part, t += part) {
+        part = n < AT_ONCE ? n : AT_ONCE;
+        to_view(d, s, first, part, o, made);
+        if (s->diffuse)
+            v.diffuse = s->diffuse + first * s->diffuse_s;
+        if (s->specular)
+            v.specular = s->specular + first * s->specular_s;
+        if (lit) {
+            if (d->turned == 2)
+                light(d, &v, 0, part, t);
+            else
+                light(d, s, first, part, t);
+        }
+        if (made)
+            sets_shade(d, s, first, part, t, q, &u);
+        if (q->fog)
+            fog_shade(d, &v, 0, part, t, q, 1);
+    }
 }
 
 void geom_shade(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *out, int light)
