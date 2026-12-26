@@ -85,10 +85,12 @@ $(eval $(call system_dll,DDRAW.DLL,0x6A000000,$(DDSRC),user32 gdi32 uuid,$(B)/ob
 # loaded by DDRAW.DLL when a program asks for Direct3D; private to each
 # process at 06C000000h. The core is built for size, the software
 # rasterizer (w32/d3dim/rast) for speed. D3DTEST.EXE checks it.
+# -fno-strict-aliasing as for DDRAW: vertices and states are floats here and
+# doublewords there. It costs no speed.
 D3DSRC := $(wildcard w32/d3dim/*.c) w32/lib/mini.c
 D3DRAST := $(wildcard w32/d3dim/rast/*.c)
 $(eval $(call pe_objects,RAST,$(D3DRAST),$(GUIFLAGS) -fno-math-errno))
-$(eval $(call system_dll,D3DIM.DLL,0x6C000000,$(D3DSRC),user32 uuid,$(RAST_OBJS) $(B)/obj/ver-D3DIM.o,-fno-math-errno))
+$(eval $(call system_dll,D3DIM.DLL,0x6C000000,$(D3DSRC),user32 uuid,$(RAST_OBJS) $(B)/obj/ver-D3DIM.o,-fno-math-errno -fno-strict-aliasing))
 
 # Direct3D 8 (docs/directx/d3d8.md, stage DX-8): D3D8.DLL, private to each
 # process at 06F000000h, on the core shared with D3D9 (w32/d3dc): DirectDraw 7
