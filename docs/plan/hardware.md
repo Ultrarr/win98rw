@@ -83,21 +83,23 @@ Keep these results separate from the earlier benchmark tables.
 | ID | State | Next result |
 |---|---|---|
 | J01 | Done ([#666](https://github.com/Ultrarr/win98rw/pull/666)) | The [simple installer](../SETUP.md) from a CD or a USB stick: copies the system to a formatted FAT16 or FAT32 partition, shows and keeps what it replaces, makes the disk start, finds drivers when the medium has the pack. Checked by `make test-setup` in QEMU and on three Award BIOSes in 86Box. |
+| J03 | Done ([#842](https://github.com/Ultrarr/win98rw/pull/842)) | [CompactFlash and other ATA cards in a PCMCIA socket](../cleanroom/pccard.md) are disks that come and go while the system runs. Checked on two controllers in [86Box](../testing/pccard.md); the first run on a Libretto is still to come. No interface for Windows 98's own PC Card drivers and no CardBus, by decision. |
 | J02 | Not started, needs a decision | The full installer: partitioning, formatting, a choice of components, an update that keeps the registry and the settings. |
 
 Use copies of virtual disks. Exercise early boot failure reporting,
 CF geometry, low memory and resume where the emulator supports them.
 Extend [86Box tests](../../86box/README.md) beyond the existing CD audio
 and race controls. For each [target laptop](../HARDWARE.md) list its
-drivers and the PCMCIA and CardBus services needed for storage devices.
+drivers.
 Check battery status, the lid, sleep keys, the panel and device recovery
 [on the actual machine](../cleanroom/apm.md#7-on-real-hardware) when possible.
 
 Egor installs win98rw on the laptops himself (since 25 December 2026),
 starting with the Libretto 20CT; the 70CT and the C1X follow. Measure the
 laptop's own Windows first with [W98BENCH](../BENCH.md#on-a-real-laptop),
-then win98rw. win98rw has no driver for PCMCIA and CardBus sockets, so files
-go to the laptop on its disk or [by cable](../SERIAL.md). Nothing else writes
+then win98rw. Files go to the laptop on its disk, on
+[a memory card in the PCMCIA socket](../testing/pccard.md#on-a-laptop) (J03,
+not yet tried on a laptop) or [by cable](../SERIAL.md). Nothing else writes
 to physical media or runs on a laptop unless Egor asks for it.
 Start with the main tier and record [manual results](../TESTING.md)
 per device. Extend [hardware 3D](directx.md#k-hardware-3d) to the laptops after validation.

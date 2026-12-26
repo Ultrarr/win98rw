@@ -1743,6 +1743,12 @@ static LRESULT CALLBACK wnd_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
         redraw();
         return 0;
     }
+    case WM_DEVICECHANGE:               /* a disk came or went */
+        if (!busy && IsWindowEnabled(w))
+            reload_both();              /* a panel may show the files of one that is gone, or of another card */
+        drives_mask = GetLogicalDrives();
+        moved();
+        return TRUE;
     case WM_ACTIVATE:
         if (LOWORD(wp) != WA_INACTIVE && fresh) {
             fresh = 0;                  /* the first time: read a moment ago */

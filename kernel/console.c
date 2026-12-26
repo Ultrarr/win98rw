@@ -3,6 +3,7 @@
  * go only to the QEMU debug console (test mode) and to an in-memory ring.
  * panic() also writes to the text screen. */
 #include "kernel.h"
+#include "pccard.h"
 #include "usb.h"
 
 static int use_e9;
@@ -83,6 +84,7 @@ INIT void con_settings(void)
 static NORETURN void hw_reset(void)
 {
     cli();
+    pccard_off();
     for (u32 i = 0; i < 100000 && (inb(0x64) & 2); i++)
         io_wait();
     outb(0x64, 0xFE);

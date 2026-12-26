@@ -16,6 +16,7 @@ struct ata_dev {
     u16 bm;                         /* bus master registers of the channel, 0 if none */
     u8 mult, dma;                   /* sectors per DRQ block (READ/WRITE MULTIPLE), DMA on */
     u8 io32;                        /* the data register takes 32 bits at a time */
+    u8 card;                        /* in a PC Card socket: it may go at any time (sectors is 0 then) */
     u8 fc;                          /* IDENTIFY says it has FLUSH CACHE: an error of it is a real one */
     u16 flushes;                    /* FLUSH CACHE commands begun */
     char model[41];
@@ -67,7 +68,8 @@ u32 atapi_ready(u32 i);             /* TEST UNIT READY, and the capacity then */
 int atapi_pass(u32 i, u8 *regs, u32 n, void *buf, int write);    /* a program's command, as ata_pass */
 int atapi_read_async(u32 i, u32 lba, u32 n, void *buf);  /* 0 started (kio_ended), -1 not */
 
-/* the kernel's disks: ata[] numbers 0..ATA_MAX-1, then USB mass storage
+/* the kernel's disks: ata[] numbers 0..ATA_MAX-1 (a disk on a PC Card has
+ * one after the fixed disks'), then USB mass storage
  * (usbmsd.c) from DISK_USB0 */
 #define USBD_MAX 4
 #define DISK_USB0 ATA_MAX
@@ -96,7 +98,7 @@ const char *usbmsd_name(u32 i);
 int usbmsd_changed(u32 i);          /* no transfers until usbmsd_ready was asked */
 int usbmsd_ready(u32 i);            /* 0 the same medium, 1 a new one (said once), 2 none, -1 no answer */
 u32 usbmsd_seen(u32 i);             /* vtd_ms of the last command that went well */
-void kfs_disk_added(u32 dev);       /* a USB disk came: its FAT volumes get drive letters */
+void kfs_disk_added(u32 dev);       /* a USB disk or a card came: its FAT volumes get drive letters */
 void kfs_disk_gone(u32 dev);        /* it went: its letters go, its cached sectors are dropped */
 int kfs_disk_busy(u32 dev);         /* a file of a volume of a gone disk is still open */
 
@@ -181,7 +183,7 @@ struct vol {
     u8 fsinfo_dirty, mirror;
     u8 locked;                      /* volume locks held by a DOS program: DOS has it */
     u8 remount;                     /* unlocked: back to the kernel when DOS lets go */
-    u8 dead;                        /* its USB disk went: the slot is free once no file of it is open */
+    u8 dead;                        /* its disk went: the slot is free once no file of it is open */
     u8 rm;                          /* on a removable medium (kfs_vol looks at it) */
     u8 none;                        /* VOL_...: a drive letter without a volume for now */
     u8 gen;                         /* another number for every mount */
@@ -348,11 +350,11 @@ u32 kfs_clock_reset(void);                 /* the clock from the RTC again (afte
 void kfs_flush(void);                       /* the cache onto the disks */
 struct vol *kfs_vol(u32 drive);                   /* NULL if DOS has it */
 int kfs_none_err(const struct vol *v);            /* why v->none: not ready, or general failure */
-/* Swap and the log use raw ATA sectors. Check before even making a name. */
+/* Swap and the log use raw ATA sectors, of a disk that stays. Check before even making a name. */
 static inline int kfs_ata_drive(u32 drive)
 {
     struct vol *v = kfs_vol(drive);
-    return v && v->dev < ATA_MAX;
+    return v && v->dev < ATA_MAX && !ata[v->dev].card;
 }
 u32 kfs_dos_letters(void);                  /* drive letters DOS uses or has no room for */
 u32 kfs_dos_dpb(void);                      /* DOS's first drive parameter block, linear (ifsmgr.c) */
@@ -437,6 +439,7 @@ const char *subst_path(const char *full, char *buf, int *root);
 const char *subst_of(u32 d, const char **real);
 int subst_make(u32 d, const char *show, const char *real, int dos);
 int subst_remove(u32 d);
+void drive_changed(u32 d, int gone);         /* Win32 programs are told of it */
 void subst_vendor_call(struct regs *r);
 int lfn_subst(u32 d, const char *path, int w32);        /* lfn.c: the directory looked up, then subst_make */
 int kfs_cds_subst(u32 d, const char *dos);              /* kfs.c: DOS's table; dos: DOS serves that directory's drive */

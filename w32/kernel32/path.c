@@ -486,6 +486,7 @@ static DWORD drives_cds(void)
  * 0040:0010, what INT 11h returns); C: to Z: when DOS knows the drive.
  * The first time both ways of asking DOS are compared: where they agree
  * the table is read from then on, which needs no call at all. */
+u32 drives_last;                        /* C: to Z: at the last call; ~0: kio_drives has asked since */
 EXPORT DWORD WINAPI GetLogicalDrives(void)
 {
     static int cds_ok;                  /* 1: the table agrees with the calls, -1: it does not */
@@ -494,12 +495,16 @@ EXPORT DWORD WINAPI GetLogicalDrives(void)
     if (equip & 1)
         mask |= (equip >> 6 & 3) ? 3 : 1;
     DWORD c = cds_ok >= 0 ? drives_cds() : ~0u;
-    if (cds_ok > 0 && c != ~0u)
-        return mask | c;
-    DWORD m = drives_ioctl();
-    if (!cds_ok)
-        cds_ok = c == m ? 1 : -1;
-    return mask | m;
+    if (cds_ok <= 0 || c == ~0u) {
+        DWORD m = drives_ioctl();
+        if (!cds_ok)
+            cds_ok = c == m ? 1 : -1;
+        c = m;
+    }
+    if (c != drives_last)
+        kio_drives(1);                  /* a USB disk or a card came or went */
+    drives_last = c;
+    return mask | c;
 }
 
 /* what drive d (0: A:) stands for when it is a SUBST drive (kernel/subst.c):

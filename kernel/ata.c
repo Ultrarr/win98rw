@@ -3,7 +3,9 @@
  * IDE controller the BIOS set up for it, by bus master DMA
  * (docs/cleanroom/disk.md, "ATA disks").
  *
- * The two legacy channels (1F0h/3F6h and 170h/376h), master and slave.
+ * The two legacy channels (1F0h/3F6h and 170h/376h), master and slave,
+ * and a channel for each PC Card socket, with the ports and the interrupt
+ * its card got there ("cards" below).
  * A device is found by IDENTIFY DEVICE; ATAPI devices (CD-ROM drives)
  * answer with their signature. A channel with a disk and an ATAPI device
  * is left alone: a DOS CD-ROM driver programs that channel itself, and
@@ -18,6 +20,7 @@
 #include "kernel.h"
 #include "kfs.h"
 #include "vmmint.h"
+#include "pccard.h"
 
 struct ata_dev ata[ATA_MAX];
 u32 ata_count;
@@ -33,8 +36,36 @@ u32 atapi_count;
 #define SPIN 20000000u              /* status polls before a timeout: seconds on any machine */
 
 
-static u16 io_of(u32 ch) { return ch ? 0x170 : 0x1F0; }
-static u16 ctl_of(u32 ch) { return ch ? 0x376 : 0x3F6; }
+#define CH_CARD 2                   /* channel CH_CARD + n: the card in PC Card socket n */
+#define CHANS (CH_CARD + PCCARD_SOCKETS)
+static struct chan {
+    u16 io, ctl;
+    u8 irq;                         /* 14, 15; a card's: 0 without one */
+    u8 on;                          /* the IRQ is the kernel's: requests may wait for it */
+    u8 nien;                        /* as last written to the control register */
+    u8 lost;                        /* interrupts that did not come */
+    u8 gone;                        /* the card was pulled out */
+    u32 irqs;                       /* the interrupts that moved a request on */
+} chans[CHANS] = { { .io = 0x1F0, .ctl = 0x3F6, .irq = 14, .nien = 2 }, { .io = 0x170, .ctl = 0x376, .irq = 15, .nien = 2 } };
+
+static u16 io_of(u32 ch) { return chans[ch].io; }
+static u16 ctl_of(u32 ch) { return chans[ch].ctl; }
+static u32 ch_of(u16 io)
+{
+    u32 ch = 0;
+    while (ch < CHANS - 1 && chans[ch].io != io)
+        ch++;
+    return ch;
+}
+
+/* The card of channel ch is not there any more: its registers read FFh,
+ * busy for ever, and no wait for it may go on. */
+static int pulled(u32 ch)
+{
+    if (ch >= CH_CARD && !chans[ch].gone && pccard_out(ch - CH_CARD))
+        chans[ch].gone = 1;
+    return chans[ch].gone;
+}
 
 static inline void ins16(u16 p, void *d, u32 n)
 {
@@ -75,6 +106,8 @@ static u8 wait_idle(u16 io)
         u8 s = inb(io + 7);
         if (!(s & ST_BSY))
             return s;
+        if (!(i & 255) && pulled(ch_of(io)))
+            break;
     }
     return 0xFF;
 }
@@ -86,6 +119,8 @@ static u8 wait_drq(u16 io)
         u8 s = inb(io + 7);
         if (!(s & ST_BSY) && (s & (ST_DRQ | ST_ERR | ST_DF)))
             return s;
+        if (!(i & 255) && pulled(ch_of(io)))
+            break;
     }
     return 0xFF;
 }
@@ -111,7 +146,7 @@ static int select_idle(u16 io, u16 ctl, int slave, u8 head_bits)
     return wait_idle(io) == 0xFF ? -1 : 0;
 }
 
-static INIT void model(char *dst, const u16 *id)
+static COLD void model(char *dst, const u16 *id)
 {
     u32 n = 0;
     for (u32 w = 27; w <= 46; w++) {
@@ -295,6 +330,45 @@ static INIT int identify_packet(u32 ch, u32 sl, u16 *id)
     return (id[0] >> 14) == 2 && ((id[0] >> 8) & 0x1F) == 5;    /* ATAPI, a CD-ROM device */
 }
 
+/* What the drive says about itself: how it is addressed, its size, the
+ * commands it has. 0: not a disk the kernel can use. */
+static COLD int describe(struct ata_dev *d, const u16 *id)
+{
+    d->cyls = id[1];
+    d->heads = id[3];
+    d->spt = id[6];
+    if ((id[53] & 1) && id[54] && id[55] && id[56]) {
+        d->cyls = id[54];    /* the geometry in use (set by the BIOS) */
+        d->heads = id[55];
+        d->spt = id[56];
+    }
+    d->sectors = (u64)d->cyls * d->heads * d->spt;
+    if (id[49] & 0x200) {
+        d->lba = 1;
+        u32 n = id[60] | (u32)id[61] << 16;
+        if (n)
+            d->sectors = n;
+        if ((id[83] & 0x400) && (id[100] | id[101] | id[102] | id[103])) {
+            u64 big = id[100] | (u64)id[101] << 16 | (u64)id[102] << 32 | (u64)id[103] << 48;
+            if (big > d->sectors) {
+                d->lba48 = 1;
+                d->sectors = big;
+            }
+        }
+    }
+    /* word 83 counts when its top bits are 01: bit 12 FLUSH CACHE */
+    d->fc = (id[83] & 0xD000) == 0x5000;
+    if ((id[59] & 0x100) && (id[59] & 0xFF) > 1 && (id[59] & 0xFF) <= 128)
+        d->mult = (u8)(id[59] & 0xFF);  /* as the BIOS set it: never changed */
+    /* DMA: the drive has it (49 bit 8) and a DMA mode selected (63
+     * multiword, 88 Ultra DMA when 53 bit 2 says it is valid) */
+    if (d->lba && (id[49] & 0x100))
+        d->dma = (id[63] & 0x0700) || ((id[53] & 4) && (id[88] & 0x7F00)) ? 1 : 2;
+    model(d->model, id);
+    memcpy(d->id, id, sizeof d->id);
+    return d->sectors && (d->lba || (d->heads && d->spt && d->heads <= 16 && d->spt <= 63));
+}
+
 INIT void ata_init(void)
 {
     static u16 id[256];
@@ -313,41 +387,8 @@ INIT void ata_init(void)
             d->io = io_of(ch);
             d->ctl = ctl_of(ch);
             d->slave = (u8)sl;
-            d->cyls = id[1];
-            d->heads = id[3];
-            d->spt = id[6];
-            if ((id[53] & 1) && id[54] && id[55] && id[56]) {
-                d->cyls = id[54];    /* the geometry in use (set by the BIOS) */
-                d->heads = id[55];
-                d->spt = id[56];
-            }
-            d->sectors = (u64)d->cyls * d->heads * d->spt;
-            if (id[49] & 0x200) {
-                d->lba = 1;
-                u32 n = id[60] | (u32)id[61] << 16;
-                if (n)
-                    d->sectors = n;
-                if ((id[83] & 0x400) && (id[100] | id[101] | id[102] | id[103])) {
-                    u64 big = id[100] | (u64)id[101] << 16 | (u64)id[102] << 32 | (u64)id[103] << 48;
-                    if (big > d->sectors) {
-                        d->lba48 = 1;
-                        d->sectors = big;
-                    }
-                }
-            }
-            /* word 83 counts when its top bits are 01: bit 12 FLUSH CACHE */
-            d->fc = (id[83] & 0xD000) == 0x5000;
-            if ((id[59] & 0x100) && (id[59] & 0xFF) > 1 && (id[59] & 0xFF) <= 128)
-                d->mult = (u8)(id[59] & 0xFF);  /* as the BIOS set it: never changed */
-            /* DMA: the drive has it (49 bit 8) and a DMA mode selected (63
-             * multiword, 88 Ultra DMA when 53 bit 2 says it is valid) */
-            if (d->lba && (id[49] & 0x100))
-                d->dma = (id[63] & 0x0700) || ((id[53] & 4) && (id[88] & 0x7F00)) ? 1 : 2;
-            model(d->model, id);
-            memcpy(d->id, id, sizeof d->id);
-            if (!d->sectors || (!d->lba && (!d->heads || !d->spt || d->heads > 16 || d->spt > 63)))
-                continue;
-            ata_count++;
+            if (describe(d, id))
+                ata_count++;
         }
         if (has_atapi && ata_count > first) {
             kprintf("ata: channel %x has an ATAPI device: its disks stay with the BIOS\n", io_of(ch));
@@ -500,14 +541,6 @@ static int prd_fill(u8 *buf, u32 bytes, int write)
 #define SPIN_MS 2                   /* our choice: a wait this short spins (interrupts on), then HLT */
 #define RESET_MS 5000               /* our choice: a drive busy this long after a reset has failed */
 
-static struct chan {
-    u8 irq;                         /* 14, 15 */
-    u8 on;                          /* the IRQ is the kernel's: requests may wait for it */
-    u8 nien;                        /* as last written to the control register */
-    u8 lost;                        /* interrupts that did not come */
-    u32 irqs;                       /* the interrupts that moved a request on */
-} chans[2] = { { .irq = 14, .nien = 2 }, { .irq = 15, .nien = 2 } };
-
 static struct req {
     volatile u8 phase;              /* PH_*: what the next interrupt means */
     volatile s8 result;             /* 1 going, 0 done, -1 error, -2 no answer */
@@ -530,8 +563,6 @@ static struct req {
 u32 ata_read_at;                    /* vtd_ms: the last read of a disk began */
 u16 ata_lines;                      /* the IRQs the kernel took for its channels */
 volatile u8 ata_waiting;            /* a request waits with interrupts on (vm_irq_kernel) */
-
-static u32 ch_of(u16 io) { return io == 0x170; }
 
 static void nien(u32 ch, int irq)
 {
@@ -587,6 +618,10 @@ static int step(void)
             return 0;
         u32 m = rq.n - rq.i < rq.blk ? rq.n - rq.i : rq.blk;
         data_in(d, rq.p, m);
+        if (pulled(ch)) {           /* and what came may be FFh */
+            finish(-2);
+            return 1;
+        }
         rq.p += 512 * m;
         rq.i += m;
         if (rq.i < rq.n)
@@ -742,7 +777,14 @@ fail:
  * and the check for a lost interrupt) */
 static int would_interrupt(void)
 {
+    static u8 n;
     u8 s = inb(ctl_of(rq.ch));                /* the alternate status: acknowledges nothing */
+    /* another card may be in its place: its status is anything. A request by
+     * IRQ looks here once per interrupt, a polled one all the time. */
+    if (rq.ch >= CH_CARD && (s == 0xFF || rq.by_irq || !++n) && pulled(rq.ch)) {
+        finish(-2);                 /* the request ends here */
+        return 0;
+    }
     switch (rq.phase) {
     case PH_PIO_IN:
         return !(s & ST_BSY) && (s & (ST_DRQ | ST_ERR | ST_DF));
@@ -809,11 +851,11 @@ static int reset_channel(u32 ch)
     while (vtd_ms() - t0 < 3)
         ;                           /* the status counts 2 ms later */
     while (inb(ctl) & ST_BSY)
-        if (vtd_ms() - t0 > RESET_MS)
+        if (vtd_ms() - t0 > RESET_MS || pulled(ch))
             return -1;
     for (u32 i = 0; i < ata_count; i++) {
         struct ata_dev *d = &ata[i];
-        if (ch_of(d->io) != ch)
+        if (ch_of(d->io) != ch || !d->sectors)
             continue;
         if (d->spt && d->spt < 256 && d->heads && d->heads <= 16)
             simple_cmd(d, (u8)d->spt, (u8)(d->heads - 1), 0x91);    /* INITIALIZE DEVICE PARAMETERS */
@@ -830,6 +872,10 @@ static int reset_channel(u32 ch)
 static COLD void no_answer(void)
 {
     u8 phase = rq.phase;
+    if (pulled(rq.ch)) {
+        finish(-2);
+        return;
+    }
     kprintf("ata: channel %x does not answer (phase %u)\n", io_of(rq.ch), phase);
     if (phase == PH_DMA)
         outb(rq.d->bm, 0);
@@ -950,17 +996,19 @@ int ata_flushing(u32 dev)
 }
 
 /* Callers may wait for the background request with other programs running
- * (kio.c): nobody looks at the drive then but this, from the timer. */
+ * (kio.c): nobody looks at the drive then but this, from the timer, and
+ * from the kernel's own wait where no other program can run. */
 void ata_watch(void)
 {
     if (!rq.async || !rq.d || rq.result != 1 || vtd_ms_seen() - rq.since < 5 * LOST_MS)
         return;
     if (would_interrupt()) {
         ata_quiesce();
-    } else if (vtd_ms_seen() - rq.since > WAIT_MS) {
-        no_answer();
-        reap();
+        return;
     }
+    if (rq.result == 1 && vtd_ms_seen() - rq.since > WAIT_MS)
+        no_answer();
+    reap();
 }
 
 int ata_sync_busy(void)
@@ -1096,13 +1144,15 @@ static int flush(u32 dev, int async)
 int ata_flush(u32 dev) { return flush(dev, 0); }
 int ata_flush_async(u32 dev) { return flush(dev, 1); }
 
-/* IRQ 14 or 15, taken by the kernel (vpicd.c sends the EOI); in_vm: a VM
+/* IRQ 14, 15 or a card's, taken by the kernel (vpicd.c sends the EOI); in_vm: a VM
  * or a program was interrupted, not the kernel, so the cache may start
  * the next background write. 1 if the line is ours. */
 int ata_irq(u32 irq, int in_vm)
 {
-    u32 ch = irq == 15;
-    if ((irq != 14 && irq != 15) || !chans[ch].on)
+    u32 ch = 0;
+    while (ch < CHANS && !(chans[ch].on && chans[ch].irq == irq))
+        ch++;
+    if (ch == CHANS)
         return 0;
     if (rq.result == 1 && rq.ch == ch && rq.by_irq) {
         if (step()) {
@@ -1168,6 +1218,155 @@ INIT void ata_irq_give(u32 ch)
     }
     nien(ch, 1);
 }
+
+/* ------------------------------------------------------------------ cards
+ * CompactFlash and other ATA cards in a PC Card socket (pccard.c): the
+ * card is an ATA disk with its registers in 16 ports, the control register
+ * at +0Eh. It gets a number of ata[] after the fixed disks', and one that
+ * leaves keeps that number until no file of it is open. Only device 0 is
+ * looked for. */
+static struct cardif {
+    u8 dev;                         /* its number in ata[] + 1, 0 none */
+    u8 asked;                       /* IDENTIFY DEVICE went out */
+} cards[PCCARD_SOCKETS];
+
+static COLD int free_number(void)
+{
+    for (u32 i = 0; i < ata_count; i++)
+        if (ata[i].card && !ata[i].sectors && !kfs_disk_busy(i))
+            return (int)i;
+    return ata_count < ATA_MAX ? (int)ata_count++ : -1;
+}
+
+/* the block size of READ/WRITE MULTIPLE that the card allows (word 47) */
+static COLD void set_multiple(struct ata_dev *d, const u16 *id)
+{
+    d->mult = 0;
+    u8 m = (u8)id[47];
+    if (m < 2 || m > 128 || (m & (m - 1)))
+        return;
+    simple_cmd(d, m, 0, 0xC6);
+    if (!refused(inb(d->io + 7)))
+        d->mult = m;
+}
+
+static COLD int card_attach(const struct pccard *c)
+{
+    struct cardif *f = &cards[c->socket];
+    struct chan *h = &chans[CH_CARD + c->socket];
+    static u16 id[256];
+    if (!f->asked) {
+        h->io = c->io;
+        h->ctl = (u16)(c->io + 0x0E);
+        h->gone = h->lost = 0;
+        outb(h->ctl, 0x02);
+        h->nien = 2;
+        select_at(h->io, h->ctl, 0, 0);
+        u8 s = inb(h->ctl);
+        if ((s & ST_BSY) || !(s & ST_DRDY))
+            return 1;               /* it starts */
+        outb(h->io + 7, 0xEC);
+        f->asked = 1;
+        return 1;
+    }
+    u8 s = inb(h->ctl);
+    if ((s & ST_BSY) || !(s & (ST_DRQ | ST_ERR | ST_DF)))
+        return 1;
+    f->asked = 0;
+    if (!wants_data(inb(h->io + 7)))
+        return -1;
+    ins16(h->io, id, 256);
+    struct ata_dev *d = f->dev ? &ata[f->dev - 1] : NULL;
+    if (d) {                        /* after a sleep: serial number, model and size are the same? */
+        if (mem_same((const u8 *)&id[10], (const u8 *)&d->id[10], 20) &&
+            mem_same((const u8 *)&id[27], (const u8 *)&d->id[27], 40) &&
+            mem_same((const u8 *)&id[60], (const u8 *)&d->id[60], 4)) {
+            if (!d->lba)
+                simple_cmd(d, (u8)d->spt, (u8)(d->heads - 1), 0x91);
+            set_multiple(d, id);
+            return 0;
+        }
+        return 2;
+    }
+    int i = free_number();
+    if (i < 0) {
+        kprintf("ata: no number for the card in socket %u\n", c->socket);
+        return -1;
+    }
+    d = &ata[i];
+    memset(d, 0, sizeof *d);
+    d->card = 1;
+    d->io = h->io;
+    d->ctl = h->ctl;
+    if (!describe(d, id)) {
+        d->sectors = 0;
+        return -1;
+    }
+    d->dma = 0;
+    set_multiple(d, id);
+    f->dev = (u8)(i + 1);
+    kprintf("ata%u: %x, card in socket %u, %u sectors, %s, \"%s\"\n", i, d->io, c->socket, (u32)d->sectors,
+            d->lba ? "LBA" : "CHS", d->model);
+    kfs_disk_added((u32)i);
+    return 0;
+}
+
+static COLD void card_irq(const struct pccard *c)
+{
+    struct chan *h = &chans[CH_CARD + c->socket];
+    h->irq = c->irq;
+    vpicd_kernel_line(c->irq, 1);
+    h->on = 1;
+    ata_lines |= (u16)(1u << c->irq);
+    kprintf("ata: channel %x by IRQ %u\n", h->io, c->irq);
+}
+
+/* The request that goes to the card ends now; whoever waits for it runs
+ * with interrupts on and looks at the result. */
+static COLD void card_out(u32 socket)
+{
+    u32 ch = CH_CARD + socket;
+    chans[ch].gone = 1;
+    if (rq.result == 1 && rq.ch == ch) {
+        finish(-2);
+        tell();
+    }
+}
+
+static COLD int card_detach(u32 socket)
+{
+    struct cardif *f = &cards[socket];
+    struct chan *h = &chans[CH_CARD + socket];
+    card_out(socket);
+    if (bc_busy() || ata_sync_busy())
+        return 1;                   /* the kernel is inside a request of a program */
+    f->asked = 0;
+    if (h->irq) {
+        vpicd_kernel_line(h->irq, 0);
+        ata_lines &= (u16)~(1u << h->irq);
+        h->irq = h->on = 0;
+    }
+    if (f->dev) {
+        u32 dev = f->dev - 1u;
+        f->dev = 0;
+        ata[dev].sectors = 0;       /* every request for it fails from here on */
+        reap();
+        kio_forget(dev, 0, ~0u);
+        kfs_disk_gone(dev);
+    }
+    return 0;
+}
+
+static COLD void card_quiet(u32 socket)
+{
+    ata_quiesce();
+    cards[socket].asked = 0;
+}
+
+const struct pccard_driver ata_card_driver = {
+    .func = 4, .lines = 4, .index = 1,
+    .attach = card_attach, .irq = card_irq, .out = card_out, .detach = card_detach, .quiet = card_quiet,
+};
 
 /* A command from outside (IOR_IDE_PASS_THROUGH, ios.c) to a drive, by
  * programmed I/O and polled: r is the task file as in the SMART IOCTL

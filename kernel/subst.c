@@ -27,8 +27,8 @@ struct subst {
 };
 static struct subst *subs[26];
 
-/* Drives made and gone since they were last asked for (USER32 tells the
- * programs, WM_DEVICECHANGE): bits 0-25 the drive's, bit 31 set: gone */
+/* Drives made and gone since they were last asked for, those of disks that
+ * come and go too (USER32 tells the programs, WM_DEVICECHANGE): bits 0-25 the drive's, bit 31 set: gone */
 #define EVENTS 16
 static u32 ev[EVENTS], ev_n;
 
@@ -39,7 +39,7 @@ static void drop(void)                  /* the oldest change */
         ev[i] = ev[i + 1];
 }
 
-static void changed(u32 d, int gone)
+void drive_changed(u32 d, int gone)
 {
     if (ev_n == EVENTS) {               /* nobody asks: the oldest go */
         drop();
@@ -135,7 +135,7 @@ COLD int subst_make(u32 d, const char *show, const char *real, int dos)
     memcpy(s->real, real, m + 1);
     s->dos = dos;
     subs[d] = s;
-    changed(d, 0);
+    drive_changed(d, 0);
     return 0;
 }
 
@@ -146,7 +146,7 @@ int subst_remove(u32 d)
     kfs_cds_unsubst(d);
     heap_free(subs[d]);
     subs[d] = NULL;
-    changed(d, 1);
+    drive_changed(d, 1);
     return 0;
 }
 

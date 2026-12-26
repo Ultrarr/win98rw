@@ -13,6 +13,7 @@ specification together with its code.
 | [cleanroom/configmg.md](configmg.md) | CONFIGMG: the PCI display devnode, the 16-bit protected mode API, disabled devices, the device status and resources CFGMGR32 gives programs (`kernel/configmg.c`, `w32/cfgmgr32/`) |
 | [cleanroom/isapnp.md](isapnp.md) | ISA Plug and Play: isolation, resource data, the nodes and their configurations as on SE (`kernel/isapnp.c`) |
 | [cleanroom/disk.md](disk.md) | the kernel's own disks: ATA, the cache, FAT, DOS's redirector interface, volume locks, the Win32 file calls (`kernel/ata.c`, `bcache.c`, `fat.c`, `kfs.c`) |
+| [cleanroom/pccard.md](pccard.md) | PCMCIA sockets behind an Intel 82365 or a compatible controller, and CompactFlash and other ATA cards in them as disks that come and go (`kernel/pccard.c`, `pccard.h`, `ata.c`) |
 | [cleanroom/ifsmgr.md](ifsmgr.md) | IFSMgr and VCACHE for file system drivers: registration and mounting, requests and parsed paths, Win32, DOS and ring-0 callers, hooks, events, the cache blocks (`kernel/ifsmgr.c`, `vcache.c`, `ifs.h`) |
 | [cleanroom/ems.md](ems.md) | LIM EMS 4.0 (INT 67h) as the kernel gives it, the `EMMXXXX0` device, upper memory blocks in DOS's memory chain (`kernel/ems.c`) |
 | [cleanroom/winexec.md](winexec.md) | Windows programs started from a DOS window: INT 21h AX=4B00h of a PE or NE file, `START [/W]`, the request the DOS window answers (`kernel/winexec.c`, `apps/dosprmpt/`, `tools/start/`) |

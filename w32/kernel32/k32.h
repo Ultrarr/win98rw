@@ -270,6 +270,7 @@ extern int cwd_on;
 void cwd_read(struct proc *p);
 void cwd_sync(void);
 int drive_subst(u32 d, char *to, char *real);   /* path.c: the directory drive d stands for, 0 if none */
+extern u32 drives_last;             /* path.c */
 u32 kio_removable(void);           /* file.c: those of them with a removable medium */
 u32 kio_drives(int fresh);          /* file.c: the drives the kernel serves itself (fresh: ask again) */
 u32 kio_open_ro(const char *dos_name);      /* the loader's reads: a kernel handle, 0 if DOS is to open it */

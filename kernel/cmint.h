@@ -167,7 +167,6 @@ void cm_mf_children(struct devnode *d);         /* makes the nodes of its Childn
 void isapnp_program(struct devnode *d, int on); /* its resources into the card and on, or off */
 
 /* cmnode.c */
-int cm_io_in_use(u32 port);
 void cm_later(struct devnode *d, u8 what);      /* CM_PEND_*, done by cm_process */
 void cm_process(void);                          /* now: at the end of the boot, or from an event */
 void cm_start_again(struct devnode *d);         /* CONFIG_START for one that ran before */

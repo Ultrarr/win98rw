@@ -42,6 +42,7 @@ $(eval $(call hosttest_bin,settingtest,tests/host/settingtest.c common/isasound.
 $(eval $(call hosttest_bin,cachetest,tests/host/cachetest.c))
 $(eval $(call hosttest_bin,borrowtest,tests/host/cachetest.c,-DBORROW))
 $(eval $(call hosttest_bin,msdtest,tests/host/msdtest.c))
+$(eval $(call hosttest_bin,pcctest,tests/host/pcctest.c,-Wno-int-to-pointer-cast))
 $(eval $(call hosttest_bin,banktest,tests/host/banktest.c))
 $(eval $(call hosttest_bin,cptest,tests/host/cptest.c,-Wno-unused-variable -I$(B),$(B)/cptab.h))
 $(eval $(call hosttest_bin,joytest,tests/host/joytest.c common/joy.c common/joymap.c,,$(wildcard common/*.h)))
@@ -93,7 +94,7 @@ hosttest: $(HOST_CHECKS)
 
 # Each of these runs its test programs in turn.
 run_each = set -e; for t in $^; do $$t; done
-KERNEL_CHECKS := vflattest vbanktest settingtest cachetest borrowtest msdtest shortwrite writeyield-0 writeyield-1 writeyield-default
+KERNEL_CHECKS := vflattest vbanktest settingtest cachetest borrowtest msdtest pcctest shortwrite writeyield-0 writeyield-1 writeyield-default
 check-kernel: $(addprefix $(B)/host/,$(KERNEL_CHECKS))
 check-gdi32: $(addprefix $(B)/host/,banktest walktest pix16test pix24test chiptest)
 check-ddraw: $(addprefix $(B)/host/,recttest dxttest frtest)

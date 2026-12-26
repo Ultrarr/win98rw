@@ -77,7 +77,8 @@ everything that is not a disk: program loading, PSPs, handles, devices.
   moved on by hand; after three such lost interrupts the channel is
   polled for good (a line is logged). For a background request of a disk
   nobody waits in the kernel, so the timer looks: after 100 ms without
-  the interrupt, and after 10 s. No switch turns interrupts off.
+  the interrupt, and after 10 s. A caller that waits for such a request
+  because no other program can run looks in the same way. No switch turns interrupts off.
 - A drive that stays busy for 10 s did not answer (our choice). Its
   command may still be going, and would end later: the next request would
   then get the old command's data. So the channel gets a software reset
@@ -96,6 +97,8 @@ everything that is not a disk: program loading, PSPs, handles, devices.
   IOS) takes a channel with an ATAPI device, the kernel gives that
   channel's IRQ back and turns its interrupt on (nIEN clear), as the BIOS
   left it; a channel left to the BIOS also gets nIEN clear.
+- An ATA card in a PC Card socket is a disk on a channel of its own, which
+  comes and goes while the system runs: [pccard.md](pccard.md#6-the-disk).
 - Interrupts the disks raise do not wake threads that wait for input
   (keyboard, mouse, sound), as other IRQs do.
 - Reads READ SECTORS (20h) / READ SECTORS EXT (24h), writes WRITE
