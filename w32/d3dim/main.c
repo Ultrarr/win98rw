@@ -287,7 +287,7 @@ static void h_ddraw_gone(void *slot)
     d->slot = NULL;
 }
 
-static const struct w98rw_d3dhooks hooks = { h_ddraw_qi, h_surface_qi, h_surface_gone, h_ddraw_gone, pipe_surface_use };
+static const struct w98rw_d3dhooks hooks = { h_ddraw_qi, h_surface_qi, h_surface_gone, h_ddraw_gone, pipe_surface_use, tex_flipped };
 
 EXPORT const struct w98rw_d3dhooks *WINAPI W98RW_D3DHooks(void) { return &hooks; }
 

@@ -1008,6 +1008,8 @@ a refresh without looking and expects the flip to be done; it needs
 `-vga std,retrace=precise` or a real card, and only notes otherwise.
 Meanwhile:
 
+- A HAL's `Flip` never sees `DDFLIP_WAIT`, as on SE: DirectDraw asks again itself. With
+  the flag ATI's BASE driver waits inside for a part of every frame.
 - `Flip` without `DDFLIP_WAIT` fails with `DDERR_WASSTILLDRAWING`; with it,
   it waits for the retrace and then flips. `DDFLIP_NOVSYNC` (DirectX 7)
   flips at once and clears both the pending flip and the one-time refusal.

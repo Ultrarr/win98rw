@@ -35,6 +35,8 @@ struct w98rw_d3dhooks {
     /* DirectDraw is about to read, write, flip or lose a surface, or any
      * of them (NULL): draw calls that wait in D3DIM go to the driver first */
     void (*surface_use)(LPDDRAWI_DDRAWSURFACE_LCL lcl);
+    /* a flip has exchanged the memory of two surfaces */
+    void (*flipped)(LPDDRAWI_DDRAWSURFACE_LCL a, LPDDRAWI_DDRAWSURFACE_LCL b);
 };
 typedef const struct w98rw_d3dhooks *(WINAPI *W98RW_D3DHOOKS)(void);
 

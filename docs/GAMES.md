@@ -369,27 +369,41 @@ What the games needed:
 - Text written to a console while the desktop is shown left stripes at the
   top of the screen, where BASE maps B8000h to the frame buffer.
 
+Frames per second on the same machine with BASE, 26 December 2026 (page flips counted in the emulator by the guest's
+clock):
+
+| Scene | Windows 98 SE | win98rw before | win98rw |
+|---|---|---|---|
+| Unreal Gold, `Vortex2`, a heavy view | 17.8 | 13.6 | 16.8 |
+| Unreal Gold, `Vortex2`, the first view | 47 to 48 | not measured | 50.4 |
+| Need for Speed III, standing in a race (the game's limit) | 64.0 | not measured | 64.0 |
+| Need for Speed III, the start with eight cars | 43 to 55 | not measured | 48 to 51 |
+
+Unreal gained most from [a clear that waits](cleanroom/d3dhal.md#batches) with the draws, then from a `Flip` that never makes the driver
+wait, and from [the short way](directx/d3d.md) for draws from the program's memory. What is left there is
+Direct3D's and DirectDraw's own work for each draw and texture copy. Half-Life and Tomb Raider II were not compared.
+
 Scripts and the machine: win98helpers `templates/cloud86box/d3dgames`.
 
 ### 3DMark on the Rage Pro PCI
 
-25 December 2026, the machine of the section above with 8 MB on the card, BASE,
+26 December 2026 (SE: the 25th), the machine of the section above with 8 MB on the card, BASE,
 one run each. 3DMark2000: 640x480x16, 16-bit depth, triple buffer, "D3D Software
 T&L", without the fill rate, texture, bump and quality tests. 3DMark99 Max: the free
-version, all its tests, 800x600x16.
+version, all its tests, 800x600x16; the frame rates of its single tests on win98rw are from a run of the 25th with 1649.
 
 | 3DMark2000 | Windows 98 SE | win98rw | of SE |
 |---|---|---|---|
-| Score | 674 | 749 | 111% |
-| CPU speed | 32 | 35 | 109% |
-| Game 1, low / medium / high detail, fps | 14.3 / 8.1 / 2.5 | 16.8 / 9.6 / 3.0 | 117 to 120% |
-| Game 2, low / medium / high detail, fps | 19.1 / 8.1 / 4.2 | 19.8 / 8.7 / 4.5 | 104 to 107% |
-| High polygon count, 1 / 4 / 8 lights, KTriangles/s | 355 / 218 / 149 | 321 / 241 / 193 | 90, 111 and 130% |
+| Score | 674 | 775 | 115% |
+| CPU speed | 32 | 36 | 113% |
+| Game 1, low / medium / high detail, fps | 14.3 / 8.1 / 2.5 | 17.7 / 10.2 / 3.2 | 124 to 128% |
+| Game 2, low / medium / high detail, fps | 19.1 / 8.1 / 4.2 | 20.1 / 8.8 / 4.5 | 105 to 109% |
+| High polygon count, 1 / 4 / 8 lights, KTriangles/s | 355 / 218 / 149 | 398 / 245 / 194 | 112, 112 and 130% |
 
 | 3DMark99 Max | Windows 98 SE | win98rw | of SE |
 |---|---|---|---|
-| Score | 1671 | 1649 | 99% |
-| Synthetic CPU 3D speed | 1785 | 1777 | 100% |
+| Score | 1671 | 1648 | 99% |
+| Synthetic CPU 3D speed | 1785 | 1776 | 99% |
 | Race, fps | 17.1 | 16.7 | 98% |
 | First Person, fps | 16.3 | 16.3 | 100% |
 | 2 MB / 4 MB / 8 MB of textures, fps | 1333 / 763 / 2.4 | 1312 / 764 / 2.4 | 98, 100 and 100% |
@@ -402,7 +416,8 @@ What was slow, all of it in our Direct3D:
   [the others of the scene](cleanroom/d3dhal.md#batches), as on SE.
 - Transformation, lighting and clipping took two to three times the cycles for a
   vertex. Game 2 lights its scenes with point lights that have highlights:
-  the usual vertex has [a loop of its own](directx/d3d.md#geometry).
+  the usual vertex has [loops of its own](directx/d3d.md#geometry). Directional lights are turned into the model's
+  space once, instead of every normal into the camera's.
 - Each draw call searched a list of all the texture copies, looked at every mipmap
   level and compared the material. A table of the textures in use and
   [counters of changes](directx/d3d.md) do that now.
@@ -414,7 +429,7 @@ What was slow, all of it in our Direct3D:
   has [a short way](directx/d3d.md) now, the indices are searched and renumbered four
   at a time with MMX, and `AddRef` and `Release` of a texture need no lock.
 
-What is left: the high polygon count with one light and Race are behind SE. 3DMark99's
+What is left: Race is 2% behind SE. Our Direct3D takes 6% of its time, spread over many small functions. 3DMark99's
 score is about 50 times the sum of the frame rates of its two games. The scores count the guest's time; an
 emulator that makes the guest wait for the card gave the same ones.
 

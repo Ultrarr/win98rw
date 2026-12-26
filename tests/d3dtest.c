@@ -2220,9 +2220,10 @@ static BYTE *lock_drawn(IDirectDrawSurface7 *s, LONG *pitch)
     return lock7(s, pitch);
 }
 
-/* The same scene from the program's memory and from a vertex buffer: many
- * small indexed draws, with little or nothing changed between them. The
- * two take different ways through D3DIM.DLL and must give the same picture. */
+/* The same scene from strided vertices, from the program's memory and from
+ * a vertex buffer: many small draws, most of them indexed, with little or
+ * nothing changed between them. The first takes the long way through
+ * D3DIM.DLL, the others a short one, and all must give the same picture. */
 static void t_buffers(IDirectDraw7 *dd, IDirect3D7 *d3d, IDirect3DDevice7 *dev, IDirectDrawSurface7 *rt, int w, int h)
 {
     enum { NV = 700, NI = 300 };
@@ -2248,7 +2249,7 @@ static void t_buffers(IDirectDraw7 *dd, IDirect3D7 *d3d, IDirect3DDevice7 *dev, 
     rs(dev, D3DRENDERSTATE_ZENABLE, TRUE);
     rs(dev, D3DRENDERSTATE_ZWRITEENABLE, TRUE);
     rs(dev, D3DRENDERSTATE_ZFUNC, D3DCMP_LESSEQUAL);
-    for (int buffer = 0; buffer < 2; buffer++) {
+    for (int way = 0; way < 3; way++) {
         rnd_state = 7;
         HR(IDirect3DDevice7_Clear(dev, 0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xff000040, 1, 0), D3D_OK);
         tss(dev, 0, D3DTSS_COLOROP, D3DTOP_MODULATE);
@@ -2288,10 +2289,23 @@ static void t_buffers(IDirectDraw7 *dd, IDirect3D7 *d3d, IDirect3DDevice7 *dev, 
                 rs(dev, D3DRENDERSTATE_LIGHTING, FALSE);
                 HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLELIST, D3DFVF_XYZ | D3DFVF_DIFFUSE, t, 3, 0), D3D_OK);
             }
-            if (buffer)
+            struct tl *at = v + (i % 6 == 5 ? low : start);
+            D3DDRAWPRIMITIVESTRIDEDDATA sd = { { &at->x, sizeof *at }, { NULL, 0 }, { &at->c, sizeof *at }, { &at->s, sizeof *at },
+                                               { { &at->u, sizeof *at } } };
+            if (i % 6 == 5) {                   /* in their order */
+                n = span < n ? span : n;
+                if (way == 2)
+                    HR(IDirect3DDevice7_DrawPrimitiveVB(dev, pt, vb, low, n, 0), D3D_OK);
+                else if (way)
+                    HR(IDirect3DDevice7_DrawPrimitive(dev, pt, TL_FVF, at, n, 0), D3D_OK);
+                else
+                    HR(IDirect3DDevice7_DrawPrimitiveStrided(dev, pt, TL_FVF, &sd, n, 0), D3D_OK);
+            } else if (way == 2)
                 HR(IDirect3DDevice7_DrawIndexedPrimitiveVB(dev, pt, vb, start, nv, ix, n, 0), D3D_OK);
+            else if (way)
+                HR(IDirect3DDevice7_DrawIndexedPrimitive(dev, pt, TL_FVF, at, nv, ix, n, 0), D3D_OK);
             else
-                HR(IDirect3DDevice7_DrawIndexedPrimitive(dev, pt, TL_FVF, v + start, nv, ix, n, 0), D3D_OK);
+                HR(IDirect3DDevice7_DrawIndexedPrimitiveStrided(dev, pt, TL_FVF, &sd, nv, ix, n, 0), D3D_OK);
         }
         HR(IDirect3DDevice7_EndScene(dev), D3D_OK);
         LONG pitch;
@@ -2302,20 +2316,81 @@ static void t_buffers(IDirectDraw7 *dd, IDirect3D7 *d3d, IDirect3DDevice7 *dev, 
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++) {
                 WORD c = ((WORD *)(at + y * pitch))[x], *old = &first[y * w + x];
-                if (!buffer)
+                if (!way)
                     *old = c;
                 other += c != *old;
                 drawn += c != *(WORD *)at;
             }
         HR(IDirectDrawSurface7_Unlock(rt, NULL), DD_OK);
-        CHECK(drawn > w * h / 4, "vertex buffer scene: %d pixels", drawn);
-        CHECK(!other, "a vertex buffer gives %d other pixels", other);
+        CHECK(drawn > w * h / 4, "small draws, way %d: %d pixels", way, drawn);
+        CHECK(!other, "small draws, way %d gives %d other pixels", way, other);
     }
 done:
     IDirect3DDevice7_SetTexture(dev, 0, NULL);
     if (vb) IDirect3DVertexBuffer7_Release(vb);
     for (int i = 0; i < 2; i++)
         if (tex[i]) IDirectDrawSurface7_Release(tex[i]);
+}
+
+/* Load goes between the draws that wait: each must see the texture as it was
+ * then, with all its levels. The clear before the scene waits too, until
+ * something looks at the target. */
+static void t_load(IDirectDraw7 *dd, IDirect3DDevice7 *dev, IDirectDrawSurface7 *rt)
+{
+    IDirectDrawSurface7 *from[2] = { mk_mip3(dd, DDSCAPS_SYSTEMMEMORY, 0, 0xF800, 0x07E0, 0x001F),
+                                     mk_mip3(dd, DDSCAPS_SYSTEMMEMORY, 0, 0xFFE0, 0x07FF, 0xF81F) };
+    IDirectDrawSurface7 *to = mk_mip3(dd, DDSCAPS_VIDEOMEMORY, 0, 0, 0, 0);
+    struct tl v[6];
+    if (from[0] && from[1] && to) {
+        rs(dev, D3DRENDERSTATE_ZENABLE, FALSE);
+        rs(dev, D3DRENDERSTATE_SHADEMODE, D3DSHADE_GOURAUD);
+        rs(dev, D3DRENDERSTATE_CULLMODE, D3DCULL_NONE);
+        tss(dev, 0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+        tss(dev, 0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+        tss(dev, 0, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+        tss(dev, 1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+        tss(dev, 0, D3DTSS_COLOROP, D3DTOP_MODULATE);
+        tss(dev, 0, D3DTSS_MIPFILTER, D3DTFP_POINT);
+        HR(IDirect3DDevice7_SetTexture(dev, 0, to), D3D_OK);
+        clear(dev, 0xFF);
+        Sleep(100);
+        PIX(rt, 200, 100, 0x0000FF, 8);
+        clear(dev, 0);
+        HR(IDirect3DDevice7_BeginScene(dev), D3D_OK);
+        for (int i = 0; i < 4; i++) {
+            float x = (float)(i * 48);
+            if (i < 3)
+                HR(IDirect3DDevice7_Load(dev, to, NULL, from[i & 1], NULL, 0), D3D_OK);
+            else {                              /* a quarter of it */
+                POINT p = { 0, 0 };
+                RECT part = { 0, 0, 8, 8 };
+                HR(IDirect3DDevice7_Load(dev, to, &p, from[1], &part, 0), D3D_OK);
+            }
+            quad(v, x, 0, x + 32, 32, 0.5f, 0xFFFFFFFF);
+            draw(dev, D3DPT_TRIANGLELIST, v, 6);
+            quad(v, x, 40, x + 4, 44, 0.5f, 0xFFFFFFFF);
+            draw(dev, D3DPT_TRIANGLELIST, v, 6);
+        }
+        HR(IDirect3DDevice7_EndScene(dev), D3D_OK);
+        Sleep(100);
+        /* S3's Savage driver copies before it has drawn, on Windows 98 SE too */
+        int early = 1;
+        for (int i = 0; i < 4; i++)
+            early &= near_rgb(rgb_at(rt, i * 48 + 6, 6, 16), 0xFFFF00, 8);
+        if (early)
+            note("Load overtakes the draws before it");
+        for (int i = 0; !early && i < 4; i++) {
+            PIX(rt, i * 48 + 6, 6, i & 1 ? 0xFFFF00 : 0xFF0000, 8);
+            PIX(rt, i * 48 + 26, 26, i == 1 ? 0xFFFF00 : 0xFF0000, 8);
+            if (i < 3)
+                PIX(rt, i * 48 + 1, 41, i & 1 ? 0xFF00FF : 0x0000FF, 8);
+        }
+        tss(dev, 0, D3DTSS_MIPFILTER, D3DTFP_NONE);
+        HR(IDirect3DDevice7_SetTexture(dev, 0, NULL), D3D_OK);
+    }
+    for (int i = 0; i < 2; i++)
+        if (from[i]) IDirectDrawSurface7_Release(from[i]);
+    if (to) IDirectDrawSurface7_Release(to);
 }
 
 static void t_software_buffers(void)
@@ -2466,6 +2541,8 @@ static void t_hardware(void)
         CHECK((corner & mask) == f.dwBBitMask, "HAL corner %04x", corner);
     }
     t_buffers(dd, d3d, dev, rt, 512, 128);
+    if (mask == 0xFFFF)
+        t_load(dd, dev, rt);
 done:
     if (tex) IDirectDrawSurface7_Release(tex);
     if (dev) IDirect3DDevice7_Release(dev);

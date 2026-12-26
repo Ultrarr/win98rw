@@ -106,6 +106,26 @@ HRESULT tex_swap_handles(LPDDRAWI_DDRAWSURFACE_LCL a, LPDDRAWI_DDRAWSURFACE_LCL 
     return D3D_OK;
 }
 
+/* A flip has exchanged the memory of two render targets. The driver knows
+ * a surface by its handle, and that goes with the memory, as on Windows 98
+ * SE: it need not be told of the same two pages again at every flip.
+ * Rage Pro's then waits for the page that was just shown. */
+void tex_flipped(LPDDRAWI_DDRAWSURFACE_LCL a, LPDDRAWI_DDRAWSURFACE_LCL b)
+{
+    DWORD ha = a->lpSurfMore->dwSurfaceHandle, hb = b->lpSurfMore->dwSurfaceHandle;
+    if (ha == hb || (a->ddsCaps.dwCaps & DDSCAPS_TEXTURE) || !dev_all_native() || (ha && tex_lcl(ha) != a) ||
+        (hb && tex_lcl(hb) != b))
+        return;
+    if (ha)
+        handles[ha - 1].lcl = b;
+    if (hb)
+        handles[hb - 1].lcl = a;
+    a->lpSurfMore->dwSurfaceHandle = hb;
+    b->lpSurfMore->dwSurfaceHandle = ha;
+    hal_flipped(a, hb);
+    hal_flipped(b, ha);
+}
+
 void tex_surface_gone(LPDDRAWI_DDRAWSURFACE_LCL lcl)
 {
     DWORD h = lcl->lpSurfMore->dwSurfaceHandle;

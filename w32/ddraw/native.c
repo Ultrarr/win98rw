@@ -414,7 +414,8 @@ HRESULT native_flip(struct surface *front, struct surface *target, DWORD flags)
     LPDDHALSURFCB_FLIP f = VSURF(Flip, SURFCB32_FLIP);
     if (!f)
         return S_FALSE;
-    DDHAL_FLIPDATA d = { &dd_gbl, &front->lcl, &target->lcl, flags, DD_OK, f, NULL, NULL };
+    /* DirectDraw waits itself: SE's drivers do not see DDFLIP_WAIT */
+    DDHAL_FLIPDATA d = { &dd_gbl, &front->lcl, &target->lcl, flags & ~DDFLIP_WAIT, DD_OK, f, NULL, NULL };
     DWORD handled = f(&d);
     if ((flags & DDFLIP_WAIT) && !(flags & DDFLIP_DONOTWAIT))
         UNTIL_DRAWN(handled, d.ddRVal, f(&d));

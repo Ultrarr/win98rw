@@ -202,11 +202,14 @@ primitives become DrawPrimitives2 commands.
   [gather in one batch](../cleanroom/d3dhal.md#batches), and DDRAW tells D3DIM before it
   touches a surface that the batch uses (`surface_use` in
   `w32/lib/w98d3d.h`).
-- Many small indexed draws from a vertex buffer of transformed vertices, as in
-  3DMark99, take a short way (`pipe_draw_short`): while target and textures are
+- Small draws of transformed vertices take a short way (`pipe_draw_short`): from a vertex
+  buffer (3DMark99, Unreal Gold) or from the program's memory when none needs
+  clipping (Need for Speed III), by indices or in their order. While target and textures are
   ones the driver knows, only the vertices in use and the indices go behind
   those that wait. Everything else goes through `pipe_draw`. `t_buffers` in D3DTEST
   draws one scene both ways and compares the pixels.
+- A flip moves the surfaces' handles together with their memory (`flipped` in
+  `w32/lib/w98d3d.h`) while every device is the display driver's: it knows both pages already.
 - `SetTextureStageState` with a value that is already set returns after one
   comparison with `settled`: 3DMark99 calls it 17,000 times a frame, about 100
   of them with something new.
@@ -244,9 +247,12 @@ there):
 - Lighting in camera space, normals through the inverse transposed
   matrix. Up to 8 lights in one pass, with no limit on how many are
   enabled (`dwMaxActiveLights` = 8 in the caps).
-- The usual vertex has its own loop (`shade_simple`): one world matrix,
-  directional and point lights, highlights, linear fog by depth, texture
-  coordinates as given. It works out neither the direction to a point light
+- The usual vertex (one world matrix, linear fog by depth, texture
+  coordinates as given) has its own loops. `shade_far` takes directional
+  lights without highlights: the lights are turned back by the normals'
+  matrix once, so that no normal goes through it, and a matrix that only
+  turns and scales evenly leaves one division and root for the length of a normal
+  that is not 1. `shade_simple` takes point lights and highlights. It works out neither the direction to a point light
   nor the half vector but only the products that the colour needs, and takes
   `1/x`, `1/√x` and `x^p` from tables, right to five digits: a colour differs
   from the exact one by at most 1, for about one vertex in 50,000. Lights

@@ -589,21 +589,52 @@ static DWORD announce(LPDDRAWI_DDRAWSURFACE_LCL l, int *news);
 static void mark(DWORD h);
 static int announce_palette(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL l, DWORD h);
 
-/* The driver itself copies a managed texture with all its levels, as on
- * Windows 98 SE: it knows then that the copy has changed. (The Banshee's
- * went on drawing the texture that was in this memory before.) */
-static int texblt(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL to, LPDDRAWI_DDRAWSURFACE_LCL from)
+/* Queues the driver's own copy of the rectangle r of a texture, with all its
+ * levels, to p in another */
+static int queue_texblt(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL to, POINT p, LPDDRAWI_DDRAWSURFACE_LCL from,
+                        const RECT *r)
 {
     int news;
     DWORD src = announce(from, &news), dst = announce(to, &news);
     if (!src || !dst || !announce_palette(d, to, dst) || !announce_palette(d, from, src))
         return 0;
-    D3DHAL_DP2TEXBLT b = { dst, src, { 0, 0 }, { 0, 0, from->lpGbl->wWidth, from->lpGbl->wHeight }, 0 };
+    D3DHAL_DP2TEXBLT b = { dst, src, p, { r->left, r->top, r->right, r->bottom }, 0 };
     pipe_cmd(d, D3DDP2OP_TEXBLT, 1, &b, sizeof b);
     mark(src);
     mark(dst);
     pipe_wait(d);
     return 1;
+}
+
+/* The driver itself copies a managed texture with all its levels, as on
+ * Windows 98 SE: it knows then that the copy has changed. (The Banshee's
+ * went on drawing the texture that was in this memory before.) */
+static int texblt(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL to, LPDDRAWI_DDRAWSURFACE_LCL from)
+{
+    RECT all = { 0, 0, from->lpGbl->wWidth, from->lpGbl->wHeight };
+    return queue_texblt(d, to, (POINT){ 0, 0 }, from, &all);
+}
+
+/* Load: the copy waits with the draws before and after it. 0: these two
+ * textures need DirectDraw's Blt. */
+int hal_load(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL to, POINT p, LPDDRAWI_DDRAWSURFACE_LCL from, const RECT *r)
+{
+    LPDDRAWI_DDRAWSURFACE_LCL a = to, b = from;
+    DWORD prio, lod;
+    if (!d->drv->native || !(to->ddsCaps.dwCaps & DDSCAPS_TEXTURE) || !(from->ddsCaps.dwCaps & DDSCAPS_TEXTURE) ||
+        !(to->ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY) || !(from->ddsCaps.dwCaps & DDSCAPS_SYSTEMMEMORY) ||
+        dd_managed(to, &prio, &lod) || dd_managed(from, &prio, &lod) || to->lpAttachListFrom || from->lpAttachListFrom ||
+        memcmp(&to->lpGbl->ddpfSurface, &from->lpGbl->ddpfSurface, sizeof(DDPIXELFORMAT)))
+        return 0;
+    const DWORD w = from->lpGbl->wWidth, h = from->lpGbl->wHeight;
+    if (to->lpGbl->wWidth != w || to->lpGbl->wHeight != h || r->left < 0 || r->top < 0 || r->left >= r->right ||
+        r->top >= r->bottom || r->right > (LONG)w || r->bottom > (LONG)h || p.x < 0 || p.y < 0 ||
+        p.x + r->right - r->left > (LONG)w || p.y + r->bottom - r->top > (LONG)h)
+        return 0;
+    for (; a && b; a = tex_next_level(a), b = tex_next_level(b))
+        if (dd_lost(a) || dd_lost(b))
+            return 0;
+    return !a && !b && queue_texblt(d, to, p, from, r);
 }
 
 /* A program's texture that has no copy yet, or changed */
@@ -690,8 +721,8 @@ HRESULT hal_texture(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL l, DWORD memory,
 
 /* --------------------------------- surfaces of a DrawPrimitives2 driver */
 
-/* what the driver was told of a surface, by its handle. Flipping and
- * Restore move a surface's memory: it is told again then. */
+/* what the driver was told of a surface, by its handle. Restore moves a
+ * surface's memory: it is told again then. A flip moves the handle too. */
 static struct told {
     LPDDRAWI_DDRAWSURFACE_LCL lcl;
     FLATPTR mem;
@@ -751,6 +782,11 @@ static DWORD announce(LPDDRAWI_DDRAWSURFACE_LCL l, int *news)
         t->key.dwColorSpaceHighValue == now.key.dwColorSpaceHighValue)
         return h;
     pipe_surface_use(l);                /* the draws that wait mean the surface as it was */
+    /* the driver finds the levels of a mipmap through the first one, and
+     * each has a handle of its own */
+    for (LPDDRAWI_DDRAWSURFACE_LCL m = tex_next_level(l); m; m = tex_next_level(m))
+        if (!tex_handle(m))
+            return 0;
     DDHAL_CREATESURFACEEXDATA cs = { 0, l->lpSurfMore->lpDD_lcl, l, DD_OK };
     DWORD rc = hw.CreateSurfaceEx(&cs);
     HRESULT hr = hal_result(rc, cs.ddRVal);
@@ -786,10 +822,14 @@ void hal_mark(struct device *d)
 
 int hal_in_batch(LPDDRAWI_DDRAWSURFACE_LCL l)
 {
+    /* a level of a mipmap: the top one has the handle */
+    for (int i = 0; i < LEVELS && (l->ddsCaps.dwCaps & DDSCAPS_MIPMAP) && l->lpAttachListFrom &&
+                    l->lpAttachListFrom->lpAttached; i++)
+        l = l->lpAttachListFrom->lpAttached;
     DWORD h = l->lpSurfMore->dwSurfaceHandle;
     if (h && h <= ntold && told[h - 1].lcl == l)
         return told[h - 1].used == batch;
-    return (l->ddsCaps.dwCaps & DDSCAPS_MIPMAP) != 0;   /* a level: only the top one has a handle */
+    return 0;
 }
 
 void hal_batch_sent(void) { batch++; }
@@ -821,6 +861,13 @@ static int announce_palette(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL l, DWORD
     return 1;
 }
 
+/* the handle and the memory it stands for are l's now */
+void hal_flipped(LPDDRAWI_DDRAWSURFACE_LCL l, DWORD h)
+{
+    if (h && h <= ntold && told[h - 1].lcl)
+        told[h - 1].lcl = l;
+}
+
 /* the surface goes away: no context may keep its handle, which the next
  * surface can get */
 void hal_surface_gone(LPDDRAWI_DDRAWSURFACE_LCL l, DWORD h)
@@ -838,6 +885,7 @@ void hal_surface_gone(LPDDRAWI_DDRAWSURFACE_LCL l, DWORD h)
 HRESULT hal_context(struct device *d)
 {
     int news = 0;
+    d->sent_rt = d->sent_zb = 0;
     if (!announce(d->rt, &news) || (d->zb && !announce(d->zb, &news)))
         return DDERR_UNSUPPORTED;
     return DD_OK;
@@ -854,9 +902,11 @@ HRESULT hal_target_now(struct device *d)
     DWORD t = announce(d->rt, &news), z = d->zb ? announce(d->zb, &news) : 0;
     if (!t || (d->zb && !z))
         return DDERR_UNSUPPORTED;
-    if (news) {
+    if (news || d->sent_rt != t || d->sent_zb != z) {
         D3DHAL_DP2SETRENDERTARGET s = { t, z };
         pipe_cmd(d, D3DDP2OP_SETRENDERTARGET, 1, &s, sizeof s);
+        d->sent_rt = t;
+        d->sent_zb = z;
     }
     d->told.rt = d->rt;
     d->told.zb = d->zb;
@@ -896,7 +946,9 @@ int hal_short_draw(struct device *d)
             if (f->copy)
                 f->copy->used = tick;
         }
-        if (h != d->dtss[i][D3DTSS_TEXTUREMAP])
+        if (!i && d->by_handle)
+            pipe_rs(d, D3DRENDERSTATE_TEXTUREHANDLE, h);
+        else if (h != d->dtss[i][D3DTSS_TEXTUREMAP])
             pipe_texmap(d, i, h);
     }
     return 1;
@@ -908,7 +960,7 @@ void hal_short_mark(struct device *d)
     if (d->marked != batch)
         hal_mark(d);
     for (DWORD i = 0; i < d->short_stages; i++)
-        mark(d->dtss[i][D3DTSS_TEXTUREMAP]);
+        mark(!i && d->by_handle ? d->drs[D3DRENDERSTATE_TEXTUREHANDLE] : d->dtss[i][D3DTSS_TEXTUREMAP]);
 }
 
 /* Before a draw call: the target, and the textures of the stages in use. */
