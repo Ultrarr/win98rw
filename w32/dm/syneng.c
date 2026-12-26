@@ -32,13 +32,20 @@ static int has_cpuid(void)
     return ((a ^ b) & 0x200000) != 0;
 }
 
-static int is_486(void)
+/* The loops (synk.h): a 486 plays the nearest sample, and the MMX ones
+ * are for stereo. */
+static void pick_loops(struct syn *s)
 {
-    if (!has_cpuid())
-        return 1;
-    u32 eax = 1, ebx, ecx = 0, edx;
-    __asm__ volatile("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
-    return ((eax >> 8) & 15) < 5;
+    u32 eax = 1, ebx, ecx = 0, edx = 0;
+    if (has_cpuid())
+        __asm__ volatile("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
+    int lerp = (eax >> 8 & 15) >= 5, mmx = edx >> 23 & 1;
+    s->mmx = (u8)mmx;
+    s->clip = mmx ? synk_clip_mmx : synk_clip_c;
+    if (s->chans < 2)
+        s->run = lerp ? synk_run_mono : synk_run_mono_near;
+    else
+        s->run = !lerp ? synk_run_near : mmx ? synk_run_mmx : synk_run_c;
 }
 
 static void chan_reset(struct schan *c, int drums)
@@ -76,7 +83,7 @@ int syn_init(struct syn *s, u32 rate, u32 chans, u32 groups, u32 voices)
     if (!s->ch || !s->acc)
         return 0;
     chans_init(s->ch, 0, SYN_MAX_GROUPS * 16);
-    s->lerp = (u8)!is_486();
+    pick_loops(s);
     s->gen = 1;
     gm_make_waves(s);
     return 1;
@@ -348,8 +355,11 @@ static void control(struct syn *s, struct svoice *v, s32 *tl, s32 *tr)
     s32 lp = a->lfo_pitch + a->mw_pitch * c->mod / 127;
     if (lp)
         cents += lp * lfo / 32768;
-    u64 inc = ((u64)v->base_inc * pow2c(cents)) >> 16;
-    v->inc = inc > 0x7FFFFFFF ? 0x7FFFFFFF : (u32)inc;
+    if (cents != v->cents) {
+        v->cents = cents;
+        u64 inc = ((u64)v->base_inc * pow2c(cents)) >> 16;
+        v->k.inc = inc > 0x7FFFFFFF ? 0x7FFFFFFF : (u32)inc;
+    }
     /* gain */
     s32 cb = v->atten + curve_cb[c->vol] + curve_cb[c->expr] + s->master;
     s32 lv = a->lfo_vol + a->mw_vol * c->mod / 127;
@@ -374,107 +384,10 @@ static void voice_release(struct svoice *v)
     v->released = 1;
     eg_release(&v->eg1, 1);
     eg_release(&v->eg2, 0);
-    if (v->loop_release)
-        v->loop_end = 0;                /* play on to the end of the sample */
-}
-
-/* renders n samples of v into acc; 0 when the sample ended */
-static int render(struct syn *s, struct svoice *v, s32 *acc, u32 n, s32 dgl, s32 dgr)
-{
-    const s16 *d = v->data;
-    u32 pos = v->pos, frac = v->frac, inc = v->inc;
-    s32 gl = v->gl, gr = v->gr;
-    int stereo = s->chans >= 2, lerp = s->lerp;
-    while (n) {
-        u32 lim = v->loop_end ? v->loop_end : v->len;
-        u32 k = 0;
-        if (pos + 1 < lim) {
-            u64 left = ((u64)(lim - 1 - pos) << 16) - frac;
-            u64 kk = (left + inc - 1) / (inc ? inc : 1);
-            k = kk < n ? (u32)kk : n;
-        }
-        n -= k;
-        if (lerp && stereo) {
-            for (; k; k--) {
-                s32 a = d[pos];
-                s32 x = a + (((s32)d[pos + 1] - a) * (s32)(frac >> 1) >> 15);
-                acc[0] += x * (gl >> 8) >> 15;
-                acc[1] += x * (gr >> 8) >> 15;
-                acc += 2;
-                gl += dgl;
-                gr += dgr;
-                frac += inc;
-                pos += frac >> 16;
-                frac &= 0xFFFF;
-            }
-        } else if (stereo) {
-            for (; k; k--) {
-                s32 x = d[pos];
-                acc[0] += x * (gl >> 8) >> 15;
-                acc[1] += x * (gr >> 8) >> 15;
-                acc += 2;
-                gl += dgl;
-                gr += dgr;
-                frac += inc;
-                pos += frac >> 16;
-                frac &= 0xFFFF;
-            }
-        } else {
-            for (; k; k--) {
-                s32 a = d[pos];
-                s32 x = lerp ? a + (((s32)d[pos + 1] - a) * (s32)(frac >> 1) >> 15) : a;
-                acc[0] += x * (gl >> 8) >> 15;
-                acc++;
-                gl += dgl;
-                frac += inc;
-                pos += frac >> 16;
-                frac &= 0xFFFF;
-            }
-        }
-        if (!n)
-            break;
-        /* one sample at the end of the loop or of the sample */
-        if (pos >= lim) {
-            if (!v->loop_end) {
-                v->pos = pos;
-                return 0;
-            }
-            pos = v->loop_start + (pos - lim) % (lim - v->loop_start);
-            continue;
-        }
-        s32 a = d[pos], b;
-        if (pos + 1 < lim)
-            b = d[pos + 1];
-        else
-            b = v->loop_end ? d[v->loop_start] : 0;
-        s32 x = lerp ? a + ((b - a) * (s32)(frac >> 1) >> 15) : a;
-        if (stereo) {
-            acc[0] += x * (gl >> 8) >> 15;
-            acc[1] += x * (gr >> 8) >> 15;
-            acc += 2;
-        } else
-            *acc++ += x * (gl >> 8) >> 15;
-        gl += dgl;
-        gr += dgr;
-        n--;
-        frac += inc;
-        pos += frac >> 16;
-        frac &= 0xFFFF;
-        if (pos >= lim) {
-            if (!v->loop_end) {
-                v->pos = pos;
-                v->gl = gl;
-                v->gr = gr;
-                return 0;
-            }
-            pos = v->loop_start + (pos - lim) % (lim - v->loop_start);
-        }
+    if (v->loop_release) {              /* play on to the end of the sample */
+        v->k.looping = 0;
+        v->k.end = v->wave->len;
     }
-    v->pos = pos;
-    v->frac = frac;
-    v->gl = gl;
-    v->gr = gr;
-    return 1;
 }
 
 /* the voices sounding on a channel */
@@ -546,17 +459,20 @@ static void note_on(struct syn *s, u32 chan, int note, int vel)
         v->age = s->age++;
         v->wave = w;
         w->users++;
-        v->data = w->data;
-        v->len = w->len;
+        v->k.data = w->data;
+        v->k.end = w->len;
         if (rg->loop_len && rg->loop_start < w->len) {
-            v->loop_start = rg->loop_start;
-            v->loop_end = rg->loop_start + rg->loop_len > w->len ? w->len : rg->loop_start + rg->loop_len;
-            if (v->loop_end <= v->loop_start)
-                v->loop_end = 0;
+            u32 end = rg->loop_start + rg->loop_len;
+            if (end > rg->loop_start) {
+                v->k.looping = 1;
+                v->k.loop_start = rg->loop_start;
+                v->k.end = end < w->len ? end : w->len;
+            }
             v->loop_release = rg->loop_release;
         }
         v->art = *a;
         v->base_inc = (u32)(((u64)w->rate << 16) / s->rate);
+        v->cents = 0x7FFFFFFF;          /* none yet */
         v->pitch = (note - rg->unity) * a->key2pitch + rg->fine;
         v->atten = curve_cb[vel] + rg->atten + a->gain + HEADROOM;
         v->pan = a->pan;
@@ -674,44 +590,43 @@ void syn_midi(struct syn *s, u32 group, const u8 *m, u32 n)
 
 /* -------------------------------------------------------------- mix */
 
+/* what a gain moves by per sample to come from Q15 << 8 g to Q15 t in n */
+static s32 ramp(s32 g, s32 t, u32 n)
+{
+    s32 d = (t << 8) - g;
+    return n == SYN_BLOCK ? d / (s32)SYN_BLOCK : d / (s32)n;
+}
+
+/* the voice's envelopes, pitch and gains for the left samples of the
+ * block; 0 when it has died away */
+static int voice_block(struct syn *s, struct svoice *v, u32 left)
+{
+    s32 tl, tr;
+    control(s, v, &tl, &tr);
+    v->fresh = 0;
+    /* the ramp down stops within one step of zero, not always at it */
+    if (v->eg1.st == V_OFF && (v->k.gl | v->k.gr) < 256)
+        return 0;
+    v->k.dgl = ramp(v->k.gl, tl, left);
+    v->k.dgr = ramp(v->k.gr, tr, left);
+    return 1;
+}
+
 void syn_render(struct syn *s, s16 *out, u32 frames)
 {
     u32 ch = s->chans >= 2 ? 2 : 1;
     while (frames) {
-        u32 n = SYN_BLOCK - s->phase;
-        if (n > frames)
-            n = frames;
+        u32 left = SYN_BLOCK - s->phase, n = left < frames ? left : frames;
         s32 *acc = s->acc;
         memset(acc, 0, n * ch * sizeof(s32));
-        for (u32 i = 0; i < s->nvoices; i++) {
-            struct svoice *v = &s->v[i];
-            if (!v->on)
-                continue;
-            s32 tl, tr;
-            u32 left = SYN_BLOCK - s->phase;
-            if (!s->phase || v->fresh) {
-                control(s, v, &tl, &tr);
-                if (v->fresh) {
-                    v->gl = v->gr = 0;
-                    v->fresh = 0;
-                }
-                if (v->eg1.st == V_OFF && !(v->gl | v->gr)) {
-                    voice_off(s, v);
-                    continue;
-                }
-                /* ramps per sample, Q15 << 8, to the targets at the block's end */
-                v->dgl = ((tl << 8) - v->gl) / (s32)left;
-                v->dgr = ((tr << 8) - v->gr) / (s32)left;
-            }
-            if (!render(s, v, acc, n, v->dgl, v->dgr))
+        for (struct svoice *v = s->v; v < s->v + s->nvoices; v++)
+            if (v->on && (((!s->phase || v->fresh) && !voice_block(s, v, left)) || !synk_voice(&v->k, acc, n, s->run)))
                 voice_off(s, v);
-        }
-        for (u32 i = 0; i < n * ch; i++) {
-            s32 x = acc[i];
-            out[i] = (s16)(x > 32767 ? 32767 : x < -32768 ? -32768 : x);
-        }
+        s->clip(acc, out, n * ch);
         out += n * ch;
         frames -= n;
         s->phase = (s->phase + n) % SYN_BLOCK;
     }
+    if (s->mmx)
+        synk_end_mmx();
 }

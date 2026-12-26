@@ -131,6 +131,7 @@ struct dscard {
     u8 *ring;
     DWORD ring_size, guard;
     u32 mixed;                          /* ring bytes mixed since the open */
+    u32 heard;                          /* ring bytes the hardware had played at the last look */
     u32 lead;                           /* bytes to stay ahead of the card */
     u8 nearest;                         /* 486: no interpolation */
 };
@@ -146,8 +147,28 @@ static inline void ds_unlock(void) { LeaveCriticalSection(&ds_cs); }
 /* in a method: the lock is held from here to the return */
 #define LOCKED HOLD(&ds_cs)
 
+/* a buffer from the pointer to one of its interfaces */
+#define BUF(p) ((struct dsbuf *)(p))
+#define BUF3D(p) OBJ(struct dsbuf, vt3d, p)
+#define BUFNOT(p) OBJ(struct dsbuf, vtnot, p)
+#define BUFKS(p) OBJ(struct dsbuf, vtks, p)
+
 /* ds.c */
+void dev_release_check(struct dsdev *d);        /* frees it without references and buffers */
+
+/* dsfmt.c */
+void pcm(WAVEFORMATEX *f, u32 rate, int bits, int ch);
+int fmt_float(const WAVEFORMATEX *f);
+HRESULT fmt_check(const WAVEFORMATEX *f, int primary);
+u32 fmt_keep(DSWAVEFMTX *dst, const WAVEFORMATEX *f);
+void nearest_hw(const WAVEFORMATEX *f, WAVEFORMATEX *o);
 HRESULT format_out(const WAVEFORMATEX *src, DWORD n, LPWAVEFORMATEX f, DWORD size, LPDWORD written);
+
+/* buf.c */
+struct dsbuf *new_buf(struct dsdev *d, DWORD flags);
+void free_buf(struct dsbuf *b);
+HRESULT WINAPI b_qi(void *self, REFIID iid, void **out);
+ULONG count_drop(struct dsbuf *b, LONG *count);
 int notify_ok(DWORD n, LPCDSBPOSITIONNOTIFY p, u32 size);
 
 /* fx.c */
@@ -166,8 +187,18 @@ HRESULT cap_new(REFIID iid, void **out);
 HRESULT cap_new8(REFIID iid, void **out);
 HRESULT duplex_new(REFIID iid, void **out);
 
-/* ds.c, for the mixer */
-void primary_plays(struct dsbuf *b, int on);
+void primary_plays(struct dsbuf *b, int on);    /* for the mixer */
+void ring_program(void);                /* a program is about to write the ring */
+
+/* IUnknown of a buffer's other interfaces: the k-th count of iref */
+#define BUF_UNKNOWN(pre, OF, k) \
+    static HRESULT WINAPI pre##_qi(void *self, REFIID iid, void **out) { return b_qi(OF(self), iid, out); } \
+    static ULONG WINAPI pre##_addref(void *self) { return (ULONG)InterlockedIncrement(&OF(self)->iref[k]); } \
+    static ULONG WINAPI pre##_release(void *self) { return count_drop(OF(self), &OF(self)->iref[k]); }
+
+/* ds3d.c */
+extern const void *const b3d_vt[], *const lis_vt[];
+void buf_3d(struct dsbuf *b);           /* g3l/g3r from the 3D parameters */
 
 /* mix.c */
 void mix_run(int on);
@@ -175,9 +206,9 @@ int mix_open(const WAVEFORMATEX *f, int again);  /* the card, or again in anothe
 const struct sndobj *ring_writer(void); /* a program that writes the primary buffer is in front */
 int focus_has(const struct dsdev *d);   /* the foreground window is of the thread of d's window */
 DWORD window_thread(HWND h);            /* 0: none */
-void mix_update(void);                  /* mix up to the lead now (all objects' buffers) */
-u32 buf_play_cursor(struct dsbuf *b);   /* frames */
-void buf_3d(struct dsbuf *b);           /* g3l/g3r from the 3D parameters */
+void mix_update(void);                  /* the foreground, the other programs, and mix up to the lead */
+void mix_look(void);                    /* only where the card is, unless there is more to do */
+u32 buf_play_cursor(const struct dsbuf *b);    /* frames, at the last look */
 void buf_signal_stop(struct dsbuf *b);
 void buf_signal_start(struct dsbuf *b);   /* Play: notifications at the start position */
 

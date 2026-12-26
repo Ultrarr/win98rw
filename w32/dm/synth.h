@@ -8,6 +8,7 @@
 #ifndef SYNTH_H
 #define SYNTH_H
 #include "dm.h"
+#include "synk.h"
 
 #define SYN_BLOCK 32u                   /* samples between control updates */
 #define SYN_MAX_VOICES 64u
@@ -80,19 +81,16 @@ struct svoice {
     u16 chan;                           /* group * 16 + channel */
     u32 age;
     struct swave *wave;
-    const s16 *data;
-    u32 len, loop_start, loop_end;      /* loop_end 0: none */
+    struct synk k;                      /* where it is in the sample, and its gains */
     u8 loop_release;
-    u32 pos, frac, inc;                 /* sample, 1/65536, Q16 step */
     u32 base_inc;                       /* step at the voice's base pitch, Q16 */
     s32 pitch;                          /* cents from the sample's own pitch */
+    s32 cents;                          /* the pitch that k.inc is for */
     s32 atten;                          /* fixed attenuation cB: velocity, region, instrument */
     s32 pan;                            /* -500 .. 500 */
     struct seg eg1, eg2;
     u32 lfo_phase, lfo_step, lfo_delay; /* phase Q32 per block */
     struct sart art;                    /* a copy: built-in regions are made per note */
-    s32 gl, gr;                         /* current gains, Q15 << 8 */
-    s32 dgl, dgr;                       /* their steps per sample in this block */
     u8 fresh;
 };
 
@@ -105,7 +103,9 @@ struct syn {
     u32 gen, age;
     s32 master;                         /* cB, from GM master volume and the port volume */
     s32 *acc;                           /* the mix of one block: stereo */
-    u8 lerp;                            /* linear interpolation (not on a 486) */
+    synk_run run;                       /* the loops for this CPU and the channels */
+    synk_clip clip;
+    u8 mmx;
     struct swave builtin[10];           /* the generated waves */
     u32 voices_on, lost;
     u32 phase;                          /* samples into the current block */

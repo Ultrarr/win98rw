@@ -74,6 +74,8 @@ $(eval $(call probe,STKPROBE,stkprobe/stkprobe,-mno-stack-arg-probe))
 $(eval $(call probe,WCLPROBE,wclprobe/wclprobe,,ddraw))
 # Deferred 3D settings and window focus of DirectSound (docs/testing/sound.md).
 $(eval $(call probe,DSPROBE,dsprobe/dsprobe,,dsound winmm))
+# What DirectSound and DirectMusic cost a game (docs/testing/sound.md).
+$(eval $(call probe,DSCOST,dscost/dscost,,dsound ole32 uuid winmm))
 # Primary gamma caps and results (docs/TESTING.md).
 $(eval $(call probe,GAMPROBE,gamprobe/gamprobe))
 

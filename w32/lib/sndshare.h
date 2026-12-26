@@ -32,6 +32,7 @@ struct sndshare {
      * where there is silence behind that. DSOUND writes them while its
      * process is the only one */
     DWORD written, silenced;
+    DWORD played;                       /* what the card had taken of them at anybody's last look (W98RW_SndPlayed, SndHeard) */
     DWORD foreign;                      /* a program wrote the ring itself (DSSCL_WRITEPRIMARY); DSOUND sets it */
     LONG volume;                        /* the primary buffer's, hundredths of dB; DSOUND writes it */
     DWORD nobjs;                        /* one past the highest entry in use */

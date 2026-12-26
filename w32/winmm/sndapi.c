@@ -314,6 +314,7 @@ static void look(void)
     if (share.open && !owners())
         playing.owner = me();
     stream_update(&playing);
+    share.played = playing.done;
 }
 
 /* ring bytes the card took since the open */

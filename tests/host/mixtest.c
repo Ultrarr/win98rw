@@ -81,10 +81,10 @@ static void put_reference(const int32_t *acc, uint8_t *d, uint32_t n, int bits, 
 static int32_t gain(void)
 {
     switch (rnd() % 4) {
-    case 0: return 32768;
+    case 0: return 16384;
     case 1: return 0;
     case 2: return 32767;
-    default: return (int32_t)(rnd() % 32769);
+    default: return (int32_t)(rnd() % 32768);
     }
 }
 
@@ -113,15 +113,19 @@ int main(void)
             }
         s.mem = mem;
         s.idx = rnd() % s.frames;
-        s.frac = rnd() & 0xFFFF;
-        switch (rnd() % 4) {
+        s.frac = rnd() & (rnd() & 1 ? 0xFFFF : 0x8000);
+        switch (rnd() % 6) {
         case 0: s.step = 65536; break;
+        case 4: s.step = 32768; break;                  /* the MMX kernels' own loop */
+        case 5: s.step = 65536 * (1 + rnd() % 4); break;
         case 1: s.step = 32768 + rnd() % 65536; break;
         case 2: s.step = 1 + rnd() % 3000000; break;    /* 100 Hz to 100 kHz against 8 kHz */
         default: s.step = 819 + rnd() % 820000; break;
         }
         s.gl = gain();
         s.gr = gain();
+        if (rnd() % 4 == 0)
+            s.gl = s.gr = 32768;
         s.looping = rnd() & 1;
         s.lerp = rnd() & 1;
         uint32_t n = 1 + rnd() % MAXN;
@@ -156,6 +160,24 @@ int main(void)
         if (memcmp(d0, d1, sizeof d0) || memcmp(d0, d2, sizeof d0)) {
             printf("mixtest: put case %d: bits %d ch %d n %u: %s differs\n", it, bits, ch, n,
                    memcmp(d0, d1, sizeof d0) ? "integer" : "MMX");
+            bad++;
+        }
+    }
+    for (int it = 0; it < 20000 && bad < 10; it++, cases++) {
+        uint32_t n = (1 + rnd() % (MAXN / 2)) * 2, lerp = rnd() & 1;
+        static int32_t half[MAXN + 2];
+        for (uint32_t i = 0; i < n + 2; i++)
+            half[i] = (int32_t)(rnd() % 2000001) - 1000000;
+        for (uint32_t i = 0; i < 2 * n; i++)
+            a0[i] = a1[i] = a2[i] = (int32_t)(rnd() % 200001) - 100000;
+        for (uint32_t i = 0; i < 2 * n; i++) {
+            int32_t x = half[i / 4 * 2 + i % 2], y = half[i / 4 * 2 + 2 + i % 2];
+            a0[i] += !(i & 2) || !lerp ? x : (x + y) >> 1;
+        }
+        twice_c(half, a1, n, (int)lerp);
+        twice_mmx(half, a2, n, (int)lerp);
+        if (memcmp(a0, a1, 8 * n) || memcmp(a0, a2, 8 * n)) {
+            printf("mixtest: twice case %d: n %u lerp %u differs\n", it, n, lerp);
             bad++;
         }
     }
