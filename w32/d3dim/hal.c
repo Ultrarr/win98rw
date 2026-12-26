@@ -609,7 +609,7 @@ static int queue_texblt(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL to, POINT p,
     return 1;
 }
 
-/* The driver itself copies a managed texture with all its levels, as on
+/* The driver itself copies a texture with all its levels, as on
  * Windows 98 SE: it knows then that the copy has changed. (The Banshee's
  * went on drawing the texture that was in this memory before.) */
 static int texblt(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL to, LPDDRAWI_DDRAWSURFACE_LCL from)
@@ -686,7 +686,7 @@ static HRESULT update_copy(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL l, DWORD 
     m->lcl->lpDDPalette = l->lpDDPalette;
     if (dirty) {
         HRESULT hr = DD_OK;
-        if (!(d->drv->native && !skip && dd_managed(l, &prio, &lod) && texblt(d, m->lcl, l)))
+        if (!(d->drv->native && !skip && (l->ddsCaps.dwCaps & DDSCAPS_SYSTEMMEMORY) && texblt(d, m->lcl, l)))
             hr = copy_levels(m, chain + skip);
         m->own = dd_stamp(m->lcl);
         if (FAILED(hr)) {

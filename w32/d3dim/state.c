@@ -419,6 +419,11 @@ static D3DMATRIX *transform_of(struct device *d, D3DTRANSFORMSTATETYPE t)
     }
 }
 
+static int transform_dirt(D3DTRANSFORMSTATETYPE t)
+{
+    return t == D3DTRANSFORMSTATE_WORLD ? DIRTY_WORLD : t == D3DTRANSFORMSTATE_VIEW ? DIRTY_XFORM | DIRTY_LIGHTS : DIRTY_XFORM;
+}
+
 HRESULT WINAPI d_SetTransform(void *This, D3DTRANSFORMSTATETYPE t, D3DMATRIX *m)
 {
     struct device *d = DEV(This);
@@ -431,7 +436,7 @@ HRESULT WINAPI d_SetTransform(void *This, D3DTRANSFORMSTATETYPE t, D3DMATRIX *m)
         return D3D_OK;
     }
     *dst = *m;
-    d->dirty |= t == D3DTRANSFORMSTATE_VIEW ? DIRTY_XFORM | DIRTY_LIGHTS : DIRTY_XFORM;
+    d->dirty |= transform_dirt(t);
     return D3D_OK;
 }
 
@@ -452,7 +457,7 @@ HRESULT WINAPI d_MultiplyTransform(void *This, D3DTRANSFORMSTATETYPE t, D3DMATRI
     if (!m || !dst)
         return DDERR_INVALIDPARAMS;
     mat_mul(dst, m, dst);
-    d->dirty |= t == D3DTRANSFORMSTATE_VIEW ? DIRTY_XFORM | DIRTY_LIGHTS : DIRTY_XFORM;
+    d->dirty |= transform_dirt(t);
     return D3D_OK;
 }
 

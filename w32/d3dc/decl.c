@@ -142,6 +142,7 @@ int decl_from_fvf(struct dc_decl *d, DWORD fvf)
         add(d, DT_FLOAT1 + (int)tex_dims(fvf, i) - 1, DU_TEXCOORD, i, 7 + i, &off);
     d->fvf = fvf;
     d->fvf_mask = fvf;
+    d->size = off;
     return 1;
 }
 
@@ -224,6 +225,7 @@ void decl_finish(struct dc_decl *d)
                 ok = 0;
     }
     d->fvf = ok ? fvf : 0;
+    d->size = off;
 }
 
 static float half_to_float(WORD h)

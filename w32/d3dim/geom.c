@@ -123,19 +123,25 @@ static void material_now(struct device *d)
     }
 }
 
+/* what the world matrix takes part in */
+static void world_update(struct device *d)
+{
+    mat_mul(&d->m_wv, &d->world, &d->view);
+    mat_mul(&d->m_clip, &d->m_wv, &d->m_pf);
+    if (!mat_invert3(d->m_nrm, &d->m_wv)) {
+        memset(d->m_nrm, 0, sizeof d->m_nrm);
+        d->m_nrm[0][0] = d->m_nrm[1][1] = d->m_nrm[2][2] = 1;
+    }
+}
+
 void geom_update(struct device *d)
 {
     material_now(d);
-    if (d->dirty & (DIRTY_XFORM | DIRTY_VP)) {
+    if ((d->dirty & (DIRTY_XFORM | DIRTY_VP)) || ((d->dirty & DIRTY_WORLD) && d->nblend > 1)) {
         D3DMATRIX f;
-        mat_mul(&d->m_wv, &d->world, &d->view);
         viewport_fixup(d, &f);
         mat_mul(&d->m_pf, &d->proj, &f);
-        mat_mul(&d->m_clip, &d->m_wv, &d->m_pf);
-        if (!mat_invert3(d->m_nrm, &d->m_wv)) {
-            memset(d->m_nrm, 0, sizeof d->m_nrm);
-            d->m_nrm[0][0] = d->m_nrm[1][1] = d->m_nrm[2][2] = 1;
-        }
+        world_update(d);
         /* vertex blending: one matrix more than weights (DirectX 7 only) */
         DWORD vb = d->ver == 7 ? d->rs[D3DRENDERSTATE_VERTEXBLEND] : 0;
         d->nblend = vb >= D3DVBLEND_1WEIGHT && vb <= D3DVBLEND_3WEIGHTS ? (int)vb + 1 : 1;
@@ -194,6 +200,8 @@ void geom_update(struct device *d)
             d->edge[2] = (r.bottom - d->vp_off[1]) / d->vp_scale[1];
             d->edge[3] = (r.top - d->vp_off[1]) / d->vp_scale[1];
         }
+    } else if (d->dirty & DIRTY_WORLD) {
+        world_update(d);                /* the usual change, one for each object of a scene */
     }
     if (d->dirty & DIRTY_LIGHTS)
         lights_update(d);

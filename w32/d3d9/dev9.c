@@ -1,5 +1,6 @@
 /* D3D9.DLL: IDirect3DDevice9 on the common core.
  * SPDX-License-Identifier: GPL-2.0-or-later */
+#pragma GCC optimize("O2")      /* the DLL is built for size, but programs call these all the time */
 #include "d3d9i.h"
 
 #include "../d3dc/device.h"
