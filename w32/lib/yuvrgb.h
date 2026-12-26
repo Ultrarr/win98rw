@@ -12,9 +12,14 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #ifndef W32_YUVRGB_H
 #define W32_YUVRGB_H
+#ifndef MPG_HOST                        /* (mpg.h has them already for the tests on the build machine) */
 #include "mini.h"
+#endif
 #ifdef __MMX__
 #include <mmintrin.h>
+#define MMX_END() _mm_empty()
+#else
+#define MMX_END() ((void)0)
 #endif
 
 /* L + a part goes from -277 to 534 */
@@ -35,18 +40,19 @@ struct yuv_part {               /* what U and V add, for 8 pixels */
 struct yuvrgb {
     enum yuv_out out;
     int seven;                  /* the samples have 7 bits, half the range */
-    short lum[256], rv[256], gu[256], gv[256], bu[256];
 #ifndef __MMX__
+    short lum[256], rv[256], gu[256], gv[256], bu[256];
     u32 pixel[3][YUV_SUMS];     /* what R, G, B (from their sum + YUV_LOW, clipped) give the pixel, to add up */
 #endif
 };
 
 static inline int yuv_part_of(int k, int c) { return (k * c + 128) >> 8; }
 
-static void yuv_start(struct yuvrgb *t, enum yuv_out out, int seven)
+static inline void yuv_start(struct yuvrgb *t, enum yuv_out out, int seven)
 {
     t->out = out;
     t->seven = seven;
+#ifndef __MMX__
     for (int i = 0; i < 256; i++) {
         int c = seven ? (i & 127) * 2 : i;
         t->lum[i] = (short)yuv_part_of(298, c - 16);
@@ -55,7 +61,6 @@ static void yuv_start(struct yuvrgb *t, enum yuv_out out, int seven)
         t->gv[i] = (short)yuv_part_of(-208, c - 128);
         t->bu[i] = (short)yuv_part_of(516, c - 128);
     }
-#ifndef __MMX__
     for (int i = 0; i < YUV_SUMS; i++) {
         u32 c = i < YUV_LOW ? 0 : i > YUV_LOW + 255 ? 255 : (u32)(i - YUV_LOW);
         t->pixel[0][i] = out == YUV_555 ? c >> 3 << 10 : out == YUV_565 ? c >> 3 << 11 : c << 16;
@@ -67,24 +72,46 @@ static void yuv_start(struct yuvrgb *t, enum yuv_out out, int seven)
 
 /* the parts for n pixels (made for a multiple of 8) from a row of U and V,
  * each sample for 1 << shift pixels (shift 1 or 2) */
-static void yuv_chroma(const struct yuvrgb *t, struct yuv_part *part, const u8 *u, const u8 *v, int n, int shift)
+#ifdef __MMX__
+static inline void yuv_chroma(const struct yuvrgb *t, struct yuv_part *part, const u8 *u, const u8 *v, int n, int shift)
+{
+    typedef u32 at32 __attribute__((may_alias, aligned(1)));
+    typedef u16 at16 __attribute__((may_alias, aligned(1)));
+    const __m64 zero = _mm_setzero_si64(), one = _mm_set1_pi16(1), grey = _mm_set1_pi16(128 << 7);
+    const __m64 up = _mm_cvtsi32_si64(t->seven ? 8 : 7);        /* makes a sample 128 times its value */
+/* k c / 256, rounded: twice it, cut off, then half of that + 1 */
+#define PART(c, k) _mm_srai_pi16(_mm_add_pi16(_mm_mulhi_pi16(c, _mm_set1_pi16((k) * 4)), one), 1)
+/* the two halves of the eight pixels */
+#define SPREAD(to, x) do { __m64 x_ = (x), l_ = _mm_unpacklo_pi16(x_, x_); \
+        ((__m64 *)(to))[0] = shift == 1 ? l_ : _mm_unpacklo_pi32(l_, l_); \
+        ((__m64 *)(to))[1] = shift == 1 ? _mm_unpackhi_pi16(x_, x_) : _mm_unpackhi_pi32(l_, l_); } while (0)
+    for (int x = 0; x < n; x += 8, part++, u += 8 >> shift, v += 8 >> shift) {
+        __m64 a = _mm_cvtsi32_si64(shift == 1 ? (int)*(const at32 *)u : *(const at16 *)u);
+        __m64 b = _mm_cvtsi32_si64(shift == 1 ? (int)*(const at32 *)v : *(const at16 *)v);
+        a = _mm_sub_pi16(_mm_sll_pi16(_mm_unpacklo_pi8(a, zero), up), grey);
+        b = _mm_sub_pi16(_mm_sll_pi16(_mm_unpacklo_pi8(b, zero), up), grey);
+        SPREAD(part->r, PART(b, 409));
+        SPREAD(part->g, _mm_add_pi16(PART(a, -100), PART(b, -208)));
+        SPREAD(part->b, PART(a, 516));
+    }
+#undef PART
+#undef SPREAD
+}
+#else
+static inline void yuv_chroma(const struct yuvrgb *t, struct yuv_part *part, const u8 *u, const u8 *v, int n, int shift)
 {
     for (int x = 0; x < n; x += 8, part++)
         for (int k = 0; k < 8 >> shift; k++, u++, v++) {
-            int r = t->rv[*v], g = t->gu[*u] + t->gv[*v], b = t->bu[*u];
+            const u32 *r = &t->pixel[0][YUV_LOW + t->rv[*v]], *g = &t->pixel[1][YUV_LOW + t->gu[*u] + t->gv[*v]];
+            const u32 *b = &t->pixel[2][YUV_LOW + t->bu[*u]];
             for (int at = (k << shift) / 2; at < ((k + 1) << shift) / 2; at++) {
-#ifdef __MMX__
-                part->r[2 * at] = part->r[2 * at + 1] = (short)r;
-                part->g[2 * at] = part->g[2 * at + 1] = (short)g;
-                part->b[2 * at] = part->b[2 * at + 1] = (short)b;
-#else
-                part->r[at] = &t->pixel[0][YUV_LOW + r];
-                part->g[at] = &t->pixel[1][YUV_LOW + g];
-                part->b[at] = &t->pixel[2][YUV_LOW + b];
-#endif
+                part->r[at] = r;
+                part->g[at] = g;
+                part->b[at] = b;
             }
         }
 }
+#endif
 
 #ifdef __MMX__
 /* 8 pixels at d; up: the shift that makes a sample 128 times its value */
@@ -144,20 +171,22 @@ static inline __attribute__((always_inline)) void yuv_eight(enum yuv_out out, u8
 #else
 static inline __attribute__((always_inline)) void yuv_eight(enum yuv_out out, u8 *d, const u8 *y, const struct yuv_part *part, const short *lum)
 {
+    typedef u32 at32 __attribute__((may_alias, aligned(1)));    /* rows of 24 bits start at any address */
+    typedef u16 at16 __attribute__((may_alias, aligned(1)));
     for (int i = 0; i < 4; i++, y += 2) {
         const u32 *r = part->r[i], *g = part->g[i], *b = part->b[i];
         int l = lum[y[0]], m = lum[y[1]];
         u32 p = r[l] + g[l] + b[l], q = r[m] + g[m] + b[m];
         if (out == YUV_555 || out == YUV_565) {
-            *(u32 *)d = p | q << 16;
+            *(at32 *)d = p | q << 16;
             d += 4;
         } else if (out == YUV_24) {
-            *(u32 *)d = p | q << 24;
-            *(u16 *)(d + 4) = (u16)(q >> 8);
+            *(at32 *)d = p | q << 24;
+            *(at16 *)(d + 4) = (u16)(q >> 8);
             d += 6;
         } else {
-            ((u32 *)d)[0] = p;
-            ((u32 *)d)[1] = q;
+            ((at32 *)d)[0] = p;
+            ((at32 *)d)[1] = q;
             d += 8;
         }
     }
@@ -185,7 +214,7 @@ static inline __attribute__((always_inline)) void yuv_eights(enum yuv_out out, c
 }
 
 /* a row of n pixels at d. The caller ends MMX (_mm_empty) after the last one. */
-static void yuv_luma(const struct yuvrgb *t, u8 *d, const u8 *y, const struct yuv_part *part, int n)
+static inline void yuv_luma(const struct yuvrgb *t, u8 *d, const u8 *y, const struct yuv_part *part, int n)
 {
     switch (t->out) {
     case YUV_555: yuv_eights(YUV_555, t, d, y, part, n); break;

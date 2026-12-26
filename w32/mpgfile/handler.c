@@ -34,10 +34,10 @@ struct stream {
     LONG ref;
     struct handler *h;
     int video;
+    enum yuv_out pixels;                /* what Read gives */
     /* IGetFrame */
     BITMAPINFOHEADER *out;              /* the packed DIB GetFrame gives */
-    int out_bpp;
-    u8 *rgb;                            /* a 24-bit frame */
+    enum yuv_out out_pixels;
 };
 
 #define H_OF_P(p) OBJ(struct handler, pvt, p)
@@ -57,7 +57,43 @@ void mfile_close(struct mfile *f)
     mem_free(f);
 }
 
-static u32 frame_bytes(const struct video *v) { return (((u32)v->w * 3 + 3) & ~3u) * (u32)v->h; }
+static u32 frame_bytes(const struct video *v, enum yuv_out p) { return video_line(v, p) * (u32)v->h; }
+
+/* The formats of the frames: 24 bits unless the program asks for another
+ * (IAVIStream::SetFormat for Read, IGetFrame::SetFormat for GetFrame), so
+ * that a player has them in the pixels of its screen. */
+static const DWORD masks_565[3] = { 0xF800, 0x7E0, 0x1F };
+
+/* the header, with the masks of 5-6-5, at out (room for 52 bytes); its size */
+static u32 describe(const struct video *v, enum yuv_out p, BITMAPINFOHEADER *out)
+{
+    memset(out, 0, sizeof *out);
+    out->biSize = sizeof *out;
+    out->biWidth = v->w;
+    out->biHeight = v->h;
+    out->biPlanes = 1;
+    out->biBitCount = (WORD)yuv_bits(p);
+    out->biCompression = p == YUV_565 ? BI_BITFIELDS : BI_RGB;
+    out->biSizeImage = frame_bytes(v, p);
+    if (p != YUV_565)
+        return sizeof *out;
+    memcpy(out + 1, masks_565, sizeof masks_565);
+    return sizeof *out + sizeof masks_565;
+}
+
+/* the pixels a header asks for; 0 if we do not make them */
+static int pixels_of(const struct video *v, const BITMAPINFOHEADER *want, enum yuv_out *p)
+{
+    if ((want->biWidth && want->biWidth != v->w) || (want->biHeight && want->biHeight != v->h && want->biHeight != -v->h))
+        return 0;
+    if (want->biCompression == BI_BITFIELDS && want->biBitCount == 16 && !memcmp((const u8 *)want + want->biSize, masks_565, sizeof masks_565))
+        *p = YUV_565;
+    else if (want->biCompression == BI_RGB && (want->biBitCount == 16 || want->biBitCount == 24 || want->biBitCount == 32))
+        *p = want->biBitCount == 16 ? YUV_555 : want->biBitCount == 24 ? YUV_24 : YUV_32;
+    else
+        return 0;
+    return 1;
+}
 
 /* ------------------------------------------------------------ IAVIStream */
 
@@ -69,7 +105,6 @@ static void s_end(struct stream *s)
     else
         s->h->as = NULL;
     mem_free(s->out);
-    mem_free(s->rgb);
     f_release((IAVIFile *)s->h);
 }
 COM_COUNT(s, IAVIStream, struct stream)
@@ -106,7 +141,7 @@ static HRESULT WINAPI s_info(IAVIStream *i, AVISTREAMINFOW *si, LONG size)
         o.dwScale = f->v.scale;
         o.dwRate = f->v.rate;
         o.dwLength = f->v.nframes;
-        o.dwSuggestedBufferSize = frame_bytes(&f->v);
+        o.dwSuggestedBufferSize = frame_bytes(&f->v, s->pixels);
         o.dwQuality = (DWORD)-1;
         o.rcFrame.right = f->v.w;
         o.rcFrame.bottom = f->v.h;
@@ -147,22 +182,14 @@ static HRESULT WINAPI s_readformat(IAVIStream *i, LONG pos, LPVOID fmt, LONG *si
     struct mfile *f = s->h->f;
     if (!size)
         return AVIERR_BADPARAM;
-    LONG need = s->video ? (LONG)sizeof(BITMAPINFOHEADER) : (LONG)sizeof(WAVEFORMATEX);
+    DWORD video[(sizeof(BITMAPINFOHEADER) + sizeof masks_565) / 4];
+    LONG need = s->video ? (LONG)describe(&f->v, s->pixels, (BITMAPINFOHEADER *)video) : (LONG)sizeof(WAVEFORMATEX);
     if (!fmt) {
         *size = need;
         return AVIERR_OK;
     }
     if (s->video) {
-        BITMAPINFOHEADER b;
-        memset(&b, 0, sizeof b);
-        b.biSize = sizeof b;
-        b.biWidth = f->v.w;
-        b.biHeight = f->v.h;
-        b.biPlanes = 1;
-        b.biBitCount = 24;
-        b.biCompression = BI_RGB;
-        b.biSizeImage = frame_bytes(&f->v);
-        memcpy(fmt, &b, (u32)imin(*size, need));
+        memcpy(fmt, video, (u32)imin(*size, need));
     } else {
         WAVEFORMATEX w;
         memset(&w, 0, sizeof w);
@@ -178,7 +205,18 @@ static HRESULT WINAPI s_readformat(IAVIStream *i, LONG pos, LPVOID fmt, LONG *si
     return AVIERR_OK;
 }
 
-static HRESULT WINAPI s_setformat(IAVIStream *i, LONG p, LPVOID f, LONG n) { return AVIERR_READONLY; }
+/* The file is only read, but the pixels of the frames are the reader's
+ * choice: MCIAVI32 asks for those of the screen. */
+static HRESULT WINAPI s_setformat(IAVIStream *i, LONG p, LPVOID fmt, LONG n)
+{
+    struct stream *s = (struct stream *)i;
+    const BITMAPINFOHEADER *want = fmt;
+    if (!s->video)
+        return AVIERR_READONLY;
+    if (!want || n < (LONG)sizeof *want || (want->biCompression == BI_BITFIELDS && n < (LONG)(want->biSize + sizeof masks_565)))
+        return AVIERR_BADPARAM;
+    return pixels_of(&s->h->f->v, want, &s->pixels) ? AVIERR_OK : AVIERR_UNSUPPORTED;
+}
 
 static HRESULT WINAPI s_read(IAVIStream *i, LONG start, LONG count, LPVOID buf, LONG size, LONG *pbytes, LONG *psamples)
 {
@@ -191,7 +229,7 @@ static HRESULT WINAPI s_read(IAVIStream *i, LONG start, LONG count, LPVOID buf, 
     if (s->video) {
         if (start < 0 || start >= (LONG)f->v.nframes)
             return AVIERR_ERROR;
-        LONG need = (LONG)frame_bytes(&f->v);
+        LONG need = (LONG)frame_bytes(&f->v, s->pixels);
         if (!buf) {
             if (pbytes)
                 *pbytes = need;
@@ -202,7 +240,7 @@ static HRESULT WINAPI s_read(IAVIStream *i, LONG start, LONG count, LPVOID buf, 
         if (size < need)
             return AVIERR_BUFFERTOOSMALL;
         EnterCriticalSection(&f->cs);
-        int ok = video_frame(f, (u32)start, buf);
+        int ok = video_frame(f, (u32)start, buf, s->pixels);
         LeaveCriticalSection(&f->cs);
         if (!ok)
             return AVIERR_FILEREAD;
@@ -266,31 +304,16 @@ static HRESULT WINAPI g_setformat(IGetFrame *i, LPBITMAPINFOHEADER want, LPVOID 
 {
     struct stream *s = S_OF_G(i);
     struct video *v = &s->h->f->v;
-    int bpp = 24;
-    if (want) {
-        if (want->biCompression != BI_RGB || (want->biBitCount != 24 && want->biBitCount != 32) ||
-            want->biWidth != v->w || (want->biHeight != v->h && want->biHeight != -v->h && want->biHeight))
-            return E_FAIL;
-        bpp = want->biBitCount;
-    }
-    u32 line = ((u32)v->w * (u32)bpp / 8 + 3) & ~3u;
-    BITMAPINFOHEADER *o = mem_alloc(sizeof *o + line * (u32)v->h);
+    enum yuv_out p = YUV_24;
+    if (want && want != (LPBITMAPINFOHEADER)AVIGETFRAMEF_BESTDISPLAYFMT && !pixels_of(v, want, &p))
+        return E_FAIL;
+    BITMAPINFOHEADER *o = mem_alloc_raw(sizeof *o + sizeof masks_565 + frame_bytes(v, p));
     if (!o)
         return E_OUTOFMEMORY;
-    if (!s->rgb && !(s->rgb = mem_alloc(frame_bytes(v)))) {
-        mem_free(o);
-        return E_OUTOFMEMORY;
-    }
-    o->biSize = sizeof *o;
-    o->biWidth = v->w;
-    o->biHeight = v->h;
-    o->biPlanes = 1;
-    o->biBitCount = (WORD)bpp;
-    o->biCompression = BI_RGB;
-    o->biSizeImage = line * (u32)v->h;
+    describe(v, p, o);
     mem_free(s->out);
     s->out = o;
-    s->out_bpp = bpp;
+    s->out_pixels = p;
     return S_OK;
 }
 
@@ -300,22 +323,11 @@ static LPVOID WINAPI g_getframe(IGetFrame *i, LONG pos)
     struct mfile *f = s->h->f;
     if (!s->out && g_setformat(i, NULL, NULL, 0, 0, -1, -1) != S_OK)
         return NULL;
-    u8 *bits = (u8 *)(s->out + 1);
+    u8 *bits = (u8 *)(s->out + 1) + (s->out_pixels == YUV_565 ? sizeof masks_565 : 0);
     EnterCriticalSection(&f->cs);
-    int ok = video_frame(f, (u32)pos, s->out_bpp == 24 ? bits : s->rgb);
+    int ok = video_frame(f, (u32)pos, bits, s->out_pixels);
     LeaveCriticalSection(&f->cs);
-    if (!ok)
-        return NULL;
-    if (s->out_bpp == 32) {
-        u32 sl = ((u32)f->v.w * 3 + 3) & ~3u;
-        for (int y = 0; y < f->v.h; y++) {
-            const u8 *p = s->rgb + (u32)y * sl;
-            u8 *o = bits + (u32)y * (u32)f->v.w * 4;
-            for (int x = 0; x < f->v.w; x++, p += 3, o += 4)
-                o[0] = p[0], o[1] = p[1], o[2] = p[2], o[3] = 0;
-        }
-    }
-    return s->out;
+    return ok ? s->out : NULL;
 }
 
 static HRESULT WINAPI g_begin(IGetFrame *i, LONG start, LONG end, LONG rate) { return S_OK; }
@@ -347,8 +359,8 @@ static HRESULT WINAPI f_info(IAVIFile *i, AVIFILEINFOW *fi, LONG size)
         o.dwRate = f->v.rate;
         o.dwScale = f->v.scale;
         o.dwLength = f->v.nframes;
-        o.dwSuggestedBufferSize = frame_bytes(&f->v);
-        o.dwMaxBytesPerSec = (DWORD)((u64)frame_bytes(&f->v) * f->v.rate / f->v.scale);
+        o.dwSuggestedBufferSize = frame_bytes(&f->v, YUV_24);
+        o.dwMaxBytesPerSec = (DWORD)((u64)frame_bytes(&f->v, YUV_24) * f->v.rate / f->v.scale);
     } else {
         o.dwRate = (DWORD)f->a.rate;
         o.dwScale = 1;
@@ -398,6 +410,7 @@ static HRESULT WINAPI f_getstream(IAVIFile *i, PAVISTREAM *out, DWORD type, LONG
     s->ref = 1;
     s->h = h;
     s->video = video;
+    s->pixels = YUV_24;
     f_addref(i);
     com_add();
     *slot = s;

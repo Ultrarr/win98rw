@@ -14,7 +14,7 @@ Class=DirectX
 Provider=%W98RW%
 
 [DefaultInstall]
-AddReg=DX.Version, DX.Keys, DX.DirectDraw, DX.DirectSound, DX.DirectSoundFX, DX.DirectInput, DX.DirectPlay, DX.DirectPlay8, DX.DirectXFile, DX.DirectShow
+AddReg=DX.Version, DX.Keys, DX.DirectDraw, DX.DirectSound, DX.DirectSoundFX, DX.DirectInput, DX.DirectPlay, DX.DirectPlay8, DX.DirectXFile, DX.DirectShow, DX.MPEG
 
 [DX.Version]
 HKLM,Software\Microsoft\DirectX,Version,,"4.09.00.0904"
@@ -157,6 +157,18 @@ HKCR,CLSID\{E436EBB2-524F-11CE-9F53-0020AF0BA770}\InprocServer32,ThreadingModel,
 HKCR,CLSID\{49C47CE5-9BA4-11D0-8212-00C04FC32C45},,,"MMStream Class"
 HKCR,CLSID\{49C47CE5-9BA4-11D0-8212-00C04FC32C45}\InprocServer32,,,"amstream.dll"
 HKCR,CLSID\{49C47CE5-9BA4-11D0-8212-00C04FC32C45}\InprocServer32,ThreadingModel,,"Both"
+
+; the reader of MPEG-1 files (MPGFILE.DLL), for AVIFIL32 and all that plays through it
+[DX.MPEG]
+HKCR,CLSID\{D23571A7-C75B-409A-BDFE-AF85A5C0EE9A},,,"MPEG-1 file reader"
+HKCR,CLSID\{D23571A7-C75B-409A-BDFE-AF85A5C0EE9A}\InprocServer32,,,"mpgfile.dll"
+HKCR,CLSID\{D23571A7-C75B-409A-BDFE-AF85A5C0EE9A}\InprocServer32,ThreadingModel,,"Both"
+HKCR,AVIFile\Extensions\MPG,,,"{D23571A7-C75B-409A-BDFE-AF85A5C0EE9A}"
+HKCR,AVIFile\Extensions\MPEG,,,"{D23571A7-C75B-409A-BDFE-AF85A5C0EE9A}"
+HKCR,AVIFile\Extensions\MPE,,,"{D23571A7-C75B-409A-BDFE-AF85A5C0EE9A}"
+HKCR,AVIFile\Extensions\M1V,,,"{D23571A7-C75B-409A-BDFE-AF85A5C0EE9A}"
+HKCR,AVIFile\Extensions\MPA,,,"{D23571A7-C75B-409A-BDFE-AF85A5C0EE9A}"
+HKCR,AVIFile\Extensions\MP2,,,"{D23571A7-C75B-409A-BDFE-AF85A5C0EE9A}"
 
 [Strings]
 W98RW="win98rw"

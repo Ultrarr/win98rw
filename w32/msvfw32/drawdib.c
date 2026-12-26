@@ -10,6 +10,7 @@
  * frame drawn with DDF_HURRYUP is decompressed but not drawn.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "msvfw.h"
+#include "../lib/screen565.h"
 
 #define DD_MAGIC 0x31424444u    /* 'DDB1' */
 
@@ -100,33 +101,9 @@ static void make_palette(struct dd *d)
     d->pal = CreatePalette((LOGPALETTE *)&lp);
 }
 
-/* Whether a 16-bit pixel of dc is 5-6-5: the decompressor can make that as
- * well, and GDI then only copies. Seen from a green one in a bitmap of its
- * kind. */
-static int is_565(HDC dc)
-{
-    WORD green = 0;
-    HDC s = dc ? dc : GetDC(NULL), m = CreateCompatibleDC(s);
-    HBITMAP b = CreateCompatibleBitmap(s, 1, 1);
-    if (m && b) {
-        HGDIOBJ old = SelectObject(m, b);
-        SetPixel(m, 0, 0, RGB(0, 255, 0));
-        SelectObject(m, old);
-        GetBitmapBits(b, sizeof green, &green);
-    }
-    if (b)
-        DeleteObject(b);
-    if (m)
-        DeleteDC(m);
-    if (!dc)
-        ReleaseDC(NULL, s);
-    return green == 0x7E0;
-}
-
 /* pick the decompressor's output for this screen */
 static int choose_output(struct dd *d, HDC dc)
 {
-    static const DWORD rgb565[3] = { 0xF800, 0x7E0, 0x1F };
     const int sbpp = screen_bpp(dc);
     BITMAPINFOHEADER *o = &d->out.h;
     if (ICDecompressGetFormat(d->hic, &d->src.h, o) != ICERR_OK)
@@ -151,7 +128,7 @@ static int choose_output(struct dd *d, HDC dc)
         o->biSizeImage = dib_size(o);
         if (b == 16 && o->biCompression == BI_RGB && is_565(dc)) {
             o->biCompression = BI_BITFIELDS;
-            memcpy(d->out.pal, rgb565, sizeof rgb565);
+            memcpy(d->out.pal, masks_565, sizeof masks_565);
             if (ICDecompressQuery(d->hic, &d->src.h, o) == ICERR_OK)
                 return 1;
             o->biCompression = BI_RGB;

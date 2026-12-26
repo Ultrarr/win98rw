@@ -16,6 +16,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "mciavi.h"
 #include "../winmm/mcistr.h"
+#include "../lib/screen565.h"
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r) { return TRUE; }
 
@@ -63,6 +64,32 @@ static void close_file(struct avi *a)
     a->fbuf_size = 0;
 }
 
+/* The MPEG-1 reader (MPGFILE) makes its frames in the pixels asked for:
+ * those of the screen need no conversion when drawn. An AVI file open for
+ * reading refuses, its frames are as they are. */
+static void ask_screen_pixels(struct avi *a, LONG size)
+{
+    struct {
+        BITMAPINFOHEADER h;
+        DWORD masks[3];
+    } want = { *a->vfmt, { 0 } };
+    if (want.h.biCompression != BI_RGB || want.h.biBitCount != 24)
+        return;
+    HDC s = GetDC(NULL);
+    int bpp = GetDeviceCaps(s, BITSPIXEL) * GetDeviceCaps(s, PLANES);
+    ReleaseDC(NULL, s);
+    if (bpp != 16 && bpp != 15 && bpp != 32)
+        return;
+    want.h.biBitCount = bpp == 32 ? 32 : 16;
+    if (bpp == 16 && is_565(NULL)) {
+        want.h.biCompression = BI_BITFIELDS;
+        memcpy(want.masks, masks_565, sizeof masks_565);
+    }
+    want.h.biSizeImage = 0;
+    if (AVIStreamSetFormat(a->vs, 0, &want, sizeof want) == AVIERR_OK)
+        AVIStreamReadFormat(a->vs, 0, a->vfmt, &size);
+}
+
 static MCIERROR open_file(struct avi *a, const WCHAR *name)
 {
     if (AVIFileOpenW(&a->f, name, OF_READ | OF_SHARE_DENY_WRITE, NULL)) {
@@ -95,6 +122,7 @@ static MCIERROR open_file(struct avi *a, const WCHAR *name)
         close_file(a);
         return MCIERR_OUT_OF_MEMORY;
     }
+    ask_screen_pixels(a, size);
     int w = a->vfmt->biWidth, h = iabs_(a->vfmt->biHeight);
     SetRect(&a->src, 0, 0, w, h);
     SetRect(&a->dst, 0, 0, w, h);

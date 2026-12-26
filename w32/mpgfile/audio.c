@@ -46,7 +46,7 @@ static const u16 cls_c0[16] = { 0, 3, 5, 9, 15, 31, 63, 127, 255, 511, 1023, 204
 static const u16 cls_c1[8] = { 0, 3, 5, 9, 15, 31, 63, 127 };
 
 static float window[512];               /* D[i] */
-static float ncos[32][16];              /* cos(m(2k + 1) pi / 64), m = 16..31, 49..64 (synth) */
+static float twocos[32];                /* [n + k]: 2 cos((2k + 1) pi / 4n), n = 2, 4, 8, 16 (half_dct) */
 static float scf[64];                   /* 2 * 2^(-i/3) */
 static LONG made;
 
@@ -78,9 +78,9 @@ static void make_tables(void)
         window[i] = (float)dwin[i] / 65536.0f;
     for (int i = 1; i < 256; i++)
         window[512 - i] = (i & 63) ? -window[i] : window[i];
-    for (int i = 0; i < 32; i++)
-        for (int k = 0; k < 16; k++)
-            ncos[i][k] = (float)cosine((i < 16 ? 16 + i : 33 + i) * (2 * k + 1) * 3.141592653589793 / 64);
+    for (int n = 2; n <= 16; n *= 2)
+        for (int k = 0; k < n; k++)
+            twocos[n + k] = (float)(2 * cosine((2 * k + 1) * 3.141592653589793 / (4 * n)));
     double s = 2.0;
     for (int i = 0; i < 63; i++, s *= 0.79370052598409973738)
         scf[i] = (float)s;
@@ -145,41 +145,73 @@ int audio_index(struct mfile *f)
     return a->frames > 0;
 }
 
-/* 32 new subband samples of channel ch into 32 PCM samples (every
- * `step`-th of out) */
-static void synth(struct audio *a, int ch, const float *s, s16 *out, int step)
+/* The sums x[m] = the sum of x[k] cos(m (2k + 1) pi / 2n), k = 0..n - 1, in
+ * place. The even ones are those of the folded half as long row, the odd
+ * ones come from its other half: with a = (2k + 1) pi / 2n
+ * 2 cos a cos (2m + 1)a = cos 2ma + cos (2m + 2)a makes neighbours add up. */
+static inline __attribute__((always_inline)) void half_dct(float *x, int n, void (*half)(float *))
 {
-    float *v = a->v[ch];
-    int o = a->voff[ch] = (a->voff[ch] - 64) & 1023;
-    /* v[i] = the sum of s[k] cos((16 + i)(2k + 1) pi / 64), i = 0..63. The
-     * cosines of k and 31 - k are equal for even i and opposite for odd i;
-     * v[16] = 0, v[32 - i] = -v[i] and v[96 - i] = v[i]. */
     float even[16], odd[16];
-    for (int k = 0; k < 16; k++) {
-        even[k] = s[k] + s[31 - k];
-        odd[k] = s[k] - s[31 - k];
+    const float *c = twocos + n / 2;
+    for (int k = 0; k < n / 2; k++) {
+        float a = x[k], b = x[n - 1 - k];
+        even[k] = a + b;
+        odd[k] = (a - b) * c[k];
     }
-    float *t = v + o;                   /* o is a multiple of 64 */
-    t[16] = 0;
-    for (int r = 0; r < 32; r++) {
-        int i = r < 16 ? r : 17 + r;
-        const float *n = ncos[r], *in = i & 1 ? odd : even;
-        float sum = 0;
-        for (int k = 0; k < 16; k++)
-            sum += n[k] * in[k];
-        t[i] = sum;
-        if (i < 16)
-            t[32 - i] = -sum;
-        else if (i > 32 && i < 48)
-            t[96 - i] = sum;
+    half(even);
+    half(odd);
+    float last = odd[0] * 0.5f;
+    x[0] = even[0];
+    x[1] = last;
+    for (int k = 1; k < n / 2; k++) {
+        x[2 * k] = even[k];
+        x[2 * k + 1] = last = odd[k] - last;
     }
-    for (int j = 0; j < 32; j++) {
+}
+static void dct4(float *x)
+{
+    const float *c = twocos + 2;
+    float a = x[0] + x[3], b = x[1] + x[2], d = (x[0] - x[3]) * c[0], e = (x[1] - x[2]) * c[1];
+    x[0] = a + b;
+    x[2] = (a - b) * 0.70710678f;
+    x[1] = (d + e) * 0.5f;
+    x[3] = (d - e) * 0.70710678f - x[1];
+}
+static void dct8(float *x) { half_dct(x, 8, dct4); }
+static void dct16(float *x) { half_dct(x, 16, dct8); }
+static void dct32(float *x) { half_dct(x, 32, dct16); }
+
+/* 32 new subband samples (spoiled) of channel ch into 32 PCM samples (every
+ * `step`-th of out) */
+static void synth(struct audio *a, int ch, float *s, s16 *out, int step)
+{
+    /* the last 16 vectors of 64, twice after each other, so that they can
+     * be read in a row from any one on */
+    int o = a->voff[ch] = (a->voff[ch] - 64) & 1023;
+    float *v = a->v[ch] + o;
+    /* v[i] = the sum of s[k] cos((16 + i)(2k + 1) pi / 64), i = 0..63: with
+     * m = 16 + i below 32 the sums as they are, and
+     * cos (64 - m)x = -cos mx for these x */
+    dct32(s);
+    v[16] = 0;
+    v[48] = -s[0];
+    for (int i = 0; i < 16; i++) {
+        v[i] = s[16 + i];
+        v[32 - i] = -s[16 + i];
+    }
+    for (int i = 1; i < 16; i++)
+        v[48 - i] = v[48 + i] = -s[i];
+    memcpy(v + 1024, v, 64 * sizeof *v);
+    const float *w = window;
+    for (int j = 0; j < 32; j++, v++, w++) {
         float sum = 0;
-        for (int i = 0; i < 8; i++) {
-            sum += window[j + 64 * i] * v[(o + 128 * i + j) & 1023];
-            sum += window[j + 64 * i + 32] * v[(o + 128 * i + 96 + j) & 1023];
-        }
-        int x = (int)(sum * 32768.0f + (sum >= 0 ? 0.5f : -0.5f));
+#define TWO(i) sum += w[64 * (i)] * v[128 * (i)]; sum += w[64 * (i) + 32] * v[128 * (i) + 96]
+        TWO(0); TWO(1); TWO(2); TWO(3); TWO(4); TWO(5); TWO(6); TWO(7);
+#undef TWO
+        /* to the nearest integer: the lowest bits of a float of this size */
+        union { float f; int i; } near_int;
+        near_int.f = sum * 32768.0f + 12582912.0f;
+        int x = near_int.i - 0x4B400000;
         out[j * step] = (s16)(x > 32767 ? 32767 : x < -32768 ? -32768 : x);
     }
 }
@@ -244,6 +276,14 @@ static int decode_frame(struct mfile *f, u32 k)
             default: s[0] = (int)bits_get(&b, 6); s[1] = s[2] = (int)bits_get(&b, 6); break;
             }
         }
+    u8 bits[2][32];                     /* of a sample */
+    for (int sb = 0; sb < sblimit; sb++)
+        for (int ch = 0; ch < nch; ch++) {
+            int n = 0;
+            while (alloc[ch][sb] && (1 << n) < cls[sb][alloc[ch][sb]] + 1)
+                n++;
+            bits[ch][sb] = (u8)n;
+        }
     /* the samples: 12 granules of 3 per subband */
     float sam[2][3][32];
     for (int gr = 0; gr < 12; gr++) {
@@ -270,15 +310,12 @@ static int decode_frame(struct mfile *f, u32 k)
                     for (int i = 0; i < 3; i++)
                         c[i] = code % L, code /= L;
                 } else {
-                    int nb = 0;
-                    while ((1 << nb) < L + 1)
-                        nb++;
                     for (int i = 0; i < 3; i++)
-                        c[i] = (int)bits_get(&b, nb);
+                        c[i] = (int)bits_get(&b, bits[ch][sb]);
                 }
-                float m = scf[sf[ch][sb][gr >> 2]];
+                float m = scf[sf[ch][sb][gr >> 2]] / (float)L;
                 for (int i = 0; i < 3; i++)
-                    sam[ch][i][sb] = (float)(2 * c[i] - (L - 1)) / (float)L * m;
+                    sam[ch][i][sb] = (float)(2 * c[i] - (L - 1)) * m;
             }
         for (int i = 0; i < 3; i++)
             for (int ch = 0; ch < a->channels; ch++)

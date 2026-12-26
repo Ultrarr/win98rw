@@ -314,7 +314,9 @@ fail:
     return 0;
 }
 
-/* keep the buffers full; returns 0 once all is played */
+/* keep the buffers full, one of them a call: reading the sound takes time
+ * (MPEG audio is decoded), the first one is to play at once and the
+ * pictures are not to wait. Returns 0 once all is played. */
 static int snd_feed(struct snd *s, PAVISTREAM as)
 {
     for (int i = 0; i < NBUF; i++) {
@@ -351,6 +353,7 @@ static int snd_feed(struct snd *s, PAVISTREAM as)
             s->queued++;
         else
             h->dwFlags = WHDR_DONE;
+        break;
     }
     return s->queued > 0 || !s->done;
 }
@@ -481,8 +484,14 @@ again:
             a->pos = k;
         } else if (k > a->pos) {
             EnterCriticalSection(&a->cs);
-            for (LONG i = a->pos + 1; i < k; i++, a->skipped++)
-                decode(a, i, 0);
+            /* late: the pictures between are not drawn, and those before a key frame not needed */
+            LONG i = a->pos + 1;
+            if (i < k) {
+                LONG key = AVIStreamFindSample(a->vs, a->first + k, FIND_PREV | FIND_KEY) - a->first;
+                a->skipped += k - i;
+                for (i = key > i ? key : i; i < k; i++)
+                    decode(a, i, 0);
+            }
             decode(a, k, 1);
             a->pos = k;
             LeaveCriticalSection(&a->cs);
