@@ -84,6 +84,8 @@ allocates textures, so it excludes the native path.
 and draws through `DrawPrimitives2`, such as ATI's BASE package. It
 keeps the driver's context, announces textures and render targets, and
 repeats a call that answers `DDERR_WASSTILLDRAWING` for up to 5 seconds.
+In `D3DHAL_DRAWPRIMITIVES2DATA` the answer has the place of `dwVertexSize`,
+so each repeat sets the vertex size again.
 
 `legacy.c` takes the others. It checks the driver's global data, caps
 and callback tables before offering IID_IDirect3DHALDevice, and uses the execute-buffer
