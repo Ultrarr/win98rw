@@ -879,6 +879,7 @@ extern int input_cad_armed;                 /* a Win32 thread waits for Ctrl+Alt
 int input_irq12(void);                      /* 1 if the kernel's mouse driver took it */
 int input_mouse_on(void);
 u32 input_next(void);
+const void *input_ring(void);                    /* its page */
 int cm_io_in_use(u32 port);                 /* cmnode.c: somebody has this port */
 u32 cm_irqs_in_use(void);                   /* bit n: IRQ n is somebody's, shared or not */
 u16 kdrv_lines(void);                       /* the IRQs ring-3 drivers took */

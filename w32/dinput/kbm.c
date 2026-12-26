@@ -1,5 +1,5 @@
 /* The system keyboard and mouse for DirectInput. Both read the kernel's
- * input queue (vendor API 410h-413h, kernel/input.c): key changes with
+ * input queue (kernel/input.c, common/vendor/input.h): key changes with
  * their time, and the movements of the kernel's PS/2 mouse driver. With a
  * DOS mouse driver the mouse comes from INT 33h instead, through USER32
  * (W98RW_MouseRaw). Exclusive use goes through USER32
@@ -7,8 +7,8 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "di.h"
 #include "../../common/vendor/drivers.h"
+#include "../../common/vendor/input.h"
 
-struct kev { u32 seq, ms; u8 type, code; s16 dx, dy, dz; };
 struct kstate { u8 keys[32]; u32 seq; LONG sum[3]; u8 buttons, flags, pad[2]; };
 
 static int kstate(struct kstate *s)
@@ -33,12 +33,22 @@ DWORD di_seq(void)
 static BOOL (WINAPI *u_exclusive)(int dev, BOOL on);
 static BOOL (WINAPI *u_mouse_raw)(LONG *sum, DWORD *buttons);
 
+/* where the kernel keeps the number of the queue's next event and its
+ * events; NULL without the kernel */
+static const volatile u32 *q_next;
+static const volatile struct w98rw_input_event *q_ring;
+
 void kbm_init(void)
 {
     static int done;
     if (done)
         return;
     done = 1;
+    HMODULE k = GetModuleHandleA("KERNEL32.DLL");
+    const volatile u32 *(WINAPI *next)(void) = (void *)GetProcAddress(k, "W98RW_InputSeqAddr");
+    const volatile void *(WINAPI *ring)(void) = (void *)GetProcAddress(k, "W98RW_InputRing");
+    if (next && ring && (q_ring = ring()) != NULL)
+        q_next = next();
     HMODULE u = GetModuleHandleA("USER32.DLL");
     if (u) {
         u_exclusive = (void *)GetProcAddress(u, "W98RW_InputExclusive");
@@ -61,26 +71,30 @@ static void give(struct didev *d, int dev)
 
 /* the kernel's events after d's sequence number, to fn; 1 if some were
  * lost (the kernel's ring went round since the last look) */
-static int kernel_events(struct didev *d, void (*fn)(struct didev *, const struct kev *))
+static int kernel_events(struct didev *d, void (*fn)(struct didev *, const struct w98rw_input_event *))
 {
-    struct kev ev[32];
     int lost = 0;
-    for (int round = 0; round < 64; round++) {
-        u32 b = d->kseq, c = 32, x = 0;
-        if (vendor(W98RW_INPUT_READ, &b, &c, &x, (u32)ev) != 0)
-            return lost;
-        d->kseq = b;
-        if (x) {
+    while (d->kseq != *q_next) {
+        struct w98rw_input_event e = q_ring[d->kseq % W98RW_INPUT_RING];
+        u32 next = *q_next;             /* after the copy: input.h */
+        if (next - d->kseq > W98RW_INPUT_RING) {
             lost = 1;
             if (d->bufsize)
                 d->overflow = 1;
+            d->kseq = next - W98RW_INPUT_RING;
+            continue;
         }
-        for (u32 i = 0; i < c; i++)
-            fn(d, &ev[i]);
-        if (c < 32)
-            break;
+        d->kseq++;
+        fn(d, &e);
     }
     return lost;
+}
+
+/* d goes on from the state s of the kernel's keys and mouse */
+static void queue_from(struct didev *d, const struct kstate *s)
+{
+    d->kseq = s->seq;
+    d->next = q_next;
 }
 
 /* ============================================================ keyboard */
@@ -147,8 +161,8 @@ static HRESULT kbd_acquire(struct didev *d)
         return r;
     kbd_index();
     struct kstate s;
-    if (kstate(&s)) {
-        d->kseq = s.seq;
+    if (q_next && kstate(&s)) {
+        queue_from(d, &s);
         for (int i = 0; i < NKBD; i++)
             d->o[i].val = key_down(&s, i);
     }
@@ -157,20 +171,20 @@ static HRESULT kbd_acquire(struct didev *d)
 
 static void kbd_unacquire(struct didev *d) { give(d, 0); }
 
-static void kbd_event(struct didev *d, const struct kev *e)
+static void kbd_event(struct didev *d, const struct w98rw_input_event *e)
 {
-    if (e->type != 1 && e->type != 2)
+    if (e->type != W98RW_KEY_DOWN && e->type != W98RW_KEY_UP)
         return;
     int i = kbd_idx_of[e->code];
     if (i >= 0)
-        di_input(d, i, e->type == 1 ? 0x80 : 0, e->ms, e->seq);
+        di_input(d, i, e->type == W98RW_KEY_DOWN ? 0x80 : 0, e->ms, e->seq);
 }
 
 /* after lost events the state comes from the kernel's key map */
 static void kbd_poll(struct didev *d)
 {
     struct kstate s;
-    if (!kernel_events(d, kbd_event) || !kstate(&s))
+    if (!d->next || !kernel_events(d, kbd_event) || !kstate(&s))
         return;
     d->kseq = s.seq;                /* what came meanwhile is in the map */
     DWORD ms = GetTickCount(), seq = di_seq();
@@ -218,15 +232,22 @@ static int mouse_source(void)
 
 static int mouse_attached(const struct dikind *k) { return mouse_source() != 0; }
 
+static void mouse_buttons(struct didev *d, DWORD b, DWORD ms, DWORD seq)
+{
+    if (b == d->mbtn)
+        return;
+    d->mbtn = b;
+    for (int i = 0; i < 3; i++)
+        di_input(d, 3 + i, (b >> i & 1) ? 0x80 : 0, ms, seq);
+}
+
 /* the mouse is now at these running sums with these buttons */
 static void mouse_to(struct didev *d, const LONG sum[3], DWORD b, DWORD ms, DWORD seq)
 {
     for (int i = 0; i < 3; i++)
         di_input(d, i, sum[i] - d->msum[i], ms, seq);
     memcpy(d->msum, sum, sizeof d->msum);
-    for (int i = 0; i < 3; i++)
-        di_input(d, 3 + i, (b >> i & 1) ? 0x80 : 0, ms, seq);
-    d->mbtn = b;
+    mouse_buttons(d, b, ms, seq);
 }
 
 static HRESULT mouse_acquire(struct didev *d)
@@ -237,8 +258,8 @@ static HRESULT mouse_acquire(struct didev *d)
     DWORD b = 0;
     if (mouse_source() == 1) {
         struct kstate s;
-        if (kstate(&s)) {
-            d->kseq = s.seq;
+        if (q_next && kstate(&s)) {
+            queue_from(d, &s);
             memcpy(d->msum, s.sum, sizeof d->msum);
             b = s.buttons;
         }
@@ -253,12 +274,17 @@ static HRESULT mouse_acquire(struct didev *d)
 
 static void mouse_unacquire(struct didev *d) { give(d, 1); }
 
-static void mouse_ev(struct didev *d, const struct kev *e)
+static void mouse_ev(struct didev *d, const struct w98rw_input_event *e)
 {
-    if (e->type != 3)
+    if (e->type != W98RW_MOUSE)
         return;
-    const LONG to[3] = { d->msum[0] + e->dx, d->msum[1] + e->dy, d->msum[2] + e->dz };
-    mouse_to(d, to, e->code, e->ms, e->seq);
+    const LONG by[3] = { e->dx, e->dy, e->dz };
+    for (int i = 0; i < 3; i++)
+        if (by[i]) {
+            d->msum[i] += by[i];
+            di_input(d, i, by[i], e->ms, e->seq);
+        }
+    mouse_buttons(d, e->code, e->ms, e->seq);
 }
 
 static void mouse_poll(struct didev *d)
@@ -267,7 +293,7 @@ static void mouse_poll(struct didev *d)
     DWORD b = d->mbtn;
     switch (mouse_source()) {
     case 1:
-        if (!kernel_events(d, mouse_ev) || !kstate(&s))
+        if (!d->next || !kernel_events(d, mouse_ev) || !kstate(&s))
             return;
         d->kseq = s.seq;            /* the movement of the lost events */
         b = s.buttons;

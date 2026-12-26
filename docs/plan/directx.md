@@ -138,6 +138,13 @@ through DirectSound, keeps playing, as WINMM output does on Windows 98.
 Alt+Tab with the game as the only task window does nothing, as on
 Windows 98.
 
+## D. DirectInput speed
+
+Done (#PRNUM): the calls that games make are [timed against SE](../directx/dinput.md#speed-against-windows-98-se).
+Reading the keyboard and the mouse with nothing new costs a fifth or less of
+what it did and about what SE takes; event notification wakes with the input. Calls that
+bring news stay 1 to 2.4 us longer than SE's, which works in the interrupt.
+
 ## K. Hardware 3D
 
 Keep the [ATIR3 execute-buffer comparison in 86Box](../GAMES.md#rage-pro-direct3d-on-pentium-mmx)

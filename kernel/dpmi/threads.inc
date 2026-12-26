@@ -569,38 +569,46 @@ static void ct_signal(u32 i)
  * a program that computes with the same priority does not hold it up until
  * its quantum ends, as on Windows 98. That with the active window comes
  * first, since most input is its own; what is not, it hands on (319h). The
- * others see irq_events when their turn comes. The CPU changes hands at the
+ * others see irq_events when their turn comes. A thread that asked for every
+ * event (wake_event) is woken as well. The CPU changes hands at the
  * end of the interrupt (dpmi_input_turn), of the system call or at a tick. */
 static u8 input_turn;
+
+static void input_wake(struct ct *t, const struct ct *cur)
+{
+    if (t->state == CT_WAIT) {
+        t->state = CT_RUN;
+        t->fresh = 1;
+        t->woke = 2;
+        if (t != cur)
+            t->regs.eax = 2;
+    }
+    if (t == cur || cur->state != CT_RUN)
+        return;
+    t->ask = 1;
+    if (!t->wake_no) {
+        if (!++host0.nsignals)
+            host0.nsignals = 1;
+        t->wake_no = host0.nsignals;
+    }
+    if (t->prio >= cur->prio)
+        input_turn = 1;
+}
 
 void dpmi_input(void)
 {
     struct ct *best = NULL, *cur = &host0.cts[host0.ct_cur];
     if (!host0.active)
         return;
-    for (struct ct *t = host0.cts; t < host0.cts + host0.ct_top; t++)
+    for (struct ct *t = host0.cts; t < host0.cts + host0.ct_top; t++) {
+        if (t->wake_event && t->state == CT_WAIT)
+            input_wake(t, cur);
         if (t->wake_keys && (!best || t->wake_keys > best->wake_keys) &&
             (t->state == CT_WAIT || (t->state == CT_RUN && t->fresh && t->woke == 2)))
             best = t;
-    if (!best)
-        return;
-    if (best->state == CT_WAIT) {
-        best->state = CT_RUN;
-        best->fresh = 1;
-        best->woke = 2;
-        if (best != cur)
-            best->regs.eax = 2;
     }
-    if (best == cur || cur->state != CT_RUN)
-        return;
-    best->ask = 1;
-    if (!best->wake_no) {
-        if (!++host0.nsignals)
-            host0.nsignals = 1;
-        best->wake_no = host0.nsignals;
-    }
-    if (best->prio >= cur->prio)
-        input_turn = 1;
+    if (best)
+        input_wake(best, cur);
 }
 
 /* cpu.c, at the end of an interrupt, and where a call into DOS or the BIOS

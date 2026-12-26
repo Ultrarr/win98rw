@@ -8,7 +8,6 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define INITGUID
 #include "di.h"
-#include "../lib/guidstr.h"
 
 /* the name fields of an ANSI or a Unicode structure (MAX_PATH characters) */
 void put_name(void *d, const char *s, int wide)
@@ -334,44 +333,13 @@ static HRESULT make_di(REFIID iid, void **out)
 }
 static HRESULT make_dev(REFIID iid, void **out) { return dev_create_uninit(IS8, iid, out); }
 
-const struct com_class com_classes[] = { COM_CLASS(&CLS_DI, make_di), COM_CLASS(&CLS_DEV, make_dev) };
+const struct com_class com_classes[] = {
+    COM_CLASS(&CLS_DI, make_di, .name = IS8 ? "DirectInput8 Object" : "DirectInput Object"),
+    COM_CLASS(&CLS_DEV, make_dev, .name = IS8 ? "DirectInputDevice8 Object" : "DirectInputDevice Object"),
+};
 const unsigned com_nclasses = sizeof com_classes / sizeof com_classes[0];
 
-static HRESULT reg_class(const GUID *g, const char *desc, int on)
-{
-    char id[GUID_TEXT], key[96], sub[96];
-    guid_str(g, id);
-    snprintf_(key, sizeof key, "CLSID\\%s", id);
-    snprintf_(sub, sizeof sub, "%s\\InprocServer32", key);
-    if (!on) {
-        RegDeleteKeyA(HKEY_CLASSES_ROOT, sub);
-        RegDeleteKeyA(HKEY_CLASSES_ROOT, key);
-        return S_OK;
-    }
-    HKEY k;
-    const char *dll = IS8 ? "DINPUT8.DLL" : "DINPUT.DLL";
-    if (RegSetValueA(HKEY_CLASSES_ROOT, key, REG_SZ, desc, strlen(desc) + 1) ||
-        RegSetValueA(HKEY_CLASSES_ROOT, sub, REG_SZ, dll, strlen(dll) + 1) ||
-        RegOpenKeyA(HKEY_CLASSES_ROOT, sub, &k))
-        return E_FAIL;
-    RegSetValueExA(k, "ThreadingModel", 0, REG_SZ, (const BYTE *)"Both", 5);
-    RegCloseKey(k);
-    return S_OK;
-}
-
-EXPORT HRESULT WINAPI DllRegisterServer(void)
-{
-    HRESULT r = reg_class(&CLS_DI, IS8 ? "DirectInput8 Object" : "DirectInput Object", 1);
-    if (SUCCEEDED(r))
-        r = reg_class(&CLS_DEV, IS8 ? "DirectInputDevice8 Object" : "DirectInputDevice Object", 1);
-    return r;
-}
-
-EXPORT HRESULT WINAPI DllUnregisterServer(void)
-{
-    reg_class(&CLS_DI, NULL, 0);
-    reg_class(&CLS_DEV, NULL, 0);
-    return S_OK;
-}
+EXPORT HRESULT WINAPI DllRegisterServer(void) { return com_register(); }
+EXPORT HRESULT WINAPI DllUnregisterServer(void) { return com_unregister(); }
 
 EXPORT BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r) { return TRUE; }

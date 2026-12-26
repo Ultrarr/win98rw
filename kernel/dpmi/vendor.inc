@@ -68,6 +68,8 @@
  *   31Bh  wake waiting thread EBX and switch to it; the caller stays ready
  *   31Ch  EBX = the address of the scheduler's hint page (struct
  *         sched_hint, read only), shared by all address spaces.
+ *         The page behind it is the input queue's ring (input.c,
+ *         common/vendor/input.h), read only too.
  *         ECX and EDX = CPUID.1 signature and feature bits from the
  *         loader (both zero without CPUID). When
  *         312h finds no other thread that can run, it leaves the caller's
@@ -154,9 +156,12 @@ static void as_vendor_call(struct regs *r)
     }
     case W98RW_SCHED_HINT: {
         int b = block_new();
-        u32 lin = b < 0 ? 0 : shared_take(1);
-        if (!lin || !mm_map_user(lin, V2P(&sched_hint), 0)) { r->eax = 8; return; }
-        H->blocks[b] = (struct blk){ .lin = lin, .size = 4096, .npages = 1, .used = 1, .phys_map = 1, .as = AS_SHARED };
+        u32 lin = b < 0 ? 0 : shared_take(2);
+        if (!lin || !mm_map_user(lin, V2P(&sched_hint), 0) || !mm_map_user(lin + 4096, V2P(input_ring()), 0)) {
+            r->eax = 8;
+            return;
+        }
+        H->blocks[b] = (struct blk){ .lin = lin, .size = 8192, .npages = 2, .used = 1, .phys_map = 1, .as = AS_SHARED };
         r->ebx = lin;
         r->ecx = boot.has_cpuid ? boot.cpu_sig : 0;
         r->edx = boot.has_cpuid ? boot.cpu_features : 0;
@@ -178,7 +183,9 @@ static void as_vendor_call(struct regs *r)
          * (KERNEL32's waits for objects): the PIT is not read. Bit 6: the
          * caller looks at the input queue (411h) when it runs, EDX = the
          * event it wants next; bit 7: it has the active window. One such
-         * thread runs at once when input comes (dpmi_input). EAX = 0 when
+         * thread runs at once when input comes (dpmi_input). Bit 8: every
+         * event of that queue wakes it, EDX as with bit 6, and no other
+         * interrupt does (DINPUT's event notification). EAX = 0 when
          * another thread woke it, 2 when its time or an interrupt did, 1
          * when no thread can run now (the caller rests the CPU and calls
          * again) */
@@ -194,7 +201,7 @@ static void as_vendor_call(struct regs *r)
         }
         if (!(r->ecx & 2) || t->state != CT_WAIT) {
             t->wake_irqs = irq_events;
-            if ((r->ecx & W98RW_WAIT_KEYS) && r->edx != input_next()) {
+            if ((r->ecx & (W98RW_WAIT_KEYS | W98RW_WAIT_INPUT)) && r->edx != input_next()) {
                 r->eax = 2;         /* a key came after it looked */
                 return;
             }
@@ -207,7 +214,8 @@ static void as_vendor_call(struct regs *r)
                 t->wake_ms = r->ebx == NO_DUE ? NO_DUE : now + r->ebx;
             }
         }
-        t->wake_input = r->ecx & 1;
+        t->wake_event = (r->ecx & W98RW_WAIT_INPUT) != 0;
+        t->wake_input = (r->ecx & 1) && !t->wake_event;
         t->wake_keys = !(r->ecx & W98RW_WAIT_KEYS) ? 0 : r->ecx & W98RW_WAIT_FRONT ? 2 : 1;
         t->wake_cad = (r->ecx >> 2) & 1;
         if (t->wake_cad) {
@@ -249,7 +257,7 @@ static void as_vendor_call(struct regs *r)
         t->wake_irqs = irq_events;
         t->wake_ms = r->edx == NO_DUE ? NO_DUE : vtd_ms_seen() + r->edx;
         t->wake_input = 0;
-        t->wake_keys = 0;
+        t->wake_keys = t->wake_event = 0;
         t->wake_cad = 0;
         t->wake_power = 0;
         t->wake_msgsrv = 0;
