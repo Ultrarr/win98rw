@@ -5488,6 +5488,8 @@ With ATIR3 the game is slower here alone as well: that is not the scheduler, and
 - **Where SE differs.** In [CPUSHARE](testing/win32.md#sharing-the-processor) the program with the window gets 80% here and 50% on SE. Its neighbours compute for a second and
   then rest, probably SE's reason: next to one that computes all the time the share was 77 to 83% for 3 and for 12 s, with and without `timeBeginPeriod`.
 - **Unchanged** on the 486 with 20 MiB: SIGNALS, LOWPRIO and the gaps of WNDGAP.
+- **What it costs.** The timer is set again where a second thread starts to want the CPU. `scripts/bench.sh` on the 486: `SendMessage` to another process 81.5 us (main 77.9),
+  start and exit of a program 5.1 ms (5.0), a window 3.36 ms (3.28), FM 47.7 ms (46.6), the other rows within 2%, the same memory.
 - **Input** next to the busy program is as fast as [before](#input-next-to-a-busy-program): 10 ms for a key, 11 for the mouse at 200 packets a second.
 - **Check.** W32TEST 163 and 164. Scripts and the probe: win98helpers `templates/cloud86box/gameload`. Emulator only.
 
