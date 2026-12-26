@@ -305,8 +305,11 @@ static struct surface *surf_new(struct ddraw *dd, int ver)
     s->display_w = disp.w;
     s->display_h = disp.h;
     s->lcl.lpGbl = &s->gbl;
-    s->att_int.lpLcl = &s->lcl;
-    s->att_int.dwIntRefCnt = 1;
+    DDRAWI_DDRAWSURFACE_INT *const seen[] = { &s->i1_int, &s->i2_int, &s->i3_int, &s->i4_int, &s->i7_int, &s->att_int };
+    for (int i = 0; i < 6; i++) {
+        seen[i]->lpLcl = &s->lcl;
+        seen[i]->dwIntRefCnt = 1;
+    }
     s->lcl.lpSurfMore = &s->more;
     s->more.dwSize = sizeof s->more;
     dd_lcl(dd);

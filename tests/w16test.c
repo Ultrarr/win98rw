@@ -144,7 +144,7 @@ typedef u32 (WINAPI *call_fn)(u32, const u16 *, int, void *);
 typedef void *(WINAPI *mapsl_fn)(u32);
 typedef u32 (WINAPI *mapls_fn)(const void *, u32);
 typedef const char *(WINAPI *getlog_fn)(u32 *);
-struct w16regs { u32 eax, ebx, ecx, edx, esi, edi; u16 ds, es; };
+struct w16regs { u32 eax, ebx, ecx, edx, esi, edi; u16 ds, es; u32 ebp; };
 
 static char logpath[128];
 

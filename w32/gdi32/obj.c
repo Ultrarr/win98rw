@@ -2257,20 +2257,40 @@ EXPORT BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
     return TRUE;
 }
 
-/* Pixel formats belong to OpenGL, which win98rw does not have: no formats
- * to choose, none set on any DC. */
-EXPORT int WINAPI ChoosePixelFormat(HDC h, const PIXELFORMATDESCRIPTOR *pfd) { return 0; }
-EXPORT int WINAPI GetPixelFormat(HDC h) { return 0; }
-EXPORT BOOL WINAPI SetPixelFormat(HDC h, int f, const PIXELFORMATDESCRIPTOR *pfd)
+/* Pixel formats belong to OpenGL (docs/cleanroom/opengl.md): OPENGL32.DLL
+ * has these calls under names with wgl. It is private to each process and
+ * GDI32's data is not, so its functions are looked up every time. */
+static FARPROC opengl(const char *name)
 {
-    SetLastError(ERROR_INVALID_PIXEL_FORMAT);
-    return FALSE;
+    HMODULE m = GetModuleHandleA("OPENGL32.DLL");
+    if (!m)
+        m = LoadLibraryA("OPENGL32.DLL");
+    return m ? GetProcAddress(m, name) : NULL;
 }
-EXPORT int WINAPI DescribePixelFormat(HDC h, int f, UINT n, LPPIXELFORMATDESCRIPTOR pfd) { return 0; }
+EXPORT int WINAPI ChoosePixelFormat(HDC h, const PIXELFORMATDESCRIPTOR *pfd)
+{
+    int (WINAPI *f)(HDC, const PIXELFORMATDESCRIPTOR *) = (void *)opengl("wglChoosePixelFormat");
+    return f ? f(h, pfd) : 0;
+}
+EXPORT int WINAPI GetPixelFormat(HDC h)
+{
+    int (WINAPI *f)(HDC) = (void *)opengl("wglGetPixelFormat");
+    return f ? f(h) : 0;
+}
+EXPORT BOOL WINAPI SetPixelFormat(HDC h, int i, const PIXELFORMATDESCRIPTOR *pfd)
+{
+    BOOL (WINAPI *f)(HDC, int, const PIXELFORMATDESCRIPTOR *) = (void *)opengl("wglSetPixelFormat");
+    return f && f(h, i, pfd);
+}
+EXPORT int WINAPI DescribePixelFormat(HDC h, int i, UINT n, LPPIXELFORMATDESCRIPTOR pfd)
+{
+    int (WINAPI *f)(HDC, int, UINT, LPPIXELFORMATDESCRIPTOR) = (void *)opengl("wglDescribePixelFormat");
+    return f ? f(h, i, n, pfd) : 0;
+}
 EXPORT BOOL WINAPI SwapBuffers(HDC h)
 {
-    SetLastError(ERROR_INVALID_PIXEL_FORMAT);
-    return FALSE;
+    BOOL (WINAPI *f)(HDC) = (void *)opengl("wglSwapBuffers");
+    return f && f(h);
 }
 
 /* GetRasterizerCaps: TrueType when there are TrueType fonts and W98TTF.DLL */

@@ -1184,6 +1184,12 @@ HRESULT dd_create(int ver, int init, GUID *guid, void **out)
     dd->i2.lpVtbl = (void *)vt2;
     dd->i4.lpVtbl = (void *)vt4;
     dd->i7.lpVtbl = (void *)vt7;
+    DDRAWI_DIRECTDRAW_INT *const seen[] = { &dd->i1_int, &dd->i2_int, &dd->i4_int, &dd->i7_int };
+    for (int i = 0; i < 4; i++) {
+        seen[i]->lpLcl = &dd->lcl;
+        seen[i]->dwIntRefCnt = 1;
+    }
+    dd_lcl(dd);
     if (init) {
         HRESULT hr = initialize(dd, guid);
         if (FAILED(hr)) {

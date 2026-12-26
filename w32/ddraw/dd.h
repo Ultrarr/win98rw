@@ -207,11 +207,16 @@ struct surface;
 struct palette;
 struct clipper;
 
+/* What a program holds is also what a driver knows as the object's
+ * "interface": the pointer to the functions and then the object's local
+ * part. ATI's OpenGL driver goes from the one to the other itself. */
+#define SEEN_AS(type, seen, name) union { type name; seen name##_int; }
+
 struct ddraw {
-    IDirectDraw i1;
-    IDirectDraw2 i2;
-    IDirectDraw4 i4;
-    IDirectDraw7 i7;
+    SEEN_AS(IDirectDraw, DDRAWI_DIRECTDRAW_INT, i1);
+    SEEN_AS(IDirectDraw2, DDRAWI_DIRECTDRAW_INT, i2);
+    SEEN_AS(IDirectDraw4, DDRAWI_DIRECTDRAW_INT, i4);
+    SEEN_AS(IDirectDraw7, DDRAWI_DIRECTDRAW_INT, i7);
     LONG ref[DD_NIF];
     int initialized;
     DWORD coop;
@@ -244,11 +249,11 @@ struct privdata {
 #define DD_MANAGED (DDSCAPS2_TEXTUREMANAGE | DDSCAPS2_D3DTEXTUREMANAGE)
 
 struct surface {
-    IDirectDrawSurface7 i7;
-    IDirectDrawSurface4 i4;
-    IDirectDrawSurface3 i3;
-    IDirectDrawSurface2 i2;
-    IDirectDrawSurface i1;
+    SEEN_AS(IDirectDrawSurface7, DDRAWI_DDRAWSURFACE_INT, i7);
+    SEEN_AS(IDirectDrawSurface4, DDRAWI_DDRAWSURFACE_INT, i4);
+    SEEN_AS(IDirectDrawSurface3, DDRAWI_DDRAWSURFACE_INT, i3);
+    SEEN_AS(IDirectDrawSurface2, DDRAWI_DDRAWSURFACE_INT, i2);
+    SEEN_AS(IDirectDrawSurface, DDRAWI_DDRAWSURFACE_INT, i1);
     IDirectDrawGammaControl gamma;
     LONG ref[SF_NIF];
     LONG gamma_ref;
