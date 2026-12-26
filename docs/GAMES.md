@@ -48,7 +48,7 @@ setup program where it has one.
 | Age of Empires 1.0 and 1.0c | [setup, films, menus, a random map, save, load, exit, restart and the patch](#age-of-empires), the same on Windows 98 SE; CD music in 86Box | #617 | multiplayer was not tried; a match was not played to its end |
 | Tomb Raider II (Russian edition) | [setup, films, menu, the first level, save, load, exit and restart](#tomb-raider-ii), the same on Windows 98 SE; Direct3D on the software HAL; CD music in 86Box | #630 | later levels were not tried; [Direct3D on the Rage Pro PCI](#direct3d-games-on-the-rage-pro-pci) works |
 | LEGO Rock Raiders (Russian edition) | [setup with DirectX Media, films, menu, the first training mission, a mission's end, save, load, exit and restart](#lego-rock-raiders), the same picture and speed as on Windows 98 SE; Direct3D Retained Mode on the software rasteriser | #633 | later missions were not tried; [Direct3D on the Rage Pro PCI](#direct3d-games-on-the-rage-pro-pci) works; on SE the save itself was not compared |
-| Half-Life 1.0 | setup, the menu full screen and in a window, a new game on the software renderer: on 86Box with the audio tracks the tram ride runs with its CD music, 46 frames a second against SE's 50 (B06) | #225, B06 | [Direct3D on the Rage Pro PCI](#direct3d-games-on-the-rage-pro-pci) works; a new game needs the disc's audio tracks (86Box, a real drive); the buttons of the difficulty menu show the background until the focus has passed over them |
+| Half-Life 1.0 | setup, the menu full screen and in a window, a new game on the software renderer: on 86Box with the audio tracks the tram ride runs with its CD music, [as fast as on SE](#half-life-against-windows-98-se) (B06) | #225, B06 | [Direct3D on the Rage Pro PCI](#direct3d-games-on-the-rage-pro-pci) works; a new game needs the disc's audio tracks (86Box, a real drive) |
 | X-COM Collector's Edition (UFO Defense, Terror from the Deep) | InstallShield 5 setup, both games: menu, the globe, a base; UFO Defense: an interception, a landing and a ground assault (equipment, two turns) | the first Flip without `DDFLIP_WAIT` of each frame is refused as on Windows 98 SE, and the game flips on its second try | Terror from the Deep battles not tried. A copy made without the setup needs its empty `MISSDAT` and `GAME_1`…`GAME_10` folders, or the game stops when a mission starts |
 | Dune Runner, Windows version | the CD's autorun and installer (a 16-bit DPMI program in a DOS window), its Start menu shortcuts, intro, menus, a race | #227, #228, #232, B05 | without a 320x240 mode (VBE in QEMU) the race runs in a 320x240 window drawn by GDI, as the game chooses; its menu, a window over it and Alt+Tab work. With `W98RW_DISPLAY=CIRRUSMM.DRV` (and `CIRRUSMM.DLL` in the system folder for its DirectDraw HAL) the race runs full screen at 320x240 with the right colours, as on SE with that driver (#496); without the HAL DLL it runs in the window. The "bail out" question is not shown |
 
@@ -296,6 +296,34 @@ Why SE takes so long there was not looked into. These numbers are for the
 emulator only: in 86Box with the Rage Pro win98rw seemed to load a little
 slower than SE by eye, and that was not measured. One of SE's
 starts ended in a blue screen (0E at 0028:00210216) at the mode change.
+
+### Half-Life against Windows 98 SE
+
+26 December 2026, the software renderer in 86Box (`p2bls`, Pentium II 300,
+128 MiB, Rage Pro PCI): SE with its inbox Rage Pro driver, win98rw (P-MMX
+build) on VBE with its own chip driver. Frames per second; the sound card is a
+Sound Blaster 16 PnP. The game chooses 320x240x16 by itself on both.
+
+| Scene | Windows 98 SE | win98rw before | win98rw now |
+|---|---:|---:|---:|
+| Tram ride from its start, 76 s, no sound card | 56.3 | 53.7 | 56.0 |
+| the same with the sound card | 55.5 | 53.0 | 55.3 |
+| the same at 640x480, 61 s, with the sound card | 26.6 | not measured | 26.3 |
+| `timedemo`, a walk in `c1a0`, no sound card | 38.7 | 42.6 | 44.2 |
+| `timedemo`, the ride's first 20 s, no sound card | 32.1 | 37.1 | 38.0 |
+| `timedemo`, the walk at 640x480, no sound card | 24.0 | 26.3 | 26.3 |
+
+Single runs; the first row was run twice and repeated within 0.1. The ride is the game as played, so its frames
+follow the monitor: win98rw lost there because DirectDraw
+[noticed a page flip too late](directx/ddraw.md#page-flips) when a frame took
+longer than a refresh. The earlier 46 against 50 (B06) had compared
+rides of different length, 169 and 272 s. In QEMU
+(Pentium MMX profile, 64 MiB, 640x480x16, silent) the two demos run at 13.4 and 11.7 on
+win98rw and 9.6 and 8.7 on SE, where the game waits for the Cirrus driver's
+flips. 96 % of win98rw's instructions there are the game's own.
+
+The live rate is the frame count of a demo recorded during the ride, divided
+by its time. Scripts: win98helpers `templates/cloud86box/halflife`.
 
 ### Direct3D games on the Rage Pro PCI
 

@@ -1,6 +1,45 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Part of dxtest.c. */
 
+static DWORD counts(void)
+{
+    LARGE_INTEGER c;
+    return QueryPerformanceCounter(&c) ? c.LowPart : 0;
+}
+
+/* The page of a flip is on the screen after one refresh, also when nobody
+ * looked at the retrace meanwhile: Half-Life's frames of 17 ms waited
+ * until 20 ms for it. Needs a card that shows the retrace (QEMU:
+ * -vga std,retrace=precise). */
+static void t_flip_unseen(IDirectDraw *dd, IDirectDrawSurface *f)
+{
+    LARGE_INTEGER freq;
+    if (!QueryPerformanceFrequency(&freq) || !freq.LowPart)
+        return;
+    DWORD ms = freq.LowPart / 1000, refresh = 0;
+    IDirectDraw_WaitForVerticalBlank(dd, DDWAITVB_BLOCKBEGIN, NULL);
+    for (int i = 0; i < 3; i++) {
+        DWORD t = counts();
+        IDirectDraw_WaitForVerticalBlank(dd, DDWAITVB_BLOCKBEGIN, NULL);
+        t = counts() - t;
+        if (!i || t < refresh)
+            refresh = t;
+    }
+    if (refresh < 3 * ms || refresh > 18 * ms) {
+        note("no refresh to measure: %u us", (unsigned)(refresh * 1000 / ms));
+        return;
+    }
+    int late = 0;
+    for (int i = 0; i < 10; i++) {
+        HR(IDirectDrawSurface_Flip(f, NULL, DDFLIP_WAIT), DD_OK);
+        DWORD t = counts();
+        while (counts() - t < refresh + ms) ;
+        late += IDirectDrawSurface_GetFlipStatus(f, DDGFS_ISFLIPDONE) != DD_OK;
+    }
+    note("refresh %u us, %d of 10 flips late", (unsigned)(refresh * 1000 / ms), late);
+    CHECK(late <= 1, "%d of 10 flips not done after a refresh", late);
+}
+
 static void t_flip(IDirectDraw *dd, int backs)
 {
     IDirectDrawSurface *f = mk_primary(dd, backs), *b = NULL, *b2 = NULL;
@@ -46,6 +85,7 @@ static void t_flip(IDirectDraw *dd, int backs)
             retry = IDirectDrawSurface_Flip(f, NULL, 0);
         HR(retry, DD_OK);
         HR(IDirectDrawSurface_Flip(f, NULL, DDFLIP_WAIT), DD_OK);
+        t_flip_unseen(dd, f);
     }
     HR(IDirectDraw_FlipToGDISurface(dd), DD_OK);
     if (b2)

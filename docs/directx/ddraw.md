@@ -991,8 +991,22 @@ The CRTC takes a new start address at the vertical retrace, so the old
 front buffer stays on the screen until then and the flip is pending, as
 a Windows 98 display driver reports it. It counts as done once the
 status register (3DAh, bit 3) has been seen going from the display
-period into the blank after the flip, or after 20 ms for cards that do
-not show the retrace. Meanwhile:
+period into the blank after the flip. A program that draws while the
+retrace passes leaves nobody to see it, so `hel.c` also works out when it
+came. The first flip in a mode that waits for the retrace times two refreshes (about 50 ms, once).
+Later each retrace that a wait sees corrects the period, and the next ones are
+counted on from it for up to 64 refreshes. A flip is done when a retrace must
+have passed since, plus 1/32 of a refresh, and always after a whole refresh. On
+the tram ride below the counted time was never off by more than 0.1 ms in
+2,767 refreshes. Only cards that do not show the retrace, and QEMU without
+`retrace=precise`, still count 20 ms.
+
+Until 26 December 2026 the 20 ms held for every card: a frame that took a
+little longer than a refresh lasted 22 ms where Windows 98 SE needs 18 to 21
+([Half-Life](../GAMES.md#half-life-against-windows-98-se)). DXTEST flips, waits
+a refresh without looking and expects the flip to be done; it needs
+`-vga std,retrace=precise` or a real card, and only notes otherwise.
+Meanwhile:
 
 - `Flip` without `DDFLIP_WAIT` fails with `DDERR_WASSTILLDRAWING`; with it,
   it waits for the retrace and then flips. `DDFLIP_NOVSYNC` (DirectX 7)
