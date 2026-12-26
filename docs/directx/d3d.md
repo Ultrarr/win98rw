@@ -55,10 +55,10 @@ DrawPrimitives2, and observed behaviour. No Microsoft code was looked at
  game
   |  COM: IDirect3D 1/2/3/7, devices 1/2/3/7, viewports, lights,
   |       materials, textures, vertex and execute buffers
-  |                                  (d3d.c, device.c, objects.c,
-  |                                   texture.c, exec.c)
- core: states, translating old states to DX7, geometry (geom.c),
-  |    DP2 command builder (pipe.c)
+  |          (d3d.c, device.c, draw.c, block.c, vbuf.c, old.c,
+  |           objects.c, texture.c, exec.c)
+ core: states, translating old states to DX7 (state.c), geometry
+  |    (geom.c, light.c), drawing (pipe.c), DP2 commands (cmd.c)
   |  D3DHAL_DRAWPRIMITIVES2DATA: D3DDP2OP_* commands + TL vertices
  driver (struct d3d_driver): D3DDEVICEDESC7 and DDK callbacks
   |  ContextCreate/Destroy, DrawPrimitives2, ValidateTextureStageState,
@@ -227,7 +227,7 @@ there):
   other two types. `D3DSBT_PIXELSTATE` holds its render states and all
   stage states, `D3DSBT_VERTEXSTATE` its render states, `TEXCOORDINDEX`,
   `TEXTURETRANSFORMFLAGS` and which lights are on. The lists of render
-  states are in `device.c` (`block_pixel`, `block_vertex`).
+  states are in `block.c` (`block_pixel`, `block_vertex`).
 - `SetLight` and `LightEnable` are recorded apart. A block made by
   `CreateStateBlock` knows the lights there were then, and `Capture` adds
   none. A recorded light that the device does not have makes `Capture`
@@ -249,15 +249,15 @@ there):
   enabled (`dwMaxActiveLights` = 8 in the caps).
 - The usual vertex (one world matrix, linear fog by depth, texture
   coordinates as given) has its own loops. `shade_far` takes directional
-  lights without highlights: the lights are turned back by the normals'
-  matrix once, so that no normal goes through it, and a matrix that only
+  lights: they are turned back by the normals'
+  matrix once, and for highlights the viewer too, so that no normal goes through it, and a matrix that only
   turns and scales evenly leaves one division and root for the length of a normal
-  that is not 1. `shade_simple` takes point lights and highlights. It works out neither the direction to a point light
+  that is not 1. `shade_near` takes point lights, and highlights where the matrix also skews. It works out neither the direction to a point light
   nor the half vector but only the products that the colour needs, and takes
   `1/x`, `1/√x` and `x^p` from tables, right to five digits: a colour differs
   from the exact one by at most 1, for about one vertex in 50,000. Lights
   with an ambient part that are not directional, spot lights, blended
-  vertices, generated coordinates and other fog go through `shade_single`,
+  vertices, generated coordinates and other fog go through `shade_any`,
   the exact way.
 - Clipping: exact in z (near and far planes), in x and y with a guard
   band: a triangle is clipped only if it goes far outside the viewport
@@ -552,6 +552,66 @@ Windows 98's DX7 RGB device keeps up to about 340 frames of commands and
 draws them later, so every measurement ends with a lock of the target,
 which waits for them; without it the frames still queued are counted
 but not timed. Nothing of Windows 98 is kept or committed.
+
+### Calls against Windows 98 SE through a display driver
+
+What a call costs a program, in processor cycles with what waits for the
+end of the scene: 86Box, Pentium MMX 200, Rage Pro PCI, 26 December 2026.
+The number before a call is the interface's version. BASE is a
+DrawPrimitives2 driver, ATIR3 (SE's own) one for execute buffers.
+
+| Call | SE, BASE | win98rw, BASE | SE, ATIR3 | win98rw, ATIR3 |
+|---|---|---|---|---|
+| 7 SetRenderState new | 137 | 176 | 502 | 104 |
+| 7 SetTextureStageState same | 55 | 31 | 118 | 28 |
+| 7 SetTextureStageState new | 169 | 226 | 153 | 128 |
+| 7 SetTexture new | 100 | 284 | 160 | 293 |
+| 7 MultiplyTransform | 470 | 370 | 469 | 369 |
+| 7 ApplyStateBlock | 322 | 415 | 438 | 389 |
+| 7 Clear z | 770 | 866 | 1,814 | 2,391 |
+| 7 Draw TL fan 4 | 1,710 | 1,580 | 1,899 | 1,817 |
+| 7 Draw TL list 100 tri | 54,248 | 36,382 | 75,338 | 57,582 |
+| 7 DrawIndexed TL 4v 2 tri | 1,869 | 1,843 | 1,918 | 1,943 |
+| 7 state + DrawIndexed 2 tri | 2,499 | 2,511 | 3,908 | 4,453 |
+| 7 texture + DrawIndexed 2 tri | 2,857 | 2,886 | 4,122 | 4,608 |
+| 7 Draw LVERTEX fan 4 | 2,426 | 2,936 | 3,148 | 3,098 |
+| 7 Draw LVERTEX 100 tri | 115,468 | 93,152 | 137,589 | 116,212 |
+| 7 Draw VERTEX dir light 100 tri | 167,693 | 105,042 | 193,272 | 122,433 |
+| 7 Draw VERTEX point light 100 tri | 239,069 | 207,636 | 264,436 | 225,707 |
+| 7 Draw VERTEX specular 100 tri | 169,158 | 219,567 | 191,921 | 269,738 |
+| 7 DrawIndexedVB LVERTEX 20 tri | 25,502 | 22,105 | 29,733 | 24,845 |
+| 7 ProcessVertices 300 | 79,852 | 84,024 | 79,832 | 84,504 |
+| 6 Draw TL fan 4 | 2,139 | 1,580 | 2,276 | 1,808 |
+| 5 handle + Draw TL fan 4 | 2,908 | 2,463 | 4,147 | 4,323 |
+| 3 Execute 2 tri | 3,153 | 2,345 | 3,226 | 2,162 |
+| 3 Execute 60 tri | 34,548 | 31,424 | 40,989 | 38,970 |
+| 3 Execute 30 x state, 2 tri | 73,920 | 83,563 | 95,628 | 110,157 |
+
+80 calls were compared. Of those not in the table 20 points (13,518 to
+11,197 with BASE), setting the same texture handle again (102 to 62) and a
+texture's `Lock` (936 to 750, DDRAW's) are slower than SE's, the rest is as
+fast or faster. The largest gaps left: a new texture (two questions to
+DDRAW), a new state between small draws, a small lit draw with BASE, a depth clear with ATIR3
+(a `Blt` in DDRAW), and directional lights with highlights for a viewer
+nearby.
+
+What made the difference:
+
+- The device stands behind each of its interfaces, so a method finds it with
+  one load, and a table (`rs_kind`) says what a render state touches.
+- `struct shading` holds what the light, fog and texture coordinate states
+  mean for a vertex. It is worked out again only after a change of them,
+  and a new world matrix no longer counts as one.
+- An older driver has one texture stage. The second one's `TEXCOORDINDEX` used to
+  send every lit draw through the general loop there.
+- `ApplyStateBlock` walks over the recorded states only.
+- The triangles of an execute buffer go to the driver as they are, and its
+  vertices are copied once for all of its instructions.
+- A changed state of an older driver is noted when it is set
+  (`legacy_place`) instead of found among all 38 at the next draw.
+
+The program and the scripts: win98helpers
+`templates/cloud86box/d3dgames/speed`.
 
 ## Debugging
 

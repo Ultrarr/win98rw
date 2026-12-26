@@ -1,11 +1,7 @@
-/* D3DIM.DLL for win98rw: the DrawPrimitives2 command builder and the
- * drawing path. The execute-buffer HAL uses the same state and TL
- * vertices, with no DP2 buffer. legacy.c submits them synchronously.
- *
- * State changes become D3DDP2OP_RENDERSTATE / TEXTURESTAGESTATE commands
- * (only when the value the driver has differs), viewports and clears their
- * own commands; a draw call adds its primitive command and sends the
- * buffer to the driver's DrawPrimitives2 with the vertices:
+/* D3DIM.DLL for win98rw: the drawing path. A draw call adds its primitive
+ * to the DrawPrimitives2 commands (cmd.c) and has them sent with the
+ * vertices; for a display driver from before DrawPrimitives2 the same path
+ * ends in legacy.c.
  *
  * - transformed vertices (D3DFVF_XYZRHW) go to the driver as they are, in
  *   the program's memory (D3DHALDP2_USERMEMVERTICES), with the program's
@@ -26,382 +22,10 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #pragma GCC optimize("O2")      /* as geom.c: the copies of vertices for the driver */
-#include "d3di.h"
+#include "pipe.h"
 #ifdef __MMX__
 #include <mmintrin.h>
 #endif
-
-#define CMD_MAX 65536
-#define BATCH_MAX 65536         /* bytes of vertices that wait, as with Windows 98 SE */
-#define BATCH_DRAW 128          /* a program's transformed vertices: more are not copied but drawn at once.
-                                 * SE's limit lies between 120 and 150 */
-
-void pipe_init(struct device *d)
-{
-    d->cmd = d->legacy ? NULL : mem_alloc(CMD_MAX);
-    d->cmd_max = d->cmd ? CMD_MAX : 0;
-    d->cmd_lcl.lpGbl = &d->cmd_gbl;
-    d->cmd_lcl.ddsCaps.dwCaps = DDSCAPS_EXECUTEBUFFER | DDSCAPS_SYSTEMMEMORY;
-    d->cmd_gbl.fpVidMem = (FLATPTR)d->cmd;
-    d->cmd_gbl.dwLinearSize = d->cmd_max;
-    d->last_cmd = ~0u;
-    memset(d->drs, 0xFF, sizeof d->drs);        /* nothing known: everything is sent once */
-    memset(d->dtss, 0xFF, sizeof d->dtss);
-    memset(d->settled, 0xFF, sizeof d->settled);
-    d->short_stages = ~0u;
-    d->winfo[0] = d->winfo[1] = -1;
-}
-
-void pipe_free(struct device *d)
-{
-    mem_free(d->cmd);
-    mem_free(d->tl);
-    mem_free(d->vout);
-    mem_free(d->batch);
-    mem_free(d->clipc);
-    mem_free(d->idx);
-    mem_free(d->ridx);
-}
-
-static BYTE *cmd_space(struct device *d, DWORD len)
-{
-    if (d->cmd_len + len > d->cmd_max)
-        pipe_flush(d, NULL, 0, 0);
-    if (len > d->cmd_max)
-        return NULL;
-    BYTE *p = d->cmd + d->cmd_len;
-    d->cmd_len += len;
-    return p;
-}
-
-static D3DHAL_DP2COMMAND *begin_cmd(struct device *d, BYTE op, WORD count, DWORD len)
-{
-    BYTE *p = cmd_space(d, sizeof(D3DHAL_DP2COMMAND) + len);
-    if (!p)
-        return NULL;
-    D3DHAL_DP2COMMAND *c = (D3DHAL_DP2COMMAND *)p;
-    c->bCommand = op;
-    c->bReserved = 0;
-    c->wPrimitiveCount = count;
-    d->last_cmd = (DWORD)(p - d->cmd);
-    return c;
-}
-
-void pipe_cmd(struct device *d, BYTE op, WORD count, const void *data, DWORD len)
-{
-    D3DHAL_DP2COMMAND *c = begin_cmd(d, op, count, len);
-    if (c && len)
-        memcpy(c + 1, data, len);
-}
-
-/* Adjacent fixed-size records of one kind share a DP2 command. */
-static void append_record(struct device *d, BYTE op, const void *data, DWORD len)
-{
-    if (d->last_cmd < d->cmd_len && d->cmd[d->last_cmd] == op &&
-        d->cmd_len + len <= d->cmd_max) {
-        D3DHAL_DP2COMMAND *c = (D3DHAL_DP2COMMAND *)(d->cmd + d->last_cmd);
-        if (c->wStateCount < 0xFFFF) {
-            typedef DWORD __attribute__((may_alias)) part;
-            const part *from = data;    /* a record is one or two DWORDs */
-            for (DWORD i = 0; i < len / 4; i++)
-                ((part *)(d->cmd + d->cmd_len))[i] = from[i];
-            d->cmd_len += len;
-            c->wStateCount++;
-            return;
-        }
-    }
-    pipe_cmd(d, op, 1, data, len);
-}
-
-/* A display driver hears only of the states it can act upon: not of
- * numbers without a meaning and those of the transformation and lighting done here. */
-static int rs_for_driver(DWORD rs)
-{
-    static const BYTE range[][2] = {
-        { D3DRENDERSTATE_TEXTUREHANDLE, D3DRENDERSTATE_TEXTUREADDRESS },
-        { D3DRENDERSTATE_TEXTUREMAG, D3DRENDERSTATE_TEXTUREMIN },
-        { D3DRENDERSTATE_TEXTUREMAPBLEND, D3DRENDERSTATE_TEXTUREMAPBLEND },
-        { D3DRENDERSTATE_BORDERCOLOR, D3DRENDERSTATE_MIPMAPLODBIAS },
-        { D3DRENDERSTATE_ANISOTROPY, D3DRENDERSTATE_ANISOTROPY },
-        { D3DRENDERSTATE_TEXTUREPERSPECTIVE, D3DRENDERSTATE_TEXTUREPERSPECTIVE },
-        { D3DRENDERSTATE_ZENABLE, D3DRENDERSTATE_LASTPIXEL },
-        { D3DRENDERSTATE_SRCBLEND, D3DRENDERSTATE_DESTBLEND },
-        { D3DRENDERSTATE_CULLMODE, D3DRENDERSTATE_COLORKEYENABLE },
-        { D3DRENDERSTATE_ZBIAS, D3DRENDERSTATE_RANGEFOGENABLE },
-        { D3DRENDERSTATE_STENCILENABLE, D3DRENDERSTATE_TEXTUREFACTOR },
-        { D3DRENDERSTATE_STIPPLEPATTERN00, D3DRENDERSTATE_STIPPLEPATTERN31 },
-        { RS_SCENECAPTURE, RS_SCENECAPTURE },
-        { D3DRENDERSTATE_WRAP0, D3DRENDERSTATE_WRAP7 },
-    };
-    static BYTE known[RS_MAX];          /* 1: no, 2: yes */
-    if (!known[rs]) {
-        BYTE k = 1;
-        for (unsigned i = 0; i < sizeof range / sizeof *range; i++)
-            if (rs >= range[i][0] && rs <= range[i][1])
-                k = 2;
-        known[rs] = k;
-    }
-    return known[rs] - 1;
-}
-
-void pipe_rs(struct device *d, DWORD rs, DWORD v)
-{
-    if (rs >= RS_MAX || d->drs[rs] == v)
-        return;
-    d->drs[rs] = v;
-    if (d->legacy || (d->drv->native && !rs_for_driver(rs)))
-        return;
-    D3DHAL_DP2RENDERSTATE s;
-    s.RenderState = (D3DRENDERSTATETYPE)rs;
-    s.dwState = v;
-    append_record(d, D3DDP2OP_RENDERSTATE, &s, sizeof s);
-}
-
-static void send_tss(struct device *d, DWORD stage, DWORD t, DWORD v)
-{
-    if (d->dtss[stage][t] == v)
-        return;
-    d->dtss[stage][t] = v;
-    if (d->legacy)
-        return;
-    if (d->drv->native && (stage >= d->drv->caps.wMaxTextureBlendStages ||
-                           t > D3DTSS_TEXTURETRANSFORMFLAGS))
-        return;
-    D3DHAL_DP2TEXTURESTAGESTATE s = { (WORD)stage, (WORD)t, v };
-    append_record(d, D3DDP2OP_TEXTURESTAGESTATE, &s, sizeof s);
-}
-
-void pipe_texmap(struct device *d, DWORD stage, DWORD h) { send_tss(d, stage, D3DTSS_TEXTUREMAP, h); }
-
-/* The texture of a DrawPrimitives2 display driver waits for the draw
- * call: only then is it known where the driver finds it (hal.c). */
-void pipe_tss(struct device *d, DWORD stage, DWORD t, DWORD v)
-{
-    if (stage >= STAGES || t >= TSS_MAX)
-        return;
-    if (t == D3DTSS_TEXTUREMAP) {
-        d->texmap[stage] = v;
-        if (d->drv->native)
-            return;
-    }
-    send_tss(d, stage, t, v);
-}
-
-/* the device whose commands wait for more, or NULL */
-static struct device *batching;
-
-void pipe_wait(struct device *d) { batching = d; }
-
-/* DirectDraw is about to touch the surface, or any (NULL) */
-void pipe_surface_use(LPDDRAWI_DDRAWSURFACE_LCL l)
-{
-    if (batching && (!l || hal_in_batch(l)))
-        pipe_flush(batching, NULL, 0, 0);
-}
-
-/* verts NULL: what waits, with its vertices */
-HRESULT pipe_flush(struct device *d, const void *verts, DWORD fvf, DWORD nverts)
-{
-    int drawn = d->batch_drawn;
-    d->batch_drawn = 0;
-    if (batching == d) {
-        batching = NULL;
-        hal_batch_sent();
-    }
-    if (!d->cmd_len)
-        return D3D_OK;
-    if (d->drv->native && !fvf && !drawn) {
-        /* BASE.DRV refuses a buffer of states alone (CANTLOCKSURFACE)
-         * without the address and format of vertices */
-        static const D3DTLVERTEX none;
-        verts = &none;
-        fvf = D3DFVF_TLVERTEX;
-    } else if (d->batch && (!fvf || verts == d->batch)) {
-        verts = d->batch;
-        fvf = d->batch_fvf;
-        nverts = d->batch_n;
-    }
-    D3DHAL_DRAWPRIMITIVES2DATA dp;
-    memset(&dp, 0, sizeof dp);
-    dp.dwhContext = d->ctx;
-    dp.dwFlags = D3DHALDP2_USERMEMVERTICES;
-    dp.dwVertexType = fvf;
-    dp.lpDDCommands = &d->cmd_lcl;
-    dp.dwCommandLength = d->cmd_len;
-    dp.lpVertices = (void *)verts;
-    dp.dwVertexLength = nverts;
-    dp.lpdwRStates = d->drs;
-    dp.dwVertexSize = fvf ? fvf_size(fvf) : 0;
-    d->cmd_len = 0;
-    d->last_cmd = ~0u;
-    d->drv->DrawPrimitives2(&dp);
-    /* a display driver takes nothing while a flip to the target waits: it is
-     * asked again and again, and the clock now and then */
-    if (d->drv->native && dp.ddrval == DDERR_WASSTILLDRAWING) {
-        DWORD start = GetTickCount(), n = 0;
-        do {
-            if (!(++n & 63)) {
-                if (GetTickCount() - start >= 5000)
-                    break;
-                Sleep(0);
-            }
-            dp.ddrval = DD_OK;
-            d->drv->DrawPrimitives2(&dp);
-        } while (dp.ddrval == DDERR_WASSTILLDRAWING);
-    }
-    if (FAILED(dp.ddrval)) {
-        TRACE("DrawPrimitives2 failed %x at offset %u\n", (unsigned)dp.ddrval, (unsigned)dp.dwErrorOffset);
-        return dp.ddrval;
-    }
-    return D3D_OK;
-}
-
-/* Append clipped rectangles directly to the DP2 buffer. Start a new
- * command after each flush, even for a list larger than CMD_MAX. */
-HRESULT pipe_clear(struct device *d, DWORD n, const D3DRECT *r, DWORD flags, DWORD color, float z, DWORD stencil)
-{
-    RECT vpr = { (LONG)d->vp.dwX, (LONG)d->vp.dwY, (LONG)(d->vp.dwX + d->vp.dwWidth), (LONG)(d->vp.dwY + d->vp.dwHeight) };
-    D3DRECT whole = { { vpr.left }, { vpr.top }, { vpr.right }, { vpr.bottom } };
-    if (!n || !r) {
-        n = 1;
-        r = &whole;
-    }
-    const DWORD header = offsetof(D3DHAL_DP2CLEAR, Rects);
-    D3DHAL_DP2COMMAND *cmd = NULL;
-    /* an execute-buffer driver has no command for it */
-    int fills = d->drv->display && !d->drv->native;
-    if (d->drv->native) {
-        HRESULT hr = hal_target_now(d);
-        if (FAILED(hr))
-            return hr;
-    }
-    if (!fills && d->cmd_max < sizeof *cmd + header + sizeof(RECT))
-        return DDERR_OUTOFMEMORY;
-    for (DWORD i = 0; i < n; i++) {
-        RECT a = { r[i].x1, r[i].y1, r[i].x2, r[i].y2 }, clipped;
-        if (!rc_and(&clipped, &a, &vpr))
-            continue;
-        if (fills) {
-            HRESULT hr = hal_clear(d, &clipped, flags, color, z, stencil);
-            if (FAILED(hr))
-                return hr;
-            continue;
-        }
-        DWORD need = sizeof(RECT) + (cmd ? 0 : sizeof *cmd + header);
-        if (d->cmd_max - d->cmd_len < need) {
-            HRESULT hr = pipe_flush(d, NULL, 0, 0);
-            if (FAILED(hr))
-                return hr;
-            cmd = NULL;
-        }
-        if (!cmd) {
-            cmd = begin_cmd(d, D3DDP2OP_CLEAR, 0, header);
-            D3DHAL_DP2CLEAR *c = (D3DHAL_DP2CLEAR *)(cmd + 1);
-            c->dwFlags = flags;
-            c->dwFillColor = color;
-            c->dvFillDepth = clampf(z, 0, 1);
-            c->dwFillStencil = stencil;
-        }
-        *(RECT *)(d->cmd + d->cmd_len) = clipped;
-        d->cmd_len += sizeof clipped;
-        cmd->wPrimitiveCount++;
-    }
-    /* It waits for the draws, before the scene too, as on Windows 98 SE:
-     * the driver waits in it for the page that was just shown, and by the
-     * first draw that has mostly happened. */
-    if (d->drv->native && (d->in_scene || !(d->rt->ddsCaps.dwCaps & DDSCAPS_PRIMARYSURFACE))) {
-        hal_mark(d);
-        return D3D_OK;
-    }
-    return pipe_flush(d, NULL, 0, 0);
-}
-
-/* ------------------------------------------------------------- vertices */
-
-/* the position with its rhw or blending weights */
-static DWORD pos_size(DWORD fvf)
-{
-    DWORD p = fvf & D3DFVF_POSITION_MASK;
-    return p == D3DFVF_XYZ ? 12 : p == D3DFVF_XYZRHW ? 16 : p ? 16 + (p - D3DFVF_XYZB1) * 2 : 0;
-}
-
-DWORD fvf_size(DWORD fvf)
-{
-    if (fvf == D3DFVF_TLVERTEX)
-        return sizeof(D3DTLVERTEX);
-    DWORD s = pos_size(fvf);
-    int nt = fvf_tex_count(fvf);
-    if (!s || nt > 8)
-        return 0;
-    if (fvf & D3DFVF_NORMAL) s += 12;
-    if (fvf & D3DFVF_RESERVED1) s += 4;
-    if (fvf & D3DFVF_DIFFUSE) s += 4;
-    if (fvf & D3DFVF_SPECULAR) s += 4;
-    if (!(fvf >> 16))
-        return s + (DWORD)nt * 8;       /* two numbers in every set */
-    for (int i = 0; i < nt; i++)
-        s += (DWORD)fvf_tex_dim(fvf, i) * 4;
-    return s;
-}
-
-DWORD fvf_of_vt(D3DVERTEXTYPE vt)
-{
-    switch (vt) {
-    case D3DVT_VERTEX: return D3DFVF_VERTEX;
-    case D3DVT_LVERTEX: return D3DFVF_LVERTEX;
-    case D3DVT_TLVERTEX: return D3DFVF_TLVERTEX;
-    default: return 0;
-    }
-}
-
-int vsrc_from_fvf(struct vsrc *s, DWORD fvf, const void *v, DWORD stride)
-{
-    DWORD size = fvf_size(fvf);
-    if (!size)
-        return 0;
-    if (!stride)
-        stride = size;
-    memset(s, 0, sizeof *s);
-    s->fvf = fvf;
-    const BYTE *p = v;
-    s->pos = p;
-    s->pos_s = stride;
-    p += pos_size(fvf);
-    if (fvf & D3DFVF_NORMAL) { s->normal = p; s->normal_s = stride; p += 12; }
-    if (fvf & D3DFVF_RESERVED1) p += 4;
-    if (fvf & D3DFVF_DIFFUSE) { s->diffuse = p; s->diffuse_s = stride; p += 4; }
-    if (fvf & D3DFVF_SPECULAR) { s->specular = p; s->specular_s = stride; p += 4; }
-    s->ntex = fvf_tex_count(fvf);
-    for (int i = 0; i < s->ntex; i++) {
-        s->tex[i] = p;
-        s->tex_s[i] = stride;
-        s->tex_dim[i] = fvf_tex_dim(fvf, i);
-        p += s->tex_dim[i] * 4;
-    }
-    return 1;
-}
-
-int vsrc_from_strided(struct vsrc *s, DWORD fvf, const D3DDRAWPRIMITIVESTRIDEDDATA *sd)
-{
-    if (!fvf_size(fvf) || !sd->position.lpvData)
-        return 0;
-    memset(s, 0, sizeof *s);
-    s->fvf = fvf;
-    s->pos = sd->position.lpvData; s->pos_s = sd->position.dwStride;
-    if (fvf & D3DFVF_NORMAL) { s->normal = sd->normal.lpvData; s->normal_s = sd->normal.dwStride; }
-    if (fvf & D3DFVF_DIFFUSE) { s->diffuse = sd->diffuse.lpvData; s->diffuse_s = sd->diffuse.dwStride; }
-    if (fvf & D3DFVF_SPECULAR) { s->specular = sd->specular.lpvData; s->specular_s = sd->specular.dwStride; }
-    s->ntex = fvf_tex_count(fvf);
-    for (int i = 0; i < s->ntex; i++) {
-        s->tex[i] = sd->textureCoords[i].lpvData;
-        s->tex_s[i] = sd->textureCoords[i].dwStride;
-        s->tex_dim[i] = fvf_tex_dim(fvf, i);
-    }
-    if ((fvf & D3DFVF_NORMAL && !s->normal) || (fvf & D3DFVF_DIFFUSE && !s->diffuse) ||
-        (fvf & D3DFVF_SPECULAR && !s->specular))
-        return 0;
-    return 1;
-}
 
 static DWORD prim_count(D3DPRIMITIVETYPE pt, DWORD nv)
 {
@@ -435,6 +59,18 @@ int pipe_tl_reserve(struct device *d, DWORD n)
     return 1;
 }
 
+WORD *pipe_indices(struct device *d, DWORD n)
+{
+    if (n > d->ridx_max) {
+        WORD *w = mem_grow(d->ridx, d->ridx_max * sizeof *w, (n + 1024) * sizeof *w);
+        if (!w)
+            return NULL;
+        d->ridx = w;
+        d->ridx_max = n + 1024;
+    }
+    return d->ridx;
+}
+
 static int grow_idx(struct device *d, DWORD n)
 {
     if (n <= d->idx_max)
@@ -451,9 +87,10 @@ static int grow_idx(struct device *d, DWORD n)
 /* Room for a draw call's vertices behind those that wait. The draw's
  * commands count from d->vstart, and their base is d->batch. NULL: they
  * go to the driver from where they are; nothing waits then. */
-static BYTE *batch_room(struct device *d, DWORD fvf, DWORD nv)
+static BYTE *batch_room(struct device *d, DWORD fvf, DWORD size, DWORD nv)
 {
-    DWORD size = fvf_size(fvf);
+    if (!d->drv->batches)
+        return NULL;
     if (!d->batch_drawn)
         d->batch_n = 0;
     if (!d->batch)
@@ -477,7 +114,10 @@ static HRESULT draw_done(struct device *d, const void *base, DWORD fvf, DWORD nv
     if (!d->batch || base != d->batch || !d->in_scene)
         return pipe_flush(d, base, fvf, nv);
     d->batch_drawn = 1;
-    hal_mark(d);
+    if (d->legacy)
+        pipe_wait(d);
+    else
+        hal_draw_mark(d);
     return D3D_OK;
 }
 
@@ -547,23 +187,29 @@ static __attribute__((noinline)) void index_range(const WORD *p, DWORD n, DWORD 
 static HRESULT draw_indexed(struct device *d, D3DPRIMITIVETYPE pt, const WORD *ix, DWORD np,
                             const void *base, DWORD fvf, DWORD nv)
 {
-    if (d->legacy)
-        return legacy_draw(d, pt, ix, np, nv);
     if (!d->cmd_max)
         return DDERR_OUTOFMEMORY;
     if (pt == D3DPT_POINTLIST) {
         /* Each POINTS record describes a run of consecutive vertices. */
+        D3DHAL_DP2COMMAND *c = NULL;
         for (DWORD i = 0; i < np; ) {
             DWORD j = i + 1;
             while (j < np && ix[j] == ix[j - 1] + 1 && j - i < 0xFFFF)
                 j++;
             D3DHAL_DP2POINTS p = { (WORD)(j - i), (WORD)(ix[i] + d->vstart) };
-            if (d->cmd_max - d->cmd_len < sizeof(D3DHAL_DP2COMMAND) + sizeof p) {
+            if (d->cmd_max - d->cmd_len < sizeof *c + sizeof p) {
                 HRESULT hr = pipe_flush(d, base, fvf, nv);
                 if (FAILED(hr))
                     return hr;
+                c = NULL;
             }
-            append_record(d, D3DDP2OP_POINTS, &p, sizeof p);
+            if (!c || c->wPrimitiveCount == 0xFFFF) {
+                if (!(c = begin_cmd(d, D3DDP2OP_POINTS, 0, 0)))
+                    return DDERR_OUTOFMEMORY;
+            }
+            *(D3DHAL_DP2POINTS *)(d->cmd + d->cmd_len) = p;
+            d->cmd_len += sizeof p;
+            c->wPrimitiveCount++;
             i = j;
         }
         return draw_done(d, base, fvf, nv);
@@ -633,7 +279,7 @@ static HRESULT draw_indexed(struct device *d, D3DPRIMITIVETYPE pt, const WORD *i
     return draw_done(d, base, fvf, nv);
 }
 
-/* ------------------------------------------------------- material, etc */
+/* ----------------------------------------------------- before a draw call */
 
 /* the W buffer's range from the projection matrix (as the SDK describes
  * it: w where z/w is 0 and where it is 1), for the driver */
@@ -658,13 +304,31 @@ static void send_winfo(struct device *d)
     pipe_cmd(d, D3DDP2OP_WINFO, 1, &w, sizeof w);
 }
 
+/* how many texture stages are in use; the driver has no texture on the others */
+static void stages_count(struct device *d)
+{
+    DWORD on = 0, all = d->drv->caps.wMaxTextureBlendStages;
+    if (all > STAGES)
+        all = STAGES;
+    while (on < all && d->tss[on][D3DTSS_COLOROP] != D3DTOP_DISABLE)
+        on++;
+    for (DWORD i = on; i < all; i++)
+        pipe_texmap(d, i, 0);
+    d->stages_on = on;
+}
+
 static HRESULT before_draw(struct device *d)
 {
     if (batching && batching != d)
         pipe_flush(batching, NULL, 0, 0);
     if (d->rs[D3DRENDERSTATE_ZENABLE] == D3DZB_USEW)
         send_winfo(d);
-    return d->drv->native ? hal_before_draw(d) : D3D_OK;
+    if (d->drv->native) {
+        if (d->stages_on == ~0u)
+            stages_count(d);
+        return hal_same_draw(d) ? D3D_OK : hal_before_draw(d);
+    }
+    return d->legacy ? legacy_before_draw(d) : D3D_OK;
 }
 
 /* ------------------------------------------------------------- drawing */
@@ -673,16 +337,22 @@ static HRESULT before_draw(struct device *d)
  * vertices and where we only pass its sets on; for ours, stage n's coordinates are set n (geom.c made them) */
 static void route_tci(struct device *d, int ours)
 {
-    if (ours)
-        d->short_stages = ~0u;
+    ours = ours && !d->sets_given;
+    if (d->tci_ours == ours)
+        return;
+    d->tci_ours = ours;
     for (DWORD st = 0; st < 2; st++)
-        pipe_tss(d, st, D3DTSS_TEXCOORDINDEX, ours && !d->sets_given ? st : d->tss[st][D3DTSS_TEXCOORDINDEX]);
+        pipe_tss(d, st, D3DTSS_TEXCOORDINDEX, ours ? st : d->tss[st][D3DTSS_TEXCOORDINDEX]);
 }
 
 /* vertices for the driver, with the program's primitive */
 static HRESULT draw_whole(struct device *d, D3DPRIMITIVETYPE pt, const WORD *idx, DWORD np,
                           const void *base, DWORD fvf, DWORD nv)
 {
+    if (d->legacy) {
+        HRESULT hr = legacy_draw(d, pt, idx, np, base, nv, d->vstart);
+        return FAILED(hr) ? hr : draw_done(d, base, fvf, nv);
+    }
     if (idx)
         return draw_indexed(d, pt, idx, np, base, fvf, nv);
     if (pt == D3DPT_POINTLIST) {
@@ -746,11 +416,9 @@ static HRESULT draw_tl(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc 
     DWORD np = prim_count(pt, idx ? ni : nv);
     if (!np)
         return D3D_OK;
-    if (d->legacy)
-        return legacy_draw(d, pt, idx, np, nv);
     const void *base = s->pos;
-    if (d->drv->native && base != d->batch && base != d->vout) {
-        BYTE *p = nv <= BATCH_DRAW ? batch_room(d, s->fvf, nv) : NULL;
+    if (d->drv->display && base != d->batch && base != d->vout) {
+        BYTE *p = nv <= BATCH_DRAW ? batch_room(d, s->fvf, s->pos_s, nv) : NULL;
         if (p) {
             copy_near(p, base, nv, s->pos_s, near_far(d));
             base = d->batch;
@@ -808,16 +476,8 @@ static DWORD clip_tri(struct device *d, DWORD v[3], DWORD *ntl, WORD *out)
  * as Windows 98 SE sends it to all. */
 #define FAR_Z (65535.0f / 65536.0f)
 
-static void bound_far(struct device *d, DWORD nv)
-{
-    if (near_far(d))
-        for (DWORD i = 0; i < nv; i++)
-            if (at_far(d->tl[i].z))
-                d->tl[i].z = FAR_Z;
-}
-
-/* What the driver's copy of d->tl has, as with Windows 98 SE: no more
- * coordinate sets than the driver's caps name (Banshee: one), and those
+/* What the driver's copy of d->tl has, as with Windows 98 SE: for a driver
+ * from before DrawPrimitives2 a D3DTLVERTEX; for others no more coordinate sets than the driver's caps name (Banshee: one), and those
  * of the program. The caps also say whether the driver takes vertices
  * without the colours that a draw has no use for (Savage4 draws them
  * with other roundings). */
@@ -828,8 +488,9 @@ static void vertices_have(struct device *d, int diffuse, int specular, int sets)
         sets = 2;
     if (sets > max)
         sets = max;
-    d->vout_fvf = D3DFVF_XYZRHW | (diffuse ? D3DFVF_DIFFUSE : 0) | (specular ? D3DFVF_SPECULAR : 0) |
+    d->vout_fvf = d->legacy ? D3DFVF_TLVERTEX : D3DFVF_XYZRHW | (diffuse ? D3DFVF_DIFFUSE : 0) | (specular ? D3DFVF_SPECULAR : 0) |
                   (DWORD)sets << D3DFVF_TEXCOUNT_SHIFT;
+    d->vout_size = fvf_size(d->vout_fvf);
 }
 
 static BYTE *vertex_out(const struct device *d, const struct tlv *t, BYTE *p)
@@ -885,17 +546,25 @@ static void vertices_copy(const struct device *d, DWORD nv, BYTE *p)
     }
 }
 
-/* d->tl for a DrawPrimitives2 display driver. A copy, as the triangles
+/* d->tl for a display driver. A copy, as the triangles
  * still to be clipped need the vertices as they are. Gives the base of
  * the draw's commands (batch_room). */
 static const void *vertices_out(struct device *d, DWORD nv)
 {
-    DWORD size = nv * fvf_size(d->vout_fvf);
-    BYTE *b = batch_room(d, d->vout_fvf, nv);
+    if (d->kept.base && nv <= d->kept.n && d->kept.fvf == d->vout_fvf) {
+        d->vstart = d->kept.at;
+        return d->kept.base;
+    }
+    DWORD size = nv * d->vout_size;
+    BYTE *b = batch_room(d, d->vout_fvf, d->vout_size, nv);
+    d->kept.fvf = d->vout_fvf;
     if (b) {
         vertices_copy(d, nv, b);
-        return d->batch;
+        d->kept.at = d->vstart;
+        return d->kept.base = d->batch;
     }
+    d->kept.base = NULL;
+    d->kept.at = d->vstart = 0;
     if (d->batch_drawn)
         pipe_flush(d, NULL, 0, 0);
     if (size > d->vout_max) {
@@ -906,16 +575,15 @@ static const void *vertices_out(struct device *d, DWORD nv)
         d->vout_max = size + 32768;
     }
     vertices_copy(d, nv, d->vout);
-    return d->vout;
+    return d->kept.base = d->vout;
 }
 
 static HRESULT draw_ours(struct device *d, D3DPRIMITIVETYPE pt, const WORD *idx, DWORD np, DWORD nv)
 {
-    if (d->drv->native) {
+    if (d->drv->display) {
         const void *v = vertices_out(d, nv);
         return v ? draw_whole(d, pt, idx, np, v, d->vout_fvf, nv) : DDERR_OUTOFMEMORY;
     }
-    bound_far(d, nv);
     return draw_indexed(d, pt, idx, np, d->tl, TLV_FVF, nv);
 }
 
@@ -923,7 +591,7 @@ static HRESULT draw_ours(struct device *d, D3DPRIMITIVETYPE pt, const WORD *idx,
  * clipped triangle. The vertices begin at a multiple of four bytes. */
 static HRESULT fan_in_stream(struct device *d, const struct tlv *poly, int n, const void *base, DWORD nv)
 {
-    DWORD fvf = d->vout_fvf, size = fvf_size(fvf), len = sizeof(D3DHAL_DP2TRIANGLEFAN_IMM) + 3 + (DWORD)n * size;
+    DWORD fvf = d->vout_fvf, size = d->vout_size, len = sizeof(D3DHAL_DP2TRIANGLEFAN_IMM) + 3 + (DWORD)n * size;
     if (d->cmd_max - d->cmd_len < sizeof(D3DHAL_DP2COMMAND) + len) {
         HRESULT hr = pipe_flush(d, base, fvf, nv);
         if (FAILED(hr))
@@ -1009,15 +677,15 @@ static HRESULT draw_tlv(struct device *d, D3DPRIMITIVETYPE pt, DWORD nv, const W
     route_tci(d, ours);
     DWORD np = prim_count(pt, idx ? ni : nv);
     DWORD ntl = nv;
-    if (d->drv->native) {
+    if (d->drv->display) {
         typedef DWORD __attribute__((may_alias)) pair;
         const pair *c = (const pair *)d->clipc;
-        DWORD any = nv & 1 ? d->clipc[nv - 1] : 0;
-        for (const pair *e = c + nv / 2; c < e; c++)
+        DWORD any = d->kept.n ? (DWORD)d->kept.outside : nv & 1 ? d->clipc[nv - 1] : 0;
+        for (const pair *e = c + nv / 2; !d->kept.n && c < e; c++)
             any |= *c;
         if (!any)
             return np ? draw_ours(d, pt, idx, np, nv) : D3D_OK;
-        if (pt >= D3DPT_TRIANGLELIST)
+        if (d->drv->native && pt >= D3DPT_TRIANGLELIST)
             return draw_clipped(d, pt, np, nv, idx);
     }
     if (pt == D3DPT_POINTLIST) {
@@ -1112,6 +780,8 @@ int targets_lost(struct device *d)
  * numbers each */
 static int fvf_for_driver(struct device *d, DWORD fvf)
 {
+    if (d->legacy)
+        return fvf == D3DFVF_TLVERTEX;
     int n = fvf_tex_count(fvf);
     return n <= (int)(d->drv->caps.dwFVFCaps & D3DFVFCAPS_TEXCOORDCOUNTMASK) && !(fvf >> 16) &&
            !(fvf & D3DFVF_RESERVED1);
@@ -1193,15 +863,11 @@ static int vertices_in_use(struct device *d, struct vsrc *s, DWORD *nv, const WO
     if (!ni || hi >= *nv)
         return 0;
     if (lo) {
-        if (ni > d->ridx_max) {
-            WORD *w = mem_grow(d->ridx, d->ridx_max * sizeof *w, (ni + 1024) * sizeof *w);
-            if (!w)
-                return 0;
-            d->ridx = w;
-            d->ridx_max = ni + 1024;
-        }
-        renumber(d->ridx, *idx, ni, lo);
-        *idx = d->ridx;
+        WORD *w = pipe_indices(d, ni);
+        if (!w)
+            return 0;
+        renumber(w, *idx, ni, lo);
+        *idx = w;
         s->pos += lo * s->pos_s;
         if (s->codes) s->codes += lo;
         if (s->normal) s->normal += lo * s->normal_s;
@@ -1254,7 +920,7 @@ int pipe_draw_short(struct device *d, D3DPRIMITIVETYPE pt, DWORD fvf, const BYTE
         d->rs[D3DRENDERSTATE_ZENABLE] == D3DZB_USEW)
         return 0;
     if (fvf != d->short_fvf) {
-        if ((fvf & D3DFVF_POSITION_MASK) != D3DFVF_XYZRHW || !d->drv->native || !fvf_for_driver(d, fvf))
+        if ((fvf & D3DFVF_POSITION_MASK) != D3DFVF_XYZRHW || !d->drv->batches || !fvf_for_driver(d, fvf))
             return 0;
         d->short_fvf = fvf;
         d->short_size = fvf_size(fvf);
@@ -1264,16 +930,10 @@ int pipe_draw_short(struct device *d, D3DPRIMITIVETYPE pt, DWORD fvf, const BYTE
         np = ni / 3;
         ni = np * 3;
     }
-    if (d->short_stages == ~0u) {
+    if (!d->legacy) {
         route_tci(d, 0);
-        DWORD on = 0, all = d->drv->caps.wMaxTextureBlendStages;
-        if (all > STAGES)
-            all = STAGES;
-        while (on < all && d->tss[on][D3DTSS_COLOROP] != D3DTOP_DISABLE)
-            on++;
-        for (DWORD i = on; i < all; i++)
-            pipe_texmap(d, i, 0);
-        d->short_stages = on;
+        if (d->stages_on == ~0u)
+            stages_count(d);
     }
     DWORD lo, hi, size = d->short_size;
     if (idx) {
@@ -1283,13 +943,21 @@ int pipe_draw_short(struct device *d, D3DPRIMITIVETYPE pt, DWORD fvf, const BYTE
         hi = ni - 1;
     }
     DWORD nv = hi - lo + 1;
-    if (hi >= n || nv > BATCH_DRAW)
+    if ((hi >= n && buffer) || nv > BATCH_DRAW)
         return 0;
     struct rectf r;
     int depth;
     if (!buffer && d->rs[D3DRENDERSTATE_CLIPPING] && !all_inside(d, v + lo * size, nv, size, &r, &depth))
         return 0;
-    if (!hal_short_draw(d))
+    if (d->legacy) {
+        if (targets_lost(d) || FAILED(legacy_before_draw(d)))
+            return 0;                   /* pipe_draw has the answer */
+        copy_near(batch_room(d, fvf, size, nv), v + lo * size, nv, size, near_far(d));
+        d->stats.dwVerticesProcessed += n;
+        return SUCCEEDED(legacy_draw(d, pt, idx, np, d->batch, nv, d->vstart - lo)) &&
+               SUCCEEDED(draw_done(d, d->batch, fvf, nv));
+    }
+    if (!hal_same_draw(d))
         return 0;
     DWORD len = sizeof(D3DHAL_DP2COMMAND) + sizeof(D3DHAL_DP2STARTVERTEX) + (idx ? ni * sizeof(WORD) : 0);
     if (d->batch_drawn && (d->batch_fvf != fvf || (d->batch_n + nv) * size > BATCH_MAX || d->cmd_len + len > d->cmd_max))
@@ -1300,10 +968,7 @@ int pipe_draw_short(struct device *d, D3DPRIMITIVETYPE pt, DWORD fvf, const BYTE
     d->batch_fvf = fvf;
     d->batch_drawn = 1;
     d->stats.dwVerticesProcessed += n;
-    if (batching == d)
-        hal_short_mark(d);
-    else
-        hal_mark(d);
+    hal_draw_mark(d);
     struct { D3DHAL_DP2COMMAND c; D3DHAL_DP2STARTVERTEX s; } __attribute__((packed)) *c = (void *)(d->cmd + d->cmd_len);
     c->c.bCommand = op;
     c->c.bReserved = 0;
@@ -1318,7 +983,7 @@ int pipe_draw_short(struct device *d, D3DPRIMITIVETYPE pt, DWORD fvf, const BYTE
     return 1;
 }
 
-HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *s, DWORD nv,
+HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, struct vsrc *s, DWORD nv,
                   const WORD *idx, DWORD ni, DWORD flags)
 {
     if (pt < D3DPT_POINTLIST || pt > D3DPT_TRIANGLEFAN)
@@ -1335,9 +1000,13 @@ HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *s, D
     if (FAILED(hr))
         return hr;
     d->stats.dwVerticesProcessed += nv;
-    struct vsrc used = *s;
-    int in_range = !idx || vertices_in_use(d, &used, &nv, &idx, ni);
-    s = &used;
+    /* Windows 98 SE draws a program's transformed vertices by the indices
+     * and does not look at how many it said there are */
+    if (idx && !s->buffer && (s->fvf & D3DFVF_POSITION_MASK) == D3DFVF_XYZRHW)
+        nv = 65536;
+    int in_range = !idx || vertices_in_use(d, s, &nv, &idx, ni);
+    if (!in_range && d->legacy)
+        return ni ? DDERR_INVALIDPARAMS : D3D_OK;
     if ((s->fvf & D3DFVF_POSITION_MASK) == D3DFVF_XYZRHW) {
         if (s->codes) {
             if (!in_range)
@@ -1368,9 +1037,8 @@ HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *s, D
             }
         }
         /* what goes to the batch is mended there (copy_near) */
-        int far_ = 0, plain = !d->legacy && s->pos_s == fvf_size(s->fvf) &&
-                              (!d->drv->native || fvf_for_driver(d, s->fvf));
-        int look = near_far(d) && !(plain && d->drv->native && d->batch && nv <= BATCH_DRAW);
+        int far_ = 0, plain = s->pos_s == fvf_size(s->fvf) && (!d->drv->display || fvf_for_driver(d, s->fvf));
+        int look = near_far(d) && !(plain && d->drv->batches && d->batch && nv <= BATCH_DRAW);
         for (DWORD i = 0; look && i < nv && !far_; i++)
             far_ = at_far(((const float *)(s->pos + i * s->pos_s))[2]);
         if (far_ || !plain) {
@@ -1379,14 +1047,13 @@ HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *s, D
                 return DDERR_OUTOFMEMORY;
             copy_tl(d, s, nv);
             struct vsrc t;
-            if (d->drv->native) {
+            if (d->drv->display) {
                 vertices_have(d, s->diffuse != NULL, s->specular != NULL, s->ntex);
                 const void *v = vertices_out(d, nv);
                 if (!v)
                     return DDERR_OUTOFMEMORY;
                 vsrc_from_fvf(&t, d->vout_fvf, v, 0);
             } else {
-                bound_far(d, nv);
                 vsrc_from_fvf(&t, TLV_FVF, d->tl, 0);
             }
             return draw_tl(d, pt, &t, nv, idx, ni);
@@ -1424,7 +1091,45 @@ HRESULT pipe_draw_processed(struct device *d, D3DPRIMITIVETYPE pt, DWORD nv, con
     HRESULT hr = before_draw(d);
     if (FAILED(hr))
         return hr;
-    vertices_have(d, 1, 1, 2);
+    vertices_have(d, 1, 1, 1);          /* a D3DTLVERTEX, for one stage */
     return draw_tlv(d, pt, nv, idx, ni, 1);
 }
 
+/* Triangles of an execute buffer (D3DTRIANGLE, size bytes each) none of
+ * whose vertices lies outside, for a display driver: as they are, with
+ * their edge flags, like Windows 98 SE. 0: nothing is drawn,
+ * pipe_draw_processed has to. */
+int pipe_draw_triangles(struct device *d, DWORD nv, const BYTE *t, DWORD size, DWORD n)
+{
+    DWORD len = n * sizeof(D3DHAL_DP2INDEXEDTRIANGLELIST);
+    if (!(d->drv->native || d->legacy) || d->kept.outside || !n || n > (CMD_MAX - 1024) / sizeof(D3DHAL_DP2INDEXEDTRIANGLELIST))
+        return 0;
+    for (const WORD *v = (const WORD *)t, *end = (const WORD *)(t + n * size); v < end; v = (const WORD *)((const BYTE *)v + size))
+        if (v[0] >= nv || v[1] >= nv || v[2] >= nv)
+            return 0;
+    if (targets_lost(d) || FAILED(before_draw(d)))
+        return 0;
+    vertices_have(d, 1, 1, 1);
+    route_tci(d, 1);
+    const void *base = vertices_out(d, nv);
+    if (base && d->legacy) {
+        if (!legacy_triangles(d, t, size, n, base, nv, d->vstart))
+            return 0;
+        draw_done(d, base, d->vout_fvf, nv);
+        return 1;
+    }
+    if (!base || (d->cmd_max - d->cmd_len < sizeof(D3DHAL_DP2COMMAND) + len && FAILED(pipe_flush(d, base, d->vout_fvf, nv))))
+        return 0;
+    D3DHAL_DP2COMMAND *c = begin_cmd(d, D3DDP2OP_INDEXEDTRIANGLELIST, (WORD)n, len);
+    if (!c)
+        return 0;
+    WORD *o = (WORD *)(c + 1), first = (WORD)d->vstart;
+    for (; n; n--, t += size, o += 4) {
+        const WORD *v = (const WORD *)t;
+        o[0] = (WORD)(v[0] + first);
+        o[1] = (WORD)(v[1] + first);
+        o[2] = (WORD)(v[2] + first);
+        o[3] = v[3];
+    }
+    return SUCCEEDED(draw_done(d, base, d->vout_fvf, nv));
+}

@@ -117,6 +117,7 @@ struct d3d_driver {
     BYTE display;                       /* the display driver: draws in video memory only */
     BYTE far_is_far;                    /* takes z = 1 as the far plane (pipe.c, FAR_Z) */
     BYTE native;                        /* the display driver, by DrawPrimitives2 */
+    BYTE batches;                       /* draw calls wait for more of them (pipe.c) */
 };
 extern struct d3d_driver sw_rgb, sw_mmx, sw_ramp;
 void sw_init(void);                     /* rast/sw.c: before the first use */
@@ -168,19 +169,26 @@ HRESULT hal_target_now(struct device *d);
 HRESULT hal_before_draw(struct device *d);
 HRESULT hal_validate(struct device *d, DWORD *passes);
 void hal_mark(struct device *d);                            /* the waiting commands use the current target and textures */
-int hal_in_batch(LPDDRAWI_DDRAWSURFACE_LCL l);              /* they use l */
+int hal_in_batch(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL l);    /* they use l */
+DWORD hal_textures_now(void);                               /* another number after any change of a texture */
 void hal_batch_sent(void);
-int hal_short_draw(struct device *d);                       /* hal_before_draw, if it is only textures it knows */
-void hal_short_mark(struct device *d);
+int hal_same_draw(struct device *d);                        /* hal_before_draw, if it is only textures it knows */
+void hal_draw_mark(struct device *d);                       /* hal_mark after a draw call */
 
 /* legacy.c: execute buffers */
 LPD3DHAL_DRAWPRIMITIVESCB hal_draw_primitives(void);    /* of a DirectX 5 driver, or null */
 HRESULT legacy_create(struct device *d);
 void legacy_surface_gone(LPDDRAWI_DDRAWSURFACE_LCL s);
 void legacy_destroy(struct device *d);
+extern const BYTE legacy_place[RS_MAX];                     /* 1 + the place of a render state that such a driver gets */
+int legacy_triangles(struct device *d, const BYTE *t, DWORD size, DWORD n, const void *base, DWORD nv, DWORD add);
 void legacy_new_scene(struct device *d);
 HRESULT legacy_validate(struct device *d);
-HRESULT legacy_draw(struct device *d, D3DPRIMITIVETYPE pt, const WORD *ix, DWORD np, DWORD nv);
+int legacy_uses(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL l); /* the waiting triangles use l */
+HRESULT legacy_before_draw(struct device *d);
+/* np primitives of nv vertices at base; add goes to every index */
+HRESULT legacy_draw(struct device *d, D3DPRIMITIVETYPE pt, const WORD *ix, DWORD np, const void *base, DWORD nv, DWORD add);
+HRESULT legacy_flush(struct device *d);                         /* send what waits */
 struct viewport;
 
 struct d3d {
@@ -369,17 +377,56 @@ static inline void line_of(D3DPRIMITIVETYPE pt, const WORD *idx, DWORD l, DWORD 
 }
 #define TLV_FVF (D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_SPECULAR | D3DFVF_TEX2)
 
+/* what one texture stage's coordinates are made of (stages 0 and 1, the
+ * two our vertices carry) */
+struct texout {
+    int set;                            /* the vertex's coordinate set, or -1 */
+    DWORD gen;                          /* D3DTSS_TCI_* (high word of TEXCOORDINDEX) */
+    const float (*m)[4];                /* texture matrix, or NULL */
+    int count, proj;                    /* TEXTURETRANSFORMFLAGS */
+};
+
+struct shiny { float power; int on, local; };       /* highlights */
+
+/* How geom.c makes the colours, the fog and the texture coordinates of a
+ * vertex format, worked out from the states once: small draws of the same
+ * kind follow each other by the hundred. fvf 0: a state has changed. */
+struct shading {
+    DWORD fvf;
+    int light;
+    const float *md, *ma, *me, *ms;     /* the material, or the vertex's colours: */
+    float cd[4], cs[4];
+    int from_v1, from_v2;               /* cd, cs are needed */
+    int norm, points, fog;              /* points: not only directional lights */
+    struct shiny hi;
+    float amb[4];
+    float fog_start, fog_end, fog_range, fog_dens;
+    int fog_linear, range_fog;
+    struct texout to[2];
+    int tneed, plain_tex, sets_as_given;
+    int simple;                         /* for shade_far and shade_near */
+};
+
+/* The interfaces of a device. Behind each stands the device itself, so
+ * that a method, which programs call by the thousand in a frame, finds it
+ * without asking which of the four it was given. */
 struct device {
     IDirect3DDevice i1;
+    struct device *of1;
     IDirect3DDevice2 i2;
+    struct device *of2;
     IDirect3DDevice3 i3;
+    struct device *of3;
     IDirect3DDevice7 i7;
+    struct device *of7;
     LONG ref;
     int ver;                            /* 1, 2, 3 or 7 */
     struct d3d *d3d;
     IUnknown *d3d_iface;                /* the Direct3D interface we hold */
     const struct d3d_driver *drv;
     struct legacy_context *legacy;
+    int stale;                          /* STALE_*: states that it may lack */
+    DWORD changed[2];                   /* the render states among them, by legacy_place */
     ULONG_PTR ctx;                      /* the driver's context */
     IUnknown *target;                   /* render target, the interface we hold */
     IUnknown *asked;                    /* a target SetRenderTarget refused: held, and what GetRenderTarget answers */
@@ -393,6 +440,7 @@ struct device {
     DWORD rs[RS_MAX];
     DWORD tss[STAGES][TSS_MAX];
     IUnknown *tex[STAGES];              /* SetTexture (a reference) */
+    LPDDRAWI_DDRAWSURFACE_LCL tex_l[STAGES];    /* its surface */
     D3DMATRIX world, view, proj;
     D3DMATRIX world_n[3];               /* WORLD1..3: vertex blending */
     D3DMATRIX texm[8];                  /* TEXTURE0..7 */
@@ -464,21 +512,30 @@ struct device {
         float range2, att0, att1, att2;
         float cos_theta, cos_phi, falloff;
         float back[3];                  /* dir for a normal of the model (directional lights, geom.c) */
+        float half2;                    /* the square of dir + the direction of a far viewer */
     } *alights;
+    struct shading shade;
     struct tlv *tl;                     /* transformed vertices */
     int tl_screen;                      /* clipped vertices are on the screen, not in clip space */
+    struct vsrc src;                    /* the program's vertices of the last draw (vsrc_at) */
     WORD *clipc;                        /* their clip codes (geom.c: C_*) */
     DWORD tl_max;
+    /* An execute buffer draws again and again from the same vertices in tl.
+     * n: how many there are, 0 outside of Execute; outside: some of them lie
+     * outside the clip volume; base: where the driver's copy is (batch, from
+     * vertex at on, or vout), or NULL. */
+    struct { DWORD n, fvf, at; int outside; const void *base; } kept;
     BYTE *vout;                         /* tl as a DrawPrimitives2 display driver gets it */
     DWORD vout_max;
-    DWORD vout_fvf;                     /* what a draw's vertices have for it */
+    DWORD vout_fvf, vout_size;          /* what a draw's vertices have for it, and their size */
     BYTE *batch;                        /* vertices of the draws that wait in cmd (display driver) */
     DWORD batch_fvf, batch_n;
     int batch_drawn;                    /* cmd has draws from batch */
     DWORD vstart;                       /* the current draw's first vertex there */
     DWORD short_fvf;                    /* the last vertices of pipe_draw_short, or 0 */
     DWORD short_size;
-    DWORD short_stages;                 /* with a texture; ~0: to be counted again */
+    DWORD stages_on;                    /* texture stages in use; ~0: to be counted again (stages_count) */
+    int tci_ours;                       /* the driver's TEXCOORDINDEX: 1 ours, 0 the program's, -1 not known */
     DWORD marked;                       /* the batch that hal_mark was last called for */
     WORD *idx;
     DWORD idx_max;
@@ -486,10 +543,15 @@ struct device {
     DWORD ridx_max;
 };
 
+#define STALE_TEXTURE 1                  /* those of the texture and its stage */
+#define STALE_REST 2                     /* those in device.changed */
+#define STALE_ALL 4                      /* the driver has none of them */
+
 #define DIRTY_XFORM 1
 #define DIRTY_LIGHTS 2
 #define DIRTY_VP 4
 #define DIRTY_MAT 8
+#define DIRTY_SHADE 16                  /* fog, highlights, texture coordinates */
 
 struct device *dev_from(void *iface);
 HRESULT dev_create(struct d3d *d3d, int ver, IUnknown *d3d_iface, REFCLSID guid, IUnknown *surf, void **out);
@@ -516,18 +578,22 @@ void pipe_cmd(struct device *d, BYTE op, WORD count, const void *data, DWORD len
 HRESULT pipe_flush(struct device *d, const void *verts, DWORD fvf, DWORD nverts);
 void pipe_wait(struct device *d);                           /* d's commands wait and use surfaces */
 void pipe_surface_use(LPDDRAWI_DDRAWSURFACE_LCL l);         /* send them before l, or any surface (NULL), changes */
-HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *src, DWORD nv,
+/* src: narrowed to the vertices in use */
+HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, struct vsrc *src, DWORD nv,
                   const WORD *idx, DWORD ni, DWORD flags);
 /* draw from d->tl / d->clipc as geom_process left them */
 int pipe_draw_short(struct device *d, D3DPRIMITIVETYPE pt, DWORD fvf, const BYTE *v, DWORD n, const WORD *idx, DWORD ni,
                     int buffer);
 HRESULT pipe_draw_processed(struct device *d, D3DPRIMITIVETYPE pt, DWORD nv, const WORD *idx, DWORD ni);
+int pipe_draw_triangles(struct device *d, DWORD nv, const BYTE *t, DWORD size, DWORD n);
 int pipe_tl_reserve(struct device *d, DWORD n);
+WORD *pipe_indices(struct device *d, DWORD n);              /* room for the indices of a draw */
 void dev_set_lightstate(struct device *d, DWORD s, DWORD v);
 D3DMATRIX *dev_matrix(struct device *d, DWORD h);
 int targets_lost(struct device *d);
 int pipe_texture_unreadable(struct device *d);
 int vsrc_from_fvf(struct vsrc *s, DWORD fvf, const void *v, DWORD stride);
+struct vsrc *vsrc_at(struct device *d, DWORD fvf, const void *v);     /* d->src, or NULL */
 int vsrc_from_strided(struct vsrc *s, DWORD fvf, const D3DDRAWPRIMITIVESTRIDEDDATA *sd);
 DWORD fvf_size(DWORD fvf);
 DWORD fvf_of_vt(D3DVERTEXTYPE vt);

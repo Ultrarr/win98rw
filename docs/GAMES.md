@@ -379,8 +379,9 @@ clock):
 | Need for Speed III, standing in a race (the game's limit) | 64.0 | not measured | 64.0 |
 | Need for Speed III, the start with eight cars | 43 to 55 | not measured | 48 to 51 |
 
-With SE's inbox ATIR3 driver at 60 Hz Need for Speed III, standing in a race, runs at 60 frames a second on SE and at 30 on win98rw. The game's own code takes the same
-time on both, the driver's and Direct3D's more here; not looked into yet. Next to a program that computes: [BENCH.md](BENCH.md#a-game-next-to-a-busy-program).
+With SE's inbox ATIR3 driver at 60 Hz Need for Speed III, standing in a race, runs at 60 frames a second on both systems. win98rw made
+30 while each small draw was a call of the driver of its own; now they [wait for each other](cleanroom/d3dhal.md#execute-buffer-drivers).
+What each Direct3D call costs on both: [d3d.md](directx/d3d.md#calls-against-windows-98-se-through-a-display-driver). Next to a program that computes: [BENCH.md](BENCH.md#a-game-next-to-a-busy-program).
 
 Unreal gained most from [a clear that waits](cleanroom/d3dhal.md#batches) with the draws, then from a `Flip` that never makes the driver
 wait, and from [the short way](directx/d3d.md) for draws from the program's memory. What is left there is

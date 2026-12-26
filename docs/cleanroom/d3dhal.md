@@ -11,7 +11,7 @@ the public headers, `D3DPROBE` on both systems, and a logger that a probe puts
 into the driver's callback tables in its own process.
 
 win98rw's side: `w32/d3dim/hal.c` (DP2 drivers), `legacy.c` (execute
-buffers and DirectX 5's `DrawPrimitives`), `pipe.c` and `geom.c`; see [d3d.md](../directx/d3d.md#display-driver-hal).
+buffers and DirectX 5's `DrawPrimitives`), `pipe.c`, `cmd.c`, `geom.c` and `light.c`; see [d3d.md](../directx/d3d.md#display-driver-hal).
 
 ## The devices that each interface lists
 
@@ -197,6 +197,18 @@ record of a point instruction, so each run of points is one record.
 Before the first draw of a scene the runtime waits until the last flip
 has taken place. ATIR3 draws into the page as it is, and without the wait the lower part
 of the picture was drawn on the page still shown (Tomb Raider II).
+
+SE collects small draws with the same states into one `RenderPrimitive`, with
+one buffer for their vertices, and sends only changed states before it with
+`RenderState`. Draws from 12 triangles on go straight from the program's
+memory, at most 84 triangles at once. win98rw collects up to 128 triangles
+and lets the driver read the program's memory from 128 vertices on.
+
+A program's own execute buffers reach a `DrawPrimitives2` driver as one call for each
+`Execute`: vertices in the format 1C4h, triangles as `D3DDP2OP_INDEXEDTRIANGLELIST` (3)
+with the edge flags of the program. An index of a transformed vertex
+beyond the count that the program gave is not refused, in a draw call
+either; only a vertex buffer has an end.
 
 Texture stage states become one `TEXTUREMAPBLEND`. The last pair that can be
 expressed stays when a later one cannot:

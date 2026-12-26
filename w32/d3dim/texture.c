@@ -12,7 +12,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #pragma GCC optimize("O2")      /* as device.c: a program changes the texture before most draw calls */
-#include "d3di.h"
+#include "methods.h"
 
 /* A vacant slot has a NULL surface and links to the next vacant handle.
  * Handles are one-based, so zero ends the list. */
@@ -304,3 +304,64 @@ static HRESULT WINAPI t1_Unload(IDirect3DTexture *This) { return D3D_OK; }
     .GetHandle = (void *)t_GetHandle, .PaletteChanged = (void *)t_PaletteChanged, .Load = (void *)t_Load
 const IDirect3DTextureVtbl tex1_vt = { TEX_COMMON, .Initialize = t1_Initialize, .Unload = t1_Unload };
 const IDirect3DTexture2Vtbl tex2_vt = { TEX_COMMON };
+
+/* ----------------------------------------------- PreLoad and Load of Direct3D 7 */
+
+/* a managed texture: have the driver make it ready now (a texture blit
+   with no destination, as the DDK describes it) */
+HRESULT WINAPI d7_PreLoad(IDirect3DDevice7 *This, IDirectDrawSurface7 *s)
+{
+    struct device *d = DEV(This);
+    LPDDRAWI_DDRAWSURFACE_LCL l = s ? dd_lcl(s) : NULL;
+    if (!l)
+        return DDERR_INVALIDPARAMS;
+    DWORD prio, lod;
+    if (!dd_managed(l, &prio, &lod))
+        return D3D_OK;
+    if (d->drv->display) {
+        hal_next_draw();
+        return hal_texture(d, l, d->legacy ? DDSCAPS_LOCALVIDMEM : 0, &l);
+    }
+    D3DHAL_DP2TEXBLT b;
+    memset(&b, 0, sizeof b);
+    b.dwDDSrcSurface = tex_handle(l);
+    b.rSrc.right = l->lpGbl->wWidth;
+    b.rSrc.bottom = l->lpGbl->wHeight;
+    pipe_cmd(d, D3DDP2OP_TEXBLT, 1, &b, sizeof b);
+    return pipe_flush(d, NULL, 0, 0);
+}
+
+HRESULT WINAPI d7_Load(IDirect3DDevice7 *This, IDirectDrawSurface7 *dst, POINT *dp, IDirectDrawSurface7 *src,
+                       RECT *sr, DWORD flags)
+{
+    if (!dst || !src)
+        return DDERR_INVALIDPARAMS;
+    DDSURFACEDESC2 sd;
+    sd.dwSize = sizeof sd;
+    IDirectDrawSurface7_GetSurfaceDesc(src, &sd);
+    RECT r = { 0, 0, (LONG)sd.dwWidth, (LONG)sd.dwHeight };
+    if (sr)
+        r = *sr;
+    POINT p = { 0, 0 };
+    if (dp)
+        p = *dp;
+    if (hal_load(DEV(This), dd_lcl(dst), p, dd_lcl(src), &r))
+        return D3D_OK;
+    /* the top level, then the mipmap levels that both have, halving */
+    IDirectDrawSurface7 *d = dst, *s = src;
+    IDirectDrawSurface7_AddRef(d);
+    IDirectDrawSurface7_AddRef(s);
+    HRESULT hr = D3D_OK;
+    for (;;) {
+        RECT dr = { p.x, p.y, p.x + (r.right - r.left), p.y + (r.bottom - r.top) };
+        if (dr.right > dr.left && dr.bottom > dr.top)
+            hr = IDirectDrawSurface7_Blt(d, &dr, s, &r, DDBLT_WAIT, NULL);
+        if (FAILED(hr) || !mips_down(&d, &s))
+            break;
+        r.left /= 2; r.top /= 2; r.right = (r.right + 1) / 2; r.bottom = (r.bottom + 1) / 2;
+        p.x /= 2; p.y /= 2;
+    }
+    IDirectDrawSurface7_Release(d);
+    IDirectDrawSurface7_Release(s);
+    return hr;
+}
