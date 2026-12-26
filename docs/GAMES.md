@@ -52,6 +52,15 @@ setup program where it has one.
 | X-COM Collector's Edition (UFO Defense, Terror from the Deep) | InstallShield 5 setup, both games: menu, the globe, a base; UFO Defense: an interception, a landing and a ground assault (equipment, two turns) | the first Flip without `DDFLIP_WAIT` of each frame is refused as on Windows 98 SE, and the game flips on its second try | Terror from the Deep battles not tried. A copy made without the setup needs its empty `MISSDAT` and `GAME_1`…`GAME_10` folders, or the game stops when a mission starts |
 | Dune Runner, Windows version | the CD's autorun and installer (a 16-bit DPMI program in a DOS window), its Start menu shortcuts, intro, menus, a race | #227, #228, #232, B05 | without a 320x240 mode (VBE in QEMU) the race runs in a 320x240 window drawn by GDI, as the game chooses; its menu, a window over it and Alt+Tab work. With `W98RW_DISPLAY=CIRRUSMM.DRV` (and `CIRRUSMM.DLL` in the system folder for its DirectDraw HAL) the race runs full screen at 320x240 with the right colours, as on SE with that driver (#496); without the HAL DLL it runs in the window. The "bail out" question is not shown |
 
+### Need for Speed III's intro film
+
+On the software renderer in QEMU (Pentium MMX profile, SB16, `CIRRUSMM.DRV` on both systems) the film kept its 15 frames a second on
+win98rw for 40 s and then fell to about 2 until it ended. A thread of the game reads the film in pieces of 8 KB and calls `PulseEvent`
+after each one, while the main thread computes or polls without a pause. `PulseEvent` gave every other thread a turn before it returned,
+about 65 ms a piece, so the reader made 120 KB/s and the film's buffer ran empty. Now it marks the threads that wait at that moment and
+returns ([W32TEST 165](testing/win32.md#sharing-the-processor)). The film runs at 15 to the end. With `-icount shift=3`, where the CPU is
+too slow for 15, win98rw makes 7.4 to 10.8 after the first 40 s (1.8 to 2.5 before), SE 7.5 to 10.
+
 ### StarCraft and Brood War
 
 B15, on QEMU (Pentium MMX, 64 MiB, Cirrus, Sound Blaster 16) on win98rw
