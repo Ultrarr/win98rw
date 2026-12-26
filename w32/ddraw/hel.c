@@ -492,8 +492,10 @@ static inline BYTE in3da(void)
  * start at the next vertical retrace, so until then the old front
  * buffer is still on the screen and the flip is pending (as a Windows
  * 98 display driver reports it). It is done once a change from the
- * display period into vertical blank has been seen after the flip, or
- * after 20 ms for cards that do not show the retrace.
+ * display period into vertical blank has been seen after the flip. A
+ * program that draws while the retrace passes leaves nobody to see it,
+ * so the time of the retrace is worked out too (retrace_passed). Cards
+ * that do not show the retrace count as done after 20 ms.
  *
  * Apart from that, a Flip without DDFLIP_WAIT right after an accepted
  * flip is refused once, however long ago that flip was and whatever
@@ -509,7 +511,103 @@ static struct {
     const BYTE *shown;              /* the page of the last flip in this mode */
 } flip;
 
-static int seen_vblank(BYTE st, int clock)
+/* The retrace as a clock, in counts of QueryPerformanceCounter. Only the
+ * low 32 bits are used (an hour), and only their differences. */
+#define COUNTS_MS       1193u
+#define POLLS           16          /* reads of the status register per look at the clock: the
+                                     * retrace is short, and the clock may cost a trap */
+#define RETRACE_AGE     64u         /* refreshes that the last seen retrace is counted on from */
+
+static struct {
+    int measured;                   /* tried in this mode */
+    DWORD period;                   /* of a refresh, in 1/256 counts; 0: not known */
+    DWORD edge;                     /* when a retrace was last seen to begin */
+} retrace;
+
+static DWORD counts(void)
+{
+    LARGE_INTEGER c;
+    QueryPerformanceCounter(&c);
+    return c.LowPart;
+}
+
+/* A few reads of the status register. Returns 1 when one finds the
+ * retrace right after one in the display period: it began just now.
+ * *display carries that over to the next call of the same loop. */
+static int retrace_begins(int *display)
+{
+    for (int n = 0; n < POLLS; n++) {
+        if (!(in3da() & 8)) {
+            *display = 1;
+        } else if (*display) {
+            *display = 0;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Two refreshes in a row of the same length, 3 to 25 ms, give the period.
+ * QEMU's VGA turns the bit over on every read: that is no refresh. */
+static void retrace_measure(void)
+{
+    DWORD start = counts(), now = start, last = 0, before = 0;
+    int edges = 0, display = 0;
+    retrace.measured = 1;
+    while (now - start < 120 * COUNTS_MS) {
+        int began = retrace_begins(&display);
+        now = counts();
+        if (!began)
+            continue;
+        DWORD d = now - last;
+        last = now;
+        if (edges++) {
+            if (d < 3 * COUNTS_MS)
+                return;
+            DWORD off = d > before ? d - before : before - d;
+            if (d < 25 * COUNTS_MS && off < d / 128) {
+                retrace.period = (d + before) * 128;
+                retrace.edge = now;
+                return;
+            }
+            before = d;
+        }
+    }
+}
+
+/* A retrace was seen to begin: count on from it, and correct the period
+ * by a quarter of what it was off by. */
+static void retrace_seen(DWORD now)
+{
+    DWORD d = now - retrace.edge;
+    if (!retrace.period)
+        return;
+    if (d < RETRACE_AGE * 25 * COUNTS_MS) {
+        DWORD n = (d * 256 + retrace.period / 2) / retrace.period;
+        int off = (int)(d * 256 - n * retrace.period);
+        if (n && off < (int)(retrace.period / 32) && off > -(int)(retrace.period / 32))
+            retrace.period += (DWORD)(off / (int)n / 4);
+    }
+    retrace.edge = now;
+}
+
+/* Has a retrace begun since the flip, whether or not it was seen? A 32nd
+ * of a refresh is left for what the period is off by. */
+static int retrace_passed(DWORD when, DWORD now)
+{
+    if (!retrace.period)
+        return now - when > 20 * COUNTS_MS;
+    DWORD one = retrace.period / 256, spare = one / 32;
+    if (now - when > one + spare)
+        return 1;
+    DWORD since = when - retrace.edge;
+    if (since > (RETRACE_AGE - 1) * one)
+        return 0;                   /* too long ago to count on from */
+    DWORD next = (since * 256 / retrace.period + 1) * retrace.period / 256;
+    return now - retrace.edge > next + spare;
+}
+
+static int seen_vblank(BYTE st)
 {
     if (!flip.pending)
         return 1;
@@ -517,7 +615,7 @@ static int seen_vblank(BYTE st, int clock)
         flip.seen_display = 1;
     else if (flip.seen_display)
         flip.pending = 0;
-    if (flip.pending && clock && GetTickCount() - flip.when > 20)
+    if (flip.pending && retrace_passed(flip.when, counts()))
         flip.pending = 0;
     return !flip.pending;
 }
@@ -525,38 +623,58 @@ static int seen_vblank(BYTE st, int clock)
 int hel_in_vblank(void)
 {
     BYTE st = in3da();
-    seen_vblank(st, 1);
+    seen_vblank(st);
     return (st & 8) != 0;
 }
 
-/* the VGA status register: bit 3 is the vertical retrace. Bounded, for
- * cards that do not show it. Both waits pass from display into the
- * blank, or from the blank through display back into it. */
+/* Read the status register while bit 3, the vertical retrace, is what in
+ * says. Bounded to 50 ms, for cards that do not show it. Returns the
+ * number of reads that found it so. */
+static unsigned while_retrace(BYTE in)
+{
+    unsigned n = 0;
+    DWORD start = counts();
+    while ((in3da() & 8) == in)
+        if (!(++n & 1023) && counts() - start > 50 * COUNTS_MS)
+            break;
+    return n;
+}
+
+/* Both waits pass from display into the blank, or from the blank through
+ * display back into it. */
 void hel_vblank(int end)
 {
-    int n = 200000;
     if (end) {
-        while (n > 0 && !(in3da() & 8) && --n)
+        if (while_retrace(0))
             flip.seen_display = 1;
         flip.pending = flip.pending && !flip.seen_display;
-        while (n > 0 && (in3da() & 8) && --n) ;
+        while_retrace(8);
     } else {
-        while (n > 0 && (in3da() & 8) && --n) ;
-        while (n > 0 && !(in3da() & 8) && --n) ;
+        while_retrace(8);
+        while_retrace(0);
         flip.pending = 0;
     }
 }
 
-/* the last flip has reached the screen; wait (bounded by the 20 ms of
- * seen_vblank) when asked to */
+/* the last flip has reached the screen; wait (bounded by
+ * retrace_passed) when asked to */
 static int hel_flip_done(int wait)
 {
     if (!flip.pending)
         return 1;
+    if (seen_vblank(in3da()))
+        return 1;
     if (!wait)
-        return seen_vblank(in3da(), 1);
-    /* the clock only now and then: the retrace normally ends the wait */
-    for (unsigned n = 1; !seen_vblank(in3da(), !(n & 255)); n++) ;
+        return 0;
+    int display = 0;
+    do {
+        if (retrace_begins(&display)) {
+            flip.pending = 0;
+            retrace_seen(counts());
+            return 1;
+        }
+    } while (!retrace_passed(flip.when, counts()));
+    flip.pending = 0;
     return 1;
 }
 
@@ -609,6 +727,7 @@ static void fill_vmi(int gdi_change)
     /* A new frame buffer invalidates the old pages and any pending
      * retrace or one-shot refusal, even if its address is reused. */
     memset(&flip, 0, sizeof flip);
+    memset(&retrace, 0, sizeof retrace);
     /* A hosted emulation-only session keeps reporting its original
      * mode after a GDI switch. The real primary and heap still move. */
     if (!gdi_change || !driver_desktop || dd_creation != DDCREATE_EMULATIONONLY)
@@ -759,6 +878,7 @@ static DWORD PASCAL hel_SetMode(LPDDHAL_SETMODEDATA d)
                     now.fb = disp.fb;
                     disp = now;
                     memset(&flip, 0, sizeof flip);
+    memset(&retrace, 0, sizeof retrace);
                     redraw_all();
                     d->ddRVal = DD_OK;
                     return DDHAL_DRIVER_HANDLED;
@@ -1140,6 +1260,8 @@ static DWORD PASCAL hel_Flip(LPDDHAL_FLIPDATA d)
         d->ddRVal = DDERR_WASSTILLDRAWING;
         return DDHAL_DRIVER_HANDLED;
     }
+    if (vsync && !retrace.measured)
+        retrace_measure();
     if (!disp_setstart((DWORD)(p - disp.fb))) {
         disp.flags &= ~W98RW_DISP_PAN;
         d->ddRVal = DDERR_UNSUPPORTED;
@@ -1148,7 +1270,7 @@ static DWORD PASCAL hel_Flip(LPDDHAL_FLIPDATA d)
     flip.pending = vsync;
     flip.refuse = vsync;
     flip.seen_display = 0;
-    flip.when = GetTickCount();
+    flip.when = counts();
     flip.old_front = flip.shown ? flip.shown : disp.fb;
     flip.shown = p;
     return DDHAL_DRIVER_HANDLED;
