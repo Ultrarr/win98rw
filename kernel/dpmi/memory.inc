@@ -385,6 +385,8 @@ static u32 as_copy(u32 a, u32 src, u32 dst, u32 n, int to_other)
 /* Frees address space a (not the current one) with its memory. */
 static void as_drop(u32 a)
 {
+    if (H->front == a + 1)
+        H->front = 0;
     gart_as_gone((int)a);           /* its AGP memory (DirectDraw's nonlocal heaps) */
     u32 keep = H->cur_as;
     as_switch(a);

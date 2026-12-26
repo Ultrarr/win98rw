@@ -35,6 +35,7 @@ extern struct system_calls {
     DWORD (WINAPI *display_events)(LPDWORD, LPDWORD);
     BOOL (WINAPI *vm_full)(DWORD, BOOL);
     DWORD (WINAPI *vm_screen)(DWORD, LPVOID, DWORD);
+    void (WINAPI *front)(DWORD);            /* the thread with the active window */
     void (WINAPI *gdi_poll)(void), (WINAPI *gdi_away)(void);
 } sys;
 

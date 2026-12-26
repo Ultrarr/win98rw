@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Part of dpmi.c. */
 
+#define NO_DUE 0xFFFFFFFFu          /* a wait without a time */
 u32 mm_period;                       /* PIT counts the Win32 programs' timers want (31Fh), 0: none */
 
 /* ------------------------------------------------------------ threads */
@@ -27,10 +28,13 @@ u32 mm_period;                       /* PIT counts the Win32 programs' timers wa
  * time or by another one's signal (319h), does not wait for the end of the
  * running one's quantum, as on Windows 98 (ct_early): one of a higher
  * priority runs at once, one of the same priority too while it has not run
- * more than its share, by a signal once in CT_AGAIN ms. */
+ * more than its share, by a signal once in CT_AGAIN ms. The timer comes
+ * every 5 ms while two threads want the CPU, and for the end of a wait
+ * (dpmi_tick_due), whatever period the programs asked for. */
 #define CT_QUANTUM 20               /* ms */
 #define CT_AGAIN 5                  /* ms */
 #define CT_STARVED 2000             /* ms */
+#define CT_BEHIND 5                 /* ms, a turn next to the program in front that is ready too */
 #define CT_LOW 10                   /* ms, the turn of a thread of a lower priority */
 /* CT_IOWAIT: given up in a call that waits for the disk (kio.c), its
  * registers back at the call; it runs (and makes the call again) when a
@@ -146,13 +150,49 @@ static struct ct *ct_handoff(struct regs *r, u32 n)
     return t;
 }
 
-/* the same, and thread n gets a quantum of its own, or the rest of the one
+/* t is a thread of the program with the active window. When it computes next
+ * to others of its priority it gets 65 to 80% of the CPU on Windows 98 SE, in
+ * long turns. Here the others' turns are short instead (CT_BEHIND), so a game
+ * that waits for the next picture does not miss it. */
+static int ct_front(const struct ct *t) { return H->front && t->as == H->front - 1; }
+
+/* one of its threads, not n, waits for the CPU, of n's priority */
+static int ct_front_ready(u32 n)
+{
+    for (u32 i = 0; i < H->ct_top; i++)
+        if (i != n && H->cts[i].state == CT_RUN && H->cts[i].prio == H->cts[n].prio && ct_front(&H->cts[i]))
+            return 1;
+    return 0;
+}
+
+static u8 ct_more;                  /* ct_next_wait saw another ready thread than the one it chose */
+
+/* The thread that runs is not alone any more, or one waits for a time that
+ * is near: the timer has to come sooner than for an idle desktop. */
+static void ct_tick_soon(void)
+{
+    if (vtd_far())
+        vtd_want();
+}
+
+/* ct_handoff, and thread n gets a quantum of its own, or the rest of the one
  * that another one interrupted, less what it ran too long last time (used) */
 static void ct_switch(struct regs *r, u32 n)
 {
+    const struct ct *o = &H->cts[H->ct_cur];
+    int soon = o->state == CT_RUN || ct_more || H->ct_idle ||
+               (o->state == CT_WAIT && o->wake_ms != NO_DUE && (int)(o->wake_ms - vtd_ms_seen()) < 60);
+    int behind = soon && H->front && !H->cts[n].low && !ct_front(&H->cts[n]) && ct_front_ready(n);
+    if (behind)
+        vtd_ms();                   /* so short a turn needs the exact time */
     u32 gone = H->cts[n].fresh && !H->cts[n].held && !H->cts[n].low ? 0 : H->cts[n].used;
     struct ct *t = ct_handoff(r, n);
+    ct_more = 0;
+    if (soon)
+        ct_tick_soon();
     H->ct_since = t->ran_ms = vtd_ms_seen();
+    if (behind && gone < CT_QUANTUM - CT_BEHIND)
+        gone = CT_QUANTUM - CT_BEHIND;
     H->ct_since -= gone;
     t->held = t->used = 0;
     t->low_rest = 0;
@@ -186,7 +226,6 @@ static void ct_preempt(struct regs *r, u32 n)
  * other than the timer arrives (input, a sound card). So an idle GUI
  * program costs nothing while another one works, instead of a trip
  * through its message loop at every yield. */
-#define NO_DUE 0xFFFFFFFFu
 /* Only scans without a clock sample need the slack check. Keep this
  * path out of the per-thread test in the timer and wait loops. */
 static __attribute__((noinline)) int ct_due(u32 due, u32 *now)
@@ -276,10 +315,12 @@ static int ct_ahead(struct ct *t, u32 n)
 {
     u32 now = vtd_ms_seen();
     if (t->ahead_ms) {
-        u32 share = (now - t->ahead_at) / n;
+        u32 part = ct_front(t) ? 4 : 1;     /* the front one's share is four times theirs */
+        n += part - 1;
+        u32 share = (now - t->ahead_at) * part / n;
         if (share < t->ahead_ms) {
             t->ahead_ms -= share;
-            t->ahead_at += share * n;
+            t->ahead_at += share * n / part;
             if (t->ahead_ms > 2 * CT_QUANTUM)
                 t->ahead_ms = 2 * CT_QUANTUM;
             return t->ahead_ms < CT_QUANTUM;
@@ -421,7 +462,7 @@ static int ct_next_wait(u32 now)
     struct ct *best = NULL;
     int best_p = -1, lower = 0;
     struct ct *held = NULL, *woken = NULL, *rest = NULL;
-    u32 best_age = 0, equals = 0;
+    u32 best_age = 0, equals = 0, ready = 0;
     /* Walk the array in round-robin order. Only the winner needs an index. */
     for (struct ct *t = cur + 1; ; t++) {
         if (t == end)
@@ -430,6 +471,7 @@ static int ct_next_wait(u32 now)
             break;
         if (!ct_ready(t, &now))
             continue;
+        ready++;
         u32 age = seen - t->ran_ms;
         int p = (int)age >= CT_STARVED ? 32 : t->prio;
         if (t->held && (!held || (s32)(t->held - held->held) > 0))
@@ -452,6 +494,7 @@ static int ct_next_wait(u32 now)
         if (t->fresh && (!woken || ct_before(t, woken)))
             woken = t;
     }
+    ct_more = ready > 1;
     int passed = best_p == cur->prio && seen != cur->ran_ms &&
                  ((woken && woken->wake_no) || cur->let_ms == cur->ran_ms);
     int low = -1;
@@ -469,6 +512,8 @@ static int ct_next_wait(u32 now)
          * before they met does not count: the one far behind is brought up
          * to the other (never down, or two others would disagree). */
         s32 more = (s32)(held->cpu_ms - held->used - best->cpu_ms);
+        if (ct_front(held) && !ct_front(best))
+            return (int)(held - base);
         if (more > CT_QUANTUM)
             best->cpu_ms += (u32)(more - CT_QUANTUM);
         else if (more < -CT_QUANTUM)
@@ -486,8 +531,11 @@ static void ct_wake(struct dpmi_host *h, u32 i)
         t->state = CT_RUN;
         t->fresh = 1;
         t->woke = 0;
-        if (i != h->ct_cur)
+        if (i != h->ct_cur) {
             t->regs.eax = 0;
+            if (h->cts[h->ct_cur].state == CT_RUN)
+                ct_tick_soon();
+        }
     }
 }
 
@@ -737,6 +785,31 @@ static u32 ct_first_due(void)
             (due == NO_DUE || (int)(H->cts[i].wake_ms - now) < (int)(due - now)))
             due = H->cts[i].wake_ms;
     return due;
+}
+
+/* vtd.c: when the timer has to come for the Win32 programs' threads: in 5 ms
+ * while one of them waits for the CPU, else when the first wait with a time
+ * ends. Windows 98's timer always runs at 5 ms. With ours at the 55 ms of an
+ * idle desktop a program that computes kept the CPU for 55 ms at a time, and
+ * a game next to it made 18 frames a second. 0: whenever it comes. */
+int dpmi_tick_due(u32 *due)
+{
+    const struct dpmi_host *h = &host0;
+    u32 now = vtd_ms_seen();
+    int any = 0;
+    if (!h->active || vm_cur != dpmi_vm)
+        return 0;
+    for (const struct ct *t = h->cts, *end = t + h->ct_top; t < end; t++) {
+        if (t->state == CT_RUN && t != h->cts + h->ct_cur) {
+            *due = now + 1;             /* the next step */
+            return 1;
+        }
+        if (t->state == CT_WAIT && t->wake_ms != NO_DUE && (!any || (int)(t->wake_ms - *due) < 0)) {
+            *due = t->wake_ms;
+            any = 1;
+        }
+    }
+    return any;
 }
 
 /* The watchdog. The timer does not preempt a thread inside the system

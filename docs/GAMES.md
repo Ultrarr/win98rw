@@ -379,6 +379,9 @@ clock):
 | Need for Speed III, standing in a race (the game's limit) | 64.0 | not measured | 64.0 |
 | Need for Speed III, the start with eight cars | 43 to 55 | not measured | 48 to 51 |
 
+With SE's inbox ATIR3 driver at 60 Hz Need for Speed III, standing in a race, runs at 60 frames a second on SE and at 30 on win98rw. The game's own code takes the same
+time on both, the driver's and Direct3D's more here; not looked into yet. Next to a program that computes: [BENCH.md](BENCH.md#a-game-next-to-a-busy-program).
+
 Unreal gained most from [a clear that waits](cleanroom/d3dhal.md#batches) with the draws, then from a `Flip` that never makes the driver
 wait, and from [the short way](directx/d3d.md) for draws from the program's memory. What is left there is
 Direct3D's and DirectDraw's own work for each draw and texture copy. Half-Life and Tomb Raider II were not compared.

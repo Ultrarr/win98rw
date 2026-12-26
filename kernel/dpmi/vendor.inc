@@ -78,6 +78,8 @@
  *         than slack ms after ms: KERNEL32 does not make it then.
  *   31Dh  thread EBX gets priority ECX (1-31, 8 normal: Win32's levels),
  *         which decides who runs when a quantum ends (see MAX_CT)
+ *   32Eh  the active window is thread EBX's: its process gets more of the
+ *         CPU than others of its priority (ct_front_ready)
  *   309h  the registers of thread EBX (not the caller) to (ECX = 0) or
  *         from (ECX = 1) the struct exc_block at DS:EDX (KERNEL32's
  *         GetThreadContext / SetThreadContext of a suspended thread).
@@ -121,6 +123,7 @@ static void as_vendor_call(struct regs *r)
         t->prio = H->cts[H->ct_cur].prio;     /* KERNEL32 sets it (31Dh) */
         t->ran_ms = vtd_ms_seen();
         t->fresh = t->ask = 1;          /* it begins as one whose time has come (ct_early) */
+        ct_tick_soon();
         if (n >= H->ct_top)
             H->ct_top = n + 1;
         r->ebx = n;
@@ -281,6 +284,7 @@ static void as_vendor_call(struct regs *r)
             H->cts[a].woke = 0;
             H->cts[a].regs.eax = 0;
             ct_handoff(r, a);
+            ct_tick_soon();             /* this one still wants the CPU */
         }
         return;
     case W98RW_WAKE:                     /* wake thread EBX, or every waiting one (-1) */
@@ -479,6 +483,12 @@ static void as_vendor_call(struct regs *r)
             r->ecx * 4096 > SHARED_LIN_END - a)
             break;
         fmap_touch(r, a, r->ecx);
+        return;
+    case W98RW_SET_FRONT:                /* the active window is thread EBX's (-1: there is none) */
+        if (DOSHOST || (a != 0xFFFFFFFFu && (a >= H->ct_top || H->cts[a].state == CT_FREE)))
+            break;
+        H->front = a == 0xFFFFFFFFu ? 0 : H->cts[a].as + 1;
+        r->eax = 0;
         return;
     case W98RW_COLD_AHEAD:
         if (DOSHOST)

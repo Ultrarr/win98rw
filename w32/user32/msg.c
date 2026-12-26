@@ -51,6 +51,7 @@ void link_system(void)
         "Wake\0" "Signal\0" "WaitMessage\0" "SendWait\0" "Reply\0" "Yield\0" "QuietWaits\0" "RunApcs\0"
         "TakeTurn\0" "TurnAddr\0" "ColdAhead\0" "ColdAddr\0" "ThreadAlive\0" "ThreadHung\0" "StartUse\0"
         "ProcessId\0" "RealModeInt\0" "InputSeqAddr\0" "DisplayEvents\0" "DosVmFullScreen\0" "DosVmScreen\0"
+        "SetFront\0"
         "GdiPoll\0" "GdiScreenAway\0";
     if (sys.wake)
         return;                     /* another process has loaded it */
@@ -401,6 +402,8 @@ void display_poll(void)
         W98RW_UserScreenRestored();
     }
 }
+
+void tell_front(DWORD tid) { sys.front(tid); }
 
 /* other processes run here (our KERNEL32's W98RW_Yield), or the CPU rests */
 void yield(void)

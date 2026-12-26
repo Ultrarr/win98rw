@@ -557,6 +557,12 @@ EXPORT DWORD WINAPI W98RW_WaitMessage(DWORD ms, DWORD how, DWORD seen) { return 
 EXPORT VOID WINAPI W98RW_Wake(DWORD tid) { k32_wake(tid); }
 /* the same for one thread, when a message came for it (k32_signal) */
 EXPORT VOID WINAPI W98RW_Signal(DWORD tid) { k32_signal(tid); }
+/* the active window is this thread's (0: there is none) */
+EXPORT VOID WINAPI W98RW_SetFront(DWORD tid)
+{
+    const struct thread *t = tid ? thread_by_tid(tid) : NULL;
+    k32_vcall1(W98RW_SET_FRONT, t ? t->kid : 0xFFFFFFFFu);
+}
 EXPORT DWORD WINAPI W98RW_SendWait(DWORD tid, DWORD ms) { return k32_send_wait(tid, ms); }
 EXPORT VOID WINAPI W98RW_Reply(DWORD tid) { k32_reply(tid); }
 

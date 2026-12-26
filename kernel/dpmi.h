@@ -170,6 +170,7 @@ struct dpmi_host {
     u32 low_ms;                     /* when one of a lower priority last had its turn (ct_low_turn) */
     u32 ct_since;                   /* vtd_ms() when the running thread's quantum began */
     u32 ct_from;                    /* vtd_ms() of the last switch, handed over or not */
+    u32 front;                      /* 1 + the address space of the process with the active window (32Eh), 0 none */
     u32 vcalls;                     /* vendor calls 300h-31Fh so far (the watchdog) */
     u32 exc_eip;                    /* KERNEL32's exception dispatcher (316h) */
     u16 exc_cs, exc_ds;             /* and its selectors */

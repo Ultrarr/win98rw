@@ -21,7 +21,9 @@
  * whose PIT always runs at 5 ms. Ours keeps the period the VMs want (the
  * base period, 55 ms on an idle desktop) and gets one interrupt more
  * where a time-out is due (vtd_arm): one PIT period that is shorter, one
- * up to the end of the base period, then the base period again. */
+ * up to the end of the base period, then the base period again. The
+ * threads of the Win32 programs get the same: 5 ms steps while two of them
+ * want the CPU, and one step where a wait with a time ends (dpmi_tick_due). */
 #include "kernel.h"
 #include "usb.h"
 
@@ -145,17 +147,30 @@ static void aim(u32 at)
     }
 }
 
+/* When the timer has to come for a VxD or a thread (vtd_ms); 0: never */
+static int first_due(u32 *due)
+{
+    u32 d;
+    int ev = vmmev_next(due);
+    if (!dpmi_tick_due(&d))
+        return ev;
+    if (!ev || (int)(d - *due) < 0)
+        *due = d;
+    return 1;
+}
+
 /* The next interrupt: the end of the base period or, before it, the 5 ms
  * step at which the first time-out is due. Called when that may have
- * changed: at the end of IRQ 0 and when a time-out is made. A base period
- * of 5 ms or less serves the time-outs itself. */
+ * changed: at the end of IRQ 0, when a time-out is made and when a second
+ * thread wants the CPU (vtd_want). A base period of 5 ms or less serves
+ * them itself. */
 void vtd_arm(void)
 {
     u32 due, at = base_next;
     if (vtd_hold)
         return;
     u32 fl = irq_off();
-    if (base_period > TO_STEP_COUNTS && vmmev_next(&due)) {
+    if (base_period > TO_STEP_COUNTS && first_due(&due)) {
         if ((int)(due - clock_ms) <= 0)
             due = clock_ms + 1;     /* also one that could not run at this tick */
         due += TO_STEP - 1;
@@ -169,6 +184,17 @@ void vtd_arm(void)
     }
     aim(at);
     irq_restore(fl);
+}
+
+/* The next IRQ 0 may be too far off for a thread that waits for the CPU:
+ * dpmi.c asks before it looks whether there is one */
+int vtd_far(void) { return vtd_real_period > TO_STEP_COUNTS + TO_NEAR; }
+
+/* There is one. Reads the clock, so vtd_ms_seen() is exact behind it. */
+void vtd_want(void)
+{
+    vtd_ms();
+    vtd_arm();
 }
 
 /* what is left in counter 0 of its period, 1 to 65536 */
