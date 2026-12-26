@@ -287,11 +287,13 @@ static int wait_end(struct regs *r, u32 gen)
         }
         if (vtd_ms() - t0 > ATA_REST_MS && !ata_idle()) {
             ata_spin(KIO_SPIN_MS);  /* long: no HLT any more (kfs.h) */
+            ata_watch();
             continue;
         }
         ata_waiting++;
         __asm__ volatile("sti; hlt; cli" ::: "memory");
         ata_waiting--;
+        ata_watch();                /* a lost interrupt, a card that was pulled out */
     }
 }
 

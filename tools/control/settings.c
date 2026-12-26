@@ -285,6 +285,7 @@ const struct cpl_opt cpl_opts[] = {
     CH(DISKWAIT, GEN, 1, "ON|OFF", 0),
     NUM(VCACHE, GEN, 1, 256, 32, 4096),
     CH(USB, GEN, 1, "ON|OFF", 0),
+    CH(PCCARD, GEN, 1, "AUTO|ON|OFF", 0),
     CH(P6EMU, GEN, 1, "1|0", 0),
     CH(SWAP, GEN, 1, "ON|OFF", 0),
     NUM(SWAPSIZE, GEN, 1, 32, 1, 1024),

@@ -67,6 +67,7 @@ u32 kio_drives(int fresh)
         u32 b = 0;
         mask = k32_have_vendor() && !k32_vcall(W98RW_FS_DRIVES, &b, NULL, NULL, NULL, NULL) ? b : 0;
         known = 1;
+        drives_last = ~0u;          /* GetLogicalDrives asks again: one that has gone may be back by then */
     }
     return mask;
 }

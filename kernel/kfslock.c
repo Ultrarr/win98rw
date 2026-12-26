@@ -301,7 +301,8 @@ int kfs_int21(struct regs *r)
         /* a local block device (generic IOCTL, 32-bit sectors); bit 15: SUBST */
         SET16(r->edx, subst_is(drive) ? 0x8840 : 0x0802);
     } else if ((ax >> 8) == 0x32) {
-        if (!cds_lin || drive >= ncds || subst_is(drive) || v->dev >= DISK_USB0) {    /* no DPB: a USB disk, SUBST */
+        if (!cds_lin || drive >= ncds || subst_is(drive) || v->dev >= DISK_USB0 ||
+            ata[v->dev].card) {         /* no DPB: a USB disk, a card, SUBST */
             r->eax = (r->eax & ~0xFFu) | 0xFF;
             return 1;
         }

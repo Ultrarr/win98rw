@@ -873,6 +873,8 @@ void input_timer(void);                     /* from IRQ 0 */
 extern int input_cad_armed;                 /* a Win32 thread waits for Ctrl+Alt+Del */
 int input_irq12(void);                      /* 1 if the kernel's mouse driver took it */
 int input_mouse_on(void);
+int cm_io_in_use(u32 port);                 /* cmnode.c: somebody has this port */
+u32 cm_irqs_in_use(void);                   /* bit n: IRQ n is somebody's, shared or not */
 u16 kdrv_lines(void);                       /* the IRQs ring-3 drivers took */
 int kdrv_has_wc_ranges(void);
 /* NTSTATUS values of the services that return one */

@@ -37,6 +37,7 @@
  *         tests). EAX as 461h
  */
 #include "kernel.h"
+#include "pccard.h"
 #include "bootinfo.h"
 #include "kfs.h"
 #include "ifs.h"
@@ -147,11 +148,14 @@ u32 apm_sleep(u32 state, int flush)
         cli();
         vpower_ints_off(state == 1, 0);
     }
+    if (state != 1)
+        pccard_sleep();
     u32 e = call3(0x5307, all_devices(), state, &a);
     pic_bases(IRQ_BASE, IRQ_BASE + 8);  /* a BIOS may have put back its own vectors */
     outb(0x21, m1);
     outb(0xA1, m2);
     vtd_resync();                   /* and the PIT's rate */
+    pccard_wake();
     if (cut) {
         vpower_ints_off(state == 1, 1);
         __asm__ volatile("push %0; popf" :: "r"(fl) : "memory", "cc");
@@ -214,6 +218,7 @@ static void event(u16 code)
         {                           /* the BIOS slept by itself: our clocks stood still */
             u32 before = kfs_clock_now();
             vtd_resync();
+            pccard_wake();
             bda_clock(before, kfs_clock_reset());
         }
         post(code);

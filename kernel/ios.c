@@ -1013,6 +1013,8 @@ static INIT void ata_dcbs(void)
 {
     for (u32 i = 0; i < ata_count; i++) {
         struct ata_dev *a = &ata[i];
+        if (a->card)
+            continue;               /* a DCB cannot go again with its card */
         struct dcb *d = own_dcb(DCB_type_disk, i, 9, a->model,
                                 BDF_Writeable | (a->bios ? BDF_Int13_Drive | DCB_DEV_INT13_CONFIGURED : 0));
         if (!d)
@@ -2357,6 +2359,8 @@ INIT void ios_services(void)
     u16 equip = (u16)(peek8(0x410) | peek8(0x411) << 8);
     IDA->num_floppies = (equip & 1) ? (u8)(((equip >> 6) & 3) + 1) : 0;
     for (u32 i = 0; i < ata_count; i++) {   /* the channels the kernel drives itself */
+        if (ata[i].card)
+            continue;
         if (ata[i].io == 0x1F0)
             IDA->esdi_p_in_use = 1;
         else

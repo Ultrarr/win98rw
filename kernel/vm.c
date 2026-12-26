@@ -46,6 +46,7 @@
  * API: INT 2Fh AH=D9h, see vm_int2f. */
 #include "kernel.h"
 #include "usb.h"
+#include "pccard.h"
 #include "bootinfo.h"
 #include "kfs.h"
 #include "ios.h"
@@ -668,6 +669,7 @@ static struct vm *io_holder(struct vm *v)
             ata_waiting++;
             __asm__ volatile("sti; hlt; cli" ::: "memory");
             ata_waiting--;
+            ata_watch();
         }
         w->io_wait = 0;
         return w;
@@ -842,6 +844,7 @@ void vm_irq0(struct regs *r)
     kbd_watch();                    /* a key nobody takes (kbd_watch) */
     input_timer();                  /* a test press of Ctrl+Alt+Del */
     usb_tick();                     /* USB mice, keyboards, serial, ports (usb.c) */
+    pccard_tick();                  /* cards that come and go (pccard.c) */
     com_tick();                     /* the serial port (com.c) */
     apm_timer();                    /* the APM BIOS's events (apm.c) */
     kbd_inject_tick();              /* keys the test agent typed (usbhid.c) */

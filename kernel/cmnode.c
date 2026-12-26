@@ -11,6 +11,7 @@
  * Specification: docs/cleanroom/configmg.md, sections 7 and 8. */
 #include "cmint.h"
 #include "bootinfo.h"
+#include "pccard.h"
 
 #define ResType_Mask 0x7FFF             /* bit 15: ignored by the arbitrators */
 
@@ -102,12 +103,18 @@ static int taken(u32 type, const struct devnode *self, struct taken *t)
             cm_rl_add(t->l, 0xFEC00000u, ~0u);  /* APICs, the BIOS */
         }
         pci_taken(type, t->l, NULL);
+        for (u32 i = 0, io, n, irq; type == ResType_IO && i <= PCCARD_SOCKETS; i++)
+            if (pccard_has(i, &io, &n, &irq))
+                cm_rl_add(t->l, io, io + n - 1);
     } else if (type == ResType_IRQ) {
         t->mask = SYS_IRQS;
         if (bda(0) == 0x3F8) t->mask |= 1u << 4;
         if (bda(2) == 0x2F8) t->mask |= 1u << 3;
         pci_taken(type, NULL, &t->share[1]);
         t->mask |= t->share[1];
+        for (u32 i = 0, io, n, irq; i < PCCARD_SOCKETS; i++)
+            if (pccard_has(i, &io, &n, &irq) && irq)
+                t->mask |= 1u << irq;
     } else {
         t->mask = SYS_DMAS;
     }
@@ -138,7 +145,14 @@ static int taken(u32 type, const struct devnode *self, struct taken *t)
     return 1;
 }
 
-INIT int cm_io_in_use(u32 port)
+u32 cm_irqs_in_use(void)
+{
+    struct taken t;
+    taken(ResType_IRQ, NULL, &t);
+    return t.mask;
+}
+
+int cm_io_in_use(u32 port)
 {
     struct taken t;
     u32 a;

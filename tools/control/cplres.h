@@ -242,5 +242,6 @@
 #define S_OPT_IDE32 1308
 #define S_OPT_ISAPNP 1312
 #define S_OPT_FPS 1316
+#define S_OPT_PCCARD 1320
 
 #endif

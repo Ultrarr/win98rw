@@ -47,6 +47,7 @@ The numeric ranges are the limits enforced by the Control Panel.
 | `DISKWAIT` | `ON`, `OFF` | kernel | a Win32 thread or a DOS VM that waits for a read of the disk or CD lets the others run meanwhile ([cleanroom/disk.md](cleanroom/disk.md#10-waiting-for-the-disk-without-stopping-the-others)); `OFF`: the kernel waits inside the call, and everything waits with it |
 | `VCACHE` | 32–4096, default 256 | kernel | VCACHE's size in KiB |
 | `USB` | `ON`, `OFF` | kernel | `ON` enables the USB stack with `DISK=ON`. `OFF` leaves the controllers with the BIOS ([USB.md](USB.md#environment-variables)) |
+| `PCCARD` | `AUTO`, `ON`, `OFF` | kernel | memory cards in PC Card (PCMCIA) sockets become drives ([cleanroom/pccard.md](cleanroom/pccard.md)). `AUTO` leaves the sockets of a CardBus bridge alone, and a card the BIOS or a DOS driver already uses; `ON` takes both |
 | `P6EMU` | `1`, `0` | kernel | P6 instruction emulation (CMOV and others) |
 | `SWAP` | `ON`, `OFF` | kernel | the swap file: pages of programs go to disk when memory runs short ([SWAP.md](SWAP.md)) |
 | `SWAPSIZE` | 1–1024, default 32 | kernel | the swap file's size in MiB, at most half the drive's free room |

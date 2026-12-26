@@ -7,6 +7,7 @@
 #include "kfsint.h"
 #include "ifs.h"
 #include "usb.h"
+#include "pccard.h"
 
 extern u8 kfs_upcase[128];
 u8 drv_vol[26];                     /* drive -> vols index + 1 */
@@ -14,6 +15,7 @@ u8 drv_vol[26];                     /* drive -> vols index + 1 */
  * disk went, so that INT 13h for it fails here and not in the BIOS's own
  * USB code (whose controller usb.c took) */
 static u8 usb_bios[USBD_MAX];
+static const char *disk_kind(u32 dev) { return dev >= DISK_USB0 ? "USB disk " : ata[dev].card ? "card ata" : "ata"; }
 u32 disk_bios(u32 dev) { return dev < ATA_MAX ? ata[dev].bios : usb_bios[dev - DISK_USB0]; }
 u32 kfs_on;
 u32 cds_lin;                        /* DOS current directory structures */
@@ -53,7 +55,7 @@ static int is_fat_type(u8 t)
     return t == 0x01 || t == 0x04 || t == 0x06 || t == 0x0E || t == 0x0B || t == 0x0C;
 }
 
-/* A free slot of vols[]: never used, or of a volume whose USB disk went
+/* A free slot of vols[]: never used, or of a volume whose disk went
  * and none of whose files is open. One that went just now is the last
  * choice: a call may still have the pointer. */
 static struct vol *vol_slot(void)
@@ -251,11 +253,11 @@ static void cds_new(u32 d)
     vm_inst_put(cds_lin + d * 0x58, c, sizeof c);
 }
 
-/* A volume of a USB disk gets the first drive letter DOS has room for
+/* A volume of a USB disk or a card gets the first drive letter DOS has room for
  * (LASTDRIVE) and does not use, from C: on: a redirected drive, as the
  * kernel's other drives are, in every VM's current directory structure. */
-static void usb_letter_at(struct vol *v, u32 d);
-static void usb_letter(struct vol *v)
+static void own_letter_at(struct vol *v, u32 d);
+static void own_letter(struct vol *v)
 {
     if (!cds_lin)
         return;
@@ -270,13 +272,15 @@ static void usb_letter(struct vol *v)
         return;
     }
     if (d >= ncds || d >= 26) {
-        kprintf("kfs: FAT%u on USB disk %u: no free drive letter (LASTDRIVE)\n", v->type, v->dev);
+        kprintf("kfs: FAT%u on %s%u: no free drive letter (LASTDRIVE)\n", v->type, disk_kind(v->dev), v->dev);
         return;
     }
-    usb_letter_at(v, d);
+    own_letter_at(v, d);
+    if (kfs_booted)
+        drive_changed(d, 0);
 }
 
-static void usb_letter_at(struct vol *v, u32 d)
+static void own_letter_at(struct vol *v, u32 d)
 {
     cds_new(d);
     v->drive = (u8)d;
@@ -285,8 +289,8 @@ static void usb_letter_at(struct vol *v, u32 d)
         kprintf("kfs: %c: is USB disk %u, %s\n", 'A' + d, v->dev,
                 v->none == VOL_NOMEDIA ? "with no medium in it" : "with no FAT volume on it");
     else
-        kprintf("kfs: %c: is FAT%u on USB disk %u, %u clusters of %u bytes\n", 'A' + d, v->type, v->dev, v->nclus,
-            v->spc * 512);
+        kprintf("kfs: %c: is FAT%u on %s%u, %u clusters of %u bytes\n", 'A' + d, v->type, disk_kind(v->dev), v->dev,
+                v->nclus, v->spc * 512);
 }
 
 /* Drive letters DOS has in use or no room for (past LASTDRIVE): IOS
@@ -423,9 +427,9 @@ static COLD void media_change(u32 dev)
         for (u32 i = 0; i < nvols; i++)
             if (!before[i] && !vols[i].dead && vols[i].dev == dev && vols[i].drive == 0xFF) {
                 if (k < nl)
-                    usb_letter_at(&vols[i], let[k]);
+                    own_letter_at(&vols[i], let[k]);
                 else
-                    usb_letter(&vols[i]);
+                    own_letter(&vols[i]);
                 k++;
             }
     }
@@ -478,7 +482,8 @@ void kfs_disk_added(u32 dev)
         usb_boot_disks |= 1u << (dev - DISK_USB0);
         return;
     }
-    usb_bios[dev - DISK_USB0] = 0;  /* a new disk in the slot: no BIOS unit */
+    if (dev >= DISK_USB0)
+        usb_bios[dev - DISK_USB0] = 0;  /* a new disk in the slot: no BIOS unit */
     bc_drop(dev);                   /* nothing the last disk's open files left in the cache */
     u32 before[FAT_MAX_VOL] = { 0 };
     for (u32 i = 0; i < nvols; i++)
@@ -488,10 +493,10 @@ void kfs_disk_added(u32 dev)
         u32 k = 0;
         for (u32 i = 0; i < nvols; i++)
             if (!before[i] && !vols[i].dead && vols[i].dev == dev && vols[i].drive == 0xFF) {
-                usb_letter(&vols[i]);
+                own_letter(&vols[i]);
                 k++;
             }
-        if (k || !usbmsd_removable(dev - DISK_USB0))
+        if (k || dev < DISK_USB0 || !usbmsd_removable(dev - DISK_USB0))
             break;
         add_none(dev);
     }
@@ -499,13 +504,15 @@ void kfs_disk_added(u32 dev)
 
 void kfs_disk_gone(u32 dev)
 {
-    usb_boot_disks &= ~(1u << (dev - DISK_USB0));
+    if (dev >= DISK_USB0)
+        usb_boot_disks &= ~(1u << (dev - DISK_USB0));
     for (u32 i = 0; i < nvols; i++) {
         struct vol *v = &vols[i];
         if (v->dev != dev || v->dead)
             continue;
         if (v->drive < 26) {
             cds_clear(v->drive);
+            drive_changed(v->drive, 1);
             kprintf("kfs: %c: is gone\n", 'A' + v->drive);
         }
         vol_die(v);
@@ -749,7 +756,7 @@ INIT void kfs_init(void)
              * hands its requests to IFSMgr once the driver mounted it */
             poke16(V(c + 0x43), (u16)(fl | 0x8000));
             kprintf("kfs: %c: FAT%u on %s%u at sector %u is left to a file system driver (W98RW_FATFSD)\n",
-                    'A' + hit, v->type, v->dev >= DISK_USB0 ? "USB disk " : "ata", v->dev, v->start);
+                    'A' + hit, v->type, disk_kind(v->dev), v->dev, v->start);
             v->dead = 1;
             v->drive = 0xFF;
             continue;
@@ -758,14 +765,15 @@ INIT void kfs_init(void)
         drv_vol[hit] = (u8)(i + 1);
         poke16(V(c + 0x43), (u16)(fl | 0x8000));    /* redirected: DOS asks us (INT 2Fh AH=11h) */
         kprintf("kfs: %c: is FAT%u on %s%u at sector %u, %u clusters of %u bytes\n", 'A' + hit, v->type,
-                v->dev >= DISK_USB0 ? "USB disk " : "ata",
+                disk_kind(v->dev),
                 v->dev, v->start, v->nclus, v->spc * 512);
     }
     kfs_on = 1;
     for (u32 i = 0; i < nvols; i++)
         if (vols[i].dev >= DISK_USB0 && vols[i].drive == 0xFF && !vols[i].dead)
-            usb_letter(&vols[i]);      /* not a DOS drive yet: a letter of its own */
+            own_letter(&vols[i]);      /* not a DOS drive yet: a letter of its own */
     kfs_booted = 1;
+    pccard_init();                  /* cards that are in get their letters before the CD-ROM drives */
     kfs_disk_hooks();
     kprintf("kfs: disk cache up to %u KiB\n", bc_kb);
 }
