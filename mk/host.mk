@@ -48,6 +48,8 @@ $(eval $(call hosttest_bin,cptest,tests/host/cptest.c,-Wno-unused-variable -I$(B
 $(eval $(call hosttest_bin,joytest,tests/host/joytest.c common/joy.c common/joymap.c,,$(wildcard common/*.h)))
 # the DirectSound mixer's integer and MMX kernels against the plain mixer
 $(eval $(call hosttest_bin,mixtest,tests/host/mixtest.c w32/dsound/mixk.c w32/dsound/mixmmx.c,,w32/dsound/mixk.h))
+# the same for the DirectMusic synthesizer's loops
+$(eval $(call hosttest_bin,syntest,tests/host/syntest.c w32/dm/synk.c w32/dm/synmmx.c,,w32/dm/synk.h))
 # the chip files no emulator in CI has, against models of their blitters
 $(eval $(call hosttest_bin,chiptest,tests/host/chiptest.c $(VIDEO_CHIPS),-include tests/host/chip/gdi.h,$(wildcard tests/host/chip/*.h w32/gdi32/*.h)))
 # DirectDraw's rectangular video memory heaps against Windows 98 SE's placement
@@ -99,7 +101,7 @@ check-kernel: $(addprefix $(B)/host/,$(KERNEL_CHECKS))
 check-gdi32: $(addprefix $(B)/host/,banktest walktest pix16test pix24test chiptest)
 check-ddraw: $(addprefix $(B)/host/,recttest dxttest frtest)
 check-registry: $(B)/host/cregtest
-check-sound: $(B)/host/mixtest
+check-sound: $(addprefix $(B)/host/,mixtest syntest)
 check-input: $(B)/host/joytest
 check-nls: $(B)/host/cptest
 check-kernel check-gdi32 check-ddraw check-registry check-sound check-input check-nls:

@@ -8006,6 +8006,16 @@ processor has 125.
   threads, `ct_next_wait`, `dpmi_preempt`, `isr_dispatch`) and KERNEL32's
   waits add 1.1 to 1.7 and 0.4 million a second with any sound device.
 
+26 December 2026, after the work on [what DirectSound
+costs](testing/sound.md#the-cost-of-directsound-calls-against-windows-98-se):
+126.4 unlocks a second with the Sound Blaster 16, 125.9 with the DSOUND.DLL
+and WINMM.DLL of before, 130.2 on SE, all in one session; silent 131.0. The
+race plays one stereo buffer, so there was little to gain in the mixer.
+Profiled again, the system takes 1.4 % of the processor more with sound than
+without (2.2 % before): DirectSound 0.37 %, the kernel 0.59 %, KERNEL32
+0.25 %, WINMM 0.16 %. The rest of the difference is the game's own code,
+and SE loses about as much to that. Without sound we are 2 % behind SE.
+
 With the PC speaker the kernel's clock follows the RTC (`pcspk.c`), and
 QEMU's RTC follows the host's clock unless it is started with
 `-rtc clock=vm`. Under a profiler the host runs slower than the guest,

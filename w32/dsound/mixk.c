@@ -48,6 +48,10 @@ uint32_t mixk_safe(const struct mixsrc *s, uint32_t n)
     uint32_t last = s->frames - (s->lerp ? 2 : 1);
     if (s->frames < (s->lerp ? 2u : 1u) || s->idx > last)
         return 0;
+    /* most often all of them do: no division */
+    uint64_t rel = s->frac + (uint64_t)n * s->step;
+    if (rel <= 0xFFFFFFFFu && (uint32_t)rel >> 16 <= last - s->idx)
+        return n;
     uint64_t room = ((uint64_t)(last - s->idx + 1) << 16) - s->frac - 1;
     uint64_t k = room / s->step + 1;
     /* and frac + k * step stays within 32 bits for the loops */
@@ -68,7 +72,9 @@ int mixk_after(struct mixsrc *s, uint32_t k)
             s->idx = s->frac = 0;
             return 0;
         }
-        idx %= s->frames;
+        idx -= s->frames;
+        if (idx >= s->frames)
+            idx %= s->frames;
     }
     s->idx = (uint32_t)idx;
     return 1;
@@ -143,11 +149,6 @@ static void run_wide(const struct mixsrc *s, int32_t *acc, uint32_t k)
         run(s, acc, k, s->bits, s->ch, 0, 0);
 }
 
-int mixk_wide(const struct mixsrc *s)
-{
-    return s->bits > 16 || s->ch > 2;
-}
-
 uint32_t mixk_c(struct mixsrc *s, int32_t *acc, uint32_t n)
 {
     s->ended = 0;
@@ -167,6 +168,15 @@ uint32_t mixk_c(struct mixsrc *s, int32_t *acc, uint32_t n)
             break;
     }
     return done;
+}
+
+void twice_c(const int32_t *half, int32_t *acc, uint32_t n, int lerp)
+{
+    for (uint32_t i = 0; i < n; i += 2, half += 2, acc += 4)
+        for (int c = 0; c < 2; c++) {
+            acc[c] += half[c];
+            acc[2 + c] += lerp ? (half[c] + half[2 + c]) >> 1 : half[c];
+        }
 }
 
 void putk_c(const int32_t *acc, uint8_t *dst, uint32_t n, int bits, int ch)

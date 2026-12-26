@@ -14,7 +14,8 @@
 #include <stdint.h>
 
 /* One buffer being mixed. Position: frame idx and 1/65536 frac; step is
- * buffer frames per output frame in 16.16. Gains are Q15, 0 to 32768. */
+ * buffer frames per output frame in 16.16. Gains are Q15: both 32768 (the
+ * sound as it is), or both 0 to 32767, which fit a signed word. */
 /* mixsrc.bits of 32-bit float samples: 33, so that bits / 8 is still
  * the sample's 4 bytes */
 #define MIXK_FLOAT 33
@@ -37,7 +38,14 @@ typedef uint32_t (*mixk_fn)(struct mixsrc *s, int32_t *acc, uint32_t n);
 uint32_t mixk_c(struct mixsrc *s, int32_t *acc, uint32_t n);
 uint32_t mixk_mmx(struct mixsrc *s, int32_t *acc, uint32_t n);
 /* 1 for a format only the C kernel mixes (more than 16 bits or 2 channels) */
-int mixk_wide(const struct mixsrc *s);
+static inline int mixk_wide(const struct mixsrc *s) { return s->bits > 16 || s->ch > 2; }
+
+/* Sound at half the rate (n / 2 + 1 stereo pairs, n even) added to acc (n
+ * pairs): each frame, and between two of them their mean, rounded down
+ * (lerp) or the first again. */
+typedef void (*twice_fn)(const int32_t *half, int32_t *acc, uint32_t n, int lerp);
+void twice_c(const int32_t *half, int32_t *acc, uint32_t n, int lerp);
+void twice_mmx(const int32_t *half, int32_t *acc, uint32_t n, int lerp);
 
 /* The accumulator (n stereo pairs, master gain already applied) clipped
  * to 16 bits into dst as 8 or 16 bits, mono or stereo. */

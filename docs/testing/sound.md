@@ -928,6 +928,74 @@ Milliseconds, SE / win98rw:
   when the program has written nothing for 20 ms; every sound is whole
   (500, 200 + 690 and 130 + 300 ms, as recorded on SE).
 
+### The cost of DirectSound calls against Windows 98 SE
+
+26 December 2026. `DSCOST.EXE` (`tools/dscost/`) runs on Windows 98 SE and
+win98rw and measures what games call in their loops: `/C` the time of each
+call, `/V` the share of the processor that is gone while 0 to 32 buffers
+play, `/M` the same for notes of the DirectMusic synthesizer. The log is
+`C:\DSCOST.LOG`. Both systems ran on QEMU 8.2 as a Pentium MMX of 125 MIPS
+(`-cpu pentium,mmx=on -icount shift=3,sleep=off -rtc clock=vm`, 64 MiB)
+with a Sound Blaster 16, SE with its own driver. The numbers count
+instructions, so they repeat; memory and the longer instructions of a
+real processor are not in them.
+
+A call, in microseconds, while eight other buffers play in a loop and the
+buffer itself plays too. "Before" is main at `0206b85`:
+
+| Call | Before | Now | SE |
+|---|---|---|---|
+| `Lock` + `Unlock`, 2 KB | 35.0 | 7.2 | 40.3 |
+| `GetCurrentPosition` | 35.4 | 5.6 | 18.2 |
+| `GetStatus` | 32.8 | 5.3 | 10.2 |
+| `Play` while it plays | 64.2 | 5.4 | 12.6 |
+| `SetCurrentPosition`, `Play`, `Stop` | 127.0 | 16.5 | 77.4 |
+| `SetFrequency` | 32.7 | 1.2 | 18.1 |
+| `SetCurrentPosition` | 32.8 | 5.4 | 17.3 |
+
+Those that were faster than SE before have not changed. Alone and
+stopped: `SetVolume` 0.3 (SE 11.0), `SetPan` 0.3 (11.0), 3D `SetPosition`
+2.4 (21.7), `DuplicateSoundBuffer` and `Release` 12.2 (247),
+`CreateSoundBuffer` and `Release` 68 (437).
+
+The share of the processor in per cent, 22 kHz 16-bit stereo primary unless
+the row says 44 kHz:
+
+| Buffers | Number | Before | Now | SE |
+|---|---|---|---|---|
+| none playing | 0 | 0.39 | 0.15 | 0.02 |
+| 22 kHz 16-bit mono | 1 | 0.73 | 0.47 | 0.28 |
+| | 4 | 1.64 | 0.89 | 0.66 |
+| | 16 | 5.61 | 2.46 | 2.19 |
+| | 32 | 10.96 | 4.50 | 4.22 |
+| 11 kHz 8-bit mono | 1 | 0.88 | 0.53 | 0.74 |
+| | 4 | 2.44 | 0.84 | 1.06 |
+| | 16 | 8.35 | 1.96 | 2.16 |
+| | 32 | 16.48 | 3.36 | 3.55 |
+| 22 kHz 16-bit stereo, full volume | 8 | 2.33 | 1.57 | 1.03 |
+| 22 kHz 8-bit mono, full volume | 8 | 3.26 | 1.57 | 2.05 |
+| 44 kHz 16-bit stereo | 8 | 3.77 | 1.91 | 2.69 |
+| 22 kHz 16-bit mono, 44 kHz primary | 8 | 6.47 | 2.12 | 2.49 |
+| 44 kHz 16-bit stereo, 44 kHz primary | 8 | 4.02 | 2.87 | 2.04 |
+
+SE is still ahead with buffers at the card's own rate, most with stereo.
+Both systems interpolate linearly (an 11 kHz tone leaves the same image at
+-9 dB) and add up wider than 16 bits: two full-scale tones and a third
+that takes one of them away give a clean tone in any order.
+
+Notes of program 80 of SE's `GM.DLS` (the file is not in the repository;
+as `C:\DSCOST.DLS` DSCOST plays it on both), 22 kHz stereo, in per cent:
+
+| Notes | Before | Now | SE | SE with reverb |
+|---|---|---|---|---|
+| 0 | 2.23 | 1.42 | 2.97 | 9.18 |
+| 1 | 3.18 | 2.07 | 3.53 | 9.77 |
+| 16 | 18.51 | 9.77 | 11.65 | 17.57 |
+| 32 | 33.20 | 18.25 | 20.27 | 26.47 |
+
+Our synthesizer has no reverb. After `Stop` a voice could stay on for ever,
+silent, because its ramp down ended a little above zero; it ends now.
+
 ## Recording
 
 QEMU can only record through AC'97, so the other chips need the laptops.
@@ -955,7 +1023,7 @@ a flute-like tone (587 Hz) from the software synthesizer, 0.6 s of a
 1837 Hz sine (the DLS instrument), then 0.6 s of D5 on the FM chip. It
 prints the length of the first segment (about 8496000, in 100 ns units:
 0.6 s at 120 beats a minute and 0.25 s at 240) and the synthesizer's CPU
-load in tenths of a per cent. Expect `DMTEST: PASS`; without an FM chip
+load in hundredths of a per cent. Expect `DMTEST: PASS`; without an FM chip
 it says its FM checks were skipped.
 
 `SET W98RW_DMPORT=synth` (or `fm`, `mpu`) chooses the default port;

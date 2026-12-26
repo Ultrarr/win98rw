@@ -31,7 +31,7 @@ $(eval $(call system_dll,DPNET.DLL,0x6E300000,w32/dplay/dpnet.c w32/lib/com.c w3
 # DLL at 6B000000h on WINMM's card. The COM side is built for size, the
 # mixer (mix.c and its kernels) for speed; the MMX kernels are built with
 # MMX in every CPU build and used when the CPU has it.
-DSSRC := w32/dsound/ds.c w32/dsound/capture.c w32/dsound/fx.c w32/lib/com.c w32/lib/mini.c
+DSSRC := $(addprefix w32/dsound/,ds.c buf.c dsfmt.c ds3d.c capture.c fx.c) w32/lib/com.c w32/lib/mini.c
 
 $(eval $(call pe_objects,DSMIX,w32/dsound/mix.c w32/dsound/mixk.c w32/dsound/mixmmx.c,$(GUIFLAGS)))
 $(B)/obj/DSMIX/w32/dsound/mix.o: private PE_EXTRA := -fno-math-errno
@@ -63,9 +63,10 @@ $(eval $(call system_dll,DINPUT8.DLL,0x6D200000,$(DISRC),advapi32 user32,w32/din
 DMCOMMON := w32/dm/dmcom.c w32/lib/com.c w32/lib/mini.c
 $(eval $(call system_dll,DMUSIC.DLL,0x71000000,w32/dm/dmusic.c w32/dm/port.c w32/dm/dls.c $(DMCOMMON),winmm advapi32 ole32,,-fdata-sections))
 
-$(eval $(call pe_objects,SYNENG,w32/dm/syneng.c,$(GUIFLAGS)))
+$(eval $(call pe_objects,SYNENG,w32/dm/syneng.c w32/dm/synk.c w32/dm/synmmx.c,$(GUIFLAGS)))
+$(B)/obj/SYNENG/w32/dm/synmmx.o: private PE_EXTRA := -mmmx
 $(eval $(call system_dll,DMSYNTH.DLL,0x71200000,w32/dm/synth.c w32/dm/syngm.c w32/dm/syndl.c w32/dm/syntab.c $(DMCOMMON),ole32,$(SYNENG_OBJS),-fdata-sections))
-$(eval $(call system_dll,DMIME.DLL,0x71400000,w32/dm/perf.c w32/dm/seg.c w32/dm/track.c w32/dm/smf.c w32/dm/graph.c w32/dm/stream.c $(DMCOMMON),ole32,,-fdata-sections))
+$(eval $(call system_dll,DMIME.DLL,0x71400000,$(addprefix w32/dm/,perf.c perfif.c apath.c seg.c track.c smf.c graph.c stream.c) $(DMCOMMON),ole32,,-fdata-sections))
 $(eval $(call system_dll,DMLOADER.DLL,0x71600000,w32/dm/loader.c w32/dm/stream.c $(DMCOMMON),advapi32 ole32,,-fdata-sections))
 
 DMDLLS := $(B)/DMUSIC.DLL $(B)/DMSYNTH.DLL $(B)/DMIME.DLL $(B)/DMLOADER.DLL
