@@ -21,10 +21,13 @@ new format on the VxD again.
 
 | File | What it holds |
 |---|---|
-| `ds.c` | the COM objects: device, primary and secondary buffers, 3D buffer and listener, notifications, `IKsPropertySet`, the table of classes (the class factory is `w32/lib/com.c`) |
+| `ds.c` | the device object, the card that all objects share, enumeration, the table of classes (the class factory is `w32/lib/com.c`) |
+| `buf.c` | primary and secondary buffers, their notifications and `IKsPropertySet` |
+| `ds3d.c` | the 3D buffer and the listener, and the gains that a place in space gives |
+| `dsfmt.c` | the formats of buffers, the nearest one the card has |
 | `capture.c` | capture: `IDirectSoundCapture`/`8`, capture buffers with notifications, `IDirectSoundFullDuplex`, on WINMM's `waveIn` |
-| `mix.c` | the mixer around the kernels: gains, positions, the lead ahead of the card, 3D gains, notifications; kernel choice; `W98RW_DsMixBench` |
-| `mixk.h`, `mixk.c` | the integer kernels: one buffer into the accumulator, the accumulator into the ring |
+| `mix.c` | the mixer around the kernels: gains, positions, the lead ahead of the card, the foreground, notifications, its thread; kernel choice; `W98RW_DsMixBench` |
+| `mixk.h`, `mixk.c` | the integer kernels: one buffer into the accumulator, the sum at half the rate into it, the accumulator into the ring |
 | `mixmmx.c` | the MMX kernels, the same results |
 | `fx.c` | DirectSound 8 effects: `SetFX`, `GetObjectInPath`, `AcquireResources`, the processed copy the mixer reads ([cleanroom/dsfx.md](../cleanroom/dsfx.md)) |
 
@@ -78,7 +81,7 @@ The primary buffer's volume and play status are one for all programs.
 ## The mixer
 
 Every playing secondary buffer is mixed into a 32-bit stereo accumulator
-of 256 frames: its samples (8, 16, 24 or 32 bits or 32-bit float, 1 to 8
+of up to 256 frames, 16 at a time: its samples (8, 16, 24 or 32 bits or 32-bit float, 1 to 8
 channels; see "Buffer formats") are resampled
 to the card's rate, scaled by the buffer's volume and pan (hundredths of
 dB turned into Q15 gains from a table) and by its 3D gains, and added.
@@ -90,13 +93,19 @@ format (8 or 16 bits, mono or stereo). All of it is integer fixed point:
     gain     s * g >> 15                          g: Q15, 0..32768
     clip     to -32768..32767; 8-bit output (v >> 8) + 128
 
+A buffer at exactly half the card's rate (11 kHz sound on a 22 kHz card,
+as most games have it) is added frame by frame, without interpolation, to
+a second accumulator at half the rate. That one is interpolated once for
+all such buffers together (`twice_*`). A buffer whose gains are both zero
+only moves on.
+
 On a 486 the mixer takes the nearest frame instead of interpolating; the
 Pentium and later CPUs interpolate linearly.
 
 ### Buffer formats
 
 A buffer's format is checked as DirectSound 8 checks it (`fmt_check` in
-`ds.c`): PCM of 8, 16, 24 or 32 bits, 1 to 8 channels, `nBlockAlign`
+`dsfmt.c`): PCM of 8, 16, 24 or 32 bits, 1 to 8 channels, `nBlockAlign`
 exact and `nAvgBytesPerSec` not 0. A plain `WAVEFORMATEX` has one or two
 channels; more need `WAVEFORMATEXTENSIBLE` (PCM or IEEE float subformat,
 valid bits not above the bits). 32-bit float also comes as
@@ -176,7 +185,7 @@ SE's is 8-bit.
 ### Locks and reference counts
 
 `Lock` keeps the pieces it gave out (up to 32 per buffer, `lock_*` in
-`ds.c`): a piece already locked cannot be locked again, a refused lock
+`buf.c`): a piece already locked cannot be locked again, a refused lock
 returns NULL pointers, and `Unlock` takes each pointer only if it starts
 a locked piece (its size is not looked at). The first pointer that does
 not ends the call with `DSERR_INVALIDPARAM`, as on Windows. Each
@@ -224,8 +233,15 @@ measure the duration of the tone separately.
 
 When a process opens the card, `mix_run` in `mix.c` starts a DirectSound
 thread at `THREAD_PRIORITY_TIME_CRITICAL`. It sleeps 10 ms between
-mixing attempts. The program's DirectSound calls also mix under the same
-lock. If thread creation fails, only those calls drive the mixer.
+mixing attempts, 20 ms while no buffer plays. The program's DirectSound
+calls take the same lock. They read where the card is (`mix_look`), end
+the buffers that were played out and set the events that are due. They
+mix only when less than 25 ms of the lead is left, that is, when the
+thread did not come by. A game makes such calls many times per frame, and
+each of them used to mix what little had become free. `mix_look` does
+the whole `mix_update` when another program has DirectSound open, when an
+object is at `DSSCL_WRITEPRIMARY` or when the ring is not ours. If thread
+creation fails, only the calls drive the mixer.
 Nothing else does. In particular WINMM's pump does not mix for
 DirectSound on whichever thread of the program enters WINMM
 (`timeGetTime`, the idle hook). A program may suspend its main thread
@@ -262,18 +278,20 @@ There are two sets of kernels, picked once when the mixer starts:
 - **integer** (`mixk.c`): every CPU; 16 loops (4 formats, nearest or
   interpolating, unity gain or not).
 - **MMX** (`mixmmx.c`): chosen when CPUID reports MMX (Pentium MMX,
-  Pentium II/III, Crusoe, also in the 486 build). Two output frames per
-  step; the interpolation of both channels is one `pmaddwd` of
-  (s, s', s, s') with (1 - f, f, 1 - f, f), the gains one `pmaddwd` of
-  (s, s) with (g / 2, g - g / 2), because a gain of 32768 does not fit
-  a signed word; the two frames' fractions run in two words that wrap at
-  1.0 by themselves (`paddw`); clipping is `packssdw`.
+  Pentium II/III, Crusoe, also in the 486 build). Four ways through a
+  buffer: at the card's rate (eight samples per step), at half of it, at
+  any rate with interpolation and without (two frames per step). The
+  interpolation is a `pmaddwd` of (s, s') with (1 - f, f), whose words
+  wrap at 1.0 by themselves (`paddw`). The gains are a `pmaddwd` of
+  (s, x) with (g, 0). A gain of 32768 does not fit a signed word, so the
+  mixer uses it only for both sides at once, where 16384 and a shift by
+  one bit less do the same. Clipping is `packssdw`.
 
 The MMX kernels compute exactly the same numbers as the integer ones,
 bit for bit. `tests/host/mixtest.c` (`make hosttest`) checks this for
-250,000 random cases (formats, positions, rates from 100 Hz to 100 kHz,
+200,000 random cases (formats, positions, rates from 100 Hz to 100 kHz,
 gains, loops and one-shots, full-scale samples) against a plain mixer
-that does one frame at a time, and the clipping loops for 50,000. On the
+that does one frame at a time, the clipping loops for 50,000 and `twice_*` for 20,000. On the
 target, `DSTEST` mixes the same scene with both kernels and compares
 checksums.
 
@@ -284,6 +302,10 @@ comparisons). `test.img` runs DSTEST once as chosen and once with
 `integer`, `integer, nearest frame`).
 
 ### CPU load
+
+What the mixer and each call cost against Windows 98 SE is in
+[the cost of DirectSound calls](../testing/sound.md#the-cost-of-directsound-calls-against-windows-98-se).
+The table below is older and measures the kernels alone.
 
 `W98RW_DsMixBench(voices, rate, ms, mode, &sum)` (exported for DSTEST)
 mixes a fixed scene: looping buffers of all four formats, every third at

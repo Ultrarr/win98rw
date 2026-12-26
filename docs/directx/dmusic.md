@@ -71,7 +71,13 @@ envelopes, one LFO for vibrato and tremolo, modulation wheel depth,
 velocity to attack, key to decay, key groups, the sample loop and the
 release loop. Integer arithmetic, in blocks of 32 samples: the envelopes,
 LFO, volume and pan are worked out once a block and ramped across it.
-Linear interpolation between samples (nearest sample on a 486). The
+Linear interpolation between samples (nearest sample on a 486). The loops
+over the samples are in `synk.c`, and in `synmmx.c` with MMX for stereo:
+two samples per step, the interpolation and the gains by `pmaddwd`. Both
+give the same to the bit (`tests/host/syntest.c`, `make check-sound`).
+`voice_block` works out a voice's pitch and gains, and `synk_voice` leads
+it round its loop. [What a note costs against Windows 98
+SE](../testing/sound.md#the-cost-of-directsound-calls-against-windows-98-se). The
 output goes through the sink into a looping DirectSound buffer of 0.5 s,
 written 80 ms ahead (`SET W98RW_DMLATENCY=` 20 to 400 ms) by a thread
 every 10 ms.
@@ -89,7 +95,8 @@ registry's `GMFilePath` (normally `%SystemRoot%\SYSTEM32\DRIVERS\GM.DLS`)
 if that file is there, else an empty built-in collection whose
 instruments download as nothing, so the built-in set plays them.
 
-`GetRunningStats` gives `dwTotalCPU` in tenths of a per cent, measured
+`GetRunningStats` gives `dwTotalCPU` in hundredths of a per cent, as
+Windows 98 SE does, measured
 with `QueryPerformanceCounter` around `Render`.
 
 ## The loader

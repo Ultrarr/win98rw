@@ -1,5 +1,6 @@
 /* DSCOST.EXE - what DirectSound and DirectMusic cost a game, on Windows 98
- * and win98rw (docs/testing/sound.md, "The cost of DirectSound calls").
+ * and win98rw (docs/testing/sound.md, "The cost of DirectSound calls
+ * against Windows 98 SE").
  *
  * /C times the calls games make in their loops: Lock and Unlock, Play,
  * Stop, GetCurrentPosition, GetStatus, volume, pan and frequency, the 3D

@@ -75,7 +75,7 @@ struct dsbuf {
     u8 lost;                            /* a program has written the primary buffer since (until Restore) */
     u8 isfloat;                         /* 32-bit float samples */
     u8 lk_lost;                         /* more locks than kept */
-    u32 nlk, lk_off[DS_MAXLOCK], lk_n[DS_MAXLOCK];     /* locked pieces (ds.c lock_*) */
+    u32 nlk, lk_off[DS_MAXLOCK], lk_n[DS_MAXLOCK];     /* locked pieces (buf.c lock_*) */
     LONG vol, pan;
     DWORD freq;
     u32 pos, frac;                      /* mix position: frame and 1/65536 */
