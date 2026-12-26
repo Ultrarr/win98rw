@@ -100,9 +100,34 @@ static void make_palette(struct dd *d)
     d->pal = CreatePalette((LOGPALETTE *)&lp);
 }
 
-/* pick the decompressor's output for this screen depth */
-static int choose_output(struct dd *d, int sbpp)
+/* Whether a 16-bit pixel of dc is 5-6-5: the decompressor can make that as
+ * well, and GDI then only copies. Seen from a green one in a bitmap of its
+ * kind. */
+static int is_565(HDC dc)
 {
+    WORD green = 0;
+    HDC s = dc ? dc : GetDC(NULL), m = CreateCompatibleDC(s);
+    HBITMAP b = CreateCompatibleBitmap(s, 1, 1);
+    if (m && b) {
+        HGDIOBJ old = SelectObject(m, b);
+        SetPixel(m, 0, 0, RGB(0, 255, 0));
+        SelectObject(m, old);
+        GetBitmapBits(b, sizeof green, &green);
+    }
+    if (b)
+        DeleteObject(b);
+    if (m)
+        DeleteDC(m);
+    if (!dc)
+        ReleaseDC(NULL, s);
+    return green == 0x7E0;
+}
+
+/* pick the decompressor's output for this screen */
+static int choose_output(struct dd *d, HDC dc)
+{
+    static const DWORD rgb565[3] = { 0xF800, 0x7E0, 0x1F };
+    const int sbpp = screen_bpp(dc);
     BITMAPINFOHEADER *o = &d->out.h;
     if (ICDecompressGetFormat(d->hic, &d->src.h, o) != ICERR_OK)
         return 0;
@@ -124,6 +149,13 @@ static int choose_output(struct dd *d, int sbpp)
                 continue;
         }
         o->biSizeImage = dib_size(o);
+        if (b == 16 && o->biCompression == BI_RGB && is_565(dc)) {
+            o->biCompression = BI_BITFIELDS;
+            memcpy(d->out.pal, rgb565, sizeof rgb565);
+            if (ICDecompressQuery(d->hic, &d->src.h, o) == ICERR_OK)
+                return 1;
+            o->biCompression = BI_RGB;
+        }
         if (ICDecompressQuery(d->hic, &d->src.h, o) == ICERR_OK)
             return 1;
     }
@@ -147,7 +179,7 @@ EXPORT BOOL WINAPI DrawDibBegin(HDRAWDIB h, HDC dc, int dxd, int dyd, LPBITMAPIN
         d->out = d->src;
     } else {
         d->hic = ICLocate(FCC_VIDC, 0, &d->src.h, NULL, ICMODE_FASTDECOMPRESS);
-        if (!d->hic || !choose_output(d, screen_bpp(dc)) ||
+        if (!d->hic || !choose_output(d, dc) ||
             ICDecompressBegin(d->hic, &d->src.h, &d->out.h) != ICERR_OK ||
             !(d->buf = mem_alloc(d->out.h.biSizeImage))) {
             DrawDibEnd(h);

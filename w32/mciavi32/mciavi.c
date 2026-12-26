@@ -34,6 +34,13 @@ static void drop_owed(struct avi *a, UINT status)
     }
 }
 
+/* a play pauses or goes on */
+static void set_mode(struct avi *a, DWORD mode)
+{
+    a->mode = mode;
+    play_wake(a);
+}
+
 static DWORD to_fmt(struct avi *a, LONG k) { return a->timefmt == MCI_FORMAT_FRAMES ? (DWORD)k : frame_to_ms(a, k); }
 static LONG from_fmt(struct avi *a, DWORD v) { return a->timefmt == MCI_FORMAT_FRAMES ? (LONG)v : ms_to_frame(a, v); }
 
@@ -130,7 +137,7 @@ static MCIERROR do_play(struct avi *a, DWORD f, MCI_DGV_PLAY_PARMS *p)
     if (a->mode == MCI_MODE_PAUSE && !(f & (MCI_FROM | MCI_TO))) {     /* go on */
         if (f & MCI_NOTIFY)
             drop_owed(a, MCI_NOTIFY_SUPERSEDED), a->notify = (HWND)p->dwCallback, a->owed = 1;
-        a->mode = MCI_MODE_PLAY;
+        set_mode(a, MCI_MODE_PLAY);
         return 0;
     }
     play_stop(a);
@@ -441,12 +448,12 @@ static MCIERROR command(struct avi *a, UINT m, DWORD f, DWORD_PTR p)
         return 0;
     case MCI_PAUSE:
         if (a->mode == MCI_MODE_PLAY)
-            a->mode = MCI_MODE_PAUSE;
+            set_mode(a, MCI_MODE_PAUSE);
         done_now(a, f, p);
         return 0;
     case MCI_RESUME:
         if (a->mode == MCI_MODE_PAUSE)
-            a->mode = MCI_MODE_PLAY;
+            set_mode(a, MCI_MODE_PLAY);
         done_now(a, f, p);
         return 0;
     case MCI_CUE:
@@ -509,6 +516,7 @@ EXPORT LRESULT WINAPI DriverProc(DWORD_PTR id, HDRVR h, UINT m, LPARAM p1, LPARA
             return 0;
         InitializeCriticalSection(&a->cs);
         a->id = o->wDeviceID;
+        a->wake = CreateEventA(NULL, FALSE, FALSE, NULL);
         a->dd = DrawDibOpen();
         a->decoded = -1;
         a->timefmt = MCI_FORMAT_FRAMES;
@@ -525,6 +533,7 @@ EXPORT LRESULT WINAPI DriverProc(DWORD_PTR id, HDRVR h, UINT m, LPARAM p1, LPARA
             if (a->f || a->stage)
                 do_close(a, 0, NULL);
             DrawDibClose(a->dd);
+            CloseHandle(a->wake);
             DeleteCriticalSection(&a->cs);
             HeapFree(GetProcessHeap(), 0, a);
         }

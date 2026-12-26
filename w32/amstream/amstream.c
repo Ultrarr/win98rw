@@ -9,8 +9,10 @@
  * returns, MS_S_ENDOFSTREAM after the last one. The sound, asked for with
  * AMMSF_ADDDEFAULTRENDERER, plays by itself.
  *
- * Here the frames come from AVIFIL32 (IGetFrame) and go into the surface
- * through its DC and DrawDib, so any surface format works; the sound is
+ * Here the frames come from AVIFIL32 (IGetFrame), in the pixels of the
+ * surface if the decompressor can make them, and are copied into it. A
+ * palettized surface, another size or a format the decompressor does not
+ * have go through the surface's DC and DrawDib. The sound is
  * the file's MCI avivideo device with its video off. The clock is the
  * tick count from SetState(STREAMSTATE_RUN), the sound started with it
  * (our choice). A sample's Update is always done when it returns, even
@@ -26,6 +28,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define COBJMACROS
 #include "../lib/com.h"
+#include "../lib/dib.h"
 #include <stddef.h>
 #include <ddraw.h>
 #include <mmstream.h>
@@ -59,6 +62,8 @@ struct mms {
     PAVIFILE file;
     PAVISTREAM vs;
     PGETFRAME gf;
+    int bpp, r565;              /* the format asked of it: bits, 5-6-5; 0 its own */
+    int noclock;                /* AMMSF_NOCLOCK: every frame, as soon as it is asked for */
     LONG frames, next;          /* frames, the next one an Update gives */
     DWORD rate, scale, length;  /* length in ms */
     int vw, vh;
@@ -154,13 +159,76 @@ static HRESULT WINAPI sm_set_times(IDirectDrawStreamSample *s, const STREAM_TIME
     return MS_E_INVALIDSTREAMTYPE;      /* a read stream sets its own */
 }
 
+/* whether we copy such pixels: 16 (5-5-5 or 5-6-5), 24 and 32 bits, blue lowest */
+static int plain_rgb(const DDPIXELFORMAT *f)
+{
+    if (!(f->dwFlags & DDPF_RGB) || f->dwFlags & (DDPF_PALETTEINDEXED1 | DDPF_PALETTEINDEXED2 | DDPF_PALETTEINDEXED4 | DDPF_PALETTEINDEXED8))
+        return 0;
+    if (f->dwRGBBitCount == 16)
+        return f->dwBBitMask == 0x1F && (f->dwGBitMask == 0x7E0 || f->dwGBitMask == 0x3E0);
+    return (f->dwRGBBitCount == 24 || f->dwRGBBitCount == 32) && f->dwBBitMask == 0xFF && f->dwRBitMask == 0xFF0000;
+}
+
+/* the frames in pixels of the format f, or in the decompressor's own (NULL,
+ * or if it cannot): 0 if there are none any more */
+static int set_format(struct mms *m, const DDPIXELFORMAT *f)
+{
+    struct { BITMAPINFOHEADER h; DWORD mask[3]; } want = { .h = { .biSize = sizeof want.h, .biWidth = m->vw, .biHeight = m->vh, .biPlanes = 1 } };
+    m->bpp = f ? (int)f->dwRGBBitCount : 0;
+    m->r565 = f && f->dwRGBBitCount == 16 && f->dwGBitMask == 0x7E0;
+    if (f) {
+        want.h.biBitCount = (WORD)f->dwRGBBitCount;
+        if (m->r565) {
+            want.h.biCompression = BI_BITFIELDS;
+            want.mask[0] = 0xF800, want.mask[1] = 0x7E0, want.mask[2] = 0x1F;
+        }
+        if (m->gf->lpVtbl->SetFormat(m->gf, &want.h, NULL, 0, 0, -1, -1) == AVIERR_OK)
+            return 1;
+    }
+    return m->gf->lpVtbl->SetFormat(m->gf, NULL, NULL, 0, 0, -1, -1) == AVIERR_OK;
+}
+
+static const BYTE *dib_bits(const BITMAPINFOHEADER *bi)
+{
+    return (const BYTE *)bi + bi->biSize + dib_colours(bi) * sizeof(RGBQUAD);
+}
+
+/* the frame copied into the surface, of the same format and size; 0: not possible */
+static int copy(struct sample *p, const BITMAPINFOHEADER *bi)
+{
+    DDSURFACEDESC d;
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
+    if (FAILED(IDirectDrawSurface_Lock(p->surf, &p->r, &d, DDLOCK_WAIT | DDLOCK_WRITEONLY, NULL)))
+        return 0;
+    int n = bi->biWidth * bi->biBitCount / 8, pitch = dib_pitch(bi->biWidth, bi->biBitCount), h = iabs(bi->biHeight);
+    const BYTE *from = dib_bits(bi);
+    BYTE *to = d.lpSurface;
+    if (bi->biHeight > 0)
+        from += (h - 1) * pitch, pitch = -pitch;
+    for (int y = 0; y < h; y++, from += pitch, to += d.lPitch)
+        memcpy(to, from, (unsigned)n);
+    IDirectDrawSurface_Unlock(p->surf, d.lpSurface);
+    return 1;
+}
+
 /* the frame into the sample's rectangle of its surface */
 static HRESULT draw(struct sample *p, LONG k)
 {
     struct mms *m = p->m;
+    DDPIXELFORMAT f;
+    memset(&f, 0, sizeof f);
+    f.dwSize = sizeof f;
+    int same = p->r.right - p->r.left == m->vw && p->r.bottom - p->r.top == m->vh &&
+               SUCCEEDED(IDirectDrawSurface_GetPixelFormat(p->surf, &f)) && plain_rgb(&f);
+    int r565 = same && f.dwRGBBitCount == 16 && f.dwGBitMask == 0x7E0;
+    if (same && (m->bpp != (int)f.dwRGBBitCount || m->r565 != r565) && !set_format(m, &f))
+        return E_FAIL;
     BITMAPINFOHEADER *bi = AVIStreamGetFrame(m->gf, k);
     if (!bi)
         return E_FAIL;
+    if (same && bi->biBitCount == f.dwRGBBitCount && (bi->biCompression == BI_BITFIELDS) == r565 && copy(p, bi))
+        return S_OK;
     HDC dc;
     HRESULT r = IDirectDrawSurface_GetDC(p->surf, &dc);
     if (FAILED(r))
@@ -168,8 +236,7 @@ static HRESULT draw(struct sample *p, LONG k)
     if (!p->dd)
         p->dd = DrawDibOpen();
     DrawDibDraw(p->dd, dc, p->r.left, p->r.top, p->r.right - p->r.left, p->r.bottom - p->r.top, bi,
-                (BYTE *)bi + bi->biSize + bi->biClrUsed * sizeof(RGBQUAD), 0, 0, bi->biWidth,
-                iabs(bi->biHeight), 0);
+                (BYTE *)dib_bits(bi), 0, 0, bi->biWidth, iabs(bi->biHeight), 0);
     IDirectDrawSurface_ReleaseDC(p->surf, dc);
     return S_OK;
 }
@@ -185,7 +252,7 @@ static HRESULT WINAPI sm_update(IDirectDrawStreamSample *s, DWORD f, HANDLE ev, 
     if (m->state != STREAMSTATE_RUN)
         return MS_E_NOTRUNNING;
     EnterCriticalSection(&m->cs);
-    LONG k = m->next, late = m->gf ? ms_frame(m, now_ms(m)) : 0;
+    LONG k = m->next, late = m->gf && !m->noclock ? ms_frame(m, now_ms(m)) : 0;
     if (late > k)
         k = late;                       /* frames whose time has gone are left out */
     if (!m->gf || k >= m->frames) {
@@ -199,9 +266,9 @@ static HRESULT WINAPI sm_update(IDirectDrawStreamSample *s, DWORD f, HANDLE ev, 
     m->next = k + 1;
     LeaveCriticalSection(&m->cs);
     DWORD due = frame_ms(m, k);
-    while (m->state == STREAMSTATE_RUN && now_ms(m) < due) {
+    while (!m->noclock && m->state == STREAMSTATE_RUN && now_ms(m) < due) {
         DWORD left = due - now_ms(m);
-        Sleep(left > 20 ? 10 : left > 1 ? left - 1 : 1);
+        Sleep(left > 50 ? 40 : left > 1 ? left - 1 : 1);
     }
     EnterCriticalSection(&m->cs);
     HRESULT r = draw(p, k);
@@ -635,6 +702,7 @@ static HRESULT WINAPI m_open(IAMMultiMediaStream *s, LPCWSTR wname, DWORD f)
     }
     m->next = 0;
     m->base_ms = 0;
+    m->noclock = (f & AMMSF_NOCLOCK) != 0;
     if (f & AMMSF_RUN)
         IAMMultiMediaStream_SetState(s, STREAMSTATE_RUN);
     return S_OK;
