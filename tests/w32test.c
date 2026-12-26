@@ -2161,6 +2161,71 @@ static void turn_and_view_test(void)
         fail(155, "IsBadStringPtrA");
 }
 
+/* The timer next to a program that computes when nobody asked for a fine one:
+ * it came every 55 ms, and each of ten sleeps took that long. Then the share
+ * of the program with the active window (vendor call 32Eh, made here without
+ * a window) against a copy of W32TEST that computes too: 65 to 80% of the CPU
+ * on Windows 98 SE, about 80 here. The best of three rounds for both. */
+static void front_test(void)
+{
+    HANDLE m = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 4096, "W32SPIN");
+    volatile LONG *n = m ? MapViewOfFile(m, FILE_MAP_WRITE, 0, 0, 0) : NULL;
+    char line[] = "W32TEST.EXE /CSPIN";
+    STARTUPINFOA si = { sizeof si };
+    PROCESS_INFORMATION pi;
+    if (!n || !CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+        fail(163, "a program that computes");
+    while (!*n)
+        Sleep(1);
+    DWORD best = ~0u;
+    for (int round = 0; round < 3; round++) {
+        DWORD from = GetTickCount();
+        for (int i = 0; i < 10; i++)
+            Sleep(10);
+        from = GetTickCount() - from;
+        if (from < best)
+            best = from;
+    }
+
+    void (WINAPI *front)(DWORD) = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_SetFront");
+    LONG part = 0;
+    stop = 0;
+    if (front)
+        front(GetCurrentThreadId());
+    HANDLE own = CreateThread(NULL, 0, th_busy, NULL, 0, NULL);
+    for (int round = 0; front && round < 3; round++) {
+        LONG a = spins, b = *n;
+        Sleep(400);
+        a = spins - a;
+        a = MulDiv(a, 100, a + *n - b);
+        if (a > part)
+            part = a;
+    }
+    if (front)
+        front(0);
+    stop = 1;
+    WaitForSingleObject(own, INFINITE);
+    CloseHandle(own);
+    n[1] = 1;
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    UnmapViewOfFile((void *)n);
+    CloseHandle(m);
+    say("W32TEST: ten sleeps of 10 ms next to a busy program: ");
+    say_num(best, 1);
+    say(" ms\r\n");
+    if (best > 350)
+        fail(163, "a sleep next to a busy program waits for a slow timer");
+    if (front) {
+        say("W32TEST: percent of the CPU for the program in front: ");
+        say_num(part, 1);
+        say("\r\n");
+        if (part < 60)
+            fail(164, "the program in front gets no more than one behind it");
+    }
+}
+
 static void mailslot_test(void)
 {
     static const char name[] = "\\\\.\\mailslot\\w32test\\box";
@@ -2293,6 +2358,12 @@ void __stdcall start(void)
             cpu_test(1);
             ExitProcess(0);
         }
+    if (lstrlenA(cmd) > 6 && !lstrcmpA(cmd + lstrlenA(cmd) - 6, "/CSPIN")) {  /* front_test: counts until told to stop */
+        volatile LONG *n = MapViewOfFile(OpenFileMappingA(FILE_MAP_WRITE, FALSE, "W32SPIN"), FILE_MAP_WRITE, 0, 0, 0);
+        while (n && !n[1])
+            n[0]++;
+        ExitProcess(0);
+    }
     for (const char *p = cmd; *p; p++)
         if (p[0] == '/' && (p[1] | 0x20) == 'c' && p[2] >= '0' && p[2] <= '9')
             child = p[2] - '0' + 1;
@@ -2570,6 +2641,7 @@ void __stdcall start(void)
     convert_test();
     mailslot_test();
     turn_and_view_test();
+    front_test();
 
     say("W32TEST: PASS\r\n");
     ExitProcess(0);

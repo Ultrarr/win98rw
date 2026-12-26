@@ -1672,7 +1672,9 @@ in the same step share the interrupt. One due less than 1 ms before the
 regular tick waits for that. IOS's asynchronous time-outs use the same
 steps. With the PIT at 5 ms or faster nothing is added. While the PC speaker plays samples the PIT is
 not touched; the kernel's timer comes after fewer samples instead.
-[What it costs](../BENCH.md#time-outs-of-vxds).
+[What it costs](../BENCH.md#time-outs-of-vxds). The threads of the Win32 programs use the same steps:
+while two of them want the CPU, and where a wait with a time ends
+([why](../BENCH.md#a-game-next-to-a-busy-program)).
 
 Interrupts can be off for longer than a period, while a driver's 16-bit
 code opens the card for example. The 8259 then keeps one IRQ 0 of

@@ -161,6 +161,7 @@ void activate(struct wnd *w, int how)
     if (w)
         prev_active = old ? old->h : NULL;
     active_w = w;
+    tell_front(w ? w->tid : 0);
     if (old && W(old->h))
         old->flashed = 0;
     if (w && ev_hooks) {

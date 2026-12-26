@@ -5326,6 +5326,8 @@ Two programs of one priority should get half of the CPU each. Next to a program 
 Main `25be163`, the change and Windows 98 SE, 486 with 20 MiB, 24 December 2026, one run each, [all numbers](bench/cpushare.json),
 [method](testing/win32.md#sharing-the-processor). Work done by a program next to a busy one, in percent of what it does alone:
 
+(Since [the program in front goes first](#a-game-next-to-a-busy-program) the first program of this table gets 80%, not half. Without an active window, or within one program, the shares are those below.)
+
 | Work | Next to | Third thread | Main | Now | SE |
 |---|---|---|---:|---:|---:|
 | computes | a computing one | none | 50 | 50 | 51 |
@@ -5445,6 +5447,51 @@ SE's inbox ATIR3 driver; main is `dc0fd553`. From the key or the movement until 
 - **Compare with one display driver.** With ATI's BASE driver the refresh rate here is 67.4 Hz and `GetFlipStatus` says at once that the
   front page's flip is done; with ATIR3 it is 59.9 Hz and the call waits 15 ms. Both hold for SE and win98rw alike.
 - Emulator only. Scripts: win98helpers `templates/cloud86box/latency`.
+
+### A game next to a busy program
+
+Next to a computing program of the same priority a full-screen game made 35 to 43 frames a second, on Windows 98 SE 54 to 56. 86Box, Pentium MMX 200, Rage Pro PCI,
+640x480x16 at 60 Hz, 26 December 2026, SE's inbox ATIR3 driver on both systems, main is `0206b855`. Frames a second, and in brackets what the busy
+program got of the CPU, in percent of what it does alone. A frame computes for so many ms and then flips:
+
+| The game | Main | Now | SE |
+|---|---:|---:|---:|
+| reads the keys, computes 1 ms | 43 | 60 | 54 |
+| computes 2 ms | 18 (103) | 60 (51) | 46 (39) |
+| computes 2 ms, after `timeBeginPeriod(1)` | 60 | not measured | 57 |
+| computes 20 ms | not measured | 40 (25) | 38 (34) |
+| computes 2 ms, `WaitForVerticalBlank` | 18 | 30 | 26 |
+| computes 2 ms, two busy programs | not measured | 60 (90) | 40 (53) |
+| computes 20 ms, two busy programs | not measured | 33 (47) | 32 (51) |
+| draws nothing, computes 20 ms at a time | not measured | 42 (21) | 44 (21) |
+| the same, behind the busy program's window | not measured | 27 (52) | 27 (54) |
+| any of the first two, nothing else runs | 60 | 60 | 60 |
+
+A real game, Need for Speed III (`nfs3.exe -d3d0`), standing at the start of a race after the others have left, over 15 s:
+
+| Display driver | Next to it | Main | Now | SE |
+|---|---|---:|---:|---:|
+| ATI's BASE | a busy program | 32 (45) | 50 (21) | 51 (18) |
+| ATI's BASE | nothing | 64 | 64 | 64 |
+| SE's ATIR3 | a busy program | 17 to 21 (45) | 27 to 29 (24) | 45 to 52 (14 to 30) |
+| SE's ATIR3 | nothing | 30 | 30 | 60 |
+
+With ATIR3 the game is slower here alone as well: that is not the scheduler, and it is open.
+
+- **The timer.** Threads change places at a timer interrupt. SE's always comes every 5 ms, ours came every 55 ms unless a program had asked for a finer one with
+  `timeBeginPeriod`, so the busy program kept the CPU that long after each frame. Now it comes in steps of 5 ms while two threads want the CPU, and where a wait
+  with a time ends (`dpmi_tick_due`, [the same extra interrupts](cleanroom/vxd-services.md) as for VxD time-outs). An idle desktop stays at 55 ms.
+- **The program in front.** SE gives the program with the active window 65 to 80% of the CPU next to others of its priority that compute, win98rw gave each the
+  same. USER32 now tells the kernel whose window is active (vendor API 32Eh). While a thread of that program is ready, one behind it gets 5 ms at a time, and the one in front its 20:
+  80%. SE gives long turns to both, so a game that needs little time misses pictures there and not here. A program with a [higher or lower priority](#below-a-busy-program) is not touched.
+  Two threads of one program, and two programs that are both behind, share equally as before.
+- **Where SE differs.** In [CPUSHARE](testing/win32.md#sharing-the-processor) the program with the window gets 80% here and 50% on SE. Its neighbours compute for a second and
+  then rest, probably SE's reason: next to one that computes all the time the share was 77 to 83% for 3 and for 12 s, with and without `timeBeginPeriod`.
+- **Unchanged** on the 486 with 20 MiB: SIGNALS, LOWPRIO and the gaps of WNDGAP.
+- **What it costs.** The timer is set again where a second thread starts to want the CPU. `scripts/bench.sh` on the 486: `SendMessage` to another process 81.5 us (main 77.9),
+  start and exit of a program 5.1 ms (5.0), a window 3.36 ms (3.28), FM 47.7 ms (46.6), the other rows within 2%, the same memory.
+- **Input** next to the busy program is as fast as [before](#input-next-to-a-busy-program): 10 ms for a key, 11 for the mouse at 200 packets a second.
+- **Check.** W32TEST 163 and 164. Scripts and the probe: win98helpers `templates/cloud86box/gameload`. Emulator only.
 
 ### Below a busy program
 

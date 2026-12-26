@@ -51,6 +51,7 @@
 #define W98RW_WRITE_WATCH              0x32B
 #define W98RW_MEM_STATUS               0x32C
 #define W98RW_COLD_AHEAD               0x32D
+#define W98RW_SET_FRONT                0x32E
 
 /* In the vec of the exception block KERNEL32 gets for a page fault: the page
  * could not be read from its file or the swap file; the CD it comes from is

@@ -140,6 +140,7 @@ int hit_test(struct wnd *w, int x, int y);
 #define ACT_USER 2                      /* the user's own switch: past the foreground lock */
 #define ACT_ASK 4                       /* SetForegroundWindow, not just a window shown */
 void activate(struct wnd *w, int how);
+void tell_front(DWORD tid);          /* the kernel: the active window is this thread's, 0: there is none (msg.c) */
 extern DWORD fg_input_pid, fg_input_ms; /* who got the last key or button, when (wnd.c) */
 void wnd_init(void);
 LRESULT wsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp);   /* USER32's own: gives up on a hung thread */
