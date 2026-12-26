@@ -16,7 +16,7 @@ extern struct system_calls {
      * message posted or sent to it, its windows invalidated, a timer set. */
     void (WINAPI *wake)(DWORD);
     void (WINAPI *signal)(DWORD);           /* a message came for it, it need not wait for its turn */
-    DWORD (WINAPI *wait)(DWORD);
+    DWORD (WINAPI *wait)(DWORD ms, DWORD how, DWORD seen);
     DWORD (WINAPI *sendwait)(DWORD, DWORD); /* wake, switch to it, wait */
     void (WINAPI *reply)(DWORD);            /* wake and switch to it */
     void (WINAPI *yield)(void);

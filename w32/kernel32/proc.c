@@ -459,16 +459,18 @@ static u32 kernel_wait(u32 ms, u32 how, u32 seen, const struct thread *to)
 
 /* 0: another thread woke it (USER32: a message), 1: its time came or an
  * interrupt did */
-u32 k32_wait(u32 ms, int how)
+static u32 wait_seen(u32 ms, u32 how, u32 seen)
 {
     if (!have_vendor) {
         k32_yield();
         return 1;
     }
-    u32 e = kernel_wait(ms, (u32)how, 0, NULL);
+    u32 e = kernel_wait(ms, how, seen, NULL);
     turn_over();
     return e ? 1 : 0;
 }
+
+u32 k32_wait(u32 ms, int how) { return wait_seen(ms, (u32)how, 0); }
 
 static __attribute__((noreturn)) void wait_forever(void)
 {
@@ -547,9 +549,11 @@ void k32_reply(u32 tid)
 /* win98rw, for USER32: GetMessage with nothing to do waits here for at
  * most ms (its next timer; INFINITE: no limit) or until something happens
  * for it: 0 when another thread woke it, 1 for its time or an interrupt.
+ * how: W98RW_WAIT_KEYS if it looks at the input queue then, seen = the
+ * event it wants next, and W98RW_WAIT_FRONT with the active window.
  * W98RW_Wake(tid) after posting to a thread, sending to it or
  * invalidating its windows (0: all threads) */
-EXPORT DWORD WINAPI W98RW_WaitMessage(DWORD ms) { return k32_wait(ms, 1); }
+EXPORT DWORD WINAPI W98RW_WaitMessage(DWORD ms, DWORD how, DWORD seen) { return wait_seen(ms, 1 | how, seen); }
 EXPORT VOID WINAPI W98RW_Wake(DWORD tid) { k32_wake(tid); }
 /* the same for one thread, when a message came for it (k32_signal) */
 EXPORT VOID WINAPI W98RW_Signal(DWORD tid) { k32_signal(tid); }

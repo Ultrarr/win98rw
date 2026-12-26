@@ -233,7 +233,7 @@ static void hw_irq(struct regs *r, u32 irq, int from_v86, int from_client)
         pcspk.pass = 0;         /* a speaker tick, ended (isr.asm) */
         return;
     }
-    if (irq && !(ata_lines >> irq & 1)) {
+    if (irq && !(ata_lines >> irq & 1) && !(irq == 12 && input_mouse_on())) {  /* the mouse: a packet counts, not each byte */
         irq_events++;           /* wakes threads waiting for input (dpmi.c) */
         sched_hint.alone = 0;
     }
@@ -249,6 +249,8 @@ static void hw_irq(struct regs *r, u32 irq, int from_v86, int from_client)
             vmmev_run();        /* the events its VxD scheduled run now, not at the next tick */
         vtd_hold = held;
         vtd_arm();
+        if (taken && from_client && vm_cur == dpmi_vm)
+            dpmi_input_turn(r);
         if (taken)
             return;             /* a VxD owns it, or a VM that does not run */
     }
@@ -257,8 +259,11 @@ static void hw_irq(struct regs *r, u32 irq, int from_v86, int from_client)
         if (irq == 0) {
             vm_irq0(r);         /* virtual timer and scheduler */
             kio_irq_wake(r);    /* a disk wait that ended where nobody could be switched */
-        } else
+        } else {
             vm_irq1(r);         /* keyboard goes to the focused VM */
+            if (from_client && vm_cur == dpmi_vm && !(r->eflags & EFL_VM))
+                dpmi_input_turn(r);
+        }
         return;
     }
     if (from_v86) {

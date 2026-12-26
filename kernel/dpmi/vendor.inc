@@ -172,7 +172,10 @@ static void as_vendor_call(struct regs *r)
          * (appy.c). Bit 2 also wakes when that server is wanted and does
          * not run: the Close Program thread starts it. Bit 5: the time
          * may be a PIT period late, it only makes the caller look again
-         * (KERNEL32's waits for objects): the PIT is not read. EAX = 0 when
+         * (KERNEL32's waits for objects): the PIT is not read. Bit 6: the
+         * caller looks at the input queue (411h) when it runs, EDX = the
+         * event it wants next; bit 7: it has the active window. One such
+         * thread runs at once when input comes (dpmi_input). EAX = 0 when
          * another thread woke it, 2 when its time or an interrupt did, 1
          * when no thread can run now (the caller rests the CPU and calls
          * again) */
@@ -188,6 +191,10 @@ static void as_vendor_call(struct regs *r)
         }
         if (!(r->ecx & 2) || t->state != CT_WAIT) {
             t->wake_irqs = irq_events;
+            if ((r->ecx & W98RW_WAIT_KEYS) && r->edx != input_next()) {
+                r->eax = 2;         /* a key came after it looked */
+                return;
+            }
             /* One timestamp for setting the deadline and choosing who runs. */
             if (r->ecx & W98RW_WAIT_ABOUT) {
                 t->wake_ms = vtd_ms_seen() + vtd_ms_slack() + r->ebx;
@@ -198,6 +205,7 @@ static void as_vendor_call(struct regs *r)
             }
         }
         t->wake_input = r->ecx & 1;
+        t->wake_keys = !(r->ecx & W98RW_WAIT_KEYS) ? 0 : r->ecx & W98RW_WAIT_FRONT ? 2 : 1;
         t->wake_cad = (r->ecx >> 2) & 1;
         if (t->wake_cad) {
             t->cad_seen = r->edx;
@@ -238,6 +246,7 @@ static void as_vendor_call(struct regs *r)
         t->wake_irqs = irq_events;
         t->wake_ms = r->edx == NO_DUE ? NO_DUE : vtd_ms_seen() + r->edx;
         t->wake_input = 0;
+        t->wake_keys = 0;
         t->wake_cad = 0;
         t->wake_power = 0;
         t->wake_msgsrv = 0;
