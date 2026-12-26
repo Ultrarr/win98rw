@@ -5430,17 +5430,17 @@ SE's inbox ATIR3 driver; main is `dc0fd553`. From the key or the movement until 
 
 | A window that waits for input | Main | Now | SE |
 |---|---:|---:|---:|
-| key, next to a program that computes | 24.9 | 9.0 | 12.7 |
-| mouse, next to a program that computes | 31.6 | 12.0 | 14.7 |
+| key, next to a program that computes | 24.9 | 9.4 | 12.7 |
+| mouse, next to a program that computes | 31.6 | 15.0 | 14.7 |
 | key, nothing else runs | not measured | 9.7 | 9.1 |
-| mouse, nothing else runs | not measured | 13.9 | 14.7 |
+| mouse, nothing else runs | not measured | 14.4 | 14.7 |
 
 - **The rule.** The kernel's input queue wakes one thread that waits to look at it (vendor API 318h, ECX bit 6), the active window's first (bit 7), under
   [the rules for signals](#answering-a-busy-program). It reads all events and hands on what is not its own. The switch is made at the end of the interrupt.
-  Port 60h to program: 0.2 ms in the median and 1.1 at most for keys (main 16.1 and 39.5, SE 0.2 and 19.4).
+  Port 60h to program: 0.2 ms in the median for keys, at most 1.1 in one run and 20.2 in another (main 16.1 and 39.5, SE 0.2 and 19.4).
 - **No lost event.** The waiting thread passes the number of the event it wants next. One that came between its look and its wait ends the wait.
-- **The mouse** sends 200 packets a second as on SE, before 100: 2.9 ms from the movement to the driver in the median, before 5.6. Waiting threads now wake once a
-  packet and not at each of its bytes, 200 times a second instead of 300.
+- **The mouse** stays at 100 packets a second, a decision; SE sets 200. A movement reaches the driver after 5 ms in the median, on SE after 2.6 to 3.0. With 200 here
+  the two mouse rows were 12.0 and 13.9. Waiting threads now wake once a packet and not at each of its bytes, 100 times a second instead of 300.
 - **Unchanged** on the 486 with 20 MiB: SIGNALS (7 runs of each build), LAPPROBE's wake-up (117 us), and the shares of 67 CPUSHARE cases, which differ by 0.9 points on average and 5 at most from main.
 - **Compare with one display driver.** With ATI's BASE driver the refresh rate here is 67.4 Hz and `GetFlipStatus` says at once that the
   front page's flip is done; with ATIR3 it is 59.9 Hz and the call waits 15 ms. Both hold for SE and win98rw alike.

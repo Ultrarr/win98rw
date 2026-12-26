@@ -281,7 +281,7 @@ static int mouse_start(void)
         wheel = read_byte(1, 50) == 3;
     pktlen = wheel ? 4 : 3;
     aux_cmd(0xF3);
-    aux_cmd(200);                   /* as Windows 98 does: a move is seen 2.5 ms later on average, not 5 */
+    aux_cmd(100);                   /* Windows 98 sets 200: twice the interrupts for 2.5 ms */
     npkt = 0;
     if (!aux_cmd(0xF4) || !set_cb((u8)((cb & ~0x20) | 0x02))) {
         set_cb(saved_cb);
