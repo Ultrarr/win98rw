@@ -76,7 +76,9 @@ DMDLLS := $(B)/DMUSIC.DLL $(B)/DMSYNTH.DLL $(B)/DMIME.DLL $(B)/DMLOADER.DLL
 # size except the blitters (blt.c asks for -O2): less memory for what is
 # rarely called
 DDSRC := $(wildcard w32/ddraw/*.c) w32/lib/framerate.c w32/lib/framereport.c w32/lib/advreg.c w32/lib/mini.c w32/lib/vendor.c
-$(eval $(call system_dll,DDRAW.DLL,0x6A000000,$(DDSRC),user32 gdi32 uuid,$(B)/obj/ver-DDRAW.o))
+# -fno-strict-aliasing: descriptors are written as one structure and changed as
+# the other, and pixels are read as bytes, words and doublewords.
+$(eval $(call system_dll,DDRAW.DLL,0x6A000000,$(DDSRC),user32 gdi32 uuid,$(B)/obj/ver-DDRAW.o,-fno-strict-aliasing))
 
 # Direct3D Immediate Mode (docs/directx/d3d.md, stage DX-6): D3DIM.DLL,
 # loaded by DDRAW.DLL when a program asks for Direct3D; private to each
