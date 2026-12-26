@@ -145,6 +145,13 @@ Reading the keyboard and the mouse with nothing new costs a fifth or less of
 what it did and about what SE takes; event notification wakes with the input. Calls that
 bring news stay 1 to 2.4 us longer than SE's, which works in the interrupt.
 
+## DirectDraw speed
+
+Done (#849): the calls that games make are [timed against SE](../directx/ddraw-games.md#cost-of-the-calls-games-make).
+Most now take SE's time or less. Left: stretches other than twice the size
+(twice SE's instructions with MMX, up to 5.7 times on a 486), blits inside
+video memory (about 2 us a call) and copies of 64 to 128 columns on a 486.
+
 ## K. Hardware 3D
 
 Keep the [ATIR3 execute-buffer comparison in 86Box](../GAMES.md#rage-pro-direct3d-on-pentium-mmx)
