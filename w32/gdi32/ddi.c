@@ -710,7 +710,7 @@ static void set_dd_palette(int first, int n, const PALETTEENTRY *e, int dac_only
         return;
     }
     for (int i = 0; i < n; i++)
-        q[i] = pe_quad(e[i]);
+        *(u32 *)&q[i] = swap_rb(&e[i]);
     pal_claim(1);
     if (dac_only || (dd_owned && !dd_follow))
         dac_load(first, n, q);

@@ -1,32 +1,42 @@
-# Developer scripts: cost of DirectDraw polling calls
+# Developer scripts: cost of DirectDraw calls
 
 Not part of the build, the tests or CI. `DDCOST.EXE` measures what the
-DirectDraw calls that games poll every frame cost, so that win98rw can be
-compared with Windows 98 SE on the same QEMU profile
-([ddraw-games.md](../../docs/directx/ddraw-games.md#cost-of-polling-calls)).
+DirectDraw calls that games make cost, so that win98rw can be compared with
+Windows 98 SE on the same QEMU profile
+([ddraw-games.md](../../docs/directx/ddraw-games.md#cost-of-the-calls-games-make)).
 
-It sets 640x480x8 full screen with a primary flip chain of one back buffer
-and times, with `QueryPerformanceCounter`:
+    DDCOST [WxHxBPP...] [=TEXT]
 
-| Row | Calls |
-|---|---|
-| `IsLost` | 20000 on the primary |
-| `GetVerticalBlankStatus` | 20000 |
-| `GetScanLine` | 20000 (the result is printed too) |
-| `WaitForVerticalBlank(BLOCKBEGIN)` | 120 |
-| `Lock+Unlock back` | 2000 pairs on the back buffer |
-| `Flip(WAIT)` | 120 |
+It goes full screen in each mode (640x480x8, 640x480x16 and 320x200x8 without
+arguments) with a primary, one back buffer, and surfaces in system and video
+memory, and times 65 calls with `QueryPerformanceCounter`: the small ones
+(IsLost, GetSurfaceDesc, the retrace), Lock and Unlock, plain and keyed
+BltFast in the sizes of the games' logs, Blt with stretching and colour fills,
+Flip, palettes, colour keys, GetDC and the creation of surfaces. A call is
+repeated for 10 ms three times and the fastest round counts. `=TEXT` leaves
+only the rows whose name has TEXT in it; it is the last argument and may have
+spaces.
 
-It writes `DDCOST.TXT` next to the program, one line per row:
-`Flip(WAIT) 9931 ns per call (result 00000000)`.
+Every row goes to `DDCOST.TXT` next to the program and to the debug console
+(port E9h, QEMU's `-debugcon`), with the result when it is not `DD_OK`:
+
+    DDCOST: mode 640x480x8 back video offscreen video
+    BltFast system>back 640x176 | 319084 ns
+    ...
+    DDCOST done
+
+The timed loop is between the markers that
+[`qprof.sh`](../../scripts/qprof.sh) counts between, so with one row the
+profile is of that call alone.
 
 Build (no C runtime: the mingw runtime has CMOV, which the Pentium MMX of
 the P-MMX profile lacks):
 
-    i686-w64-mingw32-gcc -Os -march=i486 -nostdlib -e _start@0 -mwindows \
+    i686-w64-mingw32-gcc -Os -march=i486 -nostdlib -s -e _start@0 -mwindows \
         -o DDCOST.EXE dev-scripts/ddcost/ddcost.c -lddraw -luser32 -lkernel32 -lgcc
 
 Run it from `StartUp` (Windows 98) or a `SHELL.INI` autostart (win98rw) on
-QEMU `-cpu pentium,mmx=on -m 64 -vga cirrus -icount shift=3,sleep=off`,
-quit QEMU about 20 s after the program ends (both systems write the file
-lazily) and read `DDCOST.TXT` with mtools.
+QEMU `-cpu pentium,mmx=on -m 64 -vga cirrus -icount shift=3,sleep=off
+-debugcon file:e9.log` and stop QEMU at `DDCOST done`. The numbers repeat to
+the nanosecond. For the comparison win98rw has to run with the driver files
+that Windows 98 uses; otherwise two drivers are compared.

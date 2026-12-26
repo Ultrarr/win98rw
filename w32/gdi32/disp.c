@@ -851,7 +851,9 @@ static const char *const arrow[] = {
 static u8 cur_and[128], cur_xor[128];       /* the shape now */
 static int cur_hx, cur_hy;                  /* its hotspot */
 static int cur_x, cur_y, cur_drawn, cur_on;
-static u32 cur_save[32][32];
+static u32 cur_save[32 * 32];               /* what is under it, and its picture in the screen's */
+static u32 cur_image[32 * 32];              /* format; both are packed rows of 32 pixels */
+static int cur_image_bpp;                   /* 0: the shape has changed since */
 static int cur_sx, cur_sy;                  /* where it was drawn (its top left) */
 static int cur_hw;                          /* the chip draws it */
 static int cur_set;                         /* a shape is there */
@@ -870,9 +872,24 @@ static void cursor_default(void)
                 cur_xor[y * 4 + x / 8] |= bit;
         }
     cur_hx = cur_hy = 0;
+    cur_image_bpp = 0;
 }
 
-static int cur_px(const u8 *m, int x, int y) { return (m[y * 4 + x / 8] >> (7 - (x & 7))) & 1; }
+/* row y of a mask: the leftmost pixel is the highest bit */
+static u32 cur_bits(const u8 *m, int y) { return __builtin_bswap32(((const u32 *)m)[y]); }
+
+/* takes the first run of set bits out of m: its length, 0 if there is none */
+static int cur_run(u32 *m, int *x)
+{
+    if (!*m)
+        return 0;
+    int a = __builtin_clz(*m);
+    u32 rest = ~(*m << a);
+    int n = rest ? __builtin_clz(rest) : 32;
+    *x = a;
+    *m = a + n < 32 ? *m & ~0u >> (a + n) : 0;
+    return n;
+}
 
 /* the chip's hardware cursor (accel.c) where there is one: nothing to
  * hide before drawing then; hidden while DirectDraw has the display */
@@ -887,7 +904,7 @@ static int cursor_chip(void)
  * mode was set: the chip's cursor is set up again) */
 static void cursor_forget(void)
 {
-    cur_drawn = 0;
+    cur_drawn = cur_image_bpp = 0;
     accel_cursor_lost();
     cursor_update();
 }
@@ -898,7 +915,65 @@ void cursor_update(void)
     if (cur_hw)
         cursor_chip();
 }
-static u32 cur_black, cur_white, cur_inv;   /* in the screen's format */
+/* the pixels of the pointer that cover the screen, one run of them in a row each */
+static struct { u8 x, y, n, turns; } cur_runs[32 * 32];     /* turns: the screen inverted */
+static int cur_nruns;
+
+/* The picture and its runs, for a new shape or depth. */
+static void cursor_picture(void)
+{
+    struct surf p = { 0 };
+    p.bits = (u8 *)cur_image;
+    p.bpp = screen.bpp;
+    p.pitch = 32 * screen.bpp / 8;
+    u32 white = screen.bpp == 8 ? 255 : px_color(&screen, RGB(255, 255, 255));
+    cur_nruns = 0;
+    for (int y = 0; y < 32; y++) {
+        u32 through = cur_bits(cur_and, y), xors = cur_bits(cur_xor, y);
+        for (int x = 0; x < 32; x++)
+            px_put(&p, x, y, xors << x >> 31 ? white : 0);
+        for (int turns = 0; turns < 2; turns++) {
+            u32 m = turns ? through & xors : ~through;
+            for (int x, n; (n = cur_run(&m, &x)) != 0; cur_nruns++) {
+                cur_runs[cur_nruns].x = (u8)x;
+                cur_runs[cur_nruns].y = (u8)y;
+                cur_runs[cur_nruns].n = (u8)n;
+                cur_runs[cur_nruns].turns = (u8)turns;
+            }
+        }
+    }
+    cur_image_bpp = screen.bpp;
+}
+
+/* Draws the pointer over the pixels it saves, or puts those back. Only the
+ * pixels it covers are touched, a run of them at a time: a program that
+ * locks or draws on the screen pays for this twice each time. */
+static void cursor_blit(int draw)
+{
+    int bypp = screen.bpp / 8, left = -cur_sx, right = screen.w - cur_sx, bottom = screen.h - cur_sy;
+    u32 inv = screen.bpp >= 24 ? 0xFFFFFF : screen.bpp == 16 ? 0xFFFF : 0xFF;
+    for (int i = 0; i < cur_nruns; i++) {
+        int x = cur_runs[i].x, y = cur_runs[i].y, end = x + cur_runs[i].n;
+        if (x < left)
+            x = left;
+        if (end > right)
+            end = right;
+        if (x >= end || y >= bottom || y + cur_sy < 0)
+            continue;
+        unsigned at = (unsigned)((y * 32 + x) * bypp), n = (unsigned)((end - x) * bypp);
+        u8 *p = screen.bits + (cur_sy + y) * screen.pitch + (cur_sx + x) * bypp, *save = (u8 *)cur_save + at;
+        if (!draw) {
+            memcpy(p, save, n);
+            continue;
+        }
+        memcpy(save, p, n);
+        if (!cur_runs[i].turns)
+            memcpy(p, (u8 *)cur_image + at, n);
+        else
+            for (; x < end; x++)
+                px_put(&screen, cur_sx + x, cur_sy + y, px_get(&screen, cur_sx + x, cur_sy + y) ^ inv);
+    }
+}
 
 void cursor_hide(void)
 {
@@ -908,12 +983,7 @@ void cursor_hide(void)
         return;
     drv_sync();
     cur_drawn = 0;
-    for (int y = 0; y < 32; y++)
-        for (int x = 0; x < 32; x++) {
-            int sx = cur_sx + x, sy = cur_sy + y;
-            if (sx >= 0 && sy >= 0 && sx < screen.w && sy < screen.h && !(cur_px(cur_and, x, y) && !cur_px(cur_xor, x, y)))
-                px_put(&screen, sx, sy, cur_save[y][x]);
-        }
+    cursor_blit(0);
 }
 
 /* DirectDraw reads or writes the screen by itself: the pointer our
@@ -942,23 +1012,11 @@ static void cursor_draw(void)
     cur_drawn = 1;
     if (desk_mode && (desk_mode->flags & W98RW_MODE_BANK))
         bank_dirty = 1;
-    if (screen.bpp == 8) {
-        cur_black = 0; cur_white = 255; cur_inv = 0xFF;
-    } else {
-        cur_black = 0;
-        cur_white = px_color(&screen, RGB(255, 255, 255));
-        cur_inv = screen.bpp >= 24 ? 0xFFFFFF : screen.bpp == 16 ? 0xFFFF : 0x7FFF;
-    }
+    if (cur_image_bpp != screen.bpp)
+        cursor_picture();
     cur_sx = cur_x - cur_hx;
     cur_sy = cur_y - cur_hy;
-    for (int y = 0; y < 32; y++)
-        for (int x = 0; x < 32; x++) {
-            int sx = cur_sx + x, sy = cur_sy + y, a = cur_px(cur_and, x, y), xr = cur_px(cur_xor, x, y);
-            if ((a && !xr) || sx < 0 || sy < 0 || sx >= screen.w || sy >= screen.h)
-                continue;
-            u32 old = cur_save[y][x] = px_get(&screen, sx, sy);
-            px_put(&screen, sx, sy, a ? old ^ cur_inv : xr ? cur_white : cur_black);
-        }
+    cursor_blit(1);
 }
 
 /* DDRAW.DLL, before and after it touches r (NULL: all) of the screen */
@@ -1008,6 +1066,7 @@ EXPORT void WINAPI W98RW_GdiCursorShape(const BYTE *andm, const BYTE *xorm, int 
     if (andm && xorm) {
         memcpy(cur_and, andm, 128);
         memcpy(cur_xor, xorm, 128);
+        cur_image_bpp = 0;
         cur_hx = hx & 31;
         cur_hy = hy & 31;
         cur_set = 1;

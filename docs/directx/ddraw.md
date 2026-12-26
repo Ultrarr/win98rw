@@ -12,14 +12,15 @@ looked at ([CLEANROOM.md](../CLEANROOM.md)).
 ```
  game
   |  COM: IDirectDraw 1/2/4/7, IDirectDrawSurface 1/2/3/4/7, palettes,
-  |       clippers, gamma control             (ddraw.c, surface.c,
-  |                                             palette.c, clipper.c)
+  |       clippers, gamma control             (ddraw.c, surface.c, desc.c,
+  |                                             surf*.c, gamma.c, palette.c,
+  |                                             clipper.c)
  front end: validation, reference counts, attachments, flip chains,
   |          lost surfaces, clipping, the GDI path for windowed blits
   |  DDHAL_*DATA structures, DDRAWI_DDRAWSURFACE_LCL/GBL/MORE
  driver (struct dd_driver): DDCORECAPS + DDHAL_DDCALLBACKS,
   |  DDHAL_DDSURFACECALLBACKS, DDHAL_DDPALETTECALLBACKS
- HEL (hel.c): SetMode, CreateSurface, DestroySurface, Lock, Unlock, Blt,
+ HEL (hel.c, its Blt helblt.c): SetMode, CreateSurface, DestroySurface, Lock, Unlock, Blt,
   |  Flip, WaitForVerticalBlank, GetScanLine, Get*Status, palettes,
   |  the video memory heap; blitters (blt.c)
  GDI32 display driver (ddi.c): W98RW_DispModes / DispInfo / DispSetMode /
@@ -34,8 +35,9 @@ COM side does not change. The front end calls the driver `ddrv` points at
 driver's and the HEL's as the emulation's, and `GetBltStatus`/
 `GetFlipStatus` ask the driver. The chip driver (`hal.c`, [hal.md](hal.md))
 is the HEL's table with the blits the chip can do in hardware.
-With the HEL alone, `Blt` and `BltFast` pass validated rectangles and
-keys straight to `hel_blt`. Hardware callbacks that fall back to software
+With the HEL alone, and with any driver when the destination is in system
+memory, where no driver draws, `Blt` and `BltFast` pass validated rectangles
+and keys straight to `hel_blt`. Hardware callbacks that fall back to software
 use the same routine after unpacking the driver packet.
 Attachments (flip chains, mipmap levels, an attached depth buffer) are
 also listed the DDK's way, in each surface's `lpAttachList`
@@ -707,10 +709,17 @@ Chosen once at load (`blt_init`) from CPUID:
 
 | CPU | copy | fill | colour key |
 |---|---|---|---|
-| 486 (and anything without CPUID) | `rep movsd` | `rep stosd` | C, 4 pixels per test in 8 bpp |
-| Pentium (x87) | `fild`/`fistp` qword | `rep stosd` | C |
+| 486 (and anything without CPUID) | `rep movsd` between the two ends of a row, under 16 bytes a doubleword loop | `rep stosd`, under 32 bytes a loop | C, 4 pixels per test in 8 bpp |
+| Pentium (x87) | `fild`/`fistp` qword from 64 bytes a row | as the 486 | C |
 | MMX (Pentium MMX, Crusoe, Pentium II/III, M) | `movq` | `movq` | system memory: `pcmpeqb/w/d` merge; video memory: 32 bytes per test, see below |
 | SSE (Pentium III, Pentium M), into video memory | `prefetchnta` + `movntq`, `sfence` | `movntq` | as MMX |
+
+Each of these takes a whole rectangle, because most of what games copy is
+small: 64x64 tiles, 32x32 and 13x17 sprites, columns two pixels wide. A row
+is its first bytes in one unaligned move, the aligned middle, and its last
+bytes in one more, which may overlap the middle, so no single bytes are
+looped over and no `rep` starts for a few of them; `emms` runs once. Rows
+that overlap their own source go through `memmove` instead.
 
 Writes to video memory use write-only loops (no read-modify-write over the
 bus). With SSE they use the SSE additions on MMX registers, which need no
@@ -722,12 +731,14 @@ Keyed copies into video memory with MMX take the whole rectangle in one
 call and test 32 source bytes at a time: four `pcmpeq` results packed by
 `packsswb` into one 32-bit word, which is 0 only when no pixel is the key
 and -1 only when all are (a word of two different bytes packs to neither).
-No key: four `movq` stores; all key: nothing; mixed: those 32 bytes by
-the C loop. A sprite's inside and its transparent border are mostly
+No key: four `movq` stores; all key: nothing; mixed: the same test for
+each quadword of the 32 bytes, and pixel by pixel only where both kinds
+share one. A sprite's inside and its transparent border are mostly
 whole blocks, so it costs about two instructions per 16-bit pixel and
-the frame buffer is never read. In system memory MMX merges eight
-bytes at a time across all rows with one `emms` per rectangle. Both
-paths finish any narrow right edge in a separate scalar pass.
+the frame buffer is never read; the right edge past the last whole block
+is a separate scalar pass. In system memory MMX merges eight bytes at a
+time across all rows with one `emms` per rectangle and ends a row with its
+last eight bytes, since merging a pixel twice changes nothing.
 
 There is no run-time code generation (Crusoe). `W98RW_DDCPU=486`,
 `pentium` or `mmx` forces the slower paths for tests. The speed of the
@@ -737,8 +748,8 @@ SSE stores counts only on the laptops (docs/TESTING.md).
 three bytes are equal), copy as bytes like the other depths, and use the
 per-pixel loop for colour keys.
 
-Full-width fills and source-key copies with no row padding run as
-one block. Downward scrolling copies disjoint rows from bottom to top
+Full-width fills and copies between two surfaces, plain or with a source
+key, with no row padding run as one block. Downward scrolling copies disjoint rows from bottom to top
 using the selected CPU loop.
 
 On a hosted desktop, a single source key between XRGB8888 offscreen
@@ -754,6 +765,15 @@ An unclipped 2x stretch without keys or mirroring expands an 8 or
 eight indices or four 16-bit pixels at once. The scalar loop handles
 remaining pixels and CPUs without MMX. Neither path reads back the
 destination.
+
+Other stretches look their source columns up in a table made once for up
+to 1024 destination columns (`stretch_columns`). Where an 8 or 16 bpp
+picture grows, MMX takes eight destination bytes at a time: they come from
+eight source bytes in the same order, each pixel as many places further
+left as pixels were repeated before it, so the loop shifts the source one
+pixel at a time and masks out what belongs to each shift. A source row
+that fills several rows, or is drawn with a single key, is stretched in
+memory once and copied from there with the loops above.
 
 Before a software blit touches video memory, the HEL asks the hosted
 driver for `DDGBS_ISBLTDONE` on each distinct video surface. A
@@ -911,6 +931,9 @@ The Pentium MMX profile (`-cpu pentium,mmx=on`, 32 MB, `-icount shift=3`,
 | copies of the screen inside video memory | 128,316 | 83,626 |
 | 32x32 keyed sprites inside video memory | 157,666 | 124,333 |
 | at 640x480x8: copies, fills, keyed sprites | 530, 71,716, 49,666 | 1,070, 63,713, 64,451 |
+
+Those tables are from 2 December; the calls one by one, measured again on
+26 December, are in [the cost of the calls games make](ddraw-games.md#cost-of-the-calls-games-make).
 
 The instruction count is all this shows: QEMU's card and bus take no time
 of their own, so a real card's speed (the blitter's own work, reads from
@@ -1241,7 +1264,8 @@ a 32 bpp mode, Lock/Unlock, colour fills, copies, overlapping copies,
 missing and cleared colour keys, ranges and overrides, keyed sprites
 of widths 1 to 37 at 8/16/32 bpp,
 [FourCC textures](#fourcc-textures-in-system-memory), stretching (including 2x widths
-1 to 19), mirroring,
+1 to 19), copies, fills and growing stretches of every width at every
+alignment with the border around them (`t_widths`), mirroring,
 clipping with 70 rectangles, GetDC, windowed indexed and padded RGB565
 copies, palette stamps and DAC readback after a mode switch, flip
 chains of one and two back buffers, lost surfaces, Alt+Tab to a

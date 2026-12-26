@@ -1,6 +1,6 @@
 /* DDRAW.DLL for win98rw: internal declarations.
  *
- * The front end (ddraw.c, surface.c, palette.c, clipper.c) implements the
+ * The front end (ddraw.c, surface.c and the files of surf.h, palette.c, clipper.c) implements the
  * COM interfaces programs see. Below it is one driver interface shaped like
  * the DDK's DirectDraw HAL (ddrawi.h). Chip drivers and hosted Windows 98
  * HALs receive DDHAL_*DATA packets. The HEL also accepts validated blits
@@ -409,6 +409,8 @@ static inline int key_range(const DDCOLORKEY *k)
 
 int pixels_open(struct surface *s, struct bsurf *b);    /* 1: b is the driver's Lock, pixels_close ends it */
 void pixels_close(struct surface *s);
+DWORD PASCAL hel_Blt(LPDDHAL_BLTDATA d);
+extern DWORD hel_image_depth, hel_selected_depth;       /* helblt.c */
 HRESULT hel_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT *sr, DWORD flags,
                 const DDBLTFX *fx, struct blt_keys keys, struct clip_iter *clips);
 
@@ -420,7 +422,7 @@ void *surf_give(struct surface *s, int slot);      /* with a new reference */
 int surf_slot_of_ddver(int ver);
 void surf_kill(struct surface *s);                  /* its DirectDraw object is gone */
 int surf_is_lost(struct surface *s);
-/* a program's descriptor: DDSURFACEDESC2 from interface version 4 on (two), else DDSURFACEDESC */
+/* desc.c, a program's descriptor: DDSURFACEDESC2 from interface version 4 on (two), else DDSURFACEDESC */
 int desc_ok(int two, const void *desc);             /* its dwSize is right */
 void desc_get(DDSURFACEDESC2 *d, int two, const void *desc);
 void desc_put(int two, void *desc, const DDSURFACEDESC2 *d);

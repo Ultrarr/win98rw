@@ -236,21 +236,99 @@ copy of `grphmfc.dll` is changed to another 9-letter name and the logger
 is put there under that name (the helper repository's B06 notes).
 win98rw binds the import to the logger in the game's folder.
 
-## Cost of polling calls
+## Cost of the calls games make
 
-[`dev-scripts/ddcost`](../../dev-scripts/ddcost/README.md) times the calls
-that games poll every frame, on both systems with the same profile (QEMU
-`pentium,mmx` 64 MiB, `-vga cirrus`, `-icount shift=3,sleep=off`,
-640x480x8 with a flip chain). Nanoseconds per call:
+[`dev-scripts/ddcost`](../../dev-scripts/ddcost/README.md) times the calls,
+flags, sizes and kinds of memory that the logs above hold most of, on both
+systems with the same profile (QEMU 8.2 `pentium,mmx=on` 64 MiB, `-vga cirrus`,
+`-icount shift=3,sleep=off`, 26 December 2026). Windows 98 SE runs with its
+Cirrus driver. win98rw runs with the same driver files before and after the
+changes of that day, and on its own chip driver. Microseconds a call, 640x480,
+8 bpp where nothing else is said:
 
-| Call | Windows 98 SE | win98rw |
-|---|---|---|
-| IsLost | 754 | 932 |
-| GetVerticalBlankStatus | 1,467 | 1,224 |
-| GetScanLine | 1,490 (`DD_OK`) | 1,009 (`DDERR_UNSUPPORTED`) |
-| WaitForVerticalBlank(BLOCKBEGIN) | 1,473 | 1,333 |
-| Lock + Unlock of the back buffer | 7,689 | 3,658 |
-| Flip(WAIT) | 9,931 | 10,448 (934,266 before 16 December 2026) |
+| Call | Windows 98 SE | the same driver, before | the same driver, now | our chip driver, now |
+|---|---|---|---|---|
+| IsLost | 0.8 | 1.3 | 0.5 | 0.5 |
+| GetSurfaceDesc | 1.7 | 2.2 | 1.9 | 1.9 |
+| GetPixelFormat | 0.9 | 1.3 | 0.6 | 0.6 |
+| GetVerticalBlankStatus | 1.5 | 1.7 | 1.7 | 1.6 |
+| Lock+Unlock primary | 7.8 | 642 | 45.0 | 5.5 |
+| Lock+Unlock back | 7.7 | 6.2 | 6.0 | 5.1 |
+| Lock+Unlock system | 6.3 | 5.3 | 5.1 | 4.8 |
+| BltFast system to primary screen | 1,879 | 1,570 | 895 | 854 |
+| BltFast system to primary 64x64 | 39.9 | 59.9 | 28.1 | 25.2 |
+| BltFast system to back screen | 1,880 | 934 | 856 | 854 |
+| BltFast system to system 64x64 | 35.9 | 56.0 | 22.9 | 22.9 |
+| BltFast system to system 64x32 | 22.1 | 32.5 | 14.7 | 14.7 |
+| BltFast system to system 8x8 | 9.0 | 12.0 | 6.8 | 6.8 |
+| BltFast system to system 2x64 | 11.3 | 34.0 | 12.7 | 12.7 |
+| BltFast keyed system to system 64x64 | 65.8 | 61.8 | 51.7 | 51.7 |
+| BltFast keyed system to system 13x17 | 13.5 | 23.8 | 10.6 | 10.6 |
+| BltFast keyed system to back 64x64 | 215 | 268 | 212 | 210 |
+| BltFast keyed system to back 32x32 | 67.5 | 78.2 | 63.0 | 61.0 |
+| BltFast video to back 64x32 | 6.2 | 8.9 | 8.2 | 9.6 |
+| BltFast keyed video to back 64x32 | 6.5 | 9.6 | 8.9 | 10.1 |
+| Blt system to back twice the size, screen | 1,313 | 1,027 | 1,031 | 1,029 |
+| Blt system to back 4/3 the size, screen | 2,644 | 23,319 | 5,153 | 5,150 |
+| Blt COLORFILL back screen | 7.0 | 7.6 | 7.2 | 7.8 |
+| Blt COLORFILL system 10x11 | 8.8 | 12.3 | 5.8 | 5.8 |
+| Flip WAIT | 9.8 | 8.0 | 8.0 | 8.9 |
+| SetEntries 256 | 128 | 125 | 105 | 94.1 |
+| SetEntries 16 | 32.2 | 40.8 | 20.4 | 9.6 |
+| SetPalette | 148 | 199 | 166 | 43.2 |
+| SetColorKey | 2.0 | 3.1 | 2.7 | 2.5 |
+| GetDC+ReleaseDC back | 350 | 707 | 110 | 68.9 |
+| CreateSurface+Release system screen | 165 | 137 | 137 | 136 |
+| BltFast system to back screen, 16 bpp | 3,723 | 1,856 | 1,701 | 1,699 |
+| BltFast system to system 64x64, 16 bpp | 60.6 | 68.4 | 34.2 | 34.2 |
+| BltFast system to system 2x64, 16 bpp | 11.5 | 33.6 | 10.7 | 10.7 |
+| BltFast keyed system to system 64x64, 16 bpp | 289 | 111 | 92.7 | 92.7 |
+| BltFast keyed system to back 64x64, 16 bpp | 293 | 399 | 306 | 304 |
+| Blt system to back 4/3 the size, screen, 16 bpp | 2,702 | 20,884 | 6,878 | 6,876 |
+
+What was slow, and why:
+
+- *Small copies* took three `rep` instructions a row, and a call for each
+  row. The loops now take the whole rectangle ([blitters](ddraw.md#blitters)).
+- *Stretches* other than twice the size looked up each pixel by itself.
+  They are now four times faster, and still take twice the instructions of
+  SE's. Few games draw every frame that way.
+- *The mouse pointer.* A pointer that shows while a program locks the
+  screen has to go and come back. SE's Cirrus driver has it in hardware;
+  under a hosted driver ours is drawn by software, and was drawn pixel by
+  pixel. It now goes by runs. A game that hides the pointer never paid.
+- *Palettes* with a hosted driver went through two selectors made and freed
+  for each call and two conversions of the colours.
+- *Every Blt* into system memory filled a driver's packet and unpacked it
+  again. No driver draws there, so it now goes straight to the HEL.
+
+Behind SE by more than a tenth are still blits inside video memory (about
+2 µs a call, the checks around the driver's own work), SetColorKey,
+GetDisplayMode, `IDirectDraw::AddRef`, a stretch, a Lock of the screen
+under a visible pointer, and the creation of a system memory surface of
+less than 64 KiB, which is cleared at once (320x200x8: 168 against 80 µs).
+
+On a 486 without MMX (QEMU `486,tsc=on`, `shift=5`, our chip driver, 32 ns an
+instruction), microseconds a call:
+
+| Call | SE, 8 bpp | win98rw, 8 bpp | SE, 16 bpp | win98rw, 16 bpp |
+|---|---|---|---|---|
+| BltFast system to back screen | 2,677 | 2,495 | 5,088 | 4,954 |
+| BltFast system to system 64x64 | 81.8 | 99.5 | 113 | 133 |
+| BltFast system to system 24x24 | 43.8 | 45.8 | 48.0 | 50.6 |
+| BltFast system to system 8x8 | 35.9 | 31.1 | 36.2 | 32.2 |
+| BltFast keyed system to back 64x64 | 881 | 666 | 1,174 | 921 |
+| BltFast keyed system to back 13x17 | 104 | 98.9 | 115 | 111 |
+| BltFast video to back 64x32 | 25.6 | 38.9 | 25.1 | 39.2 |
+| Blt system to back twice the size, screen | 15,239 | 22,741 | 25,085 | 25,108 |
+| Blt system to back 4/3 the size, screen | 10,829 | 30,765 | 10,824 | 61,571 |
+
+There the stretches are the furthest behind, up to 5.7 times at 16 bpp.
+Copies of 64 and 128 columns take 10 to 20 % longer.
+
+QEMU counts instructions and gives a `rep` one for each step, so long copies
+look better against SE's `rep movsd` than they are on a real processor, and
+short ones worse. A card's own time is not in the numbers at all.
 
 QEMU's VGA does not emulate the retrace in time, so WaitForVerticalBlank
 returns at once on both systems; the numbers are the cost of the call, not

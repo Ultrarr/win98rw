@@ -557,6 +557,11 @@ void __stdcall start(void)
         t_clip_list(dd);
         t_double(dd, 1);
         t_double(dd, 2);
+        t_widths(dd, 1, DDSCAPS_SYSTEMMEMORY);
+        t_widths(dd, 2, DDSCAPS_SYSTEMMEMORY);
+        t_widths(dd, 4, DDSCAPS_SYSTEMMEMORY);
+        t_widths(dd, 1, DDSCAPS_VIDEOMEMORY);
+        t_widths(dd, 2, DDSCAPS_VIDEOMEMORY);
     }
     t_windowed(dd);
     t_normal_palette(dd);

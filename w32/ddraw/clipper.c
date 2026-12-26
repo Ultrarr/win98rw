@@ -2,7 +2,7 @@
  * list of rectangles in screen coordinates, or follows a window: then it is
  * the visible part of the window's client area on the screen,
  * without the parts other windows cover. Plain copies to the primary of a
- * windowed program go through GDI (surface.c), which clips the same way.
+ * windowed program go through GDI (surfblt.c), which clips the same way.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "dd.h"
 
