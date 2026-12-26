@@ -7933,6 +7933,8 @@ system disk.
 | the same with a Sound Blaster 16 | – | 130.2 | 126.0 |
 | Unreal Gold, `timedemo 1` in the first view of `Vortex2`, software renderer at 640x480 in 16 bpp, Sound Blaster 16, 64 MiB ([details](GAMES.md#unreal-gold)) | – | 6.48 fps | 7.02 fps |
 
+More games on both systems, played live after the DirectX pass: [GAMES.md](GAMES.md#the-same-games-on-both-systems).
+
 Doom II is after #240 (a cache of each open file's cluster runs, no
 desktop painting under a full-screen DOS VM, INT 33h from DPMI served in
 the kernel; 452 real tics before). The intro video was measured on `main`
