@@ -5,7 +5,7 @@ $(B)/host/drvinst: $(DRVSRC) $(DRVHDR)
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(DRVSRC)
 
-# $(call hosttest_bin,NAME,sources,flags,other prerequisites): B/host/NAME.
+# $(call hosttest_bin,NAME,sources,flags,other prerequisites,libraries): B/host/NAME.
 # With one source the compiler lists its headers and the kernel or DLL
 # sources it includes. With several, name the headers.
 HOSTDEPS = -MMD -MP -MF $(B)/host/$1.d -MT $$@
@@ -13,7 +13,7 @@ define hosttest_bin
 DEPFILES += $(B)/host/$1.d
 $(B)/host/$1: $2 $4
 	@mkdir -p $(B)/host
-	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) $(HOSTDEPS) $3 -o $$@ $$(filter %.c,$2 $4)
+	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) $(HOSTDEPS) $3 -o $$@ $$(filter %.c,$2 $4) $5
 endef
 # Checks of code with 32-bit assembly: 32-bit like GDI32, and like it without
 # a frame pointer, which the ELF compiler keeps by default (the loops need
@@ -59,7 +59,11 @@ $(eval $(call hosttest_bin,dxttest,tests/host/dxttest.c w32/ddraw/dxt.c,,w32/ddr
 # the frame counter
 $(eval $(call hosttest_bin,frtest,tests/host/frtest.c w32/lib/framerate.c,,w32/lib/framerate.h))
 # MPGFILE's MPEG-1 decoders against FFmpeg's decoding of the test files
-$(eval $(call hosttest_bin,mpgtest,tests/host/mpgtest.c $(addprefix w32/mpgfile/,video.c audio.c demux.c),-DMPG_HOST,w32/mpgfile/mpg.h tests/host/mpghost.h))
+# (with the MMX code of the P-MMX and P2 builds, and without as on the 486)
+MPGTEST := tests/host/mpgtest.c $(addprefix w32/mpgfile/,video.c audio.c demux.c)
+MPGTESTH := $(wildcard w32/mpgfile/*.h) w32/lib/yuvrgb.h tests/host/mpghost.h
+$(eval $(call hosttest_bin,mpgtest,$(MPGTEST),-DMPG_HOST,$(MPGTESTH),-lm))
+$(eval $(call hosttest_bin,mpgtest486,$(MPGTEST),-DMPG_HOST -U__MMX__,$(MPGTESTH),-lm))
 $(foreach t,walktest pix16test pix24test,$(eval $(call hosttest32,$t)))
 
 # its programs run at addresses below 4 GiB, as the kernel's do
@@ -107,8 +111,8 @@ check-nls: $(B)/host/cptest
 check-kernel check-gdi32 check-ddraw check-registry check-sound check-input check-nls:
 	$(run_each)
 
-check-mpeg: $(B)/host/mpgtest
-	$< tests/video
+check-mpeg: $(B)/host/mpgtest $(B)/host/mpgtest486
+	set -e; for t in $^; do $$t tests/video; done
 
 check-drivers: $(B)/host/cfgtest $(B)/TESTVXD.VXD $(B)/host/drvinst
 	$(B)/host/cfgtest $(B)/host/scratch tests/drivers/TESTDRV.INF $(B)/TESTVXD.VXD

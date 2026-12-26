@@ -895,9 +895,10 @@ static struct blit_conv conv_of(struct dc *dd, struct surf *src, struct dc *sdc,
                 map[i] = px_rgb(src, (u32)i) == bk;
             else if (two && ds->bpp != 1)
                 map[i] = dc_color(dd, i ? dd->bk : dd->text);
-            else if (own)
-                map[i] = pal_table_index(dd, px_rgb(src, (u32)i));
-            else {
+            else if (own) {
+                pal_table_indexes(dd, src, map);
+                break;
+            } else {
                 table = pal_table(ds, src, map);
                 break;
             }

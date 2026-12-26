@@ -6,6 +6,8 @@
  * decoded when frames are read in order.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "mpg.h"
+#include "vlc.h"
+#include "block.h"
 
 #define PICTURE 0x00
 #define SEQUENCE 0xB3
@@ -24,122 +26,22 @@ static const u8 default_intra[64] = {   /* in raster order */
     22, 26, 27, 29, 32, 35, 40, 48, 26, 27, 29, 32, 35, 40, 48, 58, 26, 27, 29, 34, 38, 46, 56, 69, 27, 29, 35, 38, 46, 56, 69, 83,
 };
 
-struct vlc {
-    const char *code;                   /* the bits, '0' and '1' */
-    int value;
-};
-
-/* B.1 macroblock_address_increment: 34 stuffing, 35 escape */
-static const struct vlc t_mba[] = {
-    { "1", 1 }, { "011", 2 }, { "010", 3 }, { "0011", 4 }, { "0010", 5 }, { "00011", 6 }, { "00010", 7 },
-    { "0000111", 8 }, { "0000110", 9 }, { "00001011", 10 }, { "00001010", 11 }, { "00001001", 12 },
-    { "00001000", 13 }, { "00000111", 14 }, { "00000110", 15 }, { "0000010111", 16 }, { "0000010110", 17 },
-    { "0000010101", 18 }, { "0000010100", 19 }, { "0000010011", 20 }, { "0000010010", 21 },
-    { "00000100011", 22 }, { "00000100010", 23 }, { "00000100001", 24 }, { "00000100000", 25 },
-    { "00000011111", 26 }, { "00000011110", 27 }, { "00000011101", 28 }, { "00000011100", 29 },
-    { "00000011011", 30 }, { "00000011010", 31 }, { "00000011001", 32 }, { "00000011000", 33 },
-    { "00000001111", 34 }, { "00000001000", 35 }, { NULL, 0 },
-};
-
-/* B.2 macroblock_type, as flags */
-#define MB_QUANT 1
-#define MB_FWD 2
-#define MB_BWD 4
-#define MB_PAT 8
-#define MB_INTRA 16
-static const struct vlc t_mbtype_i[] = { { "1", MB_INTRA }, { "01", MB_INTRA | MB_QUANT }, { NULL, 0 } };
-static const struct vlc t_mbtype_p[] = {
-    { "1", MB_FWD | MB_PAT }, { "01", MB_PAT }, { "001", MB_FWD }, { "00011", MB_INTRA },
-    { "00010", MB_QUANT | MB_FWD | MB_PAT }, { "00001", MB_QUANT | MB_PAT }, { "000001", MB_QUANT | MB_INTRA }, { NULL, 0 },
-};
-static const struct vlc t_mbtype_b[] = {
-    { "10", MB_FWD | MB_BWD }, { "11", MB_FWD | MB_BWD | MB_PAT }, { "010", MB_BWD }, { "011", MB_BWD | MB_PAT },
-    { "0010", MB_FWD }, { "0011", MB_FWD | MB_PAT }, { "00011", MB_INTRA },
-    { "00010", MB_QUANT | MB_FWD | MB_BWD | MB_PAT }, { "000011", MB_QUANT | MB_FWD | MB_PAT },
-    { "000010", MB_QUANT | MB_BWD | MB_PAT }, { "000001", MB_QUANT | MB_INTRA }, { NULL, 0 },
-};
-
-/* B.3 coded_block_pattern */
-static const struct vlc t_cbp[] = {
-    { "111", 60 }, { "1101", 4 }, { "1100", 8 }, { "1011", 16 }, { "1010", 32 }, { "10011", 12 }, { "10010", 48 },
-    { "10001", 20 }, { "10000", 40 }, { "01111", 28 }, { "01110", 44 }, { "01101", 52 }, { "01100", 56 },
-    { "01011", 1 }, { "01010", 61 }, { "01001", 2 }, { "01000", 62 }, { "001111", 24 }, { "001110", 36 },
-    { "001101", 3 }, { "001100", 63 }, { "0010111", 5 }, { "0010110", 9 }, { "0010101", 17 }, { "0010100", 33 },
-    { "0010011", 6 }, { "0010010", 10 }, { "0010001", 18 }, { "0010000", 34 }, { "00011111", 7 }, { "00011110", 11 },
-    { "00011101", 19 }, { "00011100", 35 }, { "00011011", 13 }, { "00011010", 49 }, { "00011001", 21 }, { "00011000", 41 },
-    { "00010111", 14 }, { "00010110", 50 }, { "00010101", 22 }, { "00010100", 42 }, { "00010011", 15 }, { "00010010", 51 },
-    { "00010001", 23 }, { "00010000", 43 }, { "00001111", 25 }, { "00001110", 37 }, { "00001101", 26 }, { "00001100", 38 },
-    { "00001011", 29 }, { "00001010", 45 }, { "00001001", 53 }, { "00001000", 57 }, { "00000111", 30 }, { "00000110", 46 },
-    { "00000101", 54 }, { "00000100", 58 }, { "000000111", 31 }, { "000000110", 47 }, { "000000101", 55 },
-    { "000000100", 59 }, { "000000011", 27 }, { "000000010", 39 }, { NULL, 0 },
-};
-
-/* B.4 motion_code, without its sign bit */
-static const struct vlc t_motion[] = {
-    { "1", 0 }, { "01", 1 }, { "001", 2 }, { "0001", 3 }, { "000011", 4 }, { "0000101", 5 }, { "0000100", 6 },
-    { "0000011", 7 }, { "000001011", 8 }, { "000001010", 9 }, { "000001001", 10 }, { "0000010001", 11 },
-    { "0000010000", 12 }, { "0000001111", 13 }, { "0000001110", 14 }, { "0000001101", 15 }, { "0000001100", 16 },
-    { NULL, 0 },
-};
-
-/* B.5a, B.5b dct_dc_size */
-static const struct vlc t_dc_luma[] = {
-    { "100", 0 }, { "00", 1 }, { "01", 2 }, { "101", 3 }, { "110", 4 }, { "1110", 5 }, { "11110", 6 },
-    { "111110", 7 }, { "1111110", 8 }, { NULL, 0 },
-};
-static const struct vlc t_dc_chroma[] = {
-    { "00", 0 }, { "01", 1 }, { "10", 2 }, { "110", 3 }, { "1110", 4 }, { "11110", 5 }, { "111110", 6 },
-    { "1111110", 7 }, { "11111110", 8 }, { NULL, 0 },
-};
-
-/* B.5c-f dct_coeff_next, without the sign bit: run << 8 | level; EOB
- * and escape below */
-#define C_EOB 0xFFFF
-#define C_ESC 0xFFFE
-#define RL(r, l) ((r) << 8 | (l))
-static const struct vlc t_coef[] = {
-    { "10", C_EOB }, { "000001", C_ESC }, { "11", RL(0, 1) }, { "011", RL(1, 1) }, { "0100", RL(0, 2) }, { "0101", RL(2, 1) },
-    { "00101", RL(0, 3) }, { "00111", RL(3, 1) }, { "00110", RL(4, 1) }, { "000110", RL(1, 2) }, { "000111", RL(5, 1) },
-    { "000101", RL(6, 1) }, { "000100", RL(7, 1) }, { "0000110", RL(0, 4) }, { "0000100", RL(2, 2) }, { "0000111", RL(8, 1) },
-    { "0000101", RL(9, 1) }, { "00100110", RL(0, 5) }, { "00100001", RL(0, 6) }, { "00100101", RL(1, 3) },
-    { "00100100", RL(3, 2) }, { "00100111", RL(10, 1) }, { "00100011", RL(11, 1) }, { "00100010", RL(12, 1) },
-    { "00100000", RL(13, 1) }, { "0000001010", RL(0, 7) }, { "0000001100", RL(1, 4) }, { "0000001011", RL(2, 3) },
-    { "0000001111", RL(4, 2) }, { "0000001001", RL(5, 2) }, { "0000001110", RL(14, 1) }, { "0000001101", RL(15, 1) },
-    { "0000001000", RL(16, 1) }, { "000000011101", RL(0, 8) }, { "000000011000", RL(0, 9) }, { "000000010011", RL(0, 10) },
-    { "000000010000", RL(0, 11) }, { "000000011011", RL(1, 5) }, { "000000010100", RL(2, 4) }, { "000000011100", RL(3, 3) },
-    { "000000010010", RL(4, 3) }, { "000000011110", RL(6, 2) }, { "000000010101", RL(7, 2) }, { "000000010001", RL(8, 2) },
-    { "000000011111", RL(17, 1) }, { "000000011010", RL(18, 1) }, { "000000011001", RL(19, 1) }, { "000000010111", RL(20, 1) },
-    { "000000010110", RL(21, 1) }, { "0000000011010", RL(0, 12) }, { "0000000011001", RL(0, 13) },
-    { "0000000011000", RL(0, 14) }, { "0000000010111", RL(0, 15) }, { "0000000010110", RL(1, 6) },
-    { "0000000010101", RL(1, 7) }, { "0000000010100", RL(2, 5) }, { "0000000010011", RL(3, 4) },
-    { "0000000010010", RL(5, 3) }, { "0000000010001", RL(9, 2) }, { "0000000010000", RL(10, 2) },
-    { "0000000011111", RL(22, 1) }, { "0000000011110", RL(23, 1) }, { "0000000011101", RL(24, 1) },
-    { "0000000011100", RL(25, 1) }, { "0000000011011", RL(26, 1) }, { "00000000011111", RL(0, 16) },
-    { "00000000011110", RL(0, 17) }, { "00000000011101", RL(0, 18) }, { "00000000011100", RL(0, 19) },
-    { "00000000011011", RL(0, 20) }, { "00000000011010", RL(0, 21) }, { "00000000011001", RL(0, 22) },
-    { "00000000011000", RL(0, 23) }, { "00000000010111", RL(0, 24) }, { "00000000010110", RL(0, 25) },
-    { "00000000010101", RL(0, 26) }, { "00000000010100", RL(0, 27) }, { "00000000010011", RL(0, 28) },
-    { "00000000010010", RL(0, 29) }, { "00000000010001", RL(0, 30) }, { "00000000010000", RL(0, 31) },
-    { "000000000011000", RL(0, 32) }, { "000000000010111", RL(0, 33) }, { "000000000010110", RL(0, 34) },
-    { "000000000010101", RL(0, 35) }, { "000000000010100", RL(0, 36) }, { "000000000010011", RL(0, 37) },
-    { "000000000010010", RL(0, 38) }, { "000000000010001", RL(0, 39) }, { "000000000010000", RL(0, 40) },
-    { "000000000011111", RL(1, 8) }, { "000000000011110", RL(1, 9) }, { "000000000011101", RL(1, 10) },
-    { "000000000011100", RL(1, 11) }, { "000000000011011", RL(1, 12) }, { "000000000011010", RL(1, 13) },
-    { "000000000011001", RL(1, 14) }, { "0000000000010011", RL(1, 15) }, { "0000000000010010", RL(1, 16) },
-    { "0000000000010001", RL(1, 17) }, { "0000000000010000", RL(1, 18) }, { "0000000000010100", RL(6, 3) },
-    { "0000000000011010", RL(11, 2) }, { "0000000000011001", RL(12, 2) }, { "0000000000011000", RL(13, 2) },
-    { "0000000000010111", RL(14, 2) }, { "0000000000010110", RL(15, 2) }, { "0000000000010101", RL(16, 2) },
-    { "0000000000011111", RL(27, 1) }, { "0000000000011110", RL(28, 1) }, { "0000000000011101", RL(29, 1) },
-    { "0000000000011100", RL(30, 1) }, { "0000000000011011", RL(31, 1) }, { NULL, 0 },
-};
-
 /* Lookup tables made from the codes: indexed by the next `bits` bits,
  * each entry the value << 5 | the code's length (0: no code). */
 struct lut {
     int bits;
     u32 *t;
 };
-static struct lut l_mba, l_mbi, l_mbp, l_mbb, l_cbp, l_motion, l_dcl, l_dcc, l_coef;
+static struct lut l_mba, l_mbi, l_mbp, l_mbb, l_cbp, l_motion, l_dcl, l_dcc;
+
+/* The coefficients' codes, looked up in two steps: by the next 8 bits if a
+ * code of up to 8 bits can start there, else, after six zero bits, by the
+ * next 16. An entry is the length with the sign bit (0: no code), the run
+ * << 8 and the level << 16; level 0 is the end of the block or, 6 bits
+ * long, the escape code. */
+#define COEF_LONG 1024
+static u32 coef_short[256], coef_long[COEF_LONG];
+
 static LONG lut_state;                  /* 0 none, 1 building, 2 made */
 
 static int lut_make(struct lut *l, const struct vlc *v, int bits)
@@ -159,20 +61,33 @@ static int lut_make(struct lut *l, const struct vlc *v, int bits)
     return 1;
 }
 
+static void coef_make(void)
+{
+    for (const struct vlc *v = t_coef; v->code; v++) {
+        u32 len = strlen(v->code), c = 0, plain = v->value == C_EOB || v->value == C_ESC;
+        for (u32 i = 0; i < len; i++)
+            c = c << 1 | (u32)(v->code[i] - '0');
+        u32 bits = len <= 8 ? 8 : 16, *t = len <= 8 ? coef_short : coef_long;
+        u32 e = plain ? len : (len + 1) | ((u32)v->value & 0xFF00) | ((u32)v->value & 0xFF) << 16;
+        for (u32 k = 0; k < 1u << (bits - len); k++)
+            t[(c << (bits - len)) + k] = e;
+    }
+}
+
 static int tables(void)
 {
+    static int ok;
     if (lut_state == 2)
-        return 1;
+        return ok;
     if (InterlockedCompareExchange(&lut_state, 1, 0) != 0) {
         while (lut_state != 2)
             Sleep(1);
-        return l_coef.t != NULL;
+        return ok;
     }
-    int ok = lut_make(&l_mba, t_mba, 11) && lut_make(&l_mbi, t_mbtype_i, 2) && lut_make(&l_mbp, t_mbtype_p, 6) &&
-             lut_make(&l_mbb, t_mbtype_b, 6) && lut_make(&l_cbp, t_cbp, 9) && lut_make(&l_motion, t_motion, 10) &&
-             lut_make(&l_dcl, t_dc_luma, 7) && lut_make(&l_dcc, t_dc_chroma, 8) && lut_make(&l_coef, t_coef, 16);
-    if (!ok)
-        l_coef.t = NULL;
+    coef_make();
+    ok = lut_make(&l_mba, t_mba, 11) && lut_make(&l_mbi, t_mbtype_i, 2) && lut_make(&l_mbp, t_mbtype_p, 6) &&
+         lut_make(&l_mbb, t_mbtype_b, 6) && lut_make(&l_cbp, t_cbp, 9) && lut_make(&l_motion, t_motion, 10) &&
+         lut_make(&l_dcl, t_dc_luma, 7) && lut_make(&l_dcc, t_dc_chroma, 8);
     lut_state = 2;
     return ok;
 }
@@ -189,44 +104,33 @@ static int vlc(struct bits *b, const struct lut *l)
 
 /* ------------------------------------------------------------ index */
 
+#define SCAN 32768
 struct scan {                           /* reading the video stream in order */
     struct mfile *f;
-    u32 off;
-    u8 buf[4096];
+    u8 buf[SCAN];
     u32 at, n;                          /* buf holds stream bytes at..at+n */
 };
-
-static int scan_byte(struct scan *s, u32 off)
-{
-    if (off < s->at || off >= s->at + s->n) {
-        s->at = off;
-        s->n = es_read(s->f, &s->f->ves, off, s->buf, sizeof s->buf);
-        if (!s->n)
-            return -1;
-    }
-    return s->buf[off - s->at];
-}
 
 /* the next start code at or after *off: its byte after 00 00 01, -1 at the end */
 static int next_start(struct scan *s, u32 *off)
 {
     u32 o = *off;
-    int a = scan_byte(s, o), b = scan_byte(s, o + 1), c;
-    if (a < 0 || b < 0)
-        return -1;
-    for (;; o++) {
-        c = scan_byte(s, o + 2);
-        if (c < 0)
-            return -1;
-        if (a == 0 && b == 0 && c == 1) {
-            int k = scan_byte(s, o + 3);
-            if (k < 0)
+    for (;;) {
+        if (o < s->at || o + 4 > s->at + s->n) {
+            s->at = o;
+            s->n = es_read(s->f, &s->f->ves, o, s->buf, SCAN);
+            if (s->n < 4)
                 return -1;
-            *off = o;
-            return k;
         }
-        a = b;
-        b = c;
+        const u8 *p = s->buf + (o - s->at), *end = s->buf + s->n - 3;
+        while (p < end) {
+            if (p[2] == 1 && !p[0] && !p[1]) {
+                *off = s->at + (u32)(p - s->buf);
+                return p[3];
+            }
+            p += p[2] ? 3 : 1;          /* a third byte other than 0 starts no code */
+        }
+        o = s->at + (u32)(p - s->buf);
     }
 }
 
@@ -250,7 +154,7 @@ int video_index(struct mfile *f)
     if (!s || !tables())
         return mem_free(s), 0;
     s->f = f;
-    s->n = 0;
+    s->at = s->n = 0;
     u32 off = 0, seq = (u32)-1;
     int k;
     while ((k = next_start(s, &off)) >= 0) {
@@ -343,118 +247,14 @@ void video_free(struct video *v)
     for (int i = 0; i < 3; i++)
         mem_free(v->buf[i]);
     mem_free(v->data);
+    mem_free(v->rgb);
+    mem_free(v->chroma);
 }
-
-/* ------------------------------------------------------------ IDCT */
-
-/* A separable integer IDCT (the Chen-Wang factorisation with 11-bit
- * cosines), accurate to the IEEE 1180 limits MPEG-1 asks for. */
-#define W1 2841                         /* 2048 sqrt2 cos(pi/16) */
-#define W2 2676                         /* 2048 sqrt2 cos(2pi/16) */
-#define W3 2408
-#define W5 1609
-#define W6 1108
-#define W7 565
-
-/* 181/256 = sqrt2/2; wraps around (garbage, not undefined behaviour) on
- * the out-of-range coefficients only a broken stream has */
-static inline int mul181(int v) { return (int)((u32)v * 181u); }
-
-static void idct_row(int *b)
-{
-    int x0, x1 = b[4] * 2048, x2 = b[6], x3 = b[2], x4 = b[1], x5 = b[7], x6 = b[5], x7 = b[3], x8;
-    if (!(x1 | x2 | x3 | x4 | x5 | x6 | x7)) {
-        b[0] = b[1] = b[2] = b[3] = b[4] = b[5] = b[6] = b[7] = b[0] * 8;
-        return;
-    }
-    x0 = b[0] * 2048 + 128;
-    x8 = W7 * (x4 + x5);
-    x4 = x8 + (W1 - W7) * x4;
-    x5 = x8 - (W1 + W7) * x5;
-    x8 = W3 * (x6 + x7);
-    x6 = x8 - (W3 - W5) * x6;
-    x7 = x8 - (W3 + W5) * x7;
-    x8 = x0 + x1;
-    x0 -= x1;
-    x1 = W6 * (x3 + x2);
-    x2 = x1 - (W2 + W6) * x2;
-    x3 = x1 + (W2 - W6) * x3;
-    x1 = x4 + x6;
-    x4 -= x6;
-    x6 = x5 + x7;
-    x5 -= x7;
-    x7 = x8 + x3;
-    x8 -= x3;
-    x3 = x0 + x2;
-    x0 -= x2;
-    x2 = (mul181(x4 + x5) + 128) >> 8;
-    x4 = (mul181(x4 - x5) + 128) >> 8;
-    b[0] = (x7 + x1) >> 8;
-    b[1] = (x3 + x2) >> 8;
-    b[2] = (x0 + x4) >> 8;
-    b[3] = (x8 + x6) >> 8;
-    b[4] = (x8 - x6) >> 8;
-    b[5] = (x0 - x4) >> 8;
-    b[6] = (x3 - x2) >> 8;
-    b[7] = (x7 - x1) >> 8;
-}
-
-static inline int clip_res(int v) { return v < -256 ? -256 : v > 255 ? 255 : v; }
-
-static void idct_col(int *b)
-{
-    int x0, x1 = b[32] * 256, x2 = b[48], x3 = b[16], x4 = b[8], x5 = b[56], x6 = b[40], x7 = b[24], x8;
-    if (!(x1 | x2 | x3 | x4 | x5 | x6 | x7)) {
-        int v = clip_res((b[0] + 32) >> 6);
-        for (int i = 0; i < 64; i += 8)
-            b[i] = v;
-        return;
-    }
-    x0 = b[0] * 256 + 8192;
-    x8 = W7 * (x4 + x5) + 4;
-    x4 = (x8 + (W1 - W7) * x4) >> 3;
-    x5 = (x8 - (W1 + W7) * x5) >> 3;
-    x8 = W3 * (x6 + x7) + 4;
-    x6 = (x8 - (W3 - W5) * x6) >> 3;
-    x7 = (x8 - (W3 + W5) * x7) >> 3;
-    x8 = x0 + x1;
-    x0 -= x1;
-    x1 = W6 * (x3 + x2) + 4;
-    x2 = (x1 - (W2 + W6) * x2) >> 3;
-    x3 = (x1 + (W2 - W6) * x3) >> 3;
-    x1 = x4 + x6;
-    x4 -= x6;
-    x6 = x5 + x7;
-    x5 -= x7;
-    x7 = x8 + x3;
-    x8 -= x3;
-    x3 = x0 + x2;
-    x0 -= x2;
-    x2 = (mul181(x4 + x5) + 128) >> 8;
-    x4 = (mul181(x4 - x5) + 128) >> 8;
-    b[0] = clip_res((x7 + x1) >> 14);
-    b[8] = clip_res((x3 + x2) >> 14);
-    b[16] = clip_res((x0 + x4) >> 14);
-    b[24] = clip_res((x8 + x6) >> 14);
-    b[32] = clip_res((x8 - x6) >> 14);
-    b[40] = clip_res((x0 - x4) >> 14);
-    b[48] = clip_res((x3 - x2) >> 14);
-    b[56] = clip_res((x7 - x1) >> 14);
-}
-
-static void idct(int *b)
-{
-    for (int i = 0; i < 64; i += 8)
-        idct_row(b + i);
-    for (int i = 0; i < 8; i++)
-        idct_col(b + i);
-}
-
-static inline u8 clip8(int v) { return (u8)(v & ~255 ? v < 0 ? 0 : 255 : v); }
 
 /* ------------------------------------------------------------ pictures */
 
 struct dec {
+    struct block blk;
     struct video *v;
     struct bits b;
     int type;
@@ -466,7 +266,6 @@ struct dec {
     int last_type;                      /* the last macroblock's prediction (MB_FWD | MB_BWD) */
     u8 *cur, *ref_f, *ref_b;            /* Y of the pictures; Cb, Cr follow */
     int stride, ysize;
-    int blk[64];
 };
 
 static void load_matrix(u8 *m, struct bits *b)
@@ -499,77 +298,96 @@ static int use_sequence(struct mfile *f, u32 off)
     return 1;
 }
 
-/* a block's coefficients into d->blk (raster order, dequantised) */
-static int read_block(struct dec *d, int i, int intra)
+/* a coefficient of the given size, dequantised, with its sign (0 or -1):
+ * odd (mismatch control) and within 12 bits */
+static inline short dequant(int size, int sign)
+{
+    if (size)
+        size = (size - 1) | 1;
+    if (size > 2047 - sign)
+        size = 2047 - sign;
+    return (short)((size ^ sign) - sign);
+}
+
+/* the sum of the DC's size code and its difference */
+static int read_dc(struct dec *d, int i)
 {
     struct bits *b = &d->b;
-    int *blk = d->blk;
-    memset(blk, 0, sizeof d->blk);
-    const u8 *q = intra ? d->v->intra_q : d->v->inter_q;
-    int n = 0;
+    int size = vlc(b, i < 4 ? &l_dcl : &l_dcc), diff = 0, c = i < 4 ? 0 : i - 3;
+    if (size < 0)
+        return 0;
+    if (size) {
+        diff = (int)bits_get(b, size);
+        if (!(diff & (1 << (size - 1))))
+            diff += 1 - (1 << size);
+    }
+    int dc = d->dc[c] + diff * 8;
+    if (dc < 0 || dc > 2047)            /* only in a broken stream */
+        dc = dc < 0 ? 0 : 2047;
+    d->dc[c] = dc;
+    d->blk.c[0] = (short)dc;
+    return 1;
+}
+
+/* a block's coefficients into d->blk. A broken one (0) leaves some there. */
+static int read_block(struct dec *d, int i, int intra)
+{
+    struct block *blk = &d->blk;
+    const u8 *q = intra ? d->v->intra_q : d->v->inter_q, *p = d->b.p;
+    const int scale = d->qscale, odd = !intra;
+    int n = 0;                          /* the next place in the zigzag */
+    u32 rows = 0, right = 0;
     if (intra) {
-        int size = vlc(b, i < 4 ? &l_dcl : &l_dcc);
-        if (size < 0)
+        if (!read_dc(d, i))
             return 0;
-        int diff = 0;
-        if (size) {
-            diff = (int)bits_get(b, size);
-            if (!(diff & (1 << (size - 1))))
-                diff += 1 - (1 << size);
+        n = rows = 1;
+    }
+    u32 pos = d->b.pos;
+    if (!intra) {
+        u32 v = load_be(p + (pos >> 3)) << (pos & 7);
+        if (v >> 31) {                  /* the first coefficient: '1s' is (0, 1) */
+            blk->c[0] = dequant((3 * scale * q[0]) >> 4, (int)(v << 1) >> 31);
+            pos += 2;
+            n = rows = 1;
         }
-        int c = i < 4 ? 0 : i - 3;
-        d->dc[c] += diff * 8;
-        if (d->dc[c] < 0 || d->dc[c] > 2047)    /* only in a broken stream */
-            d->dc[c] = d->dc[c] < 0 ? 0 : 2047;
-        blk[0] = d->dc[c];
-        n = 1;
-    } else if (bits_peek(b, 1)) {       /* the first coefficient: '1s' is (0, 1) */
-        bits_skip(b, 1);
-        int level = bits_get(b, 1) ? -1 : 1;
-        int v = ((2 * level + (level > 0 ? 1 : -1)) * d->qscale * q[0]) / 16;
-        if (v && !(v & 1))
-            v -= v > 0 ? 1 : -1;
-        blk[0] = v < -2048 ? -2048 : v > 2047 ? 2047 : v;
-        n = 1;
     }
     for (;;) {
-        int c = vlc(b, &l_coef);
-        if (c < 0)
-            return 0;
-        if (c == C_EOB)
+        u32 v = load_be(p + (pos >> 3)) << (pos & 7);
+        u32 e = v >= COEF_LONG << 16 ? coef_short[v >> 24] : coef_long[v >> 16];
+        u32 len = e & 255;
+        int run = (int)(e >> 8 & 255), level = (int)(e >> 16), sign;
+        pos += len;
+        if (level) {
+            sign = (int)(v << (len - 1)) >> 31;
+        } else if (len == 2) {
             break;
-        int run, level;
-        if (c == C_ESC) {
-            run = (int)bits_get(b, 6);
-            level = (int)bits_get(b, 8);
-            if (level == 0)
-                level = (int)bits_get(b, 8);
-            else if (level == 128)
-                level = (int)bits_get(b, 8) - 256;
-            else if (level > 128)
-                level -= 256;
+        } else if (len) {               /* the run in 6 bits, the level in 8 or 16 */
+            v = load_be(p + (pos >> 3)) << (pos & 7);
+            run = (int)(v >> 26);
+            level = (int)(v << 6) >> 24;
+            pos += 14;
+            if (!(level & 127)) {
+                level = (int)(v << 14 >> 24) + level * 2;
+                pos += 8;
+            }
+            sign = level >> 31;
+            level = (level ^ sign) - sign;
         } else {
-            run = c >> 8;
-            level = c & 255;
-            if (bits_get(b, 1))
-                level = -level;
+            return 0;
         }
         n += run;
         if (n > 63)
             return 0;
-        int z = zigzag[n], v;
-        if (intra)
-            v = (2 * level * d->qscale * q[z]) / 16;
-        else
-            v = ((2 * level + (level > 0 ? 1 : -1)) * d->qscale * q[z]) / 16;
-        if (v && !(v & 1))              /* mismatch control: odd values */
-            v -= v > 0 ? 1 : -1;
-        blk[z] = v < -2048 ? -2048 : v > 2047 ? 2047 : v;
-        n++;
-        if (bits_left(b) <= 0)
-            return 0;
+        u32 z = zigzag[n++];
+        blk->c[z] = dequant(((2 * level + odd) * scale * q[z]) >> 4, sign);
+        rows |= 1u << (z >> 3);
+        right |= z & 4;
     }
-    return 1;
+    d->b.pos = pos;
+    blk->rows = rows;
+    blk->right = (int)right;
+    blk->last = n - 1;
+    return pos <= d->b.end;
 }
 
 /* the plane, offset and stride of block i of macroblock (mx, my) */
@@ -585,45 +403,13 @@ static u8 *block_at(struct dec *d, u8 *pic, int i, int mx, int my, int *stride)
     return plane + my * 8 * cs + mx * 8;
 }
 
-static void put_intra(struct dec *d, int i, int mx, int my)
-{
-    int st;
-    u8 *o = block_at(d, d->cur, i, mx, my, &st);
-    idct(d->blk);
-    for (int y = 0; y < 8; y++)
-        for (int x = 0; x < 8; x++)
-            o[y * st + x] = clip8(d->blk[y * 8 + x]);
-}
-
-static void add_block(struct dec *d, int i, int mx, int my)
-{
-    int st;
-    u8 *o = block_at(d, d->cur, i, mx, my, &st);
-    idct(d->blk);
-    for (int y = 0; y < 8; y++)
-        for (int x = 0; x < 8; x++)
-            o[y * st + x] = clip8(o[y * st + x] + d->blk[y * 8 + x]);
-}
-
-/* four pixels at a time, each rounded as (a + b + 1) >> 1 and
- * (a + b + c + d + 2) >> 2 */
-static inline u32 px4(const u8 *p) { u32 v; __builtin_memcpy(&v, p, 4); return v; }
-static inline u32 mean2(u32 a, u32 b) { return (a | b) - (((a ^ b) & 0xFEFEFEFEu) >> 1); }
-static inline u32 mean4(u32 a, u32 b, u32 c, u32 d)
-{
-    const u32 low = 0x03030303u, high = 0x3F3F3F3Fu;
-    return ((a >> 2) & high) + ((b >> 2) & high) + ((c >> 2) & high) + ((d >> 2) & high) +
-           ((((a & low) + (b & low) + (c & low) + (d & low) + 0x02020202u) >> 2) & low);
-}
-
-/* the prediction of an n x n block at (x, y) of plane src (w x h) moved
- * by (dx, dy) half pels, into dst; avg: average with what is there */
-static void predict(u8 *dst, int dstride, const u8 *src, int sstride, int w, int h, int x, int y, int dx, int dy,
-                    int n, int avg)
+/* The prediction of an n x n block at (x, y) of plane src (w x h) moved by
+ * (dx, dy) half pels, into dst, a plane of the same size; avg: averaged
+ * with what is there. A vector out of the picture (the standard forbids
+ * it, so only a broken stream has one) keeps the block inside. */
+static void moved(u8 *dst, const u8 *src, int w, int h, int x, int y, int dx, int dy, int n, int avg)
 {
     int fx = x + (dx >> 1), fy = y + (dy >> 1), hx = dx & 1, hy = dy & 1;
-    /* a vector outside the picture: keep the block inside (the standard
-     * forbids it, so only broken streams get here) */
     if (fx < 0)
         fx = 0, hx = 0;
     if (fy < 0)
@@ -632,18 +418,7 @@ static void predict(u8 *dst, int dstride, const u8 *src, int sstride, int w, int
         fx = w - n - hx;
     if (fy + n + hy > h)
         fy = h - n - hy;
-    const u8 *s = src + fy * sstride + fx;
-    for (int j = 0; j < n; j++, s += sstride, dst += dstride)
-        for (int i = 0; i < n; i += 4) {
-            u32 p = px4(s + i);
-            if (hx && hy)
-                p = mean4(p, px4(s + i + 1), px4(s + i + sstride), px4(s + i + sstride + 1));
-            else if (hx || hy)
-                p = mean2(p, px4(s + i + (hx ? 1 : sstride)));
-            if (avg)
-                p = mean2(px4(dst + i), p);
-            __builtin_memcpy(dst + i, &p, 4);
-        }
+    predict(dst + y * w + x, src + fy * w + fx, w, hx, hy, n, avg);
 }
 
 /* the prediction of macroblock (mx, my) into the picture being decoded */
@@ -655,11 +430,10 @@ static void motion(struct dec *d, int mx, int my, int dir)
             continue;
         u8 *ref = k ? d->ref_b : d->ref_f;
         int vx = d->mv[k][0], vy = d->mv[k][1];
-        predict(d->cur + my * 16 * W + mx * 16, W, ref, W, W, H, mx * 16, my * 16, vx, vy, 16, avg);
-        int cx = vx / 2, cy = vy / 2;
+        moved(d->cur, ref, W, H, mx * 16, my * 16, vx, vy, 16, avg);
         for (int c = 0; c < 2; c++) {
-            u8 *cp = d->ysize + c * d->ysize / 4 + d->cur, *rp = d->ysize + c * d->ysize / 4 + ref;
-            predict(cp + my * 8 * cs + mx * 8, cs, rp, cs, cs, H / 2, mx * 8, my * 8, cx, cy, 8, avg);
+            int plane = d->ysize + c * d->ysize / 4;
+            moved(d->cur + plane, ref + plane, cs, H / 2, mx * 8, my * 8, vx / 2, vy / 2, 8, avg);
         }
         avg = 1;
     }
@@ -749,7 +523,9 @@ static int slice(struct dec *d, int vpos)
             for (int i = 0; i < 6; i++) {
                 if (!read_block(d, i, 1))
                     return 0;
-                put_intra(d, i, mx, my);
+                int stride;
+                u8 *o = block_at(d, d->cur, i, mx, my, &stride);
+                block_put(&d->blk, o, stride);
             }
             d->last_type = 0;
             continue;
@@ -779,7 +555,9 @@ static int slice(struct dec *d, int vpos)
             if (cbp & (32 >> i)) {
                 if (!read_block(d, i, 0))
                     return 0;
-                add_block(d, i, mx, my);
+                int stride;
+                u8 *o = block_at(d, d->cur, i, mx, my, &stride);
+                block_add(&d->blk, o, stride);
             }
     }
     return 1;
@@ -838,12 +616,15 @@ static int decode(struct mfile *f, u32 c, int out)
         if (code >= 0x01 && code <= 0xAF) {
             if ((int)code > v->mbh)
                 continue;
-            slice(d, (int)code);
+            if (!slice(d, (int)code))
+                memset(d->blk.c, 0, sizeof d->blk.c);
+
         } else if (code != 0xB2) {      /* user data is skipped, anything else ends */
             if (code != PICTURE || d->b.pos > 64)
                 break;
         }
     }
+    MMX_END();
     mem_free(d);
     return 1;
 }
@@ -937,7 +718,7 @@ static int picture(struct mfile *f, u32 c)
     return out;
 }
 
-int video_frame(struct mfile *f, u32 frame, u8 *dib)
+int video_frame(struct mfile *f, u32 frame, u8 *dib, enum yuv_out out)
 {
     struct video *v = &f->v;
     if (frame >= v->nframes)
@@ -945,24 +726,33 @@ int video_frame(struct mfile *f, u32 frame, u8 *dib)
     int k = picture(f, v->disp[frame]);
     if (k < 0)
         return 0;
-    const u8 *Y = v->buf[k];
-    int W = v->mbw * 16, ysize = W * v->mbh * 16;
-    const u8 *U = Y + ysize, *V = U + ysize / 4;
-    u32 line = ((u32)v->w * 3 + 3) & ~3u;
-    for (int y = 0; y < v->h; y++) {
-        u8 *o = dib + (u32)(v->h - 1 - y) * line;
-        const u8 *py = Y + y * W, *pu = U + (y >> 1) * (W / 2), *pv = V + (y >> 1) * (W / 2);
-        for (int x = 0; x < v->w; x += 2) {
-            /* BT.601 YCbCr (16-235) to RGB, in 8.8 fixed point; Cb and Cr are for two pixels */
-            int cb = *pu++ - 128, cr = *pv++ - 128;
-            int r = 409 * cr + 128, g = -100 * cb - 208 * cr + 128, b = 516 * cb + 128;
-            for (int k = x; k < x + 2 && k < v->w; k++, o += 3) {
-                int l = 298 * (py[k] - 16);
-                o[2] = clip8((l + r) >> 8);
-                o[1] = clip8((l + g) >> 8);
-                o[0] = clip8((l + b) >> 8);
-            }
+    if (!v->rgb) {
+        v->rgb = mem_alloc_raw(sizeof *v->rgb);
+        v->chroma = mem_alloc_raw((u32)v->mbw * 2 * sizeof *v->chroma);
+        if (!v->rgb || !v->chroma) {
+            mem_free(v->rgb);
+            mem_free(v->chroma);
+            v->rgb = NULL;
+            v->chroma = NULL;
+            return 0;
         }
+        yuv_start(v->rgb, out, 0);
+    } else if (v->rgb->out != out) {
+        yuv_start(v->rgb, out, 0);
     }
+    int W = v->mbw * 16, ysize = W * v->mbh * 16;
+    const u8 *y = v->buf[k], *cb = y + ysize, *cr = cb + ysize / 4;
+    u32 line = video_line(v, out);
+    u8 *o = dib + (u32)v->h * line;
+    for (int row = 0; row < v->h; row++, y += W) {
+        if (!(row & 1)) {
+            yuv_chroma(v->rgb, v->chroma, cb, cr, v->w, 1);
+            cb += W / 2;
+            cr += W / 2;
+        }
+        o -= line;
+        yuv_luma(v->rgb, o, y, v->chroma, v->w);
+    }
+    MMX_END();
     return 1;
 }

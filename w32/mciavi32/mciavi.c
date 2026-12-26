@@ -16,6 +16,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "mciavi.h"
 #include "../winmm/mcistr.h"
+#include "../lib/screen565.h"
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r) { return TRUE; }
 
@@ -32,6 +33,13 @@ static void drop_owed(struct avi *a, UINT status)
         a->owed = 0;
         mciDriverNotify(a->notify, a->id, status);
     }
+}
+
+/* a play pauses or goes on */
+static void set_mode(struct avi *a, DWORD mode)
+{
+    a->mode = mode;
+    play_wake(a);
 }
 
 static DWORD to_fmt(struct avi *a, LONG k) { return a->timefmt == MCI_FORMAT_FRAMES ? (DWORD)k : frame_to_ms(a, k); }
@@ -54,6 +62,32 @@ static void close_file(struct avi *a)
     a->vfmt = NULL;
     a->fbuf = NULL;
     a->fbuf_size = 0;
+}
+
+/* The MPEG-1 reader (MPGFILE) makes its frames in the pixels asked for:
+ * those of the screen need no conversion when drawn. An AVI file open for
+ * reading refuses, its frames are as they are. */
+static void ask_screen_pixels(struct avi *a, LONG size)
+{
+    struct {
+        BITMAPINFOHEADER h;
+        DWORD masks[3];
+    } want = { *a->vfmt, { 0 } };
+    if (want.h.biCompression != BI_RGB || want.h.biBitCount != 24)
+        return;
+    HDC s = GetDC(NULL);
+    int bpp = GetDeviceCaps(s, BITSPIXEL) * GetDeviceCaps(s, PLANES);
+    ReleaseDC(NULL, s);
+    if (bpp != 16 && bpp != 15 && bpp != 32)
+        return;
+    want.h.biBitCount = bpp == 32 ? 32 : 16;
+    if (bpp == 16 && is_565(NULL)) {
+        want.h.biCompression = BI_BITFIELDS;
+        memcpy(want.masks, masks_565, sizeof masks_565);
+    }
+    want.h.biSizeImage = 0;
+    if (AVIStreamSetFormat(a->vs, 0, &want, sizeof want) == AVIERR_OK)
+        AVIStreamReadFormat(a->vs, 0, a->vfmt, &size);
 }
 
 static MCIERROR open_file(struct avi *a, const WCHAR *name)
@@ -88,6 +122,7 @@ static MCIERROR open_file(struct avi *a, const WCHAR *name)
         close_file(a);
         return MCIERR_OUT_OF_MEMORY;
     }
+    ask_screen_pixels(a, size);
     int w = a->vfmt->biWidth, h = iabs_(a->vfmt->biHeight);
     SetRect(&a->src, 0, 0, w, h);
     SetRect(&a->dst, 0, 0, w, h);
@@ -130,7 +165,7 @@ static MCIERROR do_play(struct avi *a, DWORD f, MCI_DGV_PLAY_PARMS *p)
     if (a->mode == MCI_MODE_PAUSE && !(f & (MCI_FROM | MCI_TO))) {     /* go on */
         if (f & MCI_NOTIFY)
             drop_owed(a, MCI_NOTIFY_SUPERSEDED), a->notify = (HWND)p->dwCallback, a->owed = 1;
-        a->mode = MCI_MODE_PLAY;
+        set_mode(a, MCI_MODE_PLAY);
         return 0;
     }
     play_stop(a);
@@ -441,12 +476,12 @@ static MCIERROR command(struct avi *a, UINT m, DWORD f, DWORD_PTR p)
         return 0;
     case MCI_PAUSE:
         if (a->mode == MCI_MODE_PLAY)
-            a->mode = MCI_MODE_PAUSE;
+            set_mode(a, MCI_MODE_PAUSE);
         done_now(a, f, p);
         return 0;
     case MCI_RESUME:
         if (a->mode == MCI_MODE_PAUSE)
-            a->mode = MCI_MODE_PLAY;
+            set_mode(a, MCI_MODE_PLAY);
         done_now(a, f, p);
         return 0;
     case MCI_CUE:
@@ -509,6 +544,7 @@ EXPORT LRESULT WINAPI DriverProc(DWORD_PTR id, HDRVR h, UINT m, LPARAM p1, LPARA
             return 0;
         InitializeCriticalSection(&a->cs);
         a->id = o->wDeviceID;
+        a->wake = CreateEventA(NULL, FALSE, FALSE, NULL);
         a->dd = DrawDibOpen();
         a->decoded = -1;
         a->timefmt = MCI_FORMAT_FRAMES;
@@ -525,6 +561,7 @@ EXPORT LRESULT WINAPI DriverProc(DWORD_PTR id, HDRVR h, UINT m, LPARAM p1, LPARA
             if (a->f || a->stage)
                 do_close(a, 0, NULL);
             DrawDibClose(a->dd);
+            CloseHandle(a->wake);
             DeleteCriticalSection(&a->cs);
             HeapFree(GetProcessHeap(), 0, a);
         }

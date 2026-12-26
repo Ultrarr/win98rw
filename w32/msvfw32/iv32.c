@@ -15,12 +15,13 @@
  * blocks. Two buffers hold the pictures; the flags say which one a frame
  * is built in, the other is its reference.
  *
- * Output: the samples doubled to 8 bits and turned to RGB with the BT.601
- * integer formula MPGFILE and the DirectDraw overlays use, each U, V
- * sample covering 4x4 pixels; 8 bits per pixel dithers to our palette.
+ * Output: the samples doubled to 8 bits and turned to RGB (lib/yuvrgb.h),
+ * each U, V sample covering 4x4 pixels; 8 bits per pixel dithers to our
+ * palette.
  * Null frames (a 16-byte header, or no data) repeat the last picture.
  * SPDX-License-Identifier: LGPL-2.1-or-later */
 #include "msvfw.h"
+#include "../lib/yuvrgb.h"
 #include "iv32tab.h"
 
 /* --- the delta tables ---------------------------------------------------- */
@@ -83,6 +84,9 @@ static void build_requant(void)
 
 /* --- state ------------------------------------------------------------------ */
 
+#define MAX_W 640
+#define MAX_H 480
+
 struct plane {
     u8 *buf[2];                  /* each with one line of 40h above the picture */
     u8 *px[2];
@@ -93,8 +97,17 @@ struct cell {
     u8 tree;                     /* 0 = motion tree, 1 = VQ tree */
     const signed char *mv;       /* motion vector (y, x), or NULL = intra */
 };
+/* the palette indices of all lumas with one U and V: a luma plus the
+ * dither's part, in 7-bit steps */
+#define DITHER_MAX 19
+struct tone {
+    u8 made, index[128 + DITHER_MAX];
+};
 struct iv3 {
     struct plane pl[3];
+    struct yuvrgb rgb;           /* how the output is made of the samples */
+    struct tone *tones;          /* the same for 8 bits, by U and V (5 bits each) */
+    struct yuv_part part[(MAX_W + 7) / 8];      /* for the rows being made */
     int w, h;
     int sel;                     /* the buffer of the current picture */
     int have;                    /* a picture was decoded */
@@ -136,7 +149,7 @@ static int alloc_planes(struct iv3 *st, int w, int h)
 {
     w = (w + 1) & ~1;
     h = (h + 1) & ~1;
-    if (w < 16 || w > 640 || h < 16 || h > 480)
+    if (w < 16 || w > MAX_W || h < 16 || h > MAX_H)
         return 0;
     free_planes(st);
     int cw = ((w >> 2) + 3) & ~3, ch = ((h >> 2) + 3) & ~3;
@@ -554,33 +567,76 @@ static int decode_plane(struct iv3 *st, struct plane *pl, const u8 *d, int size,
 
 /* --- output ------------------------------------------------------------------- */
 
+static void started(struct cinst *ci)
+{
+    struct iv3 *st = (struct iv3 *)ci->state;
+    const struct vout *o = &ci->o;
+    yuv_start(&st->rgb, o->bpp == 24 ? YUV_24 : o->bpp == 32 ? YUV_32 : o->r565 ? YUV_565 : YUV_555, 1);
+}
+
+static int level(int c) { return c < 0 ? 0 : c > 255 ? 5 : c * 5 / 255; }
+
+static void make_tone(struct tone *t, int u, int v)
+{
+    int r = yuv_part_of(409, v), g = yuv_part_of(-100, u) + yuv_part_of(-208, v), b = yuv_part_of(516, u);
+    for (int i = 0; i < 128 + DITHER_MAX; i++) {
+        int l = yuv_part_of(298, 2 * i - 16);
+        t->index[i] = (u8)DITHER_INDEX(level(l + r), level(l + g), level(l + b));
+    }
+    t->made = 1;
+}
+
+/* The picture to 8 bits. The dither is the same for red, green and blue, so
+ * it can as well be added to the luma (dither_bias in its steps: 3, 14 and 19,
+ * 8), and the index is one look-up in the table of the block's U and V. */
+static void output8(const struct vout *o, struct iv3 *st, u8 *bits, int w, int h)
+{
+    const struct plane *py = &st->pl[0], *pu = &st->pl[1], *pv = &st->pl[2];
+    const int step = o->topdown ? o->pitch : -o->pitch;
+    if (!st->tones && !(st->tones = mem_alloc(1024 * sizeof(struct tone))))
+        return;
+    for (int y = 0; y < h; y += 4) {
+        const u8 *ys = py->px[st->sel] + y * py->pitch;
+        const u8 *us = pu->px[st->sel] + (y >> 2) * pu->pitch, *vs = pv->px[st->sel] + (y >> 2) * pv->pitch;
+        u8 *d = vrow(o, bits, y);
+        for (int x = 0; x < w; x += 4, ys += 4, d += 4) {
+            unsigned u = *us++ >> 2 & 31, v = *vs++ >> 2 & 31;
+            struct tone *t = &st->tones[u << 5 | v];
+            if (!t->made)
+                make_tone(t, (int)(u * 8 + 4) - 128, (int)(v * 8 + 4) - 128);
+            const u8 *s = ys, *map = t->index;
+            u8 *p = d;
+            for (int r = 0; r < 4 && y + r < h; r += 2) {
+                p[0] = map[s[0] + 3]; p[1] = map[s[1] + 14];
+                p[2] = map[s[2] + 3]; p[3] = map[s[3] + 14];
+                s += py->pitch;
+                p += step;
+                p[0] = map[s[0] + 19]; p[1] = map[s[1] + 8];
+                p[2] = map[s[2] + 19]; p[3] = map[s[3] + 8];
+                s += py->pitch;
+                p += step;
+            }
+        }
+    }
+}
+
 static void output(struct cinst *ci, struct iv3 *st, u8 *bits)
 {
     const struct vout *o = &ci->o;
     const struct plane *py = &st->pl[0], *pu = &st->pl[1], *pv = &st->pl[2];
-    int w = o->w < py->w ? o->w : py->w, h = o->h < py->h ? o->h : py->h;
-    for (int y = 0; y < h; y++) {
-        const u8 *ys = py->px[st->sel] + y * py->pitch;
-        const u8 *us = pu->px[st->sel] + (y >> 2) * pu->pitch, *vs = pv->px[st->sel] + (y >> 2) * pv->pitch;
-        u8 *d = vrow(o, bits, y);
-        for (int x = 0; x < w; x += 4) {
-            int u = ((us[x >> 2] & 0x7F) << 1) - 128, v = ((vs[x >> 2] & 0x7F) << 1) - 128;
-            int rv = 409 * v + 128, gv = -100 * u - 208 * v + 128, bv = 516 * u + 128;
-            for (int k = x; k < x + 4 && k < w; k++) {
-                int l = 298 * (((ys[k] & 0x7F) << 1) - 16);
-                int r = clip8((l + rv) >> 8), g = clip8((l + gv) >> 8), b = clip8((l + bv) >> 8);
-                switch (o->bpp) {
-                case 8: d[k] = (u8)vout_rgb(o, r, g, b, k, y); break;
-                case 16:
-                    ((u16 *)d)[k] = (u16)(o->r565 ? (r >> 3) << 11 | (g >> 2) << 5 | b >> 3
-                                                  : (r >> 3) << 10 | (g >> 3) << 5 | b >> 3);
-                    break;
-                case 24: d[3 * k] = (u8)b; d[3 * k + 1] = (u8)g; d[3 * k + 2] = (u8)r; break;
-                default: ((u32 *)d)[k] = (u32)r << 16 | (u32)g << 8 | (u32)b; break;
-                }
-            }
-        }
+    const int w = imin(o->w, py->w), h = imin(o->h, py->h);
+    if (o->bpp == 8) {
+        output8(o, st, bits, w & ~3, h & ~1);
+        return;
     }
+    for (int y = 0; y < h; y++) {
+        if (!(y & 3))
+            yuv_chroma(&st->rgb, st->part, pu->px[st->sel] + (y >> 2) * pu->pitch, pv->px[st->sel] + (y >> 2) * pv->pitch, w, 2);
+        yuv_luma(&st->rgb, vrow(o, bits, y), py->px[st->sel] + y * py->pitch, st->part, w);
+    }
+#ifdef __MMX__
+    _mm_empty();
+#endif
 }
 
 /* --- the codec ------------------------------------------------------------------ */
@@ -588,8 +644,8 @@ static void output(struct cinst *ci, struct iv3 *st, u8 *bits)
 static int accepts(const BITMAPINFOHEADER *in)
 {
     DWORD f = fcc_lower(in->biCompression);
-    return (f == FCC('i', 'v', '3', '1') || f == FCC('i', 'v', '3', '2')) && in->biWidth >= 16 && in->biWidth <= 640 &&
-           in->biHeight >= 16 && in->biHeight <= 480;
+    return (f == FCC('i', 'v', '3', '1') || f == FCC('i', 'v', '3', '2')) && in->biWidth >= 16 && in->biWidth <= MAX_W &&
+           in->biHeight >= 16 && in->biHeight <= MAX_H;
 }
 static int native_bpp(const BITMAPINFOHEADER *in) { return 24; }
 static u32 outputs(const BITMAPINFOHEADER *in) { return OUTF_ALL; }
@@ -643,9 +699,14 @@ static LRESULT decode(struct cinst *ci, const u8 *src, u32 n, u8 *bits, int key)
     return ICERR_OK;
 }
 
-static void cleanup(struct cinst *ci) { free_planes((struct iv3 *)ci->state); }
+static void cleanup(struct cinst *ci)
+{
+    struct iv3 *st = (struct iv3 *)ci->state;
+    free_planes(st);
+    mem_free(st->tones);
+}
 
 const struct vcodec codec_iv32 = {
     FCC('i', 'v', '3', '2'), "IV32", "Intel Indeo(R) Video R3.2",
-    accepts, native_bpp, outputs, decode, NULL, cleanup, sizeof(struct iv3),
+    accepts, native_bpp, outputs, decode, started, cleanup, sizeof(struct iv3),
 };

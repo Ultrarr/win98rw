@@ -11,8 +11,8 @@ seek back decodes the same picture), inter frames (cells moved by
 motion vectors with mode 0, 10 and 11 deltas, a copied cell, an intra cell
 in an inter frame), a null frame (repeats the picture) and a second intra
 frame. FFmpeg's decoder gives the expected YUV 4:1:0 pictures; they are
-turned into 24-bit BGR DIB rows (bottom up) with the BT.601 integer formula
-the decoder uses. Run by scripts/mkvideo.sh, or alone:
+turned into 24-bit BGR DIB rows (bottom up) with the formula of
+w32/lib/yuvrgb.h. Run by scripts/mkvideo.sh, or alone:
     python3 scripts/mkiv32.py tests/video
 """
 import struct
@@ -226,6 +226,10 @@ def clip(v):
     return 0 if v < 0 else 255 if v > 255 else v
 
 
+def part(k, c):
+    return (k * c + 128) >> 8
+
+
 def bgr_crc(yuv):
     cw, ch = W // 4, H // 4
     Y, U, V = yuv[:W * H], yuv[W * H:W * H + cw * ch], yuv[W * H + cw * ch:]
@@ -235,9 +239,9 @@ def bgr_crc(yuv):
         for x in range(W):
             u = U[(y >> 2) * cw + (x >> 2)] - 128
             v = V[(y >> 2) * cw + (x >> 2)] - 128
-            l = 298 * (Y[y * W + x] - 16)
-            row += bytes((clip((l + 516 * u + 128) >> 8), clip((l - 100 * u - 208 * v + 128) >> 8),
-                          clip((l + 409 * v + 128) >> 8)))
+            l = part(298, Y[y * W + x] - 16)
+            row += bytes((clip(l + part(516, u)), clip(l + part(-100, u) + part(-208, v)),
+                          clip(l + part(409, v))))
         rows.append(bytes(row))
     return zlib.crc32(b''.join(reversed(rows)))
 

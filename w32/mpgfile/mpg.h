@@ -22,6 +22,7 @@
 #endif
 
 #include "../lib/grow.h"
+#include "../lib/yuvrgb.h"
 
 /* ---------------------------------------------------------- bits */
 
@@ -31,11 +32,15 @@ struct bits {
     const u8 *p;
     u32 pos, end;                       /* in bits */
 };
+static inline u32 load_be(const u8 *p)
+{
+    u32 v;
+    __builtin_memcpy(&v, p, 4);
+    return __builtin_bswap32(v);
+}
 static inline u32 bits_peek(const struct bits *b, int n)      /* n <= 25 */
 {
-    const u8 *q = b->p + (b->pos >> 3);
-    u32 v = (u32)q[0] << 24 | (u32)q[1] << 16 | (u32)q[2] << 8 | q[3];
-    return (v << (b->pos & 7)) >> (32 - n);
+    return (load_be(b->p + (b->pos >> 3)) << (b->pos & 7)) >> (32 - n);
 }
 static inline void bits_skip(struct bits *b, int n) { b->pos += (u32)n; }
 static inline u32 bits_get(struct bits *b, int n)
@@ -88,12 +93,17 @@ struct video {
     int fwd_c, bwd_c;                   /* their coded indices */
     int out_c, out_b;                   /* the last B picture decoded: coded index, buffer */
     u8 *data;                           /* one coded picture */
+    struct yuvrgb *rgb;                 /* the conversion to RGB, and a row of its chroma */
+    struct yuv_part *chroma;
 };
 
 /* indexes the video stream; 0 if it has no sequence header */
 int video_index(struct mfile *f);
-/* the frame (display order) as a bottom-up 24-bit DIB of w x h; 0 on error */
-int video_frame(struct mfile *f, u32 frame, u8 *dib);
+/* the frame (display order) as a bottom-up DIB of w x h; 0 on error */
+int video_frame(struct mfile *f, u32 frame, u8 *dib, enum yuv_out out);
+static inline int yuv_bits(enum yuv_out out) { return out == YUV_24 ? 24 : out == YUV_32 ? 32 : 16; }
+/* the bytes of a row of that DIB */
+static inline u32 video_line(const struct video *v, enum yuv_out out) { return ((u32)v->w * (u32)yuv_bits(out) / 8 + 3) & ~3u; }
 void video_free(struct video *v);
 
 /* ---------------------------------------------------------- audio */
@@ -107,7 +117,7 @@ struct audio {
     /* decoding */
     int last;                           /* the frame in pcm, -1 none */
     s16 pcm[1152 * 2];
-    float v[2][1024];                   /* the synthesis filter's state */
+    float v[2][2048];                   /* the synthesis filter's state, twice */
     int voff[2];
     u8 frame[1792];
 };

@@ -136,7 +136,8 @@ static HRESULT WINAPI g_setformat(IGetFrame *i, LPBITMAPINFOHEADER want, LPVOID 
             return AVIERR_BADFORMAT;
     }
     DWORD head = o->biSize + dib_colours(o) * 4;
-    g->out = mem_alloc(head + (bits ? 0 : o->biSizeImage));
+    /* a decompressor's first frame can leave pixels as they were: black */
+    g->out = g->raw ? mem_alloc_raw(head + (bits ? 0 : o->biSizeImage)) : mem_alloc(head + (bits ? 0 : o->biSizeImage));
     if (!g->out)
         return AVIERR_MEMORY;
     memcpy(g->out, o, head);
@@ -175,13 +176,12 @@ static LPVOID WINAPI g_getframe(IGetFrame *i, LONG pos)
     if (c == g->cur)
         return g->out;
     if (g->raw) {
-        u32 n;
         /* an empty chunk repeats the frame before it */
         for (LONG k = c; k >= 0; k--)
             if (s->ck[k].size) {
-                if (!read_chunk(g, k, &n))
+                u32 size = g->out->biSizeImage;
+                if (!avi_read(s->f, s->ck[k].off, g->bits, s->ck[k].size < size ? s->ck[k].size : size))
                     return NULL;
-                memcpy(g->bits, g->chunk, n < g->out->biSizeImage ? n : g->out->biSizeImage);
                 break;
             }
         if (s->npc)

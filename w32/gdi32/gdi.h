@@ -425,7 +425,7 @@ struct gpal {
     int n;
     PALETTEENTRY e[256];
     /* 15-bit colour -> screen index as realized (32 KiB), 4 KiB of "known" bits,
-     * then the last colours of colour tables (PAL_TABLE_LAST, obj.c) */
+     * then the last colours of colour tables and the last table (PAL_TABLE_LAST, struct pal_last, obj.c) */
     u8 *map15, *bg_map15;
     /* pal_place (obj.c): where the entries go in the hardware palette */
     u8 mapped, realized;    /* PAL_FRONT, PAL_BEHIND: where RealizePalette met it last */
@@ -442,6 +442,7 @@ int pal_nostatic(void);         /* SetSystemPaletteUse(SYSPAL_NOSTATIC) is in fo
 u32 pal_screen_index(const struct dc *d, COLORREF c);   /* where c lands with d's palette realized; ~0: no own palette */
 const u8 *pal_cells(const struct dc *d);
 u32 pal_table_index(const struct dc *d, COLORREF c);    /* the same for a colour of a colour table */
+void pal_table_indexes(const struct dc *d, struct surf *src, u32 *map);    /* for all pixels of src */
 int pal_stays(const struct dc *d, u32 *map);         /* what a stretch of such a bitmap onto itself makes of its indexes; 0: nothing */
 void pal_view(const struct dc *d, RGBQUAD *q);        /* the 256 colours of a bitmap like the 8-bit screen in d */
 int pal_colors(const struct dc *d, RGBQUAD *q, int most);     /* how many entries its palette has; into q if there are not more */

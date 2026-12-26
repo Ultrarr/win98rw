@@ -1765,12 +1765,22 @@ static u32 pal_entry(const struct gpal *p, COLORREF c)
 /* The last colours of colour tables and their places: colour | place << 24,
  * each at the hash of its colour. */
 #define PAL_TABLE_LAST 1024
-static u32 table_hash(u32 c) { return (c ^ c >> 7 ^ c >> 14) & (PAL_TABLE_LAST - 1); }
+static u32 table_hash(u32 c) { return c * 0x9E3779B1u >> 22; }
+_Static_assert(PAL_TABLE_LAST == 1 << (32 - 22), "table_hash");
+
+/* The last whole colour table and its places: a video's frames have the same
+ * one again and again. n: 0, none yet. */
+struct pal_last {
+    int n;
+    RGBQUAD c[256];
+    u8 at[256];
+};
+#define PAL_MAPS (32768 + 4096 + PAL_TABLE_LAST * 4)    /* what is before it in a palette's maps */
 
 /* a palette's maps, NULL: no memory */
 static u8 *pal_maps(u8 **map)
 {
-    if (!*map && (*map = mem_alloc(32768 + 4096 + PAL_TABLE_LAST * 4)))
+    if (!*map && (*map = mem_alloc(PAL_MAPS + sizeof(struct pal_last))))
         ((u32 *)(*map + 32768 + 4096))[0] = 1;      /* 0 there would be an answer */
     return *map;
 }
@@ -1829,6 +1839,33 @@ static u32 pal_index(const struct dc *d, COLORREF c, int table)
 
 u32 pal_screen_index(const struct dc *d, COLORREF c) { return pal_index(d, c, 0); }
 u32 pal_table_index(const struct dc *d, COLORREF c) { return pal_index(d, c & 0xFFFFFF, 1); }
+
+/* the same for all pixels of src, a bitmap with a colour table, into map */
+void pal_table_indexes(const struct dc *d, struct surf *src, u32 *map)
+{
+    struct gpal *p = d->pal ? pal(d->pal) : NULL;
+    struct pal_last *l = NULL;
+    const int n = 1 << src->bpp;
+    if (n == 256 && src->npal == 256 && !src->pal_is_screen && p && pal_table_index(d, 0) != ~0u) {
+        /* (the call has put the palette's maps in order) */
+        u8 *maps = pal_behind(d, p) ? p->bg_map15 : p->map15;
+        l = maps ? (struct pal_last *)(maps + PAL_MAPS) : NULL;
+    }
+    if (l && l->n && !memcmp(l->c, src->pal, sizeof l->c)) {
+        for (int i = 0; i < 256; i++)
+            map[i] = l->at[i];
+        return;
+    }
+    for (int i = 0; i < n; i++)
+        map[i] = pal_table_index(d, px_rgb(src, (u32)i));
+    if (l) {
+        l->n = 0;
+        memcpy(l->c, src->pal, sizeof l->c);
+        for (int i = 0; i < 256; i++)
+            l->at[i] = (u8)map[i];
+        l->n = 256;
+    }
+}
 
 static const struct gpal *dc_palette(const struct dc *d)
 {

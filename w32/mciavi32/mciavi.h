@@ -37,7 +37,7 @@ struct avi {
     /* playing */
     volatile DWORD mode;                /* MCI_MODE_STOP, _PLAY, _PAUSE */
     volatile int stop;                  /* asks the player to stop */
-    HANDLE thread;
+    HANDLE thread, wake;                /* the play loop's; set for it to look at mode and stop */
     LONG from, to;
     DWORD flags;                        /* of the play */
     HWND notify;                        /* a notification is owed to it */
@@ -53,6 +53,7 @@ void paint(struct avi *a, HWND w, HDC dc);
 DWORD play_run(struct avi *a);          /* the play loop; returns the notification */
 DWORD WINAPI play_thread(LPVOID p);
 void play_stop(struct avi *a);
+void play_wake(struct avi *a);
 LONG ms_to_frame(struct avi *a, u32 ms);
 u32 frame_to_ms(struct avi *a, LONG k);
 struct mci_string;

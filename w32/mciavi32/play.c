@@ -15,6 +15,15 @@
 LONG ms_to_frame(struct avi *a, u32 ms) { return (LONG)((u64)ms * a->rate / ((u64)a->scale * 1000)); }
 u32 frame_to_ms(struct avi *a, LONG k) { return (u32)((u64)k * a->scale * 1000 / a->rate); }
 
+/* ends the play loop's rest: there is a command */
+void play_wake(struct avi *a) { SetEvent(a->wake); }
+
+static void ask_stop(struct avi *a)
+{
+    a->stop = 1;
+    play_wake(a);
+}
+
 /* ------------------------------------------------------------ windows */
 
 static LRESULT CALLBACK stage_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
@@ -33,7 +42,7 @@ static LRESULT CALLBACK stage_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         return 1;                       /* WM_PAINT covers it all */
     case WM_CLOSE:                      /* closing the window stops the play */
         if (a) {
-            a->stop = 1;
+            ask_stop(a);
             ShowWindow(w, SW_HIDE);
         }
         return 0;
@@ -41,7 +50,7 @@ static LRESULT CALLBACK stage_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
     case WM_LBUTTONDOWN:
     case WM_RBUTTONDOWN:
         if (a && w == a->full)
-            a->stop = 1;
+            ask_stop(a);
         break;
     }
     return DefWindowProcA(w, m, wp, lp);
@@ -305,7 +314,9 @@ fail:
     return 0;
 }
 
-/* keep the buffers full; returns 0 once all is played */
+/* keep the buffers full, one of them a call: reading the sound takes time
+ * (MPEG audio is decoded), the first one is to play at once and the
+ * pictures are not to wait. Returns 0 once all is played. */
 static int snd_feed(struct snd *s, PAVISTREAM as)
 {
     for (int i = 0; i < NBUF; i++) {
@@ -342,6 +353,7 @@ static int snd_feed(struct snd *s, PAVISTREAM as)
             s->queued++;
         else
             h->dwFlags = WHDR_DONE;
+        break;
     }
     return s->queued > 0 || !s->done;
 }
@@ -366,6 +378,14 @@ static void pump_windows(struct avi *a)
             TranslateMessage(&m);
             DispatchMessageA(&m);
         }
+}
+
+/* nothing to do for ms: until a message or a command (wake) */
+static void rest(struct avi *a, DWORD ms)
+{
+    if (a->flags & MCI_WAIT && ms > 20)
+        ms = 20;                        /* the break key ends a wait: it is asked for */
+    MsgWaitForMultipleObjects(1, &a->wake, FALSE, ms, QS_ALLINPUT);
 }
 
 static void full_open(struct avi *a)
@@ -414,7 +434,7 @@ again:
                 if (sound)
                     waveOutPause(s.wo);
             }
-            Sleep(10);
+            rest(a, 100);
             continue;
         }
         if (paused_at) {
@@ -448,7 +468,7 @@ again:
             else if (a->pos < a->to)
                 a->pos = a->to;
             if (playing && !a->stop) {  /* the sound still plays */
-                Sleep(10);
+                rest(a, 20);
                 continue;
             }
             if (repeat && !a->stop) {
@@ -464,13 +484,20 @@ again:
             a->pos = k;
         } else if (k > a->pos) {
             EnterCriticalSection(&a->cs);
-            for (LONG i = a->pos + 1; i < k; i++, a->skipped++)
-                decode(a, i, 0);
+            /* late: the pictures between are not drawn, and those before a key frame not needed */
+            LONG i = a->pos + 1;
+            if (i < k) {
+                LONG key = AVIStreamFindSample(a->vs, a->first + k, FIND_PREV | FIND_KEY) - a->first;
+                a->skipped += k - i;
+                for (i = key > i ? key : i; i < k; i++)
+                    decode(a, i, 0);
+            }
             decode(a, k, 1);
             a->pos = k;
             LeaveCriticalSection(&a->cs);
-        } else {
-            Sleep(5);
+        } else {                        /* until the next frame's time; the sound needs a look now and then */
+            u32 due = frame_to_ms(a, a->pos + 1) + 1;
+            rest(a, due <= now ? 1 : due - now < 50 ? due - now : 50);
         }
     }
     if (sound)
@@ -500,7 +527,7 @@ DWORD WINAPI play_thread(LPVOID p)
 /* stops a play and waits for its thread */
 void play_stop(struct avi *a)
 {
-    a->stop = 1;
+    ask_stop(a);
     if (a->thread) {
         while (WaitForSingleObject(a->thread, 20) == WAIT_TIMEOUT)
             pump_windows(a);

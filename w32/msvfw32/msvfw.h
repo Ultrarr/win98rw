@@ -72,6 +72,19 @@ static inline u8 *vrow(const struct vout *o, u8 *bits, int y)
 {
     return bits + (o->topdown ? y : o->h - 1 - y) * o->pitch;
 }
+/* a dword of pixels, at any address */
+static inline u32 get32(const u8 *p) { u32 v; __builtin_memcpy(&v, p, 4); return v; }
+static inline void put32(u8 *p, u32 v) { __builtin_memcpy(p, &v, 4); }
+#ifdef __MMX__
+#include <mmintrin.h>
+/* a load that stays one: gcc may make it two through the CPU's registers */
+static inline __m64 get_mmx(const void *p)
+{
+    __m64 m;
+    __asm__("movq %1, %0" : "=y"(m) : "m"(*(const __m64 *)p));
+    return m;
+}
+#endif
 /* pixel x of the row p */
 static inline void vput(u8 *p, int bpp, int x, u32 v)
 {
@@ -90,6 +103,9 @@ extern const RGBQUAD dither_pal[256];
 extern const u8 dither_bias[4];
 static inline int dith(int c, int t) { return (c * 5 + t) / 255; }
 #define DITHER_INDEX(r, g, b) (10 + (r) * 36 + (g) * 6 + (b))
+/* what a red, green or blue of c gives the palette index, for all four
+ * places of the dither at once (a byte each, x + 2y): to add up */
+void dither_parts(int c, u32 *r, u32 *g, u32 *b);
 
 /* --- ICM (icm.c) ------------------------------------------------------- */
 struct ic {

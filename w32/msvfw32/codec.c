@@ -44,6 +44,16 @@ DWORD fcc_lower(DWORD f)
     return r;
 }
 
+void dither_parts(int c, u32 *r, u32 *g, u32 *b)
+{
+    u32 d = 0;
+    for (int p = 0; p < 4; p++)
+        d |= (u32)dith(c, dither_bias[p]) << (8 * p);
+    *r = d * 36 + DITHER_INDEX(0, 0, 0) * 0x01010101u;
+    *g = d * 6;
+    *b = d;
+}
+
 u32 vout_rgb(const struct vout *o, int r, int g, int b, int x, int y)
 {
     r = clip8(r); g = clip8(g); b = clip8(b);
