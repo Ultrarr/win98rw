@@ -855,13 +855,11 @@ static int cs_take(LPCRITICAL_SECTION cs)
  * may have ended, or memory with the section in it was written over. */
 #define CS_SLICE 20
 static u32 cs_waiters, wait_count;
-EXPORT VOID WINAPI EnterCriticalSection(LPCRITICAL_SECTION cs)
+static __attribute__((noinline)) void cs_wait(LPCRITICAL_SECTION cs)
 {
-    if (cs_take(cs))
-        return;
     struct thread *me = k32_self();
     u32 no = ++wait_count;
-    do {
+    while (!cs_take(cs)) {
         void *outer = me->cs_wait;      /* a message sent to it is handled in k32_wait */
         me->cs_wait = cs;
         me->wait_no = no;
@@ -869,11 +867,24 @@ EXPORT VOID WINAPI EnterCriticalSection(LPCRITICAL_SECTION cs)
         k32_wait(CS_SLICE, 0);
         cs_waiters--;
         me->cs_wait = outer;
-    } while (!cs_take(cs));
+    }
+}
+
+/* Programs and DLLs call these two thousands of times a second: the usual
+ * case, a free section, is short, the rest is in functions of its own. */
+EXPORT __attribute__((optimize("O2"))) VOID WINAPI EnterCriticalSection(LPCRITICAL_SECTION cs)
+{
+    if (cs->OwningThread) {
+        cs_wait(cs);
+        return;
+    }
+    cs->OwningThread = (HANDLE)k32_self_now()->tid;
+    cs->RecursionCount = 1;
+    cs->LockCount = 0;
 }
 
 /* the first of the threads of the highest priority that wait for cs goes on */
-static void cs_signal(LPCRITICAL_SECTION cs)
+static __attribute__((noinline)) void cs_signal(LPCRITICAL_SECTION cs)
 {
     struct thread *best = NULL;
     for (u32 i = 0; i < threads_top; i++) {
@@ -888,9 +899,9 @@ static void cs_signal(LPCRITICAL_SECTION cs)
 
 EXPORT BOOL WINAPI TryEnterCriticalSection(LPCRITICAL_SECTION cs) { return cs_take(cs); }
 
-EXPORT_TURN VOID WINAPI LeaveCriticalSection(LPCRITICAL_SECTION cs)
+EXPORT_TURN __attribute__((optimize("O2"))) VOID WINAPI LeaveCriticalSection(LPCRITICAL_SECTION cs)
 {
-    if ((DWORD)(u32)cs->OwningThread != k32_self()->tid || cs->RecursionCount <= 0)
+    if ((DWORD)(u32)cs->OwningThread != k32_self_now()->tid || cs->RecursionCount <= 0)
         return;
     cs->LockCount--;
     if (!--cs->RecursionCount) {

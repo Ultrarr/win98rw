@@ -28,6 +28,7 @@
 #define W98RW_WAIT_ABOUT               0x20     /* ECX: the time may be a PIT period late */
 #define W98RW_WAIT_KEYS                0x40     /* ECX: it reads the input queue then, EDX = the next event's number */
 #define W98RW_WAIT_FRONT               0x80     /* ECX: and has the active window */
+#define W98RW_WAIT_INPUT               0x100    /* ECX: the queue's next event wakes it, EDX = its number; bit 0 means nothing then */
 #define W98RW_WAKE                     0x319
 #define W98RW_WAKE_AND_WAIT            0x31A
 #define W98RW_WAKE_AND_SWITCH          0x31B

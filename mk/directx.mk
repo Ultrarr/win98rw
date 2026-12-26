@@ -50,7 +50,9 @@ $(eval $(call system_dll,DSDMO.DLL,0x6B400000,w32/dsdmo/dmo.c w32/lib/com.c w32/
 # DINPUT8.DLL, private to each process at 06D000000h and 06D200000h, both
 # from w32/dinput (DI8BUILD makes the second); on the kernel's input queue
 # (vendor API 410h-413h, kernel/input.c). DITEST.EXE checks them.
-DISRC := $(wildcard w32/dinput/*.c) w32/lib/com.c w32/lib/mini.c w32/lib/vendor.c
+DISRC := $(wildcard w32/dinput/*.c) w32/lib/com.c w32/lib/comreg.c w32/lib/mini.c w32/lib/vendor.c
+# what a game calls several times a frame
+$(foreach d,DINPUT DINPUT8,$(B)/obj/$d/w32/dinput/data.o $(B)/obj/$d/w32/dinput/kbm.o): private PE_EXTRA := -O2
 $(eval $(call system_dll,DINPUT.DLL,0x6D000000,$(DISRC),advapi32 user32,w32/dinput/dinput.def))
 $(eval $(call system_dll,DINPUT8.DLL,0x6D200000,$(DISRC),advapi32 user32,w32/dinput/dinput8.def,-DDI8BUILD))
 
