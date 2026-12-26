@@ -7,12 +7,13 @@
  *     |       state numbers turned into the core's
  *   core (this directory): resources, vertex declarations, state, state
  *     |       blocks, the vertex shader interpreter, clipping
- *   back end (be7.c): DirectDraw 7 surfaces and an IDirect3DDevice7 of
- *           D3DIM.DLL, so all drawing ends up as the same DrawPrimitives2
- *           commands as Direct3D 3-7 and goes to the same drivers
+ *   back end (be7.c, bepixel.c, bepage.c): DirectDraw 7 surfaces and an
+ *           IDirect3DDevice7 of D3DIM.DLL, so all drawing ends up as the
+ *           same DrawPrimitives2 commands as Direct3D 3-7 and goes to the
+ *           same drivers
  *
- * Only be7.c includes the DirectX 7 headers; the front ends include the
- * DirectX 8 or 9 ones. Their types clash, so this header uses neither:
+ * Only the back end includes the DirectX 7 headers; the front ends include
+ * the DirectX 8 or 9 ones. Their types clash, so this header uses neither:
  * states are plain numbers, matrices float[16], lights and materials the
  * shared layout of D3DLIGHT7/8/9 and D3DMATERIAL7/8/9.
  *
@@ -150,9 +151,10 @@ HRESULT be_scene(struct be *b, int begin);
 HRESULT be_validate(struct be *b, DWORD *passes);
 
 /* drawing; pt is a D3DPRIMITIVETYPE, vertices in the FVF layout with the
- * given stride, at most 65535 of them; indices 16-bit */
-HRESULT be_draw(struct be *b, DWORD pt, DWORD fvf, const void *v, DWORD stride, DWORD nv,
-                const WORD *idx, DWORD ni);
+ * given stride, at most 65535 of them; indices 16-bit. tight: the stride is
+ * the size of such a vertex */
+HRESULT be_draw(struct be *b, DWORD pt, DWORD fvf, const void *v, DWORD stride, int tight,
+                DWORD nv, const WORD *idx, DWORD ni);
 /* fixed function ProcessVertices: n vertices of fvf to XYZRHW ones */
 HRESULT be_process(struct be *b, DWORD fvf, const void *v, DWORD stride, DWORD n, DWORD out_fvf, void *out,
                    DWORD out_stride, int lighting);
@@ -191,6 +193,7 @@ struct dc_decl {
     struct dc_elem e[DECL_MAX];
     DWORD fvf;                  /* the same as an FVF in one stream, or 0 */
     DWORD fvf_mask;             /* the FVF it describes as far as fixed function goes */
+    DWORD size;                 /* of a vertex of fvf */
     float defconst[16][4];      /* D3D8 D3DVSD_CONST: constants it loads */
     int nconst, const_base;
     void *obj;                  /* D3D9: its COM object, freed with it */
@@ -203,11 +206,8 @@ void decl_read(const struct dc_elem *e, const BYTE *p, float *out);
 
 /* ----------------------------------------------------------- vertex shaders */
 
-#define VS_TEMPS 32
 #define VS_INPUTS 16
 #define VS_CONSTS 256
-#define VS_OUTS 13               /* oPos, oFog, oPts, oD0, oD1, oT0..7 */
-enum { O_POS, O_FOG, O_PTS, O_D0, O_D1, O_T0 };
 
 struct vs_ins;
 struct dc_vs {
@@ -218,9 +218,16 @@ struct dc_vs {
     struct vs_ins *ins;
     int nins;
     BYTE in_usage[VS_INPUTS], in_index[VS_INPUTS];  /* dcl of vs_2_0; 0xFF none */
-    DWORD out_written;          /* bit per VS_OUTS register */
+    DWORD in_read;              /* bit per input register */
+    DWORD out_written;          /* bit per VS_OUTS register (vs.h) */
+    DWORD out_whole;            /* those that every vertex writes all of */
+    int alone;                  /* its flow depends on the vertex: one at a time */
     int ndef;                   /* constants the shader defines (def), applied before running */
-    struct vs_def { WORD reg; BYTE kind; float v[4]; } *defs;  /* kind 0 float, 1 int, 2 bool */
+    struct vs_def {
+        WORD reg;
+        BYTE kind;              /* 0 float, 1 int, 2 bool */
+        union { float f[4]; int i[4]; } v;
+    } *defs;
     struct dc_decl *decl;       /* D3D8: the declaration it was created with */
     void *obj;                  /* D3D9: its COM object, freed with it */
 };
@@ -234,20 +241,6 @@ struct vs_consts {
     int i[16][4];
     BOOL b[16];
 };
-/* the register file of a running shader: temporaries, inputs, float
- * constants and outputs in one array */
-enum { R_TEMP = 0, R_IN = R_TEMP + VS_TEMPS, R_CONST = R_IN + VS_INPUTS, R_OUT = R_CONST + VS_CONSTS,
-       R_ZERO = R_OUT + VS_OUTS, R_FILE };
-struct vs_regs {
-    float r[R_FILE][4];
-    int a0[4], aL;
-    int ci[16][4];
-    BOOL cb[16];
-};
-/* before a draw: constants (and the shader's def ones) into the file */
-void vs_prepare(const struct dc_vs *vs, const struct vs_consts *c, struct vs_regs *R);
-/* one vertex: inputs in R->r[R_IN..], outputs left in R->r[R_OUT..] */
-void vs_exec(const struct dc_vs *vs, struct vs_regs *R);
 
 /* --------------------------------------------------------------- the core */
 
@@ -279,7 +272,10 @@ struct dc_state {
     DWORD viewport[6];
     float material[17];
     float clip[6][4];
-    struct dc_light { int set, on; float l[26]; } *lights;  /* D3DLIGHT7 layout = 26 DWORDs */
+    struct dc_light {
+        BYTE set, on, changed;          /* changed: not sent yet */
+        float l[26];                    /* D3DLIGHT7 layout */
+    } *lights;
     int nlights;
     void *vb[DC_STREAMS];       /* front end objects */
     DWORD stride[DC_STREAMS], soffset[DC_STREAMS], sfreq[DC_STREAMS];
@@ -325,29 +321,52 @@ struct dc_cursor {
     int w, h, hot_x, hot_y, x, y, visible;
 };
 
+/* what of the state the back end was not told yet (sync.c) */
+struct dc_changes {
+    DWORD what;                 /* CH_*: which of the masks below are not empty */
+    DWORD rs[DC_RS / 32], tss[DC_STAGES], samp[DC_STAGES];     /* bits by number */
+    DWORD tex, transform, clip;
+};
+enum { CH_RS = 1, CH_STAGES = 2, CH_TEX = 4, CH_TRANSFORM = 8, CH_CLIP = 0x10, CH_VIEWPORT = 0x20, CH_MATERIAL = 0x40,
+       CH_LIGHTS = 0x80, CH_ALL = 0xFF };
+
+/* what the back end has, in its numbers: a state that was changed and
+ * changed back between two draws is not sent */
+struct dc_sent {
+    int none;                   /* a new device: it has nothing yet */
+    DWORD rs[153];
+    DWORD tss[DC_STAGES][25];
+    be_surf *tex[DC_STAGES];
+};
+
+struct vs_run;                  /* vs.h: the registers of a running shader */
+
 struct dc_dev {
     struct be *be;
     const struct dc_ops *ops;
     int ver;                    /* 8 or 9 */
     struct be_params params;
     struct dc_state st;
+    struct dc_changes changes;
+    struct dc_sent sent;
     struct dc_block *recording, *blocks;
     DWORD next_block;
     int in_scene, swvp;
-    /* what the back end has, to send only changes */
-    be_surf *be_tex[DC_STAGES];
-    struct dc_decl fvf_decl;    /* the declaration of st.fvf */
-    /* the vertex shader path: buffers reused between draws */
-    float (*vout)[VS_OUTS][4];
-    DWORD vout_max;
-    BYTE *tl;
-    DWORD tl_max;
-    WORD *idx;                  /* the indices of the draw, 16-bit */
+    struct dc_decl fvf_decl;    /* the declaration of an FVF: st.fvf's once a draw needed it */
+    WORD *idx;                  /* the indices of the draw, from the first vertex on */
     DWORD idx_max;
-    WORD *tlidx;                /* those of the clipped primitives */
-    DWORD tlidx_max;
     BYTE *conv;                 /* converted vertices for the fixed function path */
     DWORD conv_max;
+    /* the vertex shader path (shade.c) */
+    struct vs_run *run;
+    BYTE *tl;                   /* what goes to the back end */
+    DWORD tl_max;
+    WORD *tlidx;                /* the indices when something was clipped */
+    DWORD tlidx_max;
+    WORD *codes;                /* which planes each vertex is outside of */
+    DWORD codes_max;
+    float *raw;                 /* clip space vertices, for the clipped primitives */
+    DWORD raw_max;
     struct dc_cursor cursor;
     struct dc_palettes *palettes;
 };
@@ -359,9 +378,44 @@ void dc_move_cursor(struct dc_dev *d, int x, int y);
 BOOL dc_show_cursor(struct dc_dev *d, BOOL show);
 HRESULT dc_present(struct dc_dev *d, const RECT *src, const RECT *dst, HWND w);
 void dc_defaults(struct dc_dev *d);                 /* states after CreateDevice and Reset */
-void dc_set_rs(struct dc_dev *d, DWORD s, DWORD v);
-void dc_set_tss(struct dc_dev *d, DWORD stage, DWORD t, DWORD v);
-void dc_set_samp(struct dc_dev *d, DWORD stage, DWORD t, DWORD v);
+void dc_free_palettes(struct dc_dev *d);
+
+/* A scene sets thousands of these, most to what they are already. The
+ * caller has checked the numbers. */
+void dc_record_rs(struct dc_dev *d, DWORD s, DWORD v);
+void dc_record_tss(struct dc_dev *d, DWORD stage, DWORD t, DWORD v);
+void dc_record_samp(struct dc_dev *d, DWORD stage, DWORD t, DWORD v);
+#define TSS_BIT(t) (1u << ((t) & 31))    /* in a mask; 32 takes bit 0, which no state has */
+static inline void dc_set_rs(struct dc_dev *d, DWORD s, DWORD v)
+{
+    if (d->recording) {
+        dc_record_rs(d, s, v);
+    } else if (d->st.rs[s] != v) {
+        d->st.rs[s] = v;
+        d->changes.rs[s / 32] |= 1u << (s % 32);
+        d->changes.what |= CH_RS;
+    }
+}
+static inline void dc_set_tss(struct dc_dev *d, DWORD stage, DWORD t, DWORD v)
+{
+    if (d->recording) {
+        dc_record_tss(d, stage, t, v);
+    } else if (d->st.tss[stage][t] != v) {
+        d->st.tss[stage][t] = v;
+        d->changes.tss[stage] |= TSS_BIT(t);
+        d->changes.what |= CH_STAGES;
+    }
+}
+static inline void dc_set_samp(struct dc_dev *d, DWORD stage, DWORD t, DWORD v)
+{
+    if (d->recording) {
+        dc_record_samp(d, stage, t, v);
+    } else if (d->st.samp[stage][t] != v) {
+        d->st.samp[stage][t] = v;
+        d->changes.samp[stage] |= 1u << t;
+        d->changes.what |= CH_STAGES;
+    }
+}
 void dc_set_transform(struct dc_dev *d, DWORD which, const float *m);   /* DCT_* */
 enum { DCT_WORLD0 = 0, DCT_WORLD3 = 3, DCT_VIEW = 4, DCT_PROJ = 5, DCT_TEX0 = 8 };
 const float *dc_get_transform(struct dc_dev *d, DWORD which);
@@ -413,6 +467,12 @@ void dc_block_apply(struct dc_dev *d, struct dc_block *b);
 void dc_block_free(struct dc_dev *d, struct dc_block *b);
 HRESULT dc_begin_block(struct dc_dev *d);
 struct dc_block *dc_end_block(struct dc_dev *d);
+
+/* what needs the state in the back end first */
+HRESULT dc_clear(struct dc_dev *d, DWORD n, const RECT *r, DWORD flags, DWORD color, float z, DWORD stencil);
+HRESULT dc_validate(struct dc_dev *d, DWORD *passes);
+/* the textures alone, so that those no longer set give their memory back */
+void dc_send_textures(struct dc_dev *d);
 
 /* drawing: user pointer or the stream sources */
 HRESULT dc_draw(struct dc_dev *d, DWORD pt, DWORD start, DWORD count);

@@ -239,6 +239,7 @@ HRESULT surf_create(struct dev *d, DWORD w, DWORD h, DWORD fmt, int kind, DWORD 
     if (depth != (kind == BE_DEPTH) || (kind == BE_TARGET && !(f->flags & FI_TARGET)))
         return D3DERR_INVALIDCALL;
     HRESULT hr;
+    dc_send_textures(&d->dc);
     be_surf *bs = be_surf_create(d->dc.be, w, h, fmt, kind, 1, &hr);
     if (!bs)
         return dc_create_result(hr);
@@ -338,6 +339,7 @@ static HRESULT build_texture(struct dev *d, UINT w, UINT h, UINT levels, DWORD u
         levels = full;
 
     HRESULT hr;
+    dc_send_textures(&d->dc);
     be_surf *level = be_surf_create(d->dc.be, w, h, fmt, target ? BE_TEXTURE_RT : BE_TEXTURE, (int)levels, &hr);
     if (!level)
         return hr == DC_OUTOFMEMORY ? E_OUTOFMEMORY : D3DERR_OUTOFVIDEOMEMORY;

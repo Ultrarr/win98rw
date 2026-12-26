@@ -302,7 +302,7 @@ static HRESULT WINAPI Clear(DeviceIface *This, DWORD n, const D3DRECT *r, DWORD 
             return D3DERR_INVALIDCALL;
         n = 0;                       /* D3D9 clears the whole viewport */
     }
-    return dc_hr(be_clear(d->dc.be, n, (const RECT *)r, f, c, z, s));
+    return dc_hr(dc_clear(&d->dc, n, (const RECT *)r, f, c, z, s));
 }
 
 /* D3D transform state numbers to the core's */
@@ -472,7 +472,7 @@ static HRESULT WINAPI ValidateDevice(DeviceIface *This, DWORD *n)
 {
     if (!n)
         return D3DERR_INVALIDCALL;
-    HRESULT hr = be_validate(DEV(This)->dc.be, n);
+    HRESULT hr = dc_validate(&DEV(This)->dc, n);
     return SUCCEEDED(hr) ? D3D_OK : hr;
 }
 
