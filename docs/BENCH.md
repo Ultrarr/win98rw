@@ -6064,6 +6064,41 @@ The block found is the same as before. [WNDGAP](testing/win32.md#pauses-in-windo
 
 The other 25 operations are level with main. A `HeapFree` costs about 6 µs more on this 486, for keeping the eight places right.
 
+### Many blocks in a heap
+
+3DMark2000's town (Game 2) holds thousands of blocks and takes and gives back a few hundred for each frame. A free block low in the
+heap brought the start of the search back, and the next request walked over every block in use again: 58 blocks for each of
+65,536 calls, 90 in the worst stretch, nearly each header a cache miss. How long that took depended on where the blocks
+happened to lie, so a program could change its speed with the display driver.
+
+Each arena now knows, for every 8 KiB of it, the first block and a size that no free block there exceeds
+([mem.c](../w32/kernel32/mem.c)). `HeapAlloc` passes the parts that cannot have the size without touching their blocks. It
+still takes the first block that fits, so every block gets the address it got before: old programs that use a block they
+have freed keep working. Arenas over 4 MiB, which a single large block can make, have larger parts, 512 at most.
+
+3DMark2000 1.1 in 86Box (Pentium MMX 233, Rage Pro PCI, 640×480×16, `CPU=pmmx`), frames a second from the times of the page changes,
+one run each; the Rage driver is [ours](https://github.com/Ultrarr/ati-m1-new-win98):
+
+| Test | ATI's driver, main | Now | Rage driver, main | Now |
+|---|---:|---:|---:|---:|
+| Game 1, low detail | 17.42 | 17.50 | 20.26 | 20.26 |
+| Game 1, medium | 10.06 | 10.04 | 11.73 | 11.71 |
+| Game 1, high | 3.25 | 3.24 | 4.12 | 4.12 |
+| Game 2, low detail | 17.26 | 19.71 | 18.17 | 20.79 |
+| Game 2, medium | 7.39 | 8.80 | 7.43 | 8.49 |
+| Game 2, high | 4.20 | 4.56 | 4.21 | 4.60 |
+
+Game 2 still varies by a few percent with what ran before it: started first, its medium test gives 8.62 and 8.79 (main: 5.76 and 5.95).
+
+- **Same addresses.** The old and the new source, built for the host with arena headers of one size, gave the same addresses
+  in 45 runs of 80,000 random calls (7, 300 and 5000 blocks, three mixes of sizes, up to 28 arenas), with `HeapValidate` every
+  1009 calls.
+- **Cost.** An arena's header takes 6 bytes more for each part, 800 bytes in the usual 1 MiB. With few blocks,
+  [WNDGAP](testing/win32.md#pauses-in-window-operations) (486 with 20 MiB, `-icount shift=5`) takes 0.5% longer in the sum of its
+  43 operations, 7787 ms (7752). Those that do little else than allocate take a few ms more: 1000 strings into a list 363 ms (357),
+  100 controls 78 (74), `kids-loop-200` 75 (69).
+- **Tests.** `test-kernel32` on the 486 and the Pentium MMX build, and with `K32_HEAPCHECK`. W32TEST 156 also checks the order.
+
 ### DrawText black text
 
 A profile (`qprof`) of the two operations that were still slower than on SE gave 52% to the loop that draws the

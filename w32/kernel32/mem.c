@@ -501,8 +501,17 @@ static SIZE_T query(struct proc *who, LPCVOID a, PMEMORY_BASIC_INFORMATION mi, S
  * bytes at the start of its body are committed. */
 struct blk { u32 size; u32 used; struct blk *next, *prev; };  /* size without header */
 /* One header per reservation, independent of the block links. Keep the
- * committed prefix so a heap walk never has to probe reserved pages. */
-struct arena { u32 handle, size, have; struct heap *owner; };
+ * committed prefix so a heap walk never has to probe reserved pages.
+ *
+ * An arena is searched in chunks (our sizes): where the first block that
+ * starts in each is, and a size in 16 bytes that no free block starting
+ * there exceeds. HeapAlloc passes the chunks that cannot have what it needs
+ * without reading the headers of the blocks in use there, and still finds
+ * the first block that fits. Both tables follow the header, which is `head`
+ * bytes with them. */
+#define CHUNK_SHIFT 13                  /* 8 KiB */
+#define CHUNKS 512                      /* at most: a larger arena has larger chunks */
+struct arena { u32 handle, size, have; struct heap *owner; u32 head, chunks, shift; struct blk **first; u16 *most; };
 /* The sizes HeapAlloc's search has a start of its own for: a small hole
  * near the front must not keep every larger request walking from there. */
 #define FITS 8
@@ -536,10 +545,45 @@ static u32 heap_mem(u32 flags, u32 len, u32 *h, int reserve)
     return reserve ? dpmi_reserve(0, len, h) : dpmi_alloc(0, len, h);
 }
 
+static u32 chunk_of(const struct arena *a, const struct blk *b)
+{
+    return ((u32)b - (u32)a) >> a->shift;
+}
+static u32 in_16s(u32 n) { return n >> 4 < 0xFFFF ? n >> 4 : 0xFFFF; }
+
+/* a free block starts at b, or has grown there */
+static void chunk_free(struct arena *a, struct blk *b)
+{
+    u32 c = chunk_of(a, b), n = in_16s(b->size);
+    if (!a->first[c] || a->first[c] > b)
+        a->first[c] = b;
+    if (a->most[c] < n)
+        a->most[c] = (u16)n;
+}
+
+/* the block at b became part of the one before it; next follows it in the list */
+static void chunk_gone(struct arena *a, const struct blk *b, struct blk *next)
+{
+    u32 c = chunk_of(a, b);
+    if (a->first[c] != b)
+        return;
+    if (next && (u32)next - (u32)a < a->size && chunk_of(a, next) == c) {
+        a->first[c] = next;
+    } else {
+        a->first[c] = NULL;
+        a->most[c] = 0;
+    }
+}
+
 static struct blk *arena_new(struct heap *hp, u32 need)
 {
-    u32 required = sizeof(struct arena) + sizeof(struct blk) * 2 + need;
+    u32 required = sizeof(struct arena) + CHUNKS * 6 + 16 + sizeof(struct blk) * 2 + need;
     u32 len = required > ARENA ? (required + 0xFFFF) & ~0xFFFFu : ARENA;
+    u32 shift = CHUNK_SHIFT;
+    while ((len - 1) >> shift >= CHUNKS)
+        shift++;
+    u32 chunks = ((len - 1) >> shift) + 1;
+    u32 head = (sizeof(struct arena) + chunks * 6 + 15) & ~15u;
     if (hp->narenas >= HEAP_ARENAS)
         return NULL;
     u32 h, a = heap_mem(hp->flags, len, &h, 1);
@@ -557,16 +601,26 @@ static struct blk *arena_new(struct heap *hp, u32 need)
         return NULL;
     }
     struct arena *ar = (struct arena *)a;
-    *ar = (struct arena){ h, len, have, hp };
+    memset(ar, 0, head);
+    ar->handle = h;
+    ar->size = len;
+    ar->have = have;
+    ar->owner = hp;
+    ar->head = head;
+    ar->chunks = chunks;
+    ar->shift = shift;
+    ar->first = (struct blk **)(ar + 1);
+    ar->most = (u16 *)(ar->first + chunks);
     hp->arenas[hp->narenas++] = ar;
-    struct blk *b = (struct blk *)(ar + 1);
-    b->size = len - sizeof *ar - sizeof *b;
-    b->used = BLK_FREE | (have - sizeof *ar - sizeof *b);
+    struct blk *b = (struct blk *)(a + head);
+    b->size = len - head - sizeof *b;
+    b->used = BLK_FREE | (have - head - sizeof *b);
     b->prev = NULL;
     b->next = hp->first;          /* arenas are not merged with each other */
     if (hp->first)
         hp->first->prev = b;
     hp->first = b;
+    chunk_free(ar, b);
     for (int i = 0; i < FITS; i++)
         hp->ff[i] = b;            /* a free block at the head, larger than any fit_size */
     return b;
@@ -581,7 +635,7 @@ static struct arena *arena_of(const struct heap *hp, const struct blk *b)
     for (u32 i = hp->narenas; i; i--) {
         struct arena *a = hp->arenas[i - 1];
         u32 off = (u32)b - (u32)a;
-        if (off >= sizeof *a && off < a->have && a->have - off >= sizeof *b)
+        if (off >= a->head && off < a->have && a->have - off >= sizeof *b)
             return a->owner == hp ? a : NULL;
     }
     return NULL;
@@ -761,6 +815,65 @@ static int blk_before(const struct heap *hp, const struct arena *a, const struct
     return 1;                           /* a place in no arena is stale */
 }
 
+/* HeapAlloc's way through the chunks */
+struct walk {
+    struct arena *a;                    /* NULL: b is in none (a damaged heap) */
+    u32 c, from, len;                   /* the chunk and its addresses */
+    u32 most;                           /* of the free blocks in it so far, in 16 bytes */
+};
+
+/* the walk leaves its chunk at the end: what is free there is known now */
+static void walk_leave(struct walk *w)
+{
+    if (w->a)
+        w->a->most[w->c] = (u16)w->most;
+}
+
+/* The walk comes to b in another chunk. The block to go on with: b, or the
+ * first one of the next chunk that may have `need` bytes free. *hint gets
+ * the first place that may have `least` (see ff), if it is passed. */
+static struct blk *walk_enter(struct heap *hp, struct walk *w, struct blk *b, u32 need, u32 least, struct blk **hint)
+{
+    int began = !w->len;                /* b follows the block the search began with */
+    u32 most = w->most;                 /* and that one has this free */
+    walk_leave(w);
+    w->most = 0;
+    w->from = (u32)b;
+    w->len = 0;
+    struct arena *a = w->a = arena_of(hp, b);
+    if (!a)
+        return b;
+    u32 c = chunk_of(a, b);
+    need = in_16s(need);
+    least = in_16s(least);
+    while (a->most[c] < need) {
+        if (*hint == NULL && a->most[c] >= least)
+            *hint = b;
+        do {
+            if (++c < a->chunks)
+                continue;
+            u32 i = hp->narenas;        /* the next arena in the list is the one made before */
+            while (i && hp->arenas[i - 1] != a)
+                i--;
+            if (i < 2) {
+                w->a = NULL;
+                return NULL;
+            }
+            a = hp->arenas[i - 2];
+            c = 0;
+        } while (!a->first[c]);
+        b = a->first[c];
+    }
+    w->a = a;
+    w->c = c;
+    w->from = (u32)a + (c << a->shift);
+    w->len = 1u << a->shift;
+    /* what is before the search's start is in use or smaller than `least` */
+    if (began && b != a->first[c])
+        w->most = most > least ? most : least;
+    return b;
+}
+
 /* What can take longer than a thread's turn, 1 MiB and more, for the
  * program's own calls (open): in the code the timer may interrupt (k32.h) */
 OPEN_CODE void mem_fill_open(void *d, u32 v, u32 n)
@@ -839,8 +952,17 @@ static void *heap_get(struct heap *hp, DWORD flags, SIZE_T n, u32 keep, int open
     int fit = fit_of(need);
     const struct blk *made = NULL;      /* the block of an arena made for this call */
     for (int pass = 0; pass < 2; pass++) {
-        int seen_free = 0;
-        for (struct blk *b = fit_start(hp, fit); b; b = b->next) {
+        struct blk *hint = NULL;        /* every block before it is in use or smaller than fit_size[fit] */
+        struct walk w = { 0 };
+        struct blk *start = fit_start(hp, fit);     /* often the one: no need of the chunks */
+        for (struct blk *b = start; b; b = b->next) {
+            if (b != start && (u32)b - w.from >= w.len) {
+                b = walk_enter(hp, &w, b, need, fit_size[fit], &hint);
+                if (hint)
+                    hp->ff[fit] = hint;
+                if (!b)
+                    break;
+            }
             /* a block list that loops (a program wrote over a header):
              * say so and fail, rather than spin in here for ever */
             if (++steps == 2000000) {
@@ -849,12 +971,14 @@ static void *heap_get(struct heap *hp, DWORD flags, SIZE_T n, u32 keep, int open
                     (u32)b);
                 break;
             }
-            if (!blk_free(b) || b->size < fit_size[fit])
+            if (!blk_free(b))
                 continue;
-            if (!seen_free) {
-                seen_free = 1;
-                hp->ff[fit] = b;        /* every block before it is in use or smaller */
-            }
+            if (w.most < in_16s(b->size))
+                w.most = in_16s(b->size);
+            if (b->size < fit_size[fit])
+                continue;
+            if (!hint)
+                hp->ff[fit] = hint = b;
             if (b->size < need)
                 continue;
             int split = b->size >= need + sizeof *b + 32;
@@ -890,6 +1014,9 @@ static void *heap_get(struct heap *hp, DWORD flags, SIZE_T n, u32 keep, int open
                     b->next->prev = r;
                 b->next = r;
                 b->size = need;
+                struct arena *a = arena_of(hp, r);
+                if (a)
+                    chunk_free(a, r);
             }
             heap_used(b, n);
             if (clear > b->size)
@@ -898,6 +1025,7 @@ static void *heap_get(struct heap *hp, DWORD flags, SIZE_T n, u32 keep, int open
                 FILL(open, (u8 *)(b + 1) + keep, 0, clear - keep);
             return b + 1;
         }
+        walk_leave(&w);
         if (pass || steps >= 2000000 || !(made = arena_new(hp, need)))
             break;
     }
@@ -929,9 +1057,9 @@ static int heap_block(const struct heap *hp, const struct blk *b)
             return 0;
     } else if (b->next && !arena_of(hp, b->next))
         return 0;
-    if (off > sizeof *a) {
+    if (off > a->head) {
         u32 poff = (u32)b->prev - (u32)a;
-        if ((poff & 15) || poff < sizeof *a || poff > off - sizeof *b ||
+        if ((poff & 15) || poff < a->head || poff > off - sizeof *b ||
             b->prev->size != off - poff - sizeof *b)
             return 0;
     } else if (b == hp->first ? b->prev != NULL : !arena_of(hp, b->prev))
@@ -961,6 +1089,7 @@ EXPORT BOOL WINAPI HeapFree(HANDLE h, DWORD flags, LPVOID p)
 #endif
     b->used = BLK_FREE | b->size;       /* its body stays committed */
     struct heap *hp = (struct heap *)h;
+    struct arena *a = arena_of(hp, b);
     struct blk *was = b, *gone = NULL;
     /* merge with free neighbours that are adjacent in memory */
     if (b->next && blk_free(b->next) && (u8 *)(b + 1) + b->size == (u8 *)b->next) {
@@ -971,6 +1100,7 @@ EXPORT BOOL WINAPI HeapFree(HANDLE h, DWORD flags, LPVOID p)
         b->next = n->next;
         if (n->next)
             n->next->prev = b;
+        chunk_gone(a, n, n->next);
 #ifdef K32_HEAPCHECK
         {
             u32 nh = blk_have(n);
@@ -986,14 +1116,15 @@ EXPORT BOOL WINAPI HeapFree(HANDLE h, DWORD flags, LPVOID p)
         pv->next = b->next;
         if (b->next)
             b->next->prev = pv;
+        chunk_gone(a, b, b->next);
 #ifdef K32_HEAPCHECK
         memset((u8 *)b, 0xFE, sizeof *b + 8);
 #endif
         b = pv;
     }
+    chunk_free(a, b);
     /* the searches' starts stay in the list and before every free block
      * they are for */
-    const struct arena *a = arena_of(hp, b);
     for (int i = 0; i < FITS; i++) {
         struct blk *f = hp->ff[i];
         if (f && (f == was || f == gone || (b->size >= fit_size[i] && blk_before(hp, a, b, f))))
@@ -1061,14 +1192,23 @@ EXPORT BOOL WINAPI HeapValidate(HANDLE h, DWORD f, LPCVOID p)
     for (u32 i = hp->narenas; i; i--) {
         const struct arena *a = hp->arenas[i - 1];
         if (!a || a->owner != hp || a->have < ARENA_FIRST || a->have > a->size ||
-            a->size < ARENA || (a->size & 0xFFFF) || (u32)a + a->size < (u32)a)
+            a->size < ARENA || (a->size & 0xFFFF) || (u32)a + a->size < (u32)a ||
+            a->shift > 31 || a->chunks != ((a->size - 1) >> a->shift) + 1 ||
+            a->head != ((sizeof *a + a->chunks * 6 + 15) & ~15u) ||
+            a->first != (struct blk **)(a + 1) || a->most != (u16 *)(a->first + a->chunks))
             return FALSE;
-        u32 off = sizeof *a;
+        u32 off = a->head, c = 0;     /* the first chunk no block was seen in yet */
         while (off < a->size) {
             if (off > a->have - sizeof(struct blk))
                 return FALSE;
             const struct blk *b = (const struct blk *)((u32)a + off);
             if ((prev ? prev->next : hp->first) != b || b->prev != prev)
+                return FALSE;
+            u32 at = chunk_of(a, b);
+            while (c < at)
+                if (a->first[c++])
+                    return FALSE;
+            if (c == at && a->first[c++] != b)
                 return FALSE;
             off += sizeof *b;
             if (!b->size || (b->size & 15) || b->size > a->size - off)
@@ -1078,7 +1218,8 @@ EXPORT BOOL WINAPI HeapValidate(HANDLE h, DWORD f, LPCVOID p)
             if (blk_free(b)) {
                 u32 have = a->have - off;
                 u32 fits = (2u << fit_of(b->size)) - 1;
-                if ((hints & fits) != fits || blk_have(b) != (have < b->size ? have : b->size))
+                if (a->most[at] < in_16s(b->size) ||
+                    (hints & fits) != fits || blk_have(b) != (have < b->size ? have : b->size))
                     return FALSE;
             } else {
                 if (!b->used || b->used > b->size || b->size > a->have - off)
@@ -1089,6 +1230,9 @@ EXPORT BOOL WINAPI HeapValidate(HANDLE h, DWORD f, LPCVOID p)
             prev = b;
             off += b->size;
         }
+        while (c < a->chunks)
+            if (a->first[c++])
+                return FALSE;
     }
     return found && hints == (1u << FITS) - 1 && !(prev ? prev->next : hp->first);
 }

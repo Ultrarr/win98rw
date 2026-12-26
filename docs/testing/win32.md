@@ -855,13 +855,16 @@ W32TEST 111–117 exercises empty heaps, partially committed arenas,
 allocations in multiple arenas, a different heap's handle, a freed
 block, coalescing and the shared heap. `HeapValidate(h, 0, NULL)` walks
 the blocks in arena order and checks their sizes, links and the places
-where first-fit searches start, one for each of eight sizes. With a pointer it also checks that the
+where first-fit searches start, one for each of eight sizes, and what each
+chunk of an arena (8 KiB, or 1/512 of one over 4 MiB) says about its first block and its free ones. With a pointer it also checks that the
 address starts a live block in that heap. The normal build can check
 the layout this way. Finding writes into a freed block's body needs the
 diagnostic build below.
 
 W32TEST 156 makes and frees 12000 blocks of up to 4 KiB in two arenas and
-checks their contents, and the layout every 50 steps.
+checks their contents, and the layout every 50 steps. It then frees two of
+4000 blocks at a time: HeapAlloc has to give them back at their addresses,
+the first one first, as programs that use a freed block expect.
 
 W32TEST 149 puts two DWORD-aligned allocations on a fresh heap.
 The normal allocator keeps one zero DWORD after the rounded payload,

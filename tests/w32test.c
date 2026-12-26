@@ -204,6 +204,27 @@ static void heap_mix_test(void)
         fail(156, "destroy a mixed heap");
 }
 
+/* HeapAlloc takes the first block that fits, however many are in use before
+ * it (all in one arena here). Programs that use a block they have freed
+ * count on its address. */
+static void heap_first_fit_test(void)
+{
+    static BYTE *p[4000];
+    HANDLE h = HeapCreate(0, 0, 0);
+    for (int i = 0; i < 4000; i++)
+        if (!h || !(p[i] = HeapAlloc(h, 0, 40 + i % 3 * 100)))
+            fail(156, "a heap of many blocks");
+    for (int i = 3900; i > 0; i -= 700) {      /* the last hole made is the first one */
+        BYTE *was = p[i];
+        DWORD n = 40 + i % 3 * 100;
+        if (!HeapFree(h, 0, was) || !HeapFree(h, 0, p[i + 90]) || !HeapValidate(h, 0, NULL) ||
+            HeapAlloc(h, 0, n) != was || HeapAlloc(h, 0, n) != p[i + 90] || !HeapValidate(h, 0, NULL))
+            fail(156, "HeapAlloc passed the first block that fits");
+    }
+    if (!HeapDestroy(h))
+        fail(156, "destroy a heap of many blocks");
+}
+
 static void delete_on_close_test(void)
 {
     HANDLE me = GetCurrentProcess(), copy, last;
@@ -2529,6 +2550,7 @@ void __stdcall start(void)
     heap_padding_test();
     heap_zero_test();
     heap_mix_test();
+    heap_first_fit_test();
 
     /* VirtualAlloc: reserve, then commit inside */
     char *v = VirtualAlloc(NULL, 0x100000, MEM_RESERVE, PAGE_READWRITE);
