@@ -83,7 +83,7 @@ Keep these results separate from the earlier benchmark tables.
 | ID | State | Next result |
 |---|---|---|
 | J01 | Done ([#666](https://github.com/Ultrarr/win98rw/pull/666)) | The [simple installer](../SETUP.md) from a CD or a USB stick: copies the system to a formatted FAT16 or FAT32 partition, shows and keeps what it replaces, makes the disk start, finds drivers when the medium has the pack. Checked by `make test-setup` in QEMU and on three Award BIOSes in 86Box. |
-| J03 | Done (#PRNUM) | [CompactFlash and other ATA cards in a PCMCIA socket](../cleanroom/pccard.md) are disks that come and go while the system runs. Checked on two controllers in [86Box](../testing/pccard.md); the first run on a Libretto is still to come. No interface for Windows 98's own PC Card drivers and no CardBus, by decision. |
+| J03 | Done ([#842](https://github.com/Ultrarr/win98rw/pull/842)) | [CompactFlash and other ATA cards in a PCMCIA socket](../cleanroom/pccard.md) are disks that come and go while the system runs. Checked on two controllers in [86Box](../testing/pccard.md); the first run on a Libretto is still to come. No interface for Windows 98's own PC Card drivers and no CardBus, by decision. |
 | J02 | Not started, needs a decision | The full installer: partitioning, formatting, a choice of components, an update that keeps the registry and the settings. |
 
 Use copies of virtual disks. Exercise early boot failure reporting,
