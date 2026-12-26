@@ -194,7 +194,7 @@ static void cbq_run(struct cbq *c)
 static DWORD WINAPI cb_thread(LPVOID arg)
 {
     struct cbq *c = arg;
-    static DWORD (WINAPI *wait)(DWORD);
+    static DWORD (WINAPI *wait)(DWORD, DWORD, DWORD);
     if (!wait)
         wait = (void *)kernel32("W98RW_WaitMessage");
     for (;;) {
@@ -208,7 +208,7 @@ static DWORD WINAPI cb_thread(LPVOID arg)
          * the timeout at the latest */
         if (c->head == c->tail) {
             if (wait)
-                wait(ms);
+                wait(ms, 0, 0);
             else
                 Sleep(1);
         }

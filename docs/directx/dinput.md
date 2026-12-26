@@ -59,7 +59,7 @@ number, so a reader that is up to date needs no call:
   device alone and also backs off on an incomplete reply. On a free
   port the kernel starts its driver with the auxiliary port on, defaults
   (`F6h`), the IntelliMouse knock (sample rates 200, 100, 80, then the ID
-  must be 3) for a wheel, 100 samples a second, stream mode (`F4h`). The
+  must be 3) for a wheel, 100 samples a second (Windows 98 SE sets 200), stream mode (`F4h`). The
   kernel takes IRQ 12 (the line never reaches a VM, like the IRQs of
   `kdrv.c`), assembles 3- or 4-byte packets (resynchronising on bit 3 of
   the first byte and after 40 ms of silence), and turns each into one

@@ -689,6 +689,8 @@ int dpmi_trap(struct regs *r);              /* fault/INT from a ring 3 client */
 int dpmi_thread_call(struct regs *r);       /* the same, first of all: a thread waits or wakes one */
 void dpmi_kernel_fault(struct regs *r, u32 cr2, u32 err, u32 keip);    /* see cpu.c */
 int dpmi_irq(struct regs *r, u8 vec);       /* IRQ while the client runs */
+void dpmi_input(void);                              /* a key or the mouse: wakes the thread that looks for it */
+void dpmi_input_turn(struct regs *r);               /* after its interrupt: that thread runs, if it may */
 void dpmi_preempt(struct regs *r, u32 now);          /* timer: switch client threads */
 int dpmi_ret_trap(struct regs *r);                  /* a debug exception: 1 it was the scheduler's breakpoint */
 void dpmi_kernel_tick(void);                        /* ... it came while the kernel waited for the disk */
@@ -873,6 +875,7 @@ void input_timer(void);                     /* from IRQ 0 */
 extern int input_cad_armed;                 /* a Win32 thread waits for Ctrl+Alt+Del */
 int input_irq12(void);                      /* 1 if the kernel's mouse driver took it */
 int input_mouse_on(void);
+u32 input_next(void);
 int cm_io_in_use(u32 port);                 /* cmnode.c: somebody has this port */
 u32 cm_irqs_in_use(void);                   /* bit n: IRQ n is somebody's, shared or not */
 u16 kdrv_lines(void);                       /* the IRQs ring-3 drivers took */

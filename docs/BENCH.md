@@ -5422,6 +5422,30 @@ ran, average (and longest). Before the return: how many of the 12 were answered 
   80 boots without a crash; Wine's user32 and kernel32 thread tests as on main.
 - **Left.** A thread of a lower priority next to a busy one still waited for up to 2 s, and a new thread started after 9 ms on average, on SE after 4. Done since, see the next section.
 
+### Input next to a busy program
+
+A thread that waits in `GetMessage` got a key or a mouse event only when the quantum of a busy program of its priority ended, up to two quanta later.
+Windows 98 SE lets it run at once. 86Box, Pentium MMX 200, Rage Pro PCI, 640x480x16 at 60 Hz, 26 December 2026. Both systems use
+SE's inbox ATIR3 driver; main is `dc0fd553`. From the key or the movement until the middle of the screen shows the answer, 40 inputs each, average ms:
+
+| A window that waits for input | Main | Now | SE |
+|---|---:|---:|---:|
+| key, next to a program that computes | 24.9 | 9.4 | 12.7 |
+| mouse, next to a program that computes | 31.6 | 15.0 | 14.7 |
+| key, nothing else runs | not measured | 9.7 | 9.1 |
+| mouse, nothing else runs | not measured | 14.4 | 14.7 |
+
+- **The rule.** The kernel's input queue wakes one thread that waits to look at it (vendor API 318h, ECX bit 6), the active window's first (bit 7), under
+  [the rules for signals](#answering-a-busy-program). It reads all events and hands on what is not its own. The switch is made at the end of the interrupt.
+  Port 60h to program: 0.2 ms in the median for keys, at most 1.1 in one run and 20.2 in another (main 16.1 and 39.5, SE 0.2 and 19.4).
+- **No lost event.** The waiting thread passes the number of the event it wants next. One that came between its look and its wait ends the wait.
+- **The mouse** stays at 100 packets a second, a decision; SE sets 200. A movement reaches the driver after 5 ms in the median, on SE after 2.6 to 3.0. With 200 here
+  the two mouse rows were 12.0 and 13.9. Waiting threads now wake once a packet and not at each of its bytes, 100 times a second instead of 300.
+- **Unchanged** on the 486 with 20 MiB: SIGNALS (7 runs of each build), LAPPROBE's wake-up (117 us), and the shares of 67 CPUSHARE cases, which differ by 0.9 points on average and 5 at most from main.
+- **Compare with one display driver.** With ATI's BASE driver the refresh rate here is 67.4 Hz and `GetFlipStatus` says at once that the
+  front page's flip is done; with ATIR3 it is 59.9 Hz and the call waits 15 ms. Both hold for SE and win98rw alike.
+- Emulator only. Scripts: win98helpers `templates/cloud86box/latency`.
+
 ### Below a busy program
 
 A thread of a lower priority than a busy one ran once in 2 s. On Windows 98 SE it mostly runs within 30 ms after its wait, and when it computes it gets a

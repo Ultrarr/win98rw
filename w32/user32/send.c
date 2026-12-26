@@ -419,7 +419,7 @@ int xsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, UINT f, UINT ms, LRESULT 
     /* straight to the receiver and, with its answer, straight back */
     show_cursor();
     for (int first = 1; x->state != X_DONE; first = 0) {
-        if (first ? sys.sendwait(x->to, step) : sys.wait(step))
+        if (first ? sys.sendwait(x->to, step) : sys.wait(step, 0, 0))
             display_poll();
         take_sent();                /* messages sent to us meanwhile */
         if (limited && x->state != X_DONE && xtoo_long(tid, f, ms, start)) {

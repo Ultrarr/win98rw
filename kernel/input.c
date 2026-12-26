@@ -103,6 +103,7 @@ static void push(u8 type, u8 code, s32 dx, s32 dy, s32 dz)
     next_seq++;
     sched_hint.input = next_seq;    /* readers look here before they call 411h */
     wake_input_waiters();           /* USB mice come without an interrupt */
+    dpmi_input();                   /* one of them need not wait for its turn */
 }
 
 static void key(u8 code, int down)
@@ -280,7 +281,7 @@ static int mouse_start(void)
         wheel = read_byte(1, 50) == 3;
     pktlen = wheel ? 4 : 3;
     aux_cmd(0xF3);
-    aux_cmd(100);
+    aux_cmd(100);                   /* Windows 98 sets 200: twice the interrupts for 2.5 ms */
     npkt = 0;
     if (!aux_cmd(0xF4) || !set_cb((u8)((cb & ~0x20) | 0x02))) {
         set_cb(saved_cb);
@@ -334,6 +335,9 @@ static void packet(void)
 }
 
 int input_mouse_on(void) { return mouse_on; }
+
+/* the number that the next event will get (411h) */
+u32 input_next(void) { return next_seq; }
 
 /* IRQ 12 with the kernel's driver on: 1 (the IRQ is ours) */
 int input_irq12(void)

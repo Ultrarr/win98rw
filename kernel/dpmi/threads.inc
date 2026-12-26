@@ -516,6 +516,55 @@ static void ct_signal(u32 i)
     sched_hint.turn = H->ct_cur + 1;
 }
 
+/* input.c: a key or a mouse event is in the queue. One thread that waits to
+ * look there (USER32's GetMessage) goes on as if another had signalled it:
+ * a program that computes with the same priority does not hold it up until
+ * its quantum ends, as on Windows 98. That with the active window comes
+ * first, since most input is its own; what is not, it hands on (319h). The
+ * others see irq_events when their turn comes. The CPU changes hands at the
+ * end of the interrupt (dpmi_input_turn), of the system call or at a tick. */
+static u8 input_turn;
+
+void dpmi_input(void)
+{
+    struct ct *best = NULL, *cur = &host0.cts[host0.ct_cur];
+    if (!host0.active)
+        return;
+    for (struct ct *t = host0.cts; t < host0.cts + host0.ct_top; t++)
+        if (t->wake_keys && (!best || t->wake_keys > best->wake_keys) &&
+            (t->state == CT_WAIT || (t->state == CT_RUN && t->fresh && t->woke == 2)))
+            best = t;
+    if (!best)
+        return;
+    if (best->state == CT_WAIT) {
+        best->state = CT_RUN;
+        best->fresh = 1;
+        best->woke = 2;
+        if (best != cur)
+            best->regs.eax = 2;
+    }
+    if (best == cur || cur->state != CT_RUN)
+        return;
+    best->ask = 1;
+    if (!best->wake_no) {
+        if (!++host0.nsignals)
+            host0.nsignals = 1;
+        best->wake_no = host0.nsignals;
+    }
+    if (best->prio >= cur->prio)
+        input_turn = 1;
+}
+
+/* cpu.c, at the end of an interrupt, and where a call into DOS or the BIOS
+ * is over (the BIOS reads the key): as a tick, for that thread */
+void dpmi_input_turn(struct regs *r)
+{
+    if (!input_turn)
+        return;
+    input_turn = 0;
+    dpmi_preempt(r, vtd_ms_seen());
+}
+
 static void ct_wake_all(struct dpmi_host *h)
 {
     for (u32 i = 0; i < h->ct_top; i++)
@@ -776,8 +825,9 @@ int dpmi_open_step(struct regs *r)
  * time came or a thread signalled it (ask), as Windows 98 does with nearly
  * all: while it has not run more than its share (ct_ahead), and for a
  * signal once in CT_AGAIN ms, or a program that posts 300 messages in a row would change
- * threads 300 times (SE handles one meanwhile). Input and a wake of
- * everybody do not count: many threads wait for those. */
+ * threads 300 times (SE handles one meanwhile). Input counts as a signal
+ * for one thread (dpmi_input); other interrupts and a wake of everybody do
+ * not count: many threads wait for those. */
 static struct ct *ct_early(u32 now)
 {
     struct ct *base = H->cts, *end = base + H->ct_top, *cur = base + H->ct_cur, *best = NULL;
@@ -979,6 +1029,10 @@ static void ct_trap_over(struct regs *r)
 {
     if (!thread_open(r))
         return;
+    if (input_turn) {
+        dpmi_input_turn(r);
+        return;
+    }
     u32 now = vtd_ms_seen();
     if (now - H->ct_since < CT_QUANTUM)
         return;

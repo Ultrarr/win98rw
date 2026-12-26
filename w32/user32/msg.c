@@ -411,6 +411,17 @@ void yield(void)
     take_sent();
 }
 
+/* sys.wait for a thread that then calls input_poll: a key or the mouse
+ * wakes one of these at once, the active window's first (dpmi_input in
+ * kernel/dpmi/threads.inc) */
+static DWORD wait_input(DWORD ms)
+{
+    DWORD how = kin_keys > 0 || mouse_kernel ? W98RW_WAIT_KEYS : 0;
+    if (how && active_w && active_w->tid == MET())
+        how |= W98RW_WAIT_FRONT;
+    return sys.wait(ms, how, mouse_seq);
+}
+
 /* nothing to do: wait until something happens for this thread, its
  * next timer, an animated pointer's next step or, to be
  * safe, a second. Another thread wakes
@@ -433,7 +444,7 @@ static void wait_for_message(void)
             if (left < (int)ms)
                 ms = left > 0 ? (DWORD)left : 0;
         }
-    if (!ms || sys.wait(ms))
+    if (!ms || wait_input(ms))
         display_poll();
     take_sent();
 }
@@ -698,7 +709,7 @@ static DWORD msgwait(DWORD n, const HANDLE *h, BOOL all, DWORD ms, DWORD mask, D
         if (n)
             r = WaitForMultipleObjects(n, h, all, step);
         else
-            sys.wait(step);
+            wait_input(step);
         sys.quiet(was);
         if (r != WAIT_TIMEOUT)
             return r;
@@ -779,7 +790,7 @@ EXPORT DWORD WINAPI WaitForInputIdle(HANDLE h, DWORD ms)
         int left = ms == INFINITE ? 100 : (int)(end - GetTickCount());
         if (left <= 0)
             return WAIT_TIMEOUT;
-        sys.wait((DWORD)imin(left, 100));
+        sys.wait((DWORD)imin(left, 100), 0, 0);
         take_sent();
     }
 }

@@ -73,6 +73,7 @@ struct ctx {
 struct ct {
     u8 state, fpu_valid;
     u8 wake_input;                  /* CT_WAIT: a hardware interrupt wakes it */
+    u8 wake_keys;                   /* it waits to look at the kernel's input queue (318h ECX bit 6), 2: with the active window (bit 7) */
     u8 woke;                        /* 0: woken by a thread, 2: by time or an interrupt */
     u8 wake_cad;                    /* CT_WAIT: Ctrl+Alt+Del wakes it (318h ECX bit 2) */
     u32 cad_seen;                   /* then: sched_hint.cad when it began to wait */
