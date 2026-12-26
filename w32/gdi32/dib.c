@@ -549,8 +549,7 @@ static int convert_rows(const struct dc *d, struct surf *dst, int dy0, struct su
                    : src->bpp == dst->bpp && src->gmask == dst->gmask;
     int own = d && !same && dst->bpp == 8 && dst->pal_is_screen && pal_screen_index(d, 0) != ~0u;
     if (pal && own)
-        for (int i = 0; i < 1 << src->bpp; i++)
-            map[i] = pal_table_index(d, px_rgb(src, (u32)i));
+        pal_table_indexes(d, src, map);
     else if (pal && !same)
         pal_map(dst, src, map);
     else if (pal)
