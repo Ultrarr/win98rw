@@ -43,8 +43,8 @@ static void tl_setup(struct dc_dev *d, struct tl_out *t)
     const DWORD *vp = d->st.viewport;
     t->vw = (float)vp[2] * 0.5f;
     t->vh = (float)vp[3] * 0.5f;
-    t->vx = (float)vp[0] + t->vw;
-    t->vy = (float)vp[1] + t->vh;
+    t->vx = (float)vp[0];
+    t->vy = (float)vp[1];
     t->vz0 = as_f(vp[4]);
     t->vz1 = as_f(vp[5]) - t->vz0;
     t->written = d->st.vs->out_written;
@@ -68,8 +68,10 @@ static void project(const struct tl_out *t, const float *from, int vstep, int rs
         float *f = (float *)to;
         float rhw = p[3] != 0 ? 1.0f / p[3] : 1.0f;
         f[3] = rhw;
-        f[0] = p[0] * rhw * t->vw + t->vx;
-        f[1] = t->vy - p[1] * rhw * t->vh;
+        /* from the left and the top: the last digits differ from those from
+         * the centre, and a point can be a pixel off what SE draws */
+        f[0] = (1.0f + p[0] * rhw) * t->vw + t->vx;
+        f[1] = (1.0f - p[1] * rhw) * t->vh + t->vy;
         f[2] = p[2] * rhw * t->vz1 + t->vz0;
     }
     p = from + O_D0 * rstep;
@@ -471,6 +473,23 @@ static void one_by_one(struct shade *h, DWORD pt, const WORD *idx, DWORD count)
     flush(h);
 }
 
+/* the points in view one after the other, without indices */
+static HRESULT points(struct shade *h, const WORD *idx, DWORD count)
+{
+    struct dc_dev *d = h->d;
+    const DWORD stride = h->t.stride;
+    DWORD n = 0;
+    if (!grow((void **)&d->tl, &d->tl_max, (h->nv + count) * stride, 1, h->nv * stride))
+        return DC_OUTOFMEMORY;
+    BYTE *seen = d->tl + h->nv * stride;
+    for (DWORD i = 0; i < count; i++) {
+        DWORD v = idx ? idx[i] : i;
+        if (!d->codes[v])
+            memcpy(seen + n++ * stride, d->tl + v * stride, stride);
+    }
+    return n ? be_draw(d->be, 1, h->t.fvf, seen, stride, 1, n, NULL, 0) : DC_OK;
+}
+
 /* ---------------------------------------------------------------- the calls */
 
 static HRESULT shade(struct shade *h, DWORD pt, const WORD *idx, DWORD ni)
@@ -501,12 +520,14 @@ static HRESULT shade(struct shade *h, DWORD pt, const WORD *idx, DWORD ni)
         /* no primitive uses those outside, but the back end looks at them */
         for (int i = 0; i < n; i++)
             if (d->codes[v + (DWORD)i])
-                vs_copy(d->tl + (v + (DWORD)i) * stride, (const float[4]){ h->t.vx, h->t.vy, h->t.vz0, 1 });
+                vs_copy(d->tl + (v + (DWORD)i) * stride, (const float[4]){ h->t.vx + h->t.vw, h->t.vy + h->t.vh, h->t.vz0, 1 });
     }
     if (all)
         return DC_OK;                   /* nothing to see */
     if (!any)
         return be_draw(d->be, pt, h->t.fvf, d->tl, stride, 1, nv, idx, ni);
+    if (pt == 1)
+        return points(h, idx, idx ? ni : nv);
     one_by_one(h, pt, idx, idx ? ni : nv);
     return h->hr;
 }
