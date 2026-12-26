@@ -1071,9 +1071,8 @@ HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, struct vsrc *s, DWORD n
         light = d->rs[D3DRENDERSTATE_LIGHTING] != 0;
     else
         light = (s->fvf & D3DFVF_NORMAL) && !(flags & D3DDP_DONOTLIGHT);
-    if (geom_transform(d, s, 0, nv, d->tl, d->clipc) && !(flags & D3DDP_DONOTCLIP))
+    if (geom_draw(d, s, nv, light, flags & D3DDP_DONOTCLIP) && !(flags & D3DDP_DONOTCLIP))
         return D3D_OK;                              /* all outside one plane */
-    geom_shade(d, s, 0, nv, d->tl, light);
     if (flags & D3DDP_DONOTCLIP || !d->rs[D3DRENDERSTATE_CLIPPING])
         memset(d->clipc, 0, nv * sizeof *d->clipc);
     int all_ = (d->drv->caps.dwFVFCaps & D3DFVFCAPS_DONOTSTRIPELEMENTS) != 0;

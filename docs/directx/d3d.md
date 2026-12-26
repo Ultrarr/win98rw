@@ -58,7 +58,7 @@ DrawPrimitives2, and observed behaviour. No Microsoft code was looked at
   |          (d3d.c, device.c, draw.c, block.c, vbuf.c, old.c,
   |           objects.c, texture.c, exec.c)
  core: states, translating old states to DX7 (state.c), geometry
-  |    (geom.c, light.c), drawing (pipe.c), DP2 commands (cmd.c)
+  |    (geom.c, light.c, sse.c), drawing (pipe.c), DP2 commands (cmd.c)
   |  D3DHAL_DRAWPRIMITIVES2DATA: D3DDP2OP_* commands + TL vertices
  driver (struct d3d_driver): D3DDEVICEDESC7 and DDK callbacks
   |  ContextCreate/Destroy, DrawPrimitives2, ValidateTextureStageState,
@@ -244,21 +244,36 @@ there):
 - Matrices are row-major, as in D3D: `clip = v · World · View · Proj ·
   F`, where F converts the DX3/5 viewport (`D3DVIEWPORT` with a scale or
   `D3DVIEWPORT2` with a clip rectangle) into a common form.
-- Lighting in camera space, normals through the inverse transposed
-  matrix. Up to 8 lights in one pass, with no limit on how many are
-  enabled (`dwMaxActiveLights` = 8 in the caps).
-- The usual vertex (one world matrix, linear fog by depth, texture
-  coordinates as given) has its own loops. `shade_far` takes directional
-  lights: they are turned back by the normals'
-  matrix once, and for highlights the viewer too, so that no normal goes through it, and a matrix that only
-  turns and scales evenly leaves one division and root for the length of a normal
-  that is not 1. `shade_near` takes point lights, and highlights where the matrix also skews. It works out neither the direction to a point light
-  nor the half vector but only the products that the colour needs, and takes
-  `1/x`, `1/√x` and `x^p` from tables, right to five digits: a colour differs
-  from the exact one by at most 1, for about one vertex in 50,000. Lights
-  with an ambient part that are not directional, spot lights, blended
-  vertices, generated coordinates and other fog go through `shade_any`,
-  the exact way.
+- Up to 8 lights in one pass, with no limit on how many are enabled
+  (`dwMaxActiveLights` = 8 in the caps).
+- A draw goes through in parts of 64 vertices: positions and clip codes
+  (`geom_transform`), then colours, fog and the other coordinates
+  (`geom_shade`), so that the second step finds the vertices in the
+  processor's cache. While all vertices so far are outside one plane, the
+  light waits; if that stays so, there is none.
+- Positions keep Windows 98 SE's order of steps, in single precision: the last
+  digits decide about edges (D3DPROBE). While the FPU divides by w, the clip
+  test and the copies of texture coordinates and unlit colours (`CARRY_*`) are made.
+- A world and view matrix that only turns, moves and scales evenly leaves
+  angles as they are. The lights and the viewer are then brought to the
+  model (`lights_turn`), and no vertex and no normal goes through a matrix for
+  the light; a new world matrix costs that once. Directional lights without
+  highlights and `NORMALIZENORMALS` go with any matrix. For other matrices, blended
+  vertices and generated coordinates the vertices are brought to camera space
+  first, 32 at a time, and take the same loops.
+- The material and the 255 steps of a colour are multiplied into the lights'
+  colours once (`lights_colour`), also for a vertex's own diffuse colour
+  (`tint` 1). With other sources from the vertex (`tint` 2) the products are
+  made for each vertex. The second colour as the specular source, the
+  default of DirectX 7, only counts while there are highlights.
+- `light_far` takes directional lights, `light_high` those with highlights;
+  other lights go one after the other through 32 vertices (`struct lit`).
+  `1/x` and `1/√x` come from a table and one step of Newton's method, `x^p` from a table for each
+  power (`struct gloss`), looked up by the square of x, which needs no root.
+- With SSE (`sse.c`: Pentium III on, when the system keeps its registers)
+  positions, lights and linear fog are worked out for four vertices at a time, by the same steps.
+  The positions have the same bits. Draws of fewer than four vertices, a
+  clip volume with a side inside the viewport, and `tint` 2 take the x87 loops.
 - Clipping: exact in z (near and far planes), in x and y with a guard
   band: a triangle is clipped only if it goes far outside the viewport
   (the rasterizer accepts coordinates up to ±8192); the rasterizer cuts
@@ -574,26 +589,30 @@ DrawPrimitives2 driver, ATIR3 (SE's own) one for execute buffers.
 | 7 DrawIndexed TL 4v 2 tri | 1,869 | 1,843 | 1,918 | 1,943 |
 | 7 state + DrawIndexed 2 tri | 2,499 | 2,511 | 3,908 | 4,453 |
 | 7 texture + DrawIndexed 2 tri | 2,857 | 2,886 | 4,122 | 4,608 |
-| 7 Draw LVERTEX fan 4 | 2,426 | 2,936 | 3,148 | 3,098 |
-| 7 Draw LVERTEX 100 tri | 115,468 | 93,152 | 137,589 | 116,212 |
-| 7 Draw VERTEX dir light 100 tri | 167,693 | 105,042 | 193,272 | 122,433 |
-| 7 Draw VERTEX point light 100 tri | 239,069 | 207,636 | 264,436 | 225,707 |
-| 7 Draw VERTEX specular 100 tri | 169,158 | 219,567 | 191,921 | 269,738 |
-| 7 DrawIndexedVB LVERTEX 20 tri | 25,502 | 22,105 | 29,733 | 24,845 |
-| 7 ProcessVertices 300 | 79,852 | 84,024 | 79,832 | 84,504 |
+| 7 Draw LVERTEX fan 4 | 2,426 | 2,573 | 3,148 | 3,098 |
+| 7 Draw LVERTEX 100 tri | 115,468 | 71,876 | 137,589 | 116,212 |
+| 7 Draw VERTEX dir light 100 tri | 167,693 | 84,195 | 193,272 | 122,433 |
+| 7 Draw VERTEX point light 100 tri | 239,069 | 138,128 | 264,436 | 225,707 |
+| 7 Draw VERTEX specular 100 tri | 169,158 | 176,571 | 191,921 | 269,738 |
+| 7 DrawIndexedVB LVERTEX 20 tri | 25,502 | 17,552 | 29,733 | 24,845 |
+| 7 ProcessVertices 300 | 79,852 | 61,321 | 79,832 | 84,504 |
 | 6 Draw TL fan 4 | 2,139 | 1,580 | 2,276 | 1,808 |
 | 5 handle + Draw TL fan 4 | 2,908 | 2,463 | 4,147 | 4,323 |
 | 3 Execute 2 tri | 3,153 | 2,345 | 3,226 | 2,162 |
 | 3 Execute 60 tri | 34,548 | 31,424 | 40,989 | 38,970 |
 | 3 Execute 30 x state, 2 tri | 73,920 | 83,563 | 95,628 | 110,157 |
 
+The transformation and lighting rows with BASE are from after the rewrite
+[below](#transformation-and-lighting); those with ATIR3 are from before it.
+
 80 calls were compared. Of those not in the table 20 points (13,518 to
 11,197 with BASE), setting the same texture handle again (102 to 62) and a
 texture's `Lock` (936 to 750, DDRAW's) are slower than SE's, the rest is as
 fast or faster. The largest gaps left: a new texture (two questions to
-DDRAW), a new state between small draws, a small lit draw with BASE, a depth clear with ATIR3
-(a `Blt` in DDRAW), and directional lights with highlights for a viewer
-nearby.
+DDRAW), a new state between small draws, four untransformed vertices with BASE
+(6 % slower), a depth clear with ATIR3 (a `Blt` in DDRAW), and directional
+lights with highlights for a viewer nearby (4 % slower, when every vertex is in
+the highlight).
 
 What made the difference:
 
@@ -613,13 +632,47 @@ What made the difference:
 The program and the scripts: win98helpers
 `templates/cloud86box/d3dgames/speed`.
 
+### Transformation and lighting
+
+Processor cycles for a vertex, in a draw of 64 in the cache: 86Box, Pentium
+MMX 200, 26 December 2026. Before: `geom.c` and `light.c` of commit 558128f.
+
+| Vertices | before | now |
+|---|---|---|
+| lit by the program | 170 | 127 |
+| the same with linear fog | 243 | 162 |
+| 1 directional light | 318 | 215 |
+| 3 directional lights | 406 | 292 |
+| 1 directional light, a diffuse colour in the vertex | 498 | 247 |
+| 1 directional light, colours from the vertex (DirectX 7's defaults) | 527 | 240 |
+| the same with highlights, viewer nearby | 517 | 375 |
+| 1 point light | 505 | 338 |
+| 3 point lights | 720 | 529 |
+| 1 point light with highlights | 714 | 576 |
+| 1 spot light | 704 | 350 |
+
+The two versions were compared in 44 scenes of about 9,650 vertices each. Positions,
+clip codes and coordinates are the same to the last bit, with x87 and with
+SSE. Colours differ by 1 of 255 in 277 vertices of the 425,000 (264 with SSE),
+nearly all of them with highlights. All 6,757 lines of D3DPROBE `/P` through the
+Rage Pro's driver are the same.
+
+86Box has no Pentium III. On the server processor that ran the comparison the SSE
+loops took a third of the cycles of the old x87 code for positions, and between a
+third and a sixth for the usual lights. Not measured on a real Pentium III.
+
+86Box does not count whole-number instructions as time in which a division goes
+on, as a Pentium does. In a copy with that corrected the vertex with one
+directional light took 199 cycles.
+
 ## Debugging
 
 - `W98RW_D3DTRACE=1`: D3DIM log to the debug console (object and device
   creation, DrawPrimitives2 errors).
 - `W98RW_D3DSPAN=generic`: only the generic pixel loop (to compare with
   the specialised ones; CI runs D3DTEST twice).
-- `W98RW_D3DCPU=486|pentium`: pretend to be another processor.
+- `W98RW_D3DCPU=486|pentium|mmx`: pretend to be another processor (`mmx`: no
+  SSE).
 
 ## Test
 
