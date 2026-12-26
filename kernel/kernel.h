@@ -560,6 +560,8 @@ void vtd_resync(void);                      /* program the PIT again */
 extern u32 vtd_tick_counts;                 /* PIT counts the IRQ 0 that came stands for */
 u32 vtd_period_counts(void);                /* how exact VxDs' time-outs are, in PIT counts */
 void vtd_arm(void);                         /* the next IRQ 0, for time-outs that changed */
+int vtd_far(void);                          /* it may be too far off for a waiting thread */
+void vtd_want(void);                        /* one waits: reads the clock and arms */
 void vtd_irq0_end(void);                    /* the same at the end of IRQ 0 */
 extern u8 vtd_hold;                         /* vtd_arm does nothing now */
 u32 vtd_ms(void);                           /* milliseconds since boot */
@@ -691,6 +693,7 @@ void dpmi_kernel_fault(struct regs *r, u32 cr2, u32 err, u32 keip);    /* see cp
 int dpmi_irq(struct regs *r, u8 vec);       /* IRQ while the client runs */
 void dpmi_input(void);                              /* a key or the mouse: wakes the thread that looks for it */
 void dpmi_input_turn(struct regs *r);               /* after its interrupt: that thread runs, if it may */
+int dpmi_tick_due(u32 *due);                        /* when the timer has to come for a thread */
 void dpmi_preempt(struct regs *r, u32 now);          /* timer: switch client threads */
 int dpmi_ret_trap(struct regs *r);                  /* a debug exception: 1 it was the scheduler's breakpoint */
 void dpmi_kernel_tick(void);                        /* ... it came while the kernel waited for the disk */
