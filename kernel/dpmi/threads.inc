@@ -1040,12 +1040,11 @@ static int ct_would_run(const struct ct *t, u32 now)
                                     (t->wake_input && t->wake_irqs != irq_events)));
 }
 
-/* whether a thread would run now if the current one could be switched */
+/* whether a thread would run now if the current one, which owes a turn
+ * (ct_owes), could be switched */
 static int ct_wanted(u32 now)
 {
     u32 cp = H->cts[H->ct_cur].prio;
-    if (!ct_owes(now))
-        return 0;
     for (u32 i = 0; i < H->ct_top; i++) {
         const struct ct *t = &H->cts[i];
         if (i != H->ct_cur && (t->prio >= cp || now - t->ran_ms >= CT_STARVED || ct_low_may(t, cp, now)) &&
@@ -1160,9 +1159,10 @@ void dpmi_preempt(struct regs *r, u32 now)
     }
 #endif
     if (!ct_open(eip)) {
-        if (sched_hint.turn != H->ct_cur + 1 && ct_owes(now))
+        if (ct_owes(now)) {
             sched_hint.turn = H->ct_cur + 1;
-        ret_arm(r, now);
+            ret_arm(r, now);
+        }
         return;
     }
     int n = ct_turn(now);

@@ -87,16 +87,6 @@ void mat_identity(D3DMATRIX *m)
     m->_11 = m->_22 = m->_33 = m->_44 = 1;
 }
 
-void mat_mul(D3DMATRIX *d, const D3DMATRIX *a, const D3DMATRIX *b)
-{
-    const float (*x)[4] = (const float (*)[4])a, (*y)[4] = (const float (*)[4])b;
-    float r[4][4];
-    for (int i = 0; i < 4; i++)
-        for (int j = 0; j < 4; j++)
-            r[i][j] = x[i][0] * y[0][j] + x[i][1] * y[1][j] + x[i][2] * y[2][j] + x[i][3] * y[3][j];
-    memcpy(d, r, sizeof r);
-}
-
 /* the inverse transpose of the upper 3x3 (row vectors: n' = n * M^-T is
  * what keeps normals perpendicular); 0 if singular */
 int mat_invert3(float o[3][3], const D3DMATRIX *mm)

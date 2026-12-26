@@ -531,7 +531,7 @@ void usb_tick_(void)
             poll(&usb_hcs[h]);
     usbhid_tick();
     usbser_tick();
-    u32 now = vtd_ms();
+    u32 now = vtd_ms_seen();        /* IRQ 0 has just read it */
     if (now - last_scan < 250)
         return;
     last_scan = now;

@@ -182,6 +182,7 @@ const struct d3d_driver *hal_driver(void)
         c->dwTextureOpCaps = D3DTEXOPCAPS_DISABLE | D3DTEXOPCAPS_SELECTARG1 | D3DTEXOPCAPS_MODULATE | D3DTEXOPCAPS_BLENDTEXTUREALPHA;
         if (c->dpcTriCaps.dwTextureBlendCaps & D3DPTBLENDCAPS_ADD)
             c->dwTextureOpCaps |= D3DTEXOPCAPS_ADD;
+        n.batches = !dp1;
         hw = n;
         return &hw;
     }
@@ -202,7 +203,7 @@ const struct d3d_driver *hal_driver(void)
     const DDHAL_DDSURFACECALLBACKS *sc = h->lpDDSurfaceCallbacks;
     key_told = sc && (sc->dwFlags & 0x40) ? sc->SetColorKey : NULL;     /* DDHAL_SURFCB32_SETCOLORKEY */
     c->dwDevCaps |= D3DDEVCAPS_DRAWPRIMITIVES2;
-    n.native = 1;
+    n.native = n.batches = 1;
     n.far_is_far = ndepths != 0;
     n.ContextCreate = cb.ContextCreate;
     n.ContextDestroy = cb.ContextDestroy;
@@ -579,6 +580,8 @@ static int same_key(LPDDRAWI_DDRAWSURFACE_LCL a, LPDDRAWI_DDRAWSURFACE_LCL b)
 /* a handle means another surface from now on */
 void hal_handles_moved(void) { round++; }
 
+DWORD hal_textures_now(void) { return dd_changes->textures + round; }      /* neither ever goes down */
+
 void hal_next_draw(void)
 {
     tick++;
@@ -820,12 +823,14 @@ void hal_mark(struct device *d)
     pipe_wait(d);
 }
 
-int hal_in_batch(LPDDRAWI_DDRAWSURFACE_LCL l)
+int hal_in_batch(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL l)
 {
     /* a level of a mipmap: the top one has the handle */
     for (int i = 0; i < LEVELS && (l->ddsCaps.dwCaps & DDSCAPS_MIPMAP) && l->lpAttachListFrom &&
                     l->lpAttachListFrom->lpAttached; i++)
         l = l->lpAttachListFrom->lpAttached;
+    if (d->legacy)
+        return legacy_uses(d, l);
     DWORD h = l->lpSurfMore->dwSurfaceHandle;
     if (h && h <= ntold && told[h - 1].lcl == l)
         return told[h - 1].used == batch;
@@ -931,12 +936,12 @@ static void keep(DWORD map, DWORD h, struct mirror *copy)
 
 /* The same for most draw calls of a scene: the target is what it was,
  * and the textures were drawn before. 0: hal_before_draw must look. */
-int hal_short_draw(struct device *d)
+int hal_same_draw(struct device *d)
 {
     if (d->told.rt != d->rt || d->told.zb != d->zb || d->told.changes != dd_changes->all + round || orphans)
         return 0;
     tick++;
-    for (DWORD i = 0; i < d->short_stages; i++) {
+    for (DWORD i = 0; i < d->stages_on; i++) {
         DWORD map = d->texmap[i], h = 0;
         if (map) {
             struct found *f = found + map - 1;
@@ -954,13 +959,16 @@ int hal_short_draw(struct device *d)
     return 1;
 }
 
-/* hal_mark after it */
-void hal_short_mark(struct device *d)
+/* hal_mark for a draw call: mostly only the textures are not marked yet */
+void hal_draw_mark(struct device *d)
 {
-    if (d->marked != batch)
+    if (d->marked != batch || d->stages_on == ~0u) {
         hal_mark(d);
-    for (DWORD i = 0; i < d->short_stages; i++)
+        return;
+    }
+    for (DWORD i = 0; i < d->stages_on; i++)
         mark(!i && d->by_handle ? d->drs[D3DRENDERSTATE_TEXTUREHANDLE] : d->dtss[i][D3DTSS_TEXTUREMAP]);
+    pipe_wait(d);
 }
 
 /* Before a draw call: the target, and the textures of the stages in use. */

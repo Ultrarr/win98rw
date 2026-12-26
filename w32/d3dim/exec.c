@@ -8,6 +8,7 @@
  * instructions change the device, BRANCHFORWARD tests the clip status.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
+#pragma GCC optimize("O2")      /* the DLL is built for size, but a buffer holds hundreds of instructions */
 #include "d3di.h"
 
 const IDirect3DExecuteBufferVtbl exe_vt;
@@ -145,15 +146,19 @@ static void process(struct device *d, const BYTE *verts, DWORD nverts, const D3D
         return;
     if (pv->wDest + n > *ntl)
         *ntl = pv->wDest + n;
+    d->kept.n = *ntl;
+    d->kept.base = NULL;
     const BYTE *src = verts + pv->wStart * 32;
     struct tlv *out = d->tl + pv->wDest;
     WORD *codes = d->clipc + pv->wDest;
     if (op == D3DPROCESSVERTICES_COPY) {
-        for (DWORD i = 0; i < n; i++) {
-            const D3DTLVERTEX *t = (const D3DTLVERTEX *)(src + i * 32);
-            out[i].x = t->sx; out[i].y = t->sy; out[i].z = t->sz; out[i].rhw = t->rhw;
-            out[i].diffuse = t->color; out[i].specular = t->specular;
-            out[i].u0 = t->tu; out[i].v0 = t->tv; out[i].u1 = out[i].v1 = 0;
+        typedef DWORD __attribute__((may_alias)) word;
+        const word *t = (const word *)src;  /* D3DTLVERTEX */
+        for (DWORD i = 0; i < n; i++, t += 8, out++) {
+            word *o = (word *)out;
+            o[0] = t[0]; o[1] = t[1]; o[2] = t[2]; o[3] = t[3];
+            o[4] = t[4]; o[5] = t[5]; o[6] = t[6]; o[7] = t[7];
+            o[8] = o[9] = 0;
             codes[i] = 0;
         }
         return;
@@ -166,6 +171,7 @@ static void process(struct device *d, const BYTE *verts, DWORD nverts, const D3D
     for (DWORD i = 0; i < n; i++)
         or_ |= codes[i];
     st->dwStatus |= or_;
+    d->kept.outside |= (int)or_;
 }
 
 static void tex_load(DWORD dh, DWORD sh)
@@ -201,6 +207,7 @@ HRESULT exe_execute(struct device *d, IDirect3DExecuteBuffer *ebi, struct viewpo
     D3DSTATUS st = e->data.dsStatus;
     DWORD ntl = 0;
     int clip = flags != D3DEXECUTE_UNCLIPPED;
+    memset(&d->kept, 0, sizeof d->kept);
     HRESULT hr = D3D_OK;
     while (p + sizeof(D3DINSTRUCTION) <= end) {
         const D3DINSTRUCTION *in = (const D3DINSTRUCTION *)p;
@@ -217,24 +224,30 @@ HRESULT exe_execute(struct device *d, IDirect3DExecuteBuffer *ebi, struct viewpo
         case D3DOP_TRIANGLE:
         case D3DOP_LINE: {
             const DWORD corners = in->bOpcode == D3DOP_TRIANGLE ? 3 : 2;
-            WORD *ix = mem_alloc(n * corners * 2 + 2);
+            if (!clip && corners == 3 && d->kept.outside) {
+                memset(d->clipc, 0, ntl * sizeof *d->clipc);
+                d->kept.outside = 0;
+            }
+            if (corners == 3 && sz >= sizeof(D3DTRIANGLE) && pipe_draw_triangles(d, ntl, a, sz, n)) {
+                d->stats.dwTrianglesDrawn += n;
+                break;
+            }
+            WORD *ix = pipe_indices(d, n * corners);
             if (!ix)
                 break;
             DWORD k = 0;
-            for (DWORD i = 0; i < n; i++) {
-                const WORD *v = (const WORD *)(a + i * sz);     /* D3DTRIANGLE and D3DLINE start with the vertices */
-                DWORD j = 0;
-                for (; j < corners && v[j] < ntl; j++)
-                    ix[k + j] = v[j];
-                if (j == corners)
-                    k += corners;
+            for (const BYTE *t = a; t < next; t += sz) {
+                const WORD *v = (const WORD *)t;    /* D3DTRIANGLE and D3DLINE start with the vertices */
+                if (v[0] >= ntl || v[1] >= ntl || (corners == 3 && v[2] >= ntl))
+                    continue;
+                ix[k++] = v[0];
+                ix[k++] = v[1];
+                if (corners == 3)
+                    ix[k++] = v[2];
             }
-            if (!clip && corners == 3)
-                memset(d->clipc, 0, ntl * sizeof *d->clipc);
             if (k)
                 hr = pipe_draw_processed(d, corners == 3 ? D3DPT_TRIANGLELIST : D3DPT_LINELIST, ntl, ix, k);
             *(corners == 3 ? &d->stats.dwTrianglesDrawn : &d->stats.dwLinesDrawn) += k / corners;
-            mem_free(ix);
             break;
         }
         case D3DOP_POINT:
@@ -246,14 +259,13 @@ HRESULT exe_execute(struct device *d, IDirect3DExecuteBuffer *ebi, struct viewpo
                 DWORD cnt = pt->wCount;
                 if (pt->wFirst + cnt > ntl)
                     cnt = ntl - pt->wFirst;
-                WORD *ix = mem_alloc(cnt * 2 + 2);
+                WORD *ix = pipe_indices(d, cnt);
                 if (!ix)
                     break;
                 for (DWORD j = 0; j < cnt; j++)
                     ix[j] = (WORD)(pt->wFirst + j);
                 hr = pipe_draw_processed(d, D3DPT_POINTLIST, ntl, ix, cnt);
                 d->stats.dwPointsDrawn += cnt;
-                mem_free(ix);
             }
             break;
         case D3DOP_MATRIXLOAD:
@@ -340,6 +352,8 @@ HRESULT exe_execute(struct device *d, IDirect3DExecuteBuffer *ebi, struct viewpo
         p = next;
     }
 done:
+    d->kept.n = 0;
+    d->kept.base = NULL;
     e->data.dsStatus = st;
     return hr;
 }
