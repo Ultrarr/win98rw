@@ -1,9 +1,12 @@
 /* DDRAW.DLL for win98rw: the HEL's blitters.
  *
- * Rows are copied and filled by functions chosen once, when the DLL loads,
- * for the CPU: rep movsd/stosd on the 486, 64-bit x87 moves (fild/fistp
- * qword) on the Pentium, where they halve the bus cycles to the frame
- * buffer, and MMX movq on the Pentium MMX, Pentium II/III and the Crusoe.
+ * Rectangles are copied and filled by functions chosen once, when the DLL
+ * loads, for the CPU: rep movsd/stosd on the 486, 64-bit x87 moves
+ * (fild/fistp qword) on the Pentium, where they halve the bus cycles to the
+ * frame buffer, and MMX movq on the Pentium MMX, Pentium II/III and the
+ * Crusoe. Most of what games copy is small, so the loop over the rows is
+ * inside them, and the ends of a row are one unaligned move each, which may
+ * overlap the aligned middle, instead of a loop over single bytes.
  * Source colour keys on system memory destinations use MMX compares
  * (pcmpeq + pand/pandn/por, 8 bytes at a time); into video memory, where
  * reading is slow, the keyed copy only writes the pixels it keeps: with
@@ -29,11 +32,10 @@
 const char *cpu_name = "486";
 static int has_mmx, is_pentium, has_sse;
 
-static void (*row_copy)(BYTE *d, const BYTE *s, unsigned n);
-static void (*row_fill)(BYTE *d, DWORD pat, unsigned n);       /* pat: 4 bytes repeated */
-/* the same into video memory */
-static void (*vram_copy)(BYTE *d, const BYTE *s, unsigned n);
-static void (*vram_fill)(BYTE *d, DWORD pat, unsigned n);
+typedef void rect_copy_fn(BYTE *d, int dpitch, const BYTE *s, int spitch, unsigned n, int h);
+typedef void rect_fill_fn(BYTE *d, int dpitch, DWORD pat, unsigned n, int h);   /* pat: 4 bytes repeated */
+static rect_copy_fn *rect_copy, *vram_copy;     /* n bytes of h > 0 rows; vram: into video memory */
+static rect_fill_fn *rect_fill, *vram_fill;
 
 /* ---------------------------------------------------------------- 486 */
 
@@ -72,6 +74,79 @@ static void fill_stosd(BYTE *d, DWORD pat, unsigned n)
     while (n--) {
         *d++ = (BYTE)pat;
         pat >>= 8;
+    }
+}
+
+/* Rows of up to 15 bytes, too short for the start-up cost of a rep: the first
+ * and the last four bytes, and the aligned doublewords between them. */
+static void small_copy(BYTE *d, int dpitch, const BYTE *s, int spitch, unsigned n, int h)
+{
+    if (n < 4) {
+        for (; h > 0; h--, d += dpitch, s += spitch) {
+            BYTE first = s[0], last = s[n - 1];
+            if (n == 3)
+                d[1] = s[1];
+            d[0] = first;
+            d[n - 1] = last;
+        }
+        return;
+    }
+    if (n == 4) {
+        for (; h > 0; h--, d += dpitch, s += spitch)
+            *(DWORD *)d = *(const DWORD *)s;
+        return;
+    }
+    for (; h > 0; h--, d += dpitch, s += spitch) {
+        int i = 4 - (int)((unsigned)d & 3), end = (int)n - 4;
+        DWORD last = *(const DWORD *)(s + end);
+        *(DWORD *)d = *(const DWORD *)s;
+        for (; i < end; i += 4)
+            *(DWORD *)(d + i) = *(const DWORD *)(s + i);
+        *(DWORD *)(d + end) = last;
+    }
+}
+
+static void rect_copy_486(BYTE *d, int dpitch, const BYTE *s, int spitch, unsigned n, int h)
+{
+    if (n < 16) {
+        if (n)
+            small_copy(d, dpitch, s, spitch, n, h);
+        return;
+    }
+    if (!(((unsigned)d | (unsigned)dpitch | n) & 3)) {
+        /* whole doublewords, as most sprites and tiles are */
+        int dskip = dpitch - (int)n, sskip = spitch - (int)n;
+        for (; h > 0; h--, d += dskip, s += sskip) {
+            unsigned q = n >> 2;
+            __asm__ volatile("rep movsl" : "+D"(d), "+S"(s), "+c"(q) : : "memory");
+        }
+        return;
+    }
+    for (; h > 0; h--, d += dpitch, s += spitch) {
+        unsigned a = 4 - ((unsigned)d & 3), q = (n - a - 1) >> 2;
+        DWORD last = *(const DWORD *)(s + n - 4);
+        BYTE *to = d + a;
+        const BYTE *from = s + a;
+        *(DWORD *)d = *(const DWORD *)s;
+        __asm__ volatile("rep movsl" : "+D"(to), "+S"(from), "+c"(q) : : "memory");
+        *(DWORD *)(d + n - 4) = last;
+    }
+}
+
+/* The same for one colour. The pattern has to be in phase with every
+ * doubleword of the row: d and the pitch are multiples of the pixel. */
+static void rect_fill_486(BYTE *d, int dpitch, DWORD pat, unsigned n, int h)
+{
+    if (n < 4 || n >= 32) {
+        for (; h > 0; h--, d += dpitch)
+            fill_stosd(d, pat, n);
+        return;
+    }
+    for (; h > 0; h--, d += dpitch) {
+        BYTE *p = d, *end = d + n - 4;
+        for (*(DWORD *)p = pat, p += 4 - ((unsigned)p & 3); p < end; p += 4)
+            *(DWORD *)p = pat;
+        *(DWORD *)end = pat;
     }
 }
 
@@ -140,10 +215,6 @@ static void key32_c(BYTE *d0, const BYTE *s0, unsigned n, DWORD key, DWORD mask)
 /* 64-bit moves through the x87: fild/fistp of a qword is exact */
 static void copy_fpu(BYTE *d, const BYTE *s, unsigned n)
 {
-    if (n < 64) {
-        copy_movsd(d, s, n);
-        return;
-    }
     unsigned a = (0u - (unsigned)d) & 7;
     copy_movsd(d, s, a);
     d += a; s += a; n -= a;
@@ -164,93 +235,177 @@ static void copy_fpu(BYTE *d, const BYTE *s, unsigned n)
                      : "+r"(d), "+r"(s), "+r"(blocks) : : "memory", "cc");
     copy_movsd(d, s, n & 31);
 }
+
+static void rect_copy_fpu(BYTE *d, int dpitch, const BYTE *s, int spitch, unsigned n, int h)
+{
+    if (n < 64) {
+        rect_copy_486(d, dpitch, s, spitch, n, h);
+        return;
+    }
+    for (; h > 0; h--, d += dpitch, s += spitch)
+        copy_fpu(d, s, n);
+}
 #endif
 
 /* ---------------------------------------------------------------- MMX */
 
-static void copy_mmx(BYTE *d, const BYTE *s, unsigned n)
+/* A row is its first eight bytes, aligned quadwords, and its last eight
+ * bytes. The pointers stay at the end of the middle part: ecx counts up to
+ * it, head and tail are the offsets of the two ends from it. */
+struct mmx_row { int head, tail, middle; };
+
+static inline struct mmx_row mmx_row(const BYTE *d, unsigned n)
 {
-    if (n < 64) {
-        copy_movsd(d, s, n);
+    int a = 8 - (int)((unsigned)d & 7);
+    int middle = (int)n - a > 0 ? (int)(n - (unsigned)a - 1) & ~7 : 0;
+    struct mmx_row r = { -a - middle, (int)n - 8 - a - middle, -middle };
+    return r;
+}
+
+static void rect_copy_mmx(BYTE *d, int dpitch, const BYTE *s, int spitch, unsigned n, int h)
+{
+    if (n < 8) {
+        if (n)
+            small_copy(d, dpitch, s, spitch, n, h);
         return;
     }
-    unsigned a = (0u - (unsigned)d) & 7;
-    copy_movsd(d, s, a);
-    d += a; s += a; n -= a;
-    unsigned blocks = n >> 5;
+    if (n <= 16) {                      /* the two ends are the whole row */
+        __asm__ volatile("1:\n\t"
+                         "movq (%1), %%mm0\n\t"
+                         "movq -8(%1,%3), %%mm1\n\t"
+                         "add %5, %1\n\t"
+                         "movq %%mm0, (%0)\n\t"
+                         "movq %%mm1, -8(%0,%3)\n\t"
+                         "add %4, %0\n\t"
+                         "dec %2\n\t"
+                         "jnz 1b\n\t"
+                         "emms"
+                         : "+r"(d), "+r"(s), "+r"(h)
+                         : "r"(n), "rm"(dpitch), "rm"(spitch) : "memory", "cc");
+        return;
+    }
+    struct mmx_row r = mmx_row(d, n);
+    d -= r.head;
+    s -= r.head;
+    int i;
     __asm__ volatile("1:\n\t"
-                     "movq (%1), %%mm0\n\t"
-                     "movq 8(%1), %%mm1\n\t"
-                     "movq 16(%1), %%mm2\n\t"
-                     "movq 24(%1), %%mm3\n\t"
-                     "movq %%mm0, (%0)\n\t"
-                     "movq %%mm1, 8(%0)\n\t"
-                     "movq %%mm2, 16(%0)\n\t"
-                     "movq %%mm3, 24(%0)\n\t"
-                     "add $32, %1\n\t"
-                     "add $32, %0\n\t"
-                     "dec %2\n\t"
+                     "movq (%1,%4), %%mm0\n\t"
+                     "mov %6, %3\n\t"
+                     "movq (%1,%5), %%mm1\n\t"
+                     "cmp $-32, %3\n\t"
+                     "movq %%mm0, (%0,%4)\n\t"
+                     "jg 3f\n\t"
+                     "2:\n\t"
+                     "movq (%1,%3), %%mm2\n\t"
+                     "movq 8(%1,%3), %%mm3\n\t"
+                     "movq 16(%1,%3), %%mm4\n\t"
+                     "movq 24(%1,%3), %%mm5\n\t"
+                     "movq %%mm2, (%0,%3)\n\t"
+                     "movq %%mm3, 8(%0,%3)\n\t"
+                     "movq %%mm4, 16(%0,%3)\n\t"
+                     "movq %%mm5, 24(%0,%3)\n\t"
+                     "add $32, %3\n\t"
+                     "cmp $-32, %3\n\t"
+                     "jle 2b\n\t"
+                     "3:\n\t"
+                     "test %3, %3\n\t"
+                     "jz 5f\n\t"
+                     "4:\n\t"
+                     "movq (%1,%3), %%mm2\n\t"
+                     "movq %%mm2, (%0,%3)\n\t"
+                     "add $8, %3\n\t"
+                     "jnz 4b\n\t"
+                     "5:\n\t"
+                     "movq %%mm1, (%0,%5)\n\t"
+                     "add %8, %1\n\t"
+                     "add %7, %0\n\t"
+                     "decl %2\n\t"
                      "jnz 1b\n\t"
                      "emms"
-                     : "+r"(d), "+r"(s), "+r"(blocks) : : "memory", "cc");
-    copy_movsd(d, s, n & 31);
+                     : "+r"(d), "+r"(s), "+m"(h), "=&r"(i)
+                     : "r"(r.head), "r"(r.tail), "m"(r.middle), "m"(dpitch), "m"(spitch) : "memory", "cc");
 }
 
-static void fill_mmx(BYTE *d, DWORD pat, unsigned n)
+static void rect_fill_mmx(BYTE *d, int dpitch, DWORD pat, unsigned n, int h)
 {
-    if (n < 64) {
-        fill_stosd(d, pat, n);
+    if (n < 8) {
+        rect_fill_486(d, dpitch, pat, n, h);
         return;
     }
-    fill_align(&d, &pat, &n, 7);
     DWORD two[2] = { pat, pat };
-    unsigned blocks = n >> 5;
-    __asm__ volatile("movq (%3), %%mm0\n\t"
+    struct mmx_row r = mmx_row(d, n);
+    d -= r.head;
+    int i;
+    __asm__ volatile("movq %7, %%mm0\n\t"
                      "1:\n\t"
-                     "movq %%mm0, (%0)\n\t"
-                     "movq %%mm0, 8(%0)\n\t"
-                     "movq %%mm0, 16(%0)\n\t"
-                     "movq %%mm0, 24(%0)\n\t"
-                     "add $32, %0\n\t"
-                     "dec %1\n\t"
+                     "mov %5, %2\n\t"
+                     "movq %%mm0, (%0,%3)\n\t"
+                     "cmp $-32, %2\n\t"
+                     "jg 3f\n\t"
+                     "2:\n\t"
+                     "movq %%mm0, (%0,%2)\n\t"
+                     "movq %%mm0, 8(%0,%2)\n\t"
+                     "movq %%mm0, 16(%0,%2)\n\t"
+                     "movq %%mm0, 24(%0,%2)\n\t"
+                     "add $32, %2\n\t"
+                     "cmp $-32, %2\n\t"
+                     "jle 2b\n\t"
+                     "3:\n\t"
+                     "test %2, %2\n\t"
+                     "jz 5f\n\t"
+                     "4:\n\t"
+                     "movq %%mm0, (%0,%2)\n\t"
+                     "add $8, %2\n\t"
+                     "jnz 4b\n\t"
+                     "5:\n\t"
+                     "movq %%mm0, (%0,%4)\n\t"
+                     "add %6, %0\n\t"
+                     "decl %1\n\t"
                      "jnz 1b\n\t"
                      "emms"
-                     : "+r"(d), "+r"(blocks) : "m"(two), "r"(two) : "memory", "cc");
-    fill_stosd(d, pat, n & 31);
+                     : "+r"(d), "+m"(h), "=&r"(i)
+                     : "r"(r.head), "r"(r.tail), "m"(r.middle), "m"(dpitch), "m"(two) : "memory", "cc");
 }
 
-/* System memory: merge eight bytes at a time without leaving MMX
- * between rows. The caller handles any short tail in a separate pass. */
+/* System memory: merge eight bytes at a time without leaving MMX between
+ * rows; n >= 8. A row whose length is no multiple of eight ends with its
+ * last eight bytes: merging a pixel twice changes nothing. */
 static void key_mmx(BYTE *d, int dpitch, const BYTE *s, int spitch, unsigned n, int h, DWORD key, DWORD mask, int kind)
 {
     DWORD k[4] = { key, key, mask, mask };
-    int dskip = dpitch - (int)n, sskip = spitch - (int)n;
-    unsigned blocks = n >> 3, left;
-#define KEY_MMX(compare)                                                        \
-    __asm__ volatile("movq %4, %%mm7\n\t"                                       \
-                     "movq %5, %%mm6\n\t"                                       \
-                     "1:\n\t"                                                   \
-                     "mov %6, %2\n\t"                                           \
-                     "2:\n\t"                                                   \
-                     "movq (%1), %%mm0\n\t"                                     \
-                     "movq (%0), %%mm1\n\t"                                     \
+    int bulk = (int)(n & ~7u), start = -bulk, tail = n & 7 ? (int)(n & 7) - 8 : 0, i;
+    d += bulk;
+    s += bulk;
+#define KEY_MMX_8(at, compare)                                                  \
+                     "movq (%1," at "), %%mm0\n\t"                              \
+                     "movq (%0," at "), %%mm1\n\t"                              \
                      "movq %%mm0, %%mm2\n\t"                                    \
                      compare " %%mm7, %%mm2\n\t"                                \
                      "pand %%mm2, %%mm1\n\t"                                    \
                      "pandn %%mm0, %%mm2\n\t"                                   \
                      "por %%mm2, %%mm1\n\t"                                     \
-                     "movq %%mm1, (%0)\n\t"                                     \
-                     "add $8, %1\n\t"                                           \
-                     "add $8, %0\n\t"                                           \
-                     "dec %2\n\t"                                               \
+                     "movq %%mm1, (%0," at ")\n\t"
+#define KEY_MMX(compare)                                                        \
+    __asm__ volatile("movq %5, %%mm7\n\t"                                       \
+                     "movq %9, %%mm6\n\t"                                       \
+                     "1:\n\t"                                                   \
+                     "mov %6, %2\n\t"                                           \
+                     "2:\n\t"                                                   \
+                     KEY_MMX_8("%2", compare)                                   \
+                     "add $8, %2\n\t"                                           \
                      "jnz 2b\n\t"                                               \
+                     "test %4, %4\n\t"                                          \
+                     "jz 3f\n\t"                                                \
+                     KEY_MMX_8("%4", compare)                                   \
+                     "3:\n\t"                                                   \
                      "add %7, %0\n\t"                                           \
                      "add %8, %1\n\t"                                           \
-                     "dec %3\n\t"                                               \
+                     "decl %3\n\t"                                              \
                      "jnz 1b\n\t"                                               \
                      "emms"                                                     \
-                     : "+&r"(d), "+&r"(s), "=&r"(left), "+&r"(h)                \
-                     : "m"(k[0]), "m"(k[2]), "m"(blocks), "m"(dskip), "m"(sskip), "m"(k) \
+                     : "+r"(d), "+r"(s), "=&r"(i), "+m"(h)                      \
+                     : "r"(tail), "m"(k[0]), "m"(start), \
+                       "m"(dpitch), "m"(spitch), "m"(k[2]), "m"(k)         \
                      : "memory", "cc")
     if (kind == 1)
         KEY_MMX("pcmpeqb");
@@ -259,16 +414,13 @@ static void key_mmx(BYTE *d, int dpitch, const BYTE *s, int spitch, unsigned n, 
     else
         KEY_MMX("pand %%mm6, %%mm2\n\tpcmpeqd");
 #undef KEY_MMX
+#undef KEY_MMX_8
 }
 
 /* ---------------------------------------------------------------- SSE */
 
 static void copy_sse(BYTE *d, const BYTE *s, unsigned n)
 {
-    if (n < 128) {
-        copy_mmx(d, s, n);
-        return;
-    }
     unsigned a = (0u - (unsigned)d) & 7;
     copy_movsd(d, s, a);
     d += a; s += a; n -= a;
@@ -301,12 +453,18 @@ static void copy_sse(BYTE *d, const BYTE *s, unsigned n)
     copy_movsd(d, s, n & 63);
 }
 
-static void fill_sse(BYTE *d, DWORD pat, unsigned n)
+static void rect_copy_sse(BYTE *d, int dpitch, const BYTE *s, int spitch, unsigned n, int h)
 {
     if (n < 128) {
-        fill_mmx(d, pat, n);
+        rect_copy_mmx(d, dpitch, s, spitch, n, h);
         return;
     }
+    for (; h > 0; h--, d += dpitch, s += spitch)
+        copy_sse(d, s, n);
+}
+
+static void fill_sse(BYTE *d, DWORD pat, unsigned n)
+{
     fill_align(&d, &pat, &n, 7);
     DWORD two[2] = { pat, pat };
     unsigned blocks = n >> 5;
@@ -325,13 +483,23 @@ static void fill_sse(BYTE *d, DWORD pat, unsigned n)
     fill_stosd(d, pat, n & 31);
 }
 
+static void rect_fill_sse(BYTE *d, int dpitch, DWORD pat, unsigned n, int h)
+{
+    if (n < 128) {
+        rect_fill_mmx(d, dpitch, pat, n, h);
+        return;
+    }
+    for (; h > 0; h--, d += dpitch)
+        fill_sse(d, pat, n);
+}
+
 /* keyed copies into video memory with MMX, a whole rectangle per call.
  * 32 source bytes are compared with the key at once (MMX) and the four
  * compare results packed into one 32-bit mask: packsswb turns a word of
  * two equal bytes 0 or -1 into that byte and anything else into neither,
  * so the mask is 0 only if no pixel is the key and -1 only if all are.
  * All kept: four 8-byte stores; all transparent: nothing; mixed: those 32
- * bytes by the C loop. The frame buffer is never read. The loop runs over
+ * bytes by key_quads. The frame buffer is never read. The loop runs over
  * the rows too, so a small sprite costs one call. */
 #define KEY_MMXV_EQ(x, t, cmp) "movq %%" x ", %%" t "\n\t" cmp " %%mm7, %%" t "\n\t"
 #define KEY_MMXV_EQM(x, t, cmp) "movq %%" x ", %%" t "\n\tpand 8(%5), %%" t "\n\t" cmp " %%mm7, %%" t "\n\t"
@@ -392,6 +560,60 @@ static void key_c(int kind, BYTE *d, const BYTE *s, unsigned n, DWORD key, DWORD
     else key32_c(d, s, n, key, mask);
 }
 
+/* n quadwords of any mixture into video memory: the same test eight bytes
+ * at a time, and only those with both kinds of pixel one by one. */
+static void key_quads(int kind, BYTE *d, const BYTE *s, unsigned n, const DWORD *k)
+{
+#define KEY_QUADS(compare, pack)                                                \
+    __asm__ volatile("1:\n\t"                                                   \
+                     "movq (%1), %%mm0\n\t"                                     \
+                     "movq %%mm0, %%mm1\n\t"                                    \
+                     compare "\n\t"                                             \
+                     pack " %%mm1, %%mm1\n\t"                                   \
+                     "movd %%mm1, %3\n\t"                                       \
+                     "test %3, %3\n\t"                                          \
+                     "jnz 2f\n\t"                                               \
+                     "movq %%mm0, (%0)\n\t"                                     \
+                     "3:\n\t"                                                   \
+                     "add $8, %1\n\t"                                           \
+                     "add $8, %0\n\t"                                           \
+                     "dec %2\n\t"                                               \
+                     "jnz 1b\n\t"                                               \
+                     "jmp 4f\n\t"                                               \
+                     "2:\n\t"                                                   \
+                     "inc %3\n\t"                                               \
+                     "jz 3b\n\t"                                                \
+                     "4:\n\t"                                                   \
+                     "emms"                                                     \
+                     : "+r"(d), "+r"(s), "+r"(n), "=&r"(m) : "r"(k) : "memory", "cc")
+    while (n) {
+        DWORD m;
+        if (kind == 1)
+            KEY_QUADS("pcmpeqb (%4), %%mm1", "packsswb");
+        else if (kind == 2)
+            KEY_QUADS("pcmpeqw (%4), %%mm1", "packsswb");
+        else
+            KEY_QUADS("pand 8(%4), %%mm1\n\tpcmpeqd (%4), %%mm1", "packssdw");
+        if (!n)
+            return;
+        if (kind == 1) {
+            BYTE key = (BYTE)k[0], v;
+#define KEY_BYTE(i) if ((v = s[i]) != key) d[i] = v
+            KEY_BYTE(0); KEY_BYTE(1); KEY_BYTE(2); KEY_BYTE(3);
+            KEY_BYTE(4); KEY_BYTE(5); KEY_BYTE(6); KEY_BYTE(7);
+#undef KEY_BYTE
+        } else if (kind == 2) {
+            WORD key = (WORD)k[0], v;
+#define KEY_WORD(i) if ((v = ((const WORD *)s)[i]) != key) ((WORD *)d)[i] = v
+            KEY_WORD(0); KEY_WORD(1); KEY_WORD(2); KEY_WORD(3);
+#undef KEY_WORD
+        } else
+            key_c(kind, d, s, 8, k[0], k[2]);
+        n--, d += 8, s += 8;
+    }
+#undef KEY_QUADS
+}
+
 static void key_mmxv(BYTE *d, int dpitch, const BYTE *s, int spitch, unsigned n, int h, DWORD key, DWORD mask, int kind)
 {
     DWORD k[4] = { key, key, mask, mask };
@@ -404,7 +626,7 @@ static void key_mmxv(BYTE *d, int dpitch, const BYTE *s, int spitch, unsigned n,
         rows(&d, &s, &q, &rows_left, q0, dskip, sskip, k);
         if (!rows_left)
             break;
-        key_c(kind, d, s, 32, key, mask);   /* a block with both kinds of pixel */
+        key_quads(kind, d, s, 4, k);        /* a block with both kinds of pixel */
         d += 32, s += 32;
         if (!--q) {
             d += dskip, s += sskip;
@@ -436,8 +658,8 @@ static int cpuid_ok(void)
 
 void blt_init(void)
 {
-    row_copy = copy_movsd;
-    row_fill = fill_stosd;
+    rect_copy = rect_copy_486;
+    rect_fill = rect_fill_486;
     char env[16];
     DWORD force = GetEnvironmentVariableA("W98RW_DDCPU", env, sizeof env);  /* 486, pentium, mmx: for tests */
     if (cpuid_ok()) {
@@ -455,21 +677,21 @@ void blt_init(void)
     }
     if (has_mmx) {
         cpu_name = "MMX";
-        row_copy = copy_mmx;
-        row_fill = fill_mmx;
+        rect_copy = rect_copy_mmx;
+        rect_fill = rect_fill_mmx;
     }
 #ifndef __MMX__
     else if (is_pentium) {
         cpu_name = "Pentium";
-        row_copy = copy_fpu;
+        rect_copy = rect_copy_fpu;
     }
 #endif
-    vram_copy = row_copy;
-    vram_fill = row_fill;
+    vram_copy = rect_copy;
+    vram_fill = rect_fill;
     if (has_sse) {
         cpu_name = "SSE";
-        vram_copy = copy_sse;
-        vram_fill = fill_sse;
+        vram_copy = rect_copy_sse;
+        vram_fill = rect_fill_sse;
     }
 }
 
@@ -481,7 +703,9 @@ void blt_fill(const struct bsurf *d, int x, int y, int w, int h, DWORD c)
 {
     unsigned n = (unsigned)(w * d->bpp);
     BYTE *p = at(d, x, y);
-    void (*fill)(BYTE *, DWORD, unsigned) = d->vram ? vram_fill : row_fill;
+    rect_fill_fn *fill = d->vram ? vram_fill : rect_fill;
+    if (h <= 0)
+        return;
     if (n == (unsigned)d->pitch && h > 1) {
         n *= (unsigned)h;                      /* adjacent rows, no padding */
         h = 1;
@@ -489,8 +713,7 @@ void blt_fill(const struct bsurf *d, int x, int y, int w, int h, DWORD c)
     if (d->bpp == 3) {
         BYTE b0 = (BYTE)c, b1 = (BYTE)(c >> 8), b2 = (BYTE)(c >> 16);
         if (b0 == b1 && b1 == b2) {
-            for (; h > 0; h--, p += d->pitch)
-                fill(p, b0 * 0x01010101u, n);
+            fill(p, d->pitch, b0 * 0x01010101u, n, h);
             return;
         }
         for (; h > 0; h--, p += d->pitch)
@@ -499,8 +722,12 @@ void blt_fill(const struct bsurf *d, int x, int y, int w, int h, DWORD c)
         return;
     }
     DWORD pat = d->bpp == 1 ? (c & 0xFF) * 0x01010101u : d->bpp == 2 ? (c & 0xFFFF) * 0x10001u : c;
-    for (; h > 0; h--, p += d->pitch)
-        fill(p, pat, n);
+    if (d->bpp > 1 && (((unsigned)p | (unsigned)d->pitch) & ((unsigned)d->bpp - 1))) {
+        for (; h > 0; h--, p += d->pitch)       /* the program's own odd memory */
+            fill_stosd(p, pat, n);
+        return;
+    }
+    fill(p, d->pitch, pat, n, h);
 }
 
 void blt_copy(const struct bsurf *d, int dx, int dy, const struct bsurf *s, int sx, int sy, int w, int h)
@@ -508,31 +735,32 @@ void blt_copy(const struct bsurf *d, int dx, int dy, const struct bsurf *s, int 
     unsigned n = (unsigned)(w * d->bpp);
     BYTE *dp = at(d, dx, dy);
     const BYTE *sp = at(s, sx, sy);
-    void (*copy)(BYTE *, const BYTE *, unsigned) = d->vram ? vram_copy : row_copy;
+    int dpitch = d->pitch, spitch = s->pitch;
+    if (h <= 0)
+        return;
     if (d->bits == s->bits) {
-        if (dy == sy && dx == sx && d->pitch == s->pitch)
+        if (dy == sy && dx == sx && dpitch == spitch)
             return;
-        if (dy > sy && dy < sy + h) {
-            /* Scroll down from the bottom. Each row is disjoint, so it
-             * can still use the selected CPU copy loop. */
-            dp += (h - 1) * d->pitch;
-            sp += (h - 1) * s->pitch;
-            for (; h > 0; h--, dp -= d->pitch, sp -= s->pitch)
-                copy(dp, sp, n);
-            return;
-        }
-        if (dy == sy && dx > sx && dx < sx + w) {
-            for (; h > 0; h--, dp += d->pitch, sp += s->pitch)
+        if (dy == sy && dx < sx + w && sx < dx + w) {
+            /* The row functions write the ends of a row out of order. */
+            for (; h > 0; h--, dp += dpitch, sp += spitch)
                 memmove(dp, sp, n);
             return;
         }
+        if (dy > sy && dy < sy + h) {
+            /* Scroll down from the bottom. Each row is disjoint, so it
+             * can still use the selected CPU copy loop. */
+            dp += (h - 1) * dpitch;
+            sp += (h - 1) * spitch;
+            dpitch = -dpitch;
+            spitch = -spitch;
+        }
     }
-    if (n == (unsigned)d->pitch && d->pitch == s->pitch) {
-        copy(dp, sp, n * (unsigned)h);          /* whole rows: one run */
-        return;
+    if (n == (unsigned)dpitch && dpitch == spitch && d->bits != s->bits) {
+        n *= (unsigned)h;                       /* whole rows: one run */
+        h = 1;
     }
-    for (; h > 0; h--, dp += d->pitch, sp += s->pitch)
-        copy(dp, sp, n);
+    (d->vram ? vram_copy : rect_copy)(dp, dpitch, sp, spitch, n, h);
 }
 
 static inline DWORD get_px(const BYTE *p, int bpp)
@@ -582,9 +810,10 @@ void blt_srckey(const struct bsurf *d, int dx, int dy, const struct bsurf *s, in
     if (b == 1) key *= 0x01010101u;
     if (b == 2) key *= 0x10001u;
 
-    /* The source is stable here (overlap goes to blt_general). Run all
-     * complete blocks first, then the right edge without touching padding. */
-    unsigned bulk = d->vram ? n & ~31u : n & ~7u;
+    /* The source is stable here (overlap goes to blt_general). Into video
+     * memory all complete blocks go first, then the right edge without
+     * touching padding. */
+    unsigned bulk = d->vram ? n & ~31u : n >= 8 ? n : 0;
     if (has_mmx && bulk && h > 0) {
         if (d->vram)
             key_mmxv(dp, d->pitch, sp, s->pitch, bulk, h, key, mask, b);
@@ -644,6 +873,13 @@ static void double_row(BYTE *dst, LONG pitch, const BYTE *src, int bytes, int bp
         bytes &= 7;
     }
     if (bpp == 1) {
+        for (; bytes >= 2; bytes -= 2, src += 2, dst += 4) {
+            DWORD a = src[0], b = src[1];
+            a |= a << 8;
+            b |= b << 8;
+            a |= b << 16;
+            *(DWORD *)dst = *(DWORD *)(dst + pitch) = a;
+        }
         for (int i = 0; i < bytes; i++) {
             WORD pair = (WORD)(src[i] * 0x101u);
             ((WORD *)dst)[i] = ((WORD *)(dst + pitch))[i] = pair;
@@ -742,39 +978,212 @@ static void clip_axis(LONG *lo, LONG *hi, DWORD dst, DWORD start, DWORD end, int
 
 /* Reuse the column indices for all rows. Split wide pieces so the
  * scratch space is bounded and no division is needed in the pixel loop. */
-#define STRETCH_COLUMNS 256
-static void stretch_piece(const struct bsurf *d, const RECT *piece, const RECT *dr,
-                          const struct bsurf *s, const RECT *sr, const struct stretch_axis *xs,
-                          const struct stretch_axis *ys, const struct color_range *src,
-                          const struct color_range *dst, DWORD mask)
+#define STRETCH_COLUMNS 1024
+#define STRETCH_LAGS 4
+
+/* The source columns of one strip. If the picture grows, eight destination
+ * bytes come from eight source bytes in the same order: each pixel stands
+ * as many places further left in the source as pixels were repeated before
+ * it. So the MMX loop shifts the source by one pixel at a time and takes
+ * from each shift the pixels that lag so far behind. */
+struct stretch_group { ULONGLONG take[STRETCH_LAGS]; int from, unused; };
+struct stretch_columns {
+    int at[STRETCH_COLUMNS];
+    struct stretch_group group[STRETCH_COLUMNS / 4];    /* 8 bytes each, of one or two byte pixels */
+    int groups, lags;                                   /* 0: none, use the table */
+    int twice;                                          /* each column two times: double_row */
+};
+
+static void stretch_columns(struct stretch_columns *c, const struct stretch_axis *xs, DWORD left, int n, int b)
+{
+    c->groups = c->lags = 0;
+    c->twice = b <= 2 && !(n & 1);
+    for (int x = 0; x < n; x++) {
+        c->at[x] = sample_at(xs, left + (DWORD)x);
+        if (c->at[x] != c->at[0] + x / 2)
+            c->twice = 0;
+    }
+    if (!has_mmx || b > 2 || c->twice)
+        return;
+    int px = 8 / b;
+    for (int x = 0; x + px <= n; x += px) {
+        struct stretch_group *g = &c->group[c->groups];
+        int from = c->at[x], lag = 0;
+        if (from + px > (int)xs->src)
+            break;                      /* never read past the source rectangle */
+        memset(g, 0, sizeof *g);
+        g->from = from * b;
+        for (int i = 0; i < px; i++) {
+            int behind = i - (c->at[x + i] - from);
+            if (behind < lag || behind >= STRETCH_LAGS) {
+                c->groups = c->lags = 0;        /* shrinks, is mirrored, or grows by more */
+                return;
+            }
+            lag = behind;
+            g->take[lag] |= (b == 1 ? 0xFFull : 0xFFFFull) << (i * b * 8);
+        }
+        if (lag >= c->lags)
+            c->lags = lag + 1;
+        c->groups++;
+    }
+}
+
+/* One group: the picture so far is in mm1, the source shifted so far in mm0. */
+#define STRETCH_FROM(at)                                                        \
+                     "mov 32+" at "(%2), %4\n\t"                                \
+                     "movq " at "(%2), %%mm1\n\t"                               \
+                     "movq (%1,%4), %%mm0\n\t"                                  \
+                     "pand %%mm0, %%mm1\n\t"
+#define STRETCH_LAG(shift, at)                                                  \
+                     "psllq $" shift ", %%mm0\n\t"                              \
+                     "movq " at "(%2), %%mm2\n\t"                               \
+                     "pand %%mm0, %%mm2\n\t"                                    \
+                     "por %%mm2, %%mm1\n\t"
+#define STRETCH_LAST(shift, at, to)                                             \
+                     "psllq $" shift ", %%mm0\n\t"                              \
+                     "pand " at "(%2), %%mm0\n\t"                               \
+                     "por %%mm0, %%mm1\n\t"                                     \
+                     "movq %%mm1, " to "(%0)\n\t"
+#define STRETCH_PAIRS(two)                                                      \
+    __asm__ volatile("1:\n\t"                                                   \
+                     two                                                        \
+                     "add $80, %2\n\t"                                          \
+                     "add $16, %0\n\t"                                          \
+                     "dec %3\n\t"                                               \
+                     "jnz 1b\n\t"                                               \
+                     "emms"                                                     \
+                     : "+r"(d), "+r"(s), "+r"(g), "+r"(pairs), "=&r"(from) : : "memory", "cc")
+#define STRETCH_2(shift)                                                        \
+    STRETCH_PAIRS(STRETCH_FROM("0") STRETCH_LAST(shift, "8", "0")               \
+                  STRETCH_FROM("40") STRETCH_LAST(shift, "48", "8"))
+#define STRETCH_3(shift)                                                        \
+    STRETCH_PAIRS(STRETCH_FROM("0") STRETCH_LAG(shift, "8") STRETCH_LAST(shift, "16", "0") \
+                  STRETCH_FROM("40") STRETCH_LAG(shift, "48") STRETCH_LAST(shift, "56", "8"))
+#define STRETCH_4(shift)                                                        \
+    STRETCH_PAIRS(STRETCH_FROM("0") STRETCH_LAG(shift, "8") STRETCH_LAG(shift, "16") \
+                  STRETCH_LAST(shift, "24", "0")                                \
+                  STRETCH_FROM("40") STRETCH_LAG(shift, "48") STRETCH_LAG(shift, "56") \
+                  STRETCH_LAST(shift, "64", "8"))
+
+/* The groups of the strip two at a time; how many bytes that was. */
+static int stretch_groups(BYTE *d, const BYTE *s, const struct stretch_columns *c, int b)
+{
+    _Static_assert(sizeof(struct stretch_group) == 40, "stretch_group");
+    const struct stretch_group *g = c->group;
+    int pairs = c->groups / 2, done = pairs * 16, from;
+    if (!pairs)
+        return 0;
+    if (b == 1 && c->lags <= 2)
+        STRETCH_2("8");
+    else if (b == 1 && c->lags == 3)
+        STRETCH_3("8");
+    else if (b == 1)
+        STRETCH_4("8");
+    else if (c->lags <= 2)
+        STRETCH_2("16");
+    else if (c->lags == 3)
+        STRETCH_3("16");
+    else
+        STRETCH_4("16");
+    return done;
+}
+#undef STRETCH_2
+#undef STRETCH_3
+#undef STRETCH_4
+#undef STRETCH_PAIRS
+#undef STRETCH_LAST
+#undef STRETCH_LAG
+#undef STRETCH_FROM
+
+/* one row without keys */
+static void stretch_row(BYTE *d, const BYTE *s, const struct stretch_columns *c, int n, int b)
+{
+    const int *at = c->at;
+    int x = 0;
+    if (c->twice) {
+        double_row(d, 0, s + at[0] * b, n / 2 * b, b);
+        return;
+    }
+    if (c->groups)
+        x = stretch_groups(d, s, c, b) / b;
+    if (b == 1) {
+        if (x + 4 <= n) {
+            int quads = (n - x) / 4, i;
+            BYTE *to = d + x;
+            const int *from = at + x;
+            x += quads * 4;
+            /* the MMX builds do not come here with a picture that grows */
+            __asm__ volatile("1:\n\t"
+                             "mov 12(%1), %3\n\t"
+                             "movb (%4,%3), %%ah\n\t"
+                             "mov 8(%1), %3\n\t"
+                             "movb (%4,%3), %%al\n\t"
+                             "mov 4(%1), %3\n\t"
+                             "shl $16, %%eax\n\t"
+                             "movb (%4,%3), %%ah\n\t"
+                             "mov (%1), %3\n\t"
+                             "movb (%4,%3), %%al\n\t"
+                             "add $16, %1\n\t"
+                             "mov %%eax, (%0)\n\t"
+                             "add $4, %0\n\t"
+                             "decl %2\n\t"
+                             "jnz 1b"
+                             : "+r"(to), "+r"(from), "+m"(quads), "=&r"(i) : "r"(s) : "eax", "memory", "cc");
+        }
+        for (; x < n; x++)
+            d[x] = s[at[x]];
+    } else if (b == 2) {
+        const WORD *w = (const WORD *)s;
+        for (; x + 2 <= n; x += 2)
+            *(DWORD *)(d + x * 2) = w[at[x]] | (DWORD)w[at[x + 1]] << 16;
+        if (x < n)
+            ((WORD *)d)[x] = w[at[x]];
+    } else if (b == 4) {
+        for (; x < n; x++)
+            ((DWORD *)d)[x] = ((const DWORD *)s)[at[x]];
+    } else {
+        for (; x < n; x++)
+            put_px(d + x * 3, 3, get_px(s + at[x] * 3, 3));
+    }
+}
+
+/* A source row that is needed again, and one that is drawn with a key, is
+ * stretched in memory once and copied from there. */
+static __attribute__((noinline)) void
+stretch_piece(const struct bsurf *d, const RECT *piece, const RECT *dr,
+              const struct bsurf *s, const RECT *sr, const struct stretch_axis *xs,
+              const struct stretch_axis *ys, const struct color_range *src,
+              const struct color_range *dst, DWORD mask)
 {
     int dw = piece->right - piece->left, dh = piece->bottom - piece->top;
-    int b = d->bpp;
-    int col[STRETCH_COLUMNS];
+    int b = d->bpp, have = -1;
     DWORD left = (DWORD)piece->left - (DWORD)dr->left, top = (DWORD)piece->top - (DWORD)dr->top;
-    for (int x = 0; x < dw; x++)
-        col[x] = sample_at(xs, left + x);
-    for (int y = 0; y < dh; y++) {
-        int sy = sample_at(ys, top + y);
+    static struct stretch_columns c;    /* under DD_LOCK, as every blit */
+    static DWORD line[STRETCH_COLUMNS];
+    struct bsurf lines = { (BYTE *)line, sizeof line, b, 0 };
+    stretch_columns(&c, xs, left, dw, b);
+    for (int y = 0, sy, next = sample_at(ys, top); y < dh; y++) {
+        sy = next;
+        next = y + 1 < dh ? sample_at(ys, top + (DWORD)y + 1) : -1;
         const BYTE *srow = at(s, sr->left, sr->top + sy);
         BYTE *drow = at(d, piece->left, piece->top + y);
-        if (!src && !dst && b == 1) {
-            for (int x = 0; x < dw; x++)
-                drow[x] = srow[col[x]];
+        if (!src && !dst && sy != have && sy != next) {
+            stretch_row(drow, srow, &c, dw, b);
             continue;
         }
-        if (!src && !dst && b == 2) {
-            for (int x = 0; x < dw; x++)
-                ((WORD *)drow)[x] = ((const WORD *)srow)[col[x]];
+        if (sy != have)
+            stretch_row((BYTE *)line, srow, &c, dw, b);
+        have = sy;
+        if (!src && !dst) {
+            blt_copy(d, piece->left, piece->top + y, &lines, 0, 0, dw, 1);
             continue;
         }
-        if (!src && !dst && b == 4) {
-            for (int x = 0; x < dw; x++)
-                ((DWORD *)drow)[x] = ((const DWORD *)srow)[col[x]];
+        if (!dst && !src->span) {
+            blt_srckey(d, piece->left, piece->top + y, &lines, 0, 0, dw, 1, src->low, mask);
             continue;
         }
         for (int x = 0; x < dw; x++) {
-            DWORD v = get_px(srow + col[x] * b, b);
+            DWORD v = get_px((BYTE *)line + x * b, b);
             if (src && (v & mask) - src->low <= src->span)
                 continue;
             if (dst && (get_px(drow + x * b, b) & mask) - dst->low > dst->span)

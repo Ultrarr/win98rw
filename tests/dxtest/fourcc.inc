@@ -143,6 +143,12 @@ static void t_fourcc_textures(IDirectDraw *dd1, int narrow)
         if (all)
             memset(all, 0x5A, block ? 27 * block : 72 * 12);
         HR(IDirectDrawSurface7_Unlock(s, NULL), DD_OK);
+        DDSURFACEDESC2 locked = { 0 };              /* Lock fills an empty description too */
+        locked.dwSize = sizeof locked;
+        HR(IDirectDrawSurface7_Lock(s, NULL, &locked, DDLOCK_WAIT, NULL), DD_OK);
+        CHECK(locked.dwFlags == g.dwFlags && locked.lpSurface == all, "%s: Lock gives flags %x", f[i].name,
+              (unsigned)locked.dwFlags);
+        HR(IDirectDrawSurface7_Unlock(s, NULL), DD_OK);
         if (block && on_w98rw) {        /* SE's address of a rectangle is no use */
             RECT r = { 8, 4, 16, 8 };
             HR(IDirectDrawSurface7_Lock(s, &r, &g, DDLOCK_WAIT, NULL), DD_OK);

@@ -18,6 +18,8 @@ HANDLE file_open(const char *path);         /* to read; others may write it */
 /* The registry (advreg.h): GDI32's data is every process's, so the
  * functions are looked up for each use. */
 
+/* PALETTEENTRY to RGBQUAD and back, the fourth byte 0: red and blue change places */
+static inline u32 swap_rb(const void *e) { return __builtin_bswap32(*(const u32 *)e) >> 8; }
 #define pe_quad(e) ((RGBQUAD){ (e).peBlue, (e).peGreen, (e).peRed, 0 })
 /* the bytes of a row of a DIB */
 static inline int dib_pitch(int w, int bpp) { return (w * bpp + 31) / 32 * 4; }

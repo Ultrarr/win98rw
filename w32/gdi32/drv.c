@@ -971,25 +971,19 @@ EXPORT BOOL WINAPI W98RW_DispGamma(BOOL set, void *ramp)
  * family) needs this. 0: no driver, or it has no SetPalette. */
 int drv_set_palette(int first, int n, const RGBQUAD *pal)
 {
-    if (!drv_on || screen_away || !fn_setpal || !unmap_ls || n <= 0)
+    static u32 buf[256], buf16;         /* a game turns its colours every frame: mapped once */
+    if (!drv_on || screen_away || !fn_setpal || !map_ls || n <= 0)
+        return 0;
+    if (!buf16 && !(buf16 = map_ls(buf, sizeof buf)))
         return 0;
     /* red, green, blue, flags: GDI's order for SetPalette. A driver
      * that keeps them through DIB_SetPaletteExt gets them blue first in
      * its colour table from DIBENG (docs/cleanroom/win16-display.md) */
-    u8 buf[256 * 4];
-    for (int i = 0; i < n; i++) {
-        buf[i * 4] = pal[i].rgbRed;
-        buf[i * 4 + 1] = pal[i].rgbGreen;
-        buf[i * 4 + 2] = pal[i].rgbBlue;
-        buf[i * 4 + 3] = 0;
-    }
-    u32 p = map_ls(buf, (u32)n * 4);
-    if (!p)
-        return 0;
-    u16 a[4] = { (u16)first, (u16)n, FAR16(p) };
+    for (int i = 0; i < n; i++)
+        buf[i] = swap_rb(&pal[i]);
+    u16 a[4] = { (u16)first, (u16)n, FAR16(buf16) };
     drv_sync();
     drv16(fn_setpal, a, 4);
-    unmap_ls(p);
     return 1;
 }
 

@@ -43,6 +43,69 @@ static void t_sprite(IDirectDraw *dd, int bytes)
     IDirectDrawSurface_Release(src);
 }
 
+/* Every width around the doublewords, quadwords and 32-byte blocks of the
+ * copy and fill loops, at every alignment, with the border around it; then
+ * pictures that grow, where the loops shift whole quadwords. */
+static void t_widths(IDirectDraw *dd, int bytes, DWORD mem)
+{
+    enum { SW = 90, SH = 5, DW = 150, DH = 9 };
+    IDirectDrawSurface *src = mk_surface(dd, SW, SH, 8 * bytes, DDSCAPS_SYSTEMMEMORY);
+    IDirectDrawSurface *dst = mk_surface(dd, DW, DH, 8 * bytes, mem);
+    DWORD all = bytes == 4 ? 0xFFFFFFFF : (1u << (8 * bytes)) - 1;
+#define TEXEL(x, y) (((DWORD)(x) * 0x01030507u + (DWORD)(y) * 0x2B2D3135u + 1) & all)
+    LONG pitch;
+    BYTE *p = lock(src, &pitch);
+    for (int y = 0; y < SH; y++)
+        for (int x = 0; x < SW; x++) {
+            DWORD v = TEXEL(x, y);
+            memcpy(p + y * pitch + x * bytes, &v, (unsigned)bytes);
+        }
+    unlock(src);
+    /* 0: copy, 1: fill, 2: stretch */
+    for (int what = 0; what < 3; what++)
+        for (int w = 1; w <= (what == 2 ? 140 : 80); w++) {
+            int at = 1 + w % 7, from = w % 5, h = what == 2 ? 7 : SH;
+            int sw = what == 2 ? (w * 3 + 3) / 4 - (w / 3) % 7 : w;     /* up to about twice the size */
+            if (sw > SW - 4)
+                sw = SW - 4;
+            if (what == 2 && (sw < 2 || sw >= w || w == 2 * sw || at + w > DW))
+                continue;               /* other rules (t_double), or no room */
+            RECT sr = { from, 0, from + sw, SH }, dr = { at, 1, at + w, 1 + h };
+            fill(dst, NULL, 0x11111111 & all);
+            if (what == 1)
+                fill(dst, &dr, 0xA1B2C3D4 & all);
+            else
+                HR(IDirectDrawSurface_Blt(dst, &dr, src, &sr, DDBLT_WAIT, NULL), DD_OK);
+            p = lock(dst, &pitch);
+            int bad = -1;
+            for (int y = 0; y < DH && bad < 0; y++)
+                for (int x = 0; x < DW && bad < 0; x++) {
+                    DWORD want = 0x11111111 & all, got = 0;
+                    int i = x - at, j = y - 1;
+                    if (i >= 0 && i < w && j >= 0 && j < h) {
+                        int u = i, v = j;
+                        if (what == 2) {
+                            /* an odd left edge at 16 bits in system memory repeats the first pixel */
+                            u = bytes == 2 && mem == DDSCAPS_SYSTEMMEMORY && (at & 1) && i ? i - 1 : i;
+                            u = (u * sw + sw / 2 - 1) / w;
+                            v = (j * SH + SH / 2) / h;
+                        }
+                        want = what == 1 ? 0xA1B2C3D4 & all : TEXEL(from + u, v);
+                    }
+                    memcpy(&got, p + y * pitch + x * bytes, (unsigned)bytes);
+                    if (got != want)
+                        bad = y * DW + x;
+                }
+            unlock(dst);
+            CHECK(bad < 0, "%s at %d bpp, memory %x: width %d from %d, wrong at %d,%d",
+                  what == 0 ? "copy" : what == 1 ? "fill" : "stretch", 8 * bytes, (unsigned)mem, w, sw,
+                  bad % DW, bad / DW);
+        }
+#undef TEXEL
+    IDirectDrawSurface_Release(dst);
+    IDirectDrawSurface_Release(src);
+}
+
 /* blits in system memory, 8 bits */
 /* mem: DDSCAPS_SYSTEMMEMORY (the HEL) or DDSCAPS_VIDEOMEMORY (a chip
  * driver's blitter, where there is one) */
@@ -326,15 +389,20 @@ static void t_stretch_samples(IDirectDraw *dd, int bytes)
     /* Cross a column table boundary. A new strip must keep the same
      * source origin and rounding as the first strip. */
     if (bytes == 2) {
-        src = mk_surface(dd, 513, 1, 16, DDSCAPS_SYSTEMMEMORY);
-        dst = mk_surface(dd, 259, 1, 16, DDSCAPS_SYSTEMMEMORY);
+        src = mk_surface(dd, 2053, 1, 16, DDSCAPS_SYSTEMMEMORY);
+        dst = mk_surface(dd, 1031, 1, 16, DDSCAPS_SYSTEMMEMORY);
         WORD *row = (WORD *)lock(src, NULL);
-        for (int x = 0; x < 513; x++)
+        for (int x = 0; x < 2053; x++)
             row[x] = (WORD)x;
         unlock(src);
         HR(IDirectDrawSurface_Blt(dst, NULL, src, NULL, DDBLT_WAIT, NULL), DD_OK);
-        CHECK(px(dst, 0, 0, 2) == 1 && px(dst, 255, 0, 2) == 506 &&
-              px(dst, 256, 0, 2) == 508 && px(dst, 258, 0, 2) == 512, "wide stretch");
+        row = (WORD *)lock(dst, NULL);
+        int bad = -1;
+        for (int x = 0; x < 1031 && bad < 0; x++)
+            if (row[x] != (x * 2053 + 2053 - 1031 / 2 - !x) / 1031)
+                bad = x;
+        unlock(dst);
+        CHECK(bad < 0, "wide stretch: pixel %d", bad);
         IDirectDrawSurface_Release(dst);
         IDirectDrawSurface_Release(src);
     }
