@@ -37,10 +37,13 @@ struct strip {
 struct cvid {
     struct strip *s[MAX_STRIPS];
     u32 part[3][SUMS];          /* what R, G, B give the pixel, to add up (8 bits: the
-                                 * four places in the dither a byte each) */
+                                 * four places in the dither a byte each; 16 bits: the pixel twice) */
 #ifdef __MMX__
     __m64 v_r[256], u_g[256], v_g[256], u_b[256];   /* by U or V: what it adds to R, G, B, four times */
     __m64 r_up, g_mask, g_up;   /* 16 bits: where red and green go */
+#else
+    const u32 *v_r[256], *u_g[256], *u_b[256];      /* by U or V: where in part[] luma 0 is */
+    int v_g[256];                                   /* and V's share for G */
 #endif
 };
 
@@ -91,6 +94,9 @@ static void make_tables(struct cinst *ci)
             st->part[1][i] = vout_rgb(o, 0, c, 0, 0, 0);
             st->part[2][i] = vout_rgb(o, 0, 0, c, 0, 0);
         }
+        if (o->bpp == 16)
+            for (int k = 0; k < 3; k++)
+                st->part[k][i] *= 0x10001;
     }
 #ifdef __MMX__
     for (int i = 0; i < 256; i++) {
@@ -102,6 +108,14 @@ static void make_tables(struct cinst *ci)
     st->r_up = _mm_cvtsi32_si64(o->r565 ? 8 : 7);
     st->g_mask = _mm_set1_pi16(o->r565 ? 0xFC : 0xF8);
     st->g_up = _mm_cvtsi32_si64(o->r565 ? 3 : 2);
+#else
+    for (int i = 0; i < 256; i++) {
+        int c = (s8)i;
+        st->v_r[i] = st->part[0] + SUM_LOW + c * 2;
+        st->u_g[i] = st->part[1] + SUM_LOW - c / 2;
+        st->v_g[i] = -c;
+        st->u_b[i] = st->part[2] + SUM_LOW + c * 2;
+    }
 #endif
 }
 
@@ -168,10 +182,26 @@ static inline __attribute__((always_inline)) void convert_yuv(int bpp, const str
         return;
     }
 #endif
-    int u = (s8)e[4], v = (s8)e[5];
+#ifdef __MMX__
+    const int u = (s8)e[4], v = (s8)e[5];       /* 8 bits */
     const u32 *r = st->part[0] + SUM_LOW + v * 2, *g = st->part[1] + SUM_LOW - u / 2 - v, *b = st->part[2] + SUM_LOW + u * 2;
+#else
+    const u32 *r = st->v_r[e[5]], *g = st->u_g[e[4]] + st->v_g[e[5]], *b = st->u_b[e[4]];
+#endif
 #define PIXEL(k) (r[e[k]] + g[e[k]] + b[e[k]])
-    entry(bpp, book, PIXEL(0), PIXEL(1), PIXEL(2), PIXEL(3), cv);
+    if (bpp == 16 && book == V4) {              /* a word of each, one by one: registers are few */
+        typedef u16 at16 __attribute__((may_alias));
+        ((at16 *)cv)[0] = (u16)PIXEL(0);
+        ((at16 *)cv)[1] = (u16)PIXEL(1);
+        ((at16 *)cv)[2] = (u16)PIXEL(2);
+        ((at16 *)cv)[3] = (u16)PIXEL(3);
+    } else if (bpp == 16 || bpp == 32 || (bpp == 24 && book == V1)) {
+        cv[0] = PIXEL(0);
+        cv[1] = PIXEL(1);
+        cv[2] = PIXEL(2);
+        cv[3] = PIXEL(3);
+    } else
+        entry(bpp, book, PIXEL(0), PIXEL(1), PIXEL(2), PIXEL(3), cv);
 #undef PIXEL
 }
 
@@ -223,23 +253,29 @@ static inline __attribute__((always_inline)) void entries(int depth, struct cins
     int count = 256;
     if (!(id & 1))                              /* all of them, as far as the data goes */
         count = imin(count, (end - d) / n);
-    u8 *e = s->raw[book][0], *last = e + count * 6;
-    for (u32 *cv = s->cv[book][0]; e != last; e += 6, cv += 4) {
-        if (id & 1) {                           /* partial update: a bit per entry */
+    u8 *e = s->raw[book][0];
+    u32 *cv = s->cv[book][0];
+#define NEW_ENTRY() do { \
+        put32(e, get32(f.d)); \
+        *(u16 *)(e + 4) = n == 6 ? *(const u16 *)(f.d + 4) : 0; \
+        f.d += n; \
+        if (depth) \
+            convert_yuv(depth, (const struct cvid *)ci->state, book, e, cv); \
+        else \
+            convert(ci, book, e, cv); } while (0)
+    if (id & 1)                                 /* partial update: a bit per entry */
+        for (; count > 0; count--, e += 6, cv += 4) {
             int new = flag(&f, 1);
             if (!new)
                 continue;
             if (new < 0 || f.end - f.d < n)
                 return;
+            NEW_ENTRY();
         }
-        put32(e, get32(f.d));
-        *(u16 *)(e + 4) = n == 6 ? *(const u16 *)(f.d + 4) : 0;
-        f.d += n;
-        if (depth)
-            convert_yuv(depth, (const struct cvid *)ci->state, book, e, cv);
-        else
-            convert(ci, book, e, cv);
-    }
+    else
+        for (; count > 0; count--, e += 6, cv += 4)
+            NEW_ENTRY();
+#undef NEW_ENTRY
 }
 
 static void codebook(struct cinst *ci, struct strip *s, int id, const u8 *d, const u8 *end)
