@@ -1114,6 +1114,7 @@ EXPORT HANDLE WINAPI CreateEventW(LPSECURITY_ATTRIBUTES sa, BOOL manual, BOOL in
 }
 
 static void obj_signal(struct kobj *o, u32 n);
+static void obj_pulsed(struct kobj *o);
 
 EXPORT HANDLE WINAPI OpenEventA(DWORD acc, BOOL inh, LPCSTR name) { (void)acc; (void)inh; return obj_open(H_EVENT, name); }
 
@@ -1144,18 +1145,19 @@ EXPORT BOOL WINAPI ResetEvent(HANDLE h)
     return TRUE;
 }
 
-/* the waiting threads run once with it set (our choice: a turn round all
- * threads, which the waiters it woke are among), then it is reset */
-EXPORT BOOL WINAPI PulseEvent(HANDLE h)
+/* Lets go the threads that wait for it now, or one of them for an event that
+ * resets itself, and leaves it reset. The caller does not wait for them: Need
+ * for Speed III's reader pulses an event after each 8 KB of a film while
+ * another thread computes without a pause. */
+EXPORT_TURN BOOL WINAPI PulseEvent(HANDLE h)
 {
     struct kobj *o = obj_of(h, H_EVENT);
     if (!o)
         return FALSE;
-    o->signaled = 1;
-    obj_signal(o, 0);
-    for (u32 i = 0; i < threads_top; i++)     /* a turn round the threads */
-        k32_yield();
+    o->signaled = 1;                    /* for those that wait for all of several objects (obj_for) */
+    obj_pulsed(o);
     o->signaled = 0;
+    K32_TURN();
     return TRUE;
 }
 
@@ -1466,6 +1468,33 @@ static void obj_signal(struct kobj *o, u32 n)
     }
 }
 
+/* Event o is set for a moment (PulseEvent): the threads whose wait that ends
+ * get a mark that outlasts it (obj_pulse), all of them or the first one. One
+ * that was already told of its only object is past its wait. */
+static void obj_pulsed(struct kobj *o)
+{
+    if (!obj_waiters)
+        return;
+    u16 ref = (u16)(o - objs + 1);
+    for (;;) {
+        struct thread *best = NULL;
+        for (u32 i = 0; i < threads_top; i++) {
+            struct thread *t = &threads[i];
+            if (!t->obj_wait || t->state != T_RUN || t->obj_pulse || (t->obj_told && t->obj_n == 1) ||
+                !obj_for(t, ref))
+                continue;
+            best = sooner(best, t);
+        }
+        if (!best)
+            return;
+        best->obj_pulse = ref;
+        best->obj_told = 1;
+        thread_signal(best);
+        if (!o->manual && best->obj_n <= OBJ_REFS)
+            return;
+    }
+}
+
 /* a process or thread ended: those that wait for one look again */
 void obj_wake(void)
 {
@@ -1476,8 +1505,9 @@ void obj_wake(void)
             thread_signal(&threads[i]);
 }
 
-/* 1: signalled (taken when take), 2: an abandoned mutex, 0: not, -1: bad */
-static int sig(HANDLE h, int take)
+/* 1: signalled (taken when take), 2: an abandoned mutex, 0: not, -1: bad.
+ * pulse: the event that was pulsed while the thread waited, 0 for none */
+static int sig(HANDLE h, int take, u32 pulse)
 {
     if (h == GetCurrentProcess() || h == PSEUDO_THREAD)
         return 0;                       /* never signalled while we run */
@@ -1499,7 +1529,7 @@ static int sig(HANDLE h, int take)
         /* fall through */
     case H_EVENT:
         if (!o->signaled)
-            return 0;
+            return e->type == H_EVENT && r == pulse;
         if (take && !o->manual)
             o->signaled = 0;
         return 1;
@@ -1532,25 +1562,25 @@ static DWORD wait_objs(DWORD n, const HANDLE *h, BOOL all, DWORD ms, BOOL alerta
     if (!n || n > MAXIMUM_WAIT_OBJECTS)
         return fail_all(ERROR_INVALID_PARAMETER);       /* WAIT_FAILED */
     for (DWORD i = 0; (n > 1 || all) && i < n; i++)
-        if (sig(h[i], 0) < 0)
+        if (sig(h[i], 0, 0) < 0)
             return fail_all(ERROR_INVALID_HANDLE);
     DWORD end = 0, now = 0;             /* the clock is read only for a wait that ends by it */
-    u32 no = 0;
+    u32 no = 0, pulse = 0;
     for (;;) {
         if (alertable && run_apcs())
             return WAIT_IO_COMPLETION;
         if (all) {
             int ok = 1, ab = 0;
             for (DWORD i = 0; i < n && ok; i++)
-                ok = sig(h[i], 0) > 0;
+                ok = sig(h[i], 0, pulse) > 0;
             if (ok) {
                 for (DWORD i = 0; i < n; i++)
-                    ab |= sig(h[i], 1) == 2;
+                    ab |= sig(h[i], 1, pulse) == 2;
                 return ab ? WAIT_ABANDONED_0 : WAIT_OBJECT_0;
             }
         } else {
             for (DWORD i = 0; i < n; i++) {
-                int s = sig(h[i], 1);
+                int s = sig(h[i], 1, pulse);
                 if (s > 0)
                     return (s == 2 ? WAIT_ABANDONED_0 : WAIT_OBJECT_0) + i;
                 if (s < 0 && !no)
@@ -1585,11 +1615,13 @@ static DWORD wait_objs(DWORD n, const HANDLE *h, BOOL all, DWORD ms, BOOL alerta
         obj_waits(me, n, h, all);       /* each time: a message handled in k32_wait may have waited too */
         me->obj_wait = 1;
         me->obj_told = 0;
+        me->obj_pulse = 0;
         me->wait_no = no;
         obj_waiters++;
         k32_wait(slice, slice == OBJ_SLICE ? WAIT_ABOUT : 0);
         obj_waiters--;
         me->obj_wait = 0;
+        pulse = me->obj_pulse;
     }
 }
 

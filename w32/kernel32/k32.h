@@ -335,6 +335,7 @@ struct thread {
     u8 sleeping;                /* in Sleep: takes only other processes' sent messages */
     u8 obj_wait;                /* blocked in WaitForMultipleObjects (obj_signal) */
     u8 obj_told;                /* one of its objects was signalled and it has not looked yet */
+    u16 obj_pulse;              /* the event PulseEvent ended its wait with (index + 1), else 0 */
     u8 obj_all;                 /* it waits for all of them */
     u8 obj_n;                   /* how many (obj_ref), more than OBJ_REFS: not listed */
     u16 obj_ref[OBJ_REFS];      /* which: index + 1, OBJ_ENDS for a process or thread */

@@ -2226,6 +2226,65 @@ static void front_test(void)
     }
 }
 
+/* PulseEvent next to a thread that computes: it gave every other thread a turn
+ * before it returned, up to 20 ms for each busy one, and Need for Speed III's
+ * reader could not keep up with the intro film. It lets go the threads that
+ * wait at that moment, all for a manual event and one for an automatic one. */
+static HANDLE pulse_man, pulse_auto, pulse_other;
+static volatile LONG pulse_ready, pulse_got[4];
+
+static DWORD WINAPI th_pulsed(LPVOID p)
+{
+    HANDLE any[2] = { pulse_other, pulse_man }, one = (int)p < 2 ? pulse_man : pulse_auto;
+    InterlockedIncrement(&pulse_ready);
+    pulse_got[(int)p] = 1 + (int)((int)p == 1 ? WaitForMultipleObjects(2, any, FALSE, 1000) :
+                                                WaitForSingleObject(one, 1000));
+    return 0;
+}
+
+static void pulse_test(void)
+{
+    HANDLE t[4];
+    pulse_man = CreateEventA(NULL, TRUE, FALSE, NULL);
+    pulse_auto = CreateEventA(NULL, FALSE, FALSE, NULL);
+    pulse_other = CreateEventA(NULL, FALSE, FALSE, NULL);
+    stop = 0;
+    HANDLE busy = CreateThread(NULL, 0, th_busy, NULL, 0, NULL);
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    DWORD took = GetTickCount();
+    for (int i = 0; i < 20; i++)
+        PulseEvent(pulse_man);
+    took = GetTickCount() - took;
+    for (int i = 0; i < 4; i++) {
+        t[i] = CreateThread(NULL, 0, th_pulsed, (LPVOID)i, 0, NULL);
+        SetThreadPriority(t[i], THREAD_PRIORITY_HIGHEST);
+    }
+    while (pulse_ready < 4)
+        Sleep(1);
+    Sleep(20);
+    PulseEvent(pulse_man);
+    PulseEvent(pulse_auto);
+    DWORD late = WaitForSingleObject(pulse_man, 0) + WaitForSingleObject(pulse_auto, 0);
+    WaitForMultipleObjects(4, t, TRUE, INFINITE);
+    stop = 1;
+    WaitForSingleObject(busy, INFINITE);
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
+    for (int i = 0; i < 4; i++)
+        CloseHandle(t[i]);
+    CloseHandle(busy);
+    CloseHandle(pulse_man);
+    CloseHandle(pulse_auto);
+    CloseHandle(pulse_other);
+    say("W32TEST: twenty PulseEvent calls next to a busy thread: ");
+    say_num(took, 1);
+    say(" ms\r\n");
+    if (took > 100)
+        fail(165, "PulseEvent waits for a busy thread");
+    if (pulse_got[0] != 1 + WAIT_OBJECT_0 || pulse_got[1] != 2 + WAIT_OBJECT_0 ||
+        pulse_got[2] + pulse_got[3] != 2 + WAIT_OBJECT_0 + WAIT_TIMEOUT || late != 2 * WAIT_TIMEOUT)
+        fail(165, "PulseEvent lets go other threads than those that wait");
+}
+
 static void mailslot_test(void)
 {
     static const char name[] = "\\\\.\\mailslot\\w32test\\box";
@@ -2642,6 +2701,7 @@ void __stdcall start(void)
     mailslot_test();
     turn_and_view_test();
     front_test();
+    pulse_test();
 
     say("W32TEST: PASS\r\n");
     ExitProcess(0);

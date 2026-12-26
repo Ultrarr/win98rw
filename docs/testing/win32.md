@@ -1811,6 +1811,9 @@ Checks 163 and 164 run a copy of W32TEST that computes. A thread that sleeps 10 
 350 ms, 110 as a rule. Then W32TEST says that it has the active window (`W98RW_SetFront`) and computes too: it must get at least 60% of the CPU, 80 as a rule.
 Why: [a game next to a busy program](../BENCH.md#a-game-next-to-a-busy-program).
 
+Check 165: twenty `PulseEvent` calls next to a computing thread take at most 100 ms, 0 as a rule (20 ms or more each before). A pulse lets go
+every thread that waits on a manual event, also one that waits for either of two objects, exactly one on an automatic event, and leaves both reset.
+
 ### Answers to signals
 
 `make CPU=486 B=build images build/SIGNALS.EXE`, then `PROBE=SIGNALS scripts/wndgap.sh`, about 25 s.
