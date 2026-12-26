@@ -2,7 +2,7 @@
  * w32/winmm/joy.c), with their calibration. Each configured joystick is a
  * device kind: X and Y, a throttle (Z) and a rudder (Rz) when it has
  * them, its buttons; absolute axes 0..65535 before the device's range,
- * dead zone and saturation (dev.c). The device is polled (Poll).
+ * dead zone and saturation (data.c). The device is polled (Poll).
  *
  * Our choices (docs/directx/dinput.md): the instance GUID of joystick n is
  * GUID_Joystick with n added to its first field, and the product GUID is

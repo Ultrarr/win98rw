@@ -357,7 +357,7 @@ extern struct dyntab thread_tab;
 #define threads ((struct thread *)thread_tab.base)
 extern u32 threads_top;                     /* slots in use end here */
 struct thread *k32_self_slow(void);    /* thread.c: FS is not a TEB */
-static inline struct thread *k32_self(void)
+static inline __attribute__((always_inline)) struct thread *k32_self_now(void)
 {
     struct thread *t;
     u32 lim;
@@ -375,6 +375,7 @@ static inline struct thread *k32_self(void)
     __asm__ volatile("movl %%fs:%c1, %0" : "=r"(t) : "i"(TEB_THREAD));
     return t;
 }
+static inline struct thread *k32_self(void) { return k32_self_now(); }
 #define cur (k32_self()->proc)
 #define last_error (k32_self()->last_error)
 #define SETERR(e) (last_error = (e))

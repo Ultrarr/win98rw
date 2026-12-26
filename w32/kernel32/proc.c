@@ -651,6 +651,13 @@ EXPORT const volatile u32 *WINAPI W98RW_InputSeqAddr(void)
     return hint ? &hint->input : NULL;
 }
 
+/* For DINPUT: the queue's events themselves (common/vendor/input.h), the
+ * page behind the hint page */
+EXPORT const volatile void *WINAPI W98RW_InputRing(void)
+{
+    return hint ? (const volatile u8 *)hint + 4096 : NULL;
+}
+
 /* For USER32, at the end of a call the program made: while the word at
  * W98RW_TurnAddr is not 0, the timer found the thread's quantum over (or
  * a thread of a higher priority due) inside the call, where it switches

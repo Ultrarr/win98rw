@@ -58,7 +58,6 @@ struct objstate {
     int ofs;                        /* offset in the program's data, or -1 */
     UINT_PTR appdata;               /* DI8 action map data */
     LONG val;                       /* buttons 0 or 80h, axes their value */
-    LONG acc;                       /* relative axes: the movement since the last GetDeviceState */
     LONG lmin, lmax;                /* axes: DIPROP_RANGE */
     DWORD dead, sat;                /* axes: DIPROP_DEADZONE, DIPROP_SATURATION */
 };
@@ -77,6 +76,8 @@ struct didev {
     DWORD dsize;
     int absaxis;                    /* DIPROP_AXISMODE */
     struct objstate *o;             /* one for each of k->obj */
+    BYTE *state;                    /* what GetDeviceState gives, dsize bytes, while acquired */
+    int moved;                      /* a relative axis in it is not 0 */
     /* the buffer (DIPROP_BUFFERSIZE) */
     DIDEVICEOBJECTDATA *buf;
     DWORD bufsize, head, count;
@@ -85,10 +86,12 @@ struct didev {
     HWND hwnd;
     DWORD coop;
     int acquired, lost;
-    HANDLE event, thread;
-    volatile int thread_stop;
+    HANDLE event, thread;           /* SetEventNotification's, and who sets it */
+    DWORD thread_id;
+    int notifying, running;         /* the thread shall go on; it has not ended */
     /* where the input comes from */
-    u32 kseq;                       /* the kernel queue: next sequence number */
+    u32 kseq;                       /* the kernel queue: the number of the event wanted next */
+    const volatile u32 *next;       /* where that queue has its next event's; NULL: another source */
     LONG msum[3];                   /* mouse: running sums already taken */
     DWORD mbtn;
     DWORD jraw[8];                  /* joystick: last values from WINMM */

@@ -8,6 +8,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "msgint.h"
+#include "../../common/vendor/input.h"
 
 int mouse_x, mouse_y, mouse_ok, cursor_count;
 int mouse_btn, mouse_kernel;
@@ -321,14 +322,12 @@ static void moves_done(struct gathered *g)
     *g = (struct gathered){ mouse_x, mouse_y, 0 };
 }
 
-struct kmev { u32 seq, ms; u8 type, code; short dx, dy, dz; };
-
 /* The kernel's events since the last look, in order: the mouse's
  * (mouse_kernel: moves, buttons and the wheel, WM_MOUSEWHEEL to the window
  * with the focus) and, with kin_keys, the keys' */
 static void mouse_poll_kernel(void)
 {
-    struct kmev e[32];
+    struct w98rw_input_event e[32];
     for (int round = 0; round < 8; round++) {
         u32 from = mouse_seq, n = 32, lost = 0;
         if (vendor(W98RW_INPUT_READ, &from, &n, &lost, (u32)e))

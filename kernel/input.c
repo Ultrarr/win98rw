@@ -23,7 +23,8 @@
  *
  * One ring of the last 256 events is shared by all readers; each reader
  * keeps the sequence number it wants next, so several programs read the
- * same events. Running sums of the mouse movement let a reader that fell
+ * same events. The ring is also behind the hint page (31Ch): DINPUT reads
+ * it there without a call. Running sums of the mouse movement let a reader that fell
  * behind still compute the state exactly.
  *
  *   410h  version: EAX = 0, EBX = 1, ECX = the next sequence number
@@ -71,13 +72,15 @@
 #include "bootinfo.h"
 #include "byteq.h"
 #include "../common/vendor/drivers.h"
+#include "../common/vendor/input.h"
 
+#define RING W98RW_INPUT_RING
+#define kin_ev w98rw_input_event
 
-#define RING 256u
-
-struct kin_ev { u32 seq, ms; u8 type, code; s16 dx, dy, dz; };
-
-static struct kin_ev ring[RING];
+/* a page of its own: programs may read it (31Ch) */
+static struct kin_ev ring[RING] __attribute__((aligned(4096), section(".bss.pagealigned")));
+_Static_assert(sizeof ring == 4096, "the page holds nothing else");
+const void *input_ring(void) { return ring; }
 static volatile u32 next_seq = 1;
 static u8 keys[32];
 static u8 pfx_e0, pfx_e1;
@@ -112,7 +115,7 @@ static void key(u8 code, int down)
     if (!!(*k & bit) == down)
         return;                     /* a typematic repeat */
     *k = down ? *k | bit : *k & (u8)~bit;
-    push(down ? 1 : 2, code, 0, 0, 0);
+    push(down ? W98RW_KEY_DOWN : W98RW_KEY_UP, code, 0, 0, 0);
 }
 
 #define DOWN(c) (keys[(c) >> 3] & (1u << ((c) & 7)))
@@ -319,7 +322,7 @@ void input_mouse(s32 dx, s32 dy, s32 dz, u8 nb)
     sum_y += dy;
     sum_z += dz;
     buttons = nb;
-    push(3, nb, dx, dy, dz);
+    push(W98RW_MOUSE, nb, dx, dy, dz);
     vmouse_ps2(dx, dy, dz, nb);     /* a DOS window that has the whole screen */
 }
 

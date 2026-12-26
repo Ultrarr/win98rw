@@ -64,6 +64,8 @@ $(eval $(call probe,FSPROBE,fsprobe/fsprobe,,ddraw))
 # The primary after exclusive mode, the pointer in what is read from the
 # screen and the taskbar behind full-screen windows (docs/testing/display.md).
 $(eval $(call probe,SCRPROBE,scrprobe/scrprobe,,ddraw dinput dxguid))
+# What DirectInput's calls cost (docs/directx/dinput.md).
+$(eval $(call probe,DINSPEED,dinspeed/dinspeed,,dinput dxguid))
 # The foreground lock and the taskbar's buttons (docs/TESTING.md).
 $(eval $(call probe,TASKPROB,taskprobe/taskprobe))
 # What a program's windows get when it ends (docs/testing/win32.md).

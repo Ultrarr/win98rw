@@ -19,8 +19,9 @@ choice" in the code and listed below.
 
 ```
  game ── IDirectInput(2/7/8) A/W ── IDirectInputDevice(2/7/8) A/W      main.c, dev.c
-                                         │ data format, state, buffer,
-                                         │ properties, cooperation       dev.c
+                                         │ data format, cooperation       dev.c
+                                         │ state, buffer, notification    data.c
+                                         │ objects, properties            prop.c
                                          │ (one implementation per DLL,
                                          │  struct dikind per device kind)
               keyboard, mouse ───────────┤                               kbm.c
@@ -42,7 +43,9 @@ DirectInput must see key releases and raw mouse movement, which INT 16h
 does not give, so the kernel keeps its own queue. USER32 reads the same
 queue for its window messages and `GetAsyncKeyState` (see `kin_key` in
 `w32/user32/keys.c`); the hint page (31Ch) holds the queue's next event
-number, so a reader that is up to date needs no call:
+number, so a reader that is up to date needs no call. The page behind it
+is the ring itself, read only (`common/vendor/input.h`): DINPUT copies the
+events from there and never calls the kernel for them.
 
 - **Keys.** Every byte the keyboard controller hands to the focused VM
   passes the kernel: port 60h is always trapped for V86 code (as
@@ -70,6 +73,8 @@ number, so a reader that is up to date needs no call:
 - One ring of 256 events of 16 bytes is shared by all readers; each
   reader (each acquired device) keeps the sequence number it wants next.
   The vendor API is documented at the top of `kernel/input.c`.
+- A thread that waits with bit 8 of 318h wakes with every event of the
+  queue, at the end of the interrupt that brought it (`dpmi_input`).
 
 With a DOS mouse driver (CuteMouse on a laptop), the kernel stays off the
 port and DINPUT reads the driver's motion counters (INT 33h AX=0Bh,
@@ -126,9 +131,9 @@ mickeys) and buttons through USER32's `W98RW_MouseRaw`, at each poll
   its buttons; the device type is a traditional joystick, a gamepad or a
   flight stick (yoke) by the hardware flags. It is polled: `Poll` (or
   `GetDeviceState`) reads WINMM's scaled values (0..65535), then the
-  device's range, dead zone and saturation apply (`dev.c`).
+  device's range, dead zone and saturation apply (`data.c`).
 
-### Devices (`dev.c`)
+### Devices (`dev.c`, `data.c`, `prop.c`)
 
 A device is one `struct didev` behind two interface pointers (ANSI and
 Unicode), whatever the version: the method tables of `IDirectInputDevice`,
@@ -147,8 +152,8 @@ table per character set serves all. `DINPUT.DLL` answers the
   is `DIDFT_OPTIONAL`. Offsets must fit and axes be 4-byte aligned. The
   result is one offset per object.
 - **State.** Input arrives as changes of objects (`di_input`): buttons 80h
-  or 0, relative axes as movement. `GetDeviceState` writes the program's
-  structure: buttons one byte, axes four. A relative axis reports the
+  or 0, relative axes as movement. The program's structure is kept filled
+  in and `GetDeviceState` copies it: buttons one byte, axes four. A relative axis reports the
   movement since the previous `GetDeviceState`; in absolute mode
   (`DIPROP_AXISMODE` or `DIDF_ABSAXIS`) its position.
 - **Buffer.** With `DIPROP_BUFFERSIZE` set, each change of an object that
@@ -169,9 +174,14 @@ table per character set serves all. `DINPUT.DLL` answers the
   USER32 hides the cursor and makes no mouse messages, and puts the
   cursor back where it was afterwards.
 - **Event notification.** While a device with an event is acquired, a
-  thread of the device looks at the kernel queue every 8 ms and sets the
-  event when input arrived or the device lost its acquisition (our
-  choice: the kernel queue has no wake-up of its own).
+  thread of the device waits for the kernel queue's next event and sets
+  the program's event when input arrived or the device lost its
+  acquisition. It has the time critical priority, so a program that
+  computes does not hold the event up; it looks at the foreground every
+  50 ms. A mouse behind a DOS driver and a joystick are looked at every
+  8 ms.
+- **Poll** has nothing to do for the keyboard and the mouse and returns
+  `DI_OK`, as on Windows 98 SE (the SDK documents `DI_NOEFFECT`).
 - **Properties.** `BUFFERSIZE` (at most 4096 events, our limit; more gives
   `DI_PROPNOEFFECT`), `AXISMODE`, `GRANULARITY` (the wheel: 120),
   `RANGE` (mouse axes: none), `DEADZONE`, `SATURATION`,
@@ -227,7 +237,7 @@ list**).
 |---|---|---|
 | Mouse with a DOS driver | INT 33h motion counters, read at each poll | the kernel's PS/2 driver would fight the DOS driver over the port |
 | Buffer overflow | the newest event is lost, `DI_BUFFEROVERFLOW` once | documented only as "some input was lost" |
-| Event notification | a thread per device polling every 8 ms | the kernel queue has no wake-up |
+| Event notification | a thread per device, woken by the kernel queue; every 8 ms for the DOS mouse driver and joysticks | the event is a Win32 object of the process |
 | Kernel ring overflow (a device not read for long) | the state is rebuilt from the kernel's key map and mouse sums, `DI_BUFFEROVERFLOW` | so no key stays down |
 | `dwOfs` of an object outside the data format | its offset in the device's own format | undocumented |
 | Mouse instances | X, Y, wheel 0-2, buttons 3-5 | follows the instance numbering of the system mouse |
@@ -240,6 +250,56 @@ list**).
 | Joystick GUIDs | instance and product GUID: `GUID_Joystick` plus the joystick's number in the first field; `GUID_Joystick` itself also names joystick 1 | |
 | Unplugged joystick | `Acquire` is `DIERR_UNPLUGGED`; while acquired the device is lost (`DIERR_INPUTLOST`) | |
 | The game port read | interrupts off for at most 2.5 ms; a second of "no axis" after a read where nothing answered | timing needs it; no cost without a port |
+
+## Speed against Windows 98 SE
+
+`scripts/dinspeed.sh` runs `DINSPEED.EXE` ([dinspeed.c](../../tools/dinspeed/dinspeed.c))
+on win98rw and, with `SE=IMAGE`, on a disk with Windows 98 SE, both on the
+same QEMU machine: a Pentium MMX, 64 MiB, Cirrus, `-icount shift=3`. There
+the clock counts instructions, 8 ns each: the numbers repeat and compare
+the length of the code, not caches, port accesses or a real processor's
+pairing. No real game was timed. 26 December 2026, SE with DirectX 8.1,
+version 0500h, a foreground device, medians in microseconds; before is
+main at `0206b855`:
+
+| Call | Before | Now | SE |
+|---|---:|---:|---:|
+| `GetDeviceState`, nothing new: keyboard | 26.8 | 2.0 | 2.1 |
+| mouse | 9.2 | 1.5 | 2.3 |
+| `GetDeviceData`, nothing new: keyboard | 8.0 | 1.6 | 1.8 |
+| mouse | 8.0 | 1.6 | 1.8 |
+| `Poll` | 7.5 | 0.5 | 0.4 |
+| `GetDeviceState` with new input: keyboard | 27.8 | 3.0 | 1.9 |
+| mouse | 12.4 | 3.8 | 2.1 |
+| `GetDeviceData` with new input: keyboard | 9.5 | 3.3 | 2.3 |
+| mouse | 12.4 | 4.7 | 2.3 |
+| `DirectInputCreate` | 27 | 27 | 492 |
+| `EnumDevices` | 19 | 18 | 8435 |
+| `CreateDevice`: keyboard | 50 | 48 | 531 |
+| mouse | 20 | 20 | 427 |
+| `SetDataFormat`: keyboard | 2064 | 204 | 6709 |
+| mouse | 15 | 18 | 80 |
+| `Acquire`: keyboard | 29 | 30 | 47 |
+| mouse | 9 | 9 | 44 |
+| `Unacquire` | 1.2 | 1.0 | 19 to 22 |
+| `Release` | 11 | 15 | 57 to 65 |
+
+- **New input.** SE's driver (`DINPUT.VXD`) fills the device's state and
+  buffer in the interrupt; here the call does it, so a call that brings
+  news is 1 to 2.4 us longer than SE's. This is the only place, with
+  0.1 us in `Poll`, where we are behind.
+- **What the mouse takes from a program that computes** varies from run to
+  run, because the threads it wakes (the cursor's among them) count too:
+  5 to 84 us an event here in six runs, 71 to 99 on SE in three.
+- **Event notification** next to a program that computes, from the moment
+  another device has the input until a waiting thread has the event: a
+  normal thread 0 to 0.04 ms on average here and 0.15 to 2 ms on SE (at
+  worst 0.2 and 40 ms), a time critical one 0 to 0.05 ms and 0.014 to
+  0.018 ms. A device with an event costs the program under 1 % on both.
+- **Cooperative levels.** SE's DirectInput refuses, with
+  `DIERR_INVALIDPARAM`, a keyboard that is exclusive in the foreground and
+  every level with `DISCL_NOWINKEY`; here they work. Nothing is known to
+  need the refusal.
 
 ## Tests
 
