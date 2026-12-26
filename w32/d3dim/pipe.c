@@ -306,7 +306,10 @@ HRESULT pipe_clear(struct device *d, DWORD n, const D3DRECT *r, DWORD flags, DWO
         d->cmd_len += sizeof clipped;
         cmd->wPrimitiveCount++;
     }
-    if (d->drv->native && d->in_scene) {
+    /* It waits for the draws, before the scene too, as on Windows 98 SE:
+     * the driver waits in it for the page that was just shown, and by the
+     * first draw that has mostly happened. */
+    if (d->drv->native && (d->in_scene || !(d->rt->ddsCaps.dwCaps & DDSCAPS_PRIMARYSURFACE))) {
         hal_mark(d);
         return D3D_OK;
     }
@@ -726,6 +729,8 @@ static __attribute__((noinline)) void copy_near(void *to, const void *from, DWOR
         COPY_NEAR(32, x = v[4]; y = v[5]; z = v[6]; w = v[7]; o[4] = x; o[5] = y; o[6] = z; o[7] = w;)
     else if (size == 28)
         COPY_NEAR(28, x = v[4]; y = v[5]; z = v[6]; o[4] = x; o[5] = y; o[6] = z;)
+    else if (size == 36)
+        COPY_NEAR(36, x = v[4]; y = v[5]; z = v[6]; w = v[7]; o[4] = x; o[5] = y; o[6] = z; o[7] = w; o[8] = v[8];)
     else if (size == 40)
         COPY_NEAR(40, x = v[4]; y = v[5]; z = v[6]; w = v[7]; o[4] = x; o[5] = y; o[6] = z; o[7] = w;
                       x = v[8]; y = v[9]; o[8] = x; o[9] = y;)
@@ -1124,6 +1129,24 @@ static void copy_tl(struct device *d, const struct vsrc *s, DWORD nv)
     }
 }
 
+/* Mostly every vertex is inside: that shows without the FPU. *r: what they
+ * are clipped at, *depth: at the near and far planes too. */
+static int all_inside(const struct device *d, const void *pos, DWORD nv, DWORD size, struct rectf *r, int *depth)
+{
+    if (!geom_guard(d, r))
+        *r = (struct rectf){ (float)d->vp.dwX, (float)d->vp.dwY, (float)(d->vp.dwX + d->vp.dwWidth),
+                             (float)(d->vp.dwY + d->vp.dwHeight) };
+    *depth = d->zb && d->rs[D3DRENDERSTATE_ZENABLE];
+    int x0 = r->left > 0 ? bits(r->left) : 0, y0 = r->top > 0 ? bits(r->top) : 0, x1 = bits(r->right), y1 = bits(r->bottom);
+    int z1 = *depth ? 0x3F7FFFFF : 0x7F800000;
+    for (const BYTE *p = pos, *end = p + nv * size; p < end; p += size) {
+        const int __attribute__((may_alias)) *b = (const int __attribute__((may_alias)) *)p;
+        if (b[0] < x0 || b[0] > x1 || b[1] < y0 || b[1] > y1 || b[2] < 0 || b[2] > z1 || b[3] <= 0 || b[3] > 0x7F800000)
+            return 0;
+    }
+    return 1;
+}
+
 /* Clip a program's transformed vertices for a display driver, as Windows
  * 98 SE does: at the viewport or the driver's guard band, and in depth
  * only with a depth buffer.
@@ -1134,20 +1157,8 @@ static int clip_tl(struct device *d, const struct vsrc *s, DWORD nv, const WORD 
     struct tlv v;
     WORD all = 0xFFFF, any = 0;
     struct rectf r;
-    if (!geom_guard(d, &r))
-        r = (struct rectf){ (float)d->vp.dwX, (float)d->vp.dwY, (float)(d->vp.dwX + d->vp.dwWidth),
-                            (float)(d->vp.dwY + d->vp.dwHeight) };
-    int depth = d->zb && d->rs[D3DRENDERSTATE_ZENABLE];
-    /* mostly every vertex is inside: that shows without the FPU */
-    int x0 = r.left > 0 ? bits(r.left) : 0, y0 = r.top > 0 ? bits(r.top) : 0, x1 = bits(r.right), y1 = bits(r.bottom);
-    int z1 = depth ? 0x3F7FFFFF : 0x7F800000;
-    DWORD in = 0;
-    for (const BYTE *p = s->pos; in < nv; in++, p += s->pos_s) {
-        const int __attribute__((may_alias)) *b = (const int __attribute__((may_alias)) *)p;
-        if (b[0] < x0 || b[0] > x1 || b[1] < y0 || b[1] > y1 || b[2] < 0 || b[2] > z1 || b[3] <= 0 || b[3] > 0x7F800000)
-            break;
-    }
-    if (in == nv)
+    int depth;
+    if (all_inside(d, s->pos, nv, s->pos_s, &r, &depth))
         return 0;
     for (DWORD i = 0; i < nv; i++) {
         memcpy(&v, s->pos + i * s->pos_s, 16);
@@ -1224,15 +1235,22 @@ static int copy_coded(struct device *d, const struct vsrc *s, DWORD nv, const WO
     return 1;
 }
 
-/* Many small draw calls from vertex buffers, with little or nothing
- * between them but another texture: the vertices in use and the primitive
- * go behind those that wait. 0: nothing drawn, pipe_draw has to. */
-int pipe_draw_short(struct device *d, D3DPRIMITIVETYPE pt, DWORD fvf, const BYTE *v, DWORD n, const WORD *idx, DWORD ni)
+/* Many small draw calls with a program's transformed vertices, from a
+ * vertex buffer or not, by indices or in their order (idx NULL), with little or nothing between them but another texture: the
+ * vertices in use and the primitive go behind those that wait. 0: nothing drawn, pipe_draw has to. */
+int pipe_draw_short(struct device *d, D3DPRIMITIVETYPE pt, DWORD fvf, const BYTE *v, DWORD n, const WORD *idx, DWORD ni,
+                    int buffer)
 {
-    BYTE op = pt == D3DPT_TRIANGLELIST ? D3DDP2OP_INDEXEDTRIANGLELIST2 :
-              pt == D3DPT_TRIANGLESTRIP ? D3DDP2OP_INDEXEDTRIANGLESTRIP :
-              pt == D3DPT_TRIANGLEFAN ? D3DDP2OP_INDEXEDTRIANGLEFAN : 0;
-    if (!op || ni < 3 || ni > 16384 || (batching && batching != d) || !d->batch || !d->in_scene || d->by_handle ||
+    BYTE op;
+    switch (pt) {
+    case D3DPT_TRIANGLELIST:  op = idx ? D3DDP2OP_INDEXEDTRIANGLELIST2 : D3DDP2OP_TRIANGLELIST; break;
+    case D3DPT_TRIANGLESTRIP: op = idx ? D3DDP2OP_INDEXEDTRIANGLESTRIP : D3DDP2OP_TRIANGLESTRIP; break;
+    case D3DPT_TRIANGLEFAN:   op = idx ? D3DDP2OP_INDEXEDTRIANGLEFAN : D3DDP2OP_TRIANGLEFAN; break;
+    default: return 0;
+    }
+    if (!idx)
+        ni = n;
+    if (ni < 3 || ni > 16384 || (batching && batching != d) || !d->batch || !d->in_scene ||
         d->rs[D3DRENDERSTATE_ZENABLE] == D3DZB_USEW)
         return 0;
     if (fvf != d->short_fvf) {
@@ -1258,11 +1276,22 @@ int pipe_draw_short(struct device *d, D3DPRIMITIVETYPE pt, DWORD fvf, const BYTE
         d->short_stages = on;
     }
     DWORD lo, hi, size = d->short_size;
-    index_range(idx, ni, &lo, &hi);
+    if (idx) {
+        index_range(idx, ni, &lo, &hi);
+    } else {
+        lo = 0;
+        hi = ni - 1;
+    }
     DWORD nv = hi - lo + 1;
-    if (hi >= n || nv > BATCH_DRAW || !hal_short_draw(d))
+    if (hi >= n || nv > BATCH_DRAW)
         return 0;
-    DWORD len = sizeof(D3DHAL_DP2COMMAND) + sizeof(D3DHAL_DP2STARTVERTEX) + ni * sizeof(WORD);
+    struct rectf r;
+    int depth;
+    if (!buffer && d->rs[D3DRENDERSTATE_CLIPPING] && !all_inside(d, v + lo * size, nv, size, &r, &depth))
+        return 0;
+    if (!hal_short_draw(d))
+        return 0;
+    DWORD len = sizeof(D3DHAL_DP2COMMAND) + sizeof(D3DHAL_DP2STARTVERTEX) + (idx ? ni * sizeof(WORD) : 0);
     if (d->batch_drawn && (d->batch_fvf != fvf || (d->batch_n + nv) * size > BATCH_MAX || d->cmd_len + len > d->cmd_max))
         pipe_flush(d, NULL, 0, 0);
     if (d->cmd_len + len > d->cmd_max)
@@ -1283,7 +1312,8 @@ int pipe_draw_short(struct device *d, D3DPRIMITIVETYPE pt, DWORD fvf, const BYTE
     d->last_cmd = d->cmd_len;
     d->cmd_len += len;
     d->batch_n = at + nv;
-    renumber((WORD *)(c + 1), idx, ni, lo);
+    if (idx)
+        renumber((WORD *)(c + 1), idx, ni, lo);
     copy_near(d->batch + at * size, v + lo * size, nv, size, near_far(d));
     return 1;
 }

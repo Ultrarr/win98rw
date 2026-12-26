@@ -521,6 +521,15 @@ static void context_destroy(struct device *d)
 
 static struct device *devices;
 
+/* no device works on the surfaces but the display driver's */
+int dev_all_native(void)
+{
+    const struct device *d = devices;
+    while (d && d->drv->native)
+        d = d->next;
+    return !d;
+}
+
 /* A new device tells a display driver its first render states, but not
  * these: they are only sent when a program changes them, as on Windows. */
 static int rs_at_start(DWORD rs)
@@ -901,6 +910,8 @@ static HRESULT set_target(struct device *d, IUnknown *surf)
     if (!d->legacy) {
         D3DHAL_DP2SETRENDERTARGET t = { tex_handle(d->rt), d->zb ? tex_handle(d->zb) : 0 };
         pipe_cmd(d, D3DDP2OP_SETRENDERTARGET, 1, &t, sizeof t);
+        d->sent_rt = t.hRenderTarget;
+        d->sent_zb = t.hZBuffer;
     }
     if (d->ver == 7)
         whole_target(d);
@@ -1052,6 +1063,8 @@ static HRESULT draw_fvf(struct device *d, D3DPRIMITIVETYPE pt, DWORD fvf, const 
         return nv ? DDERR_INVALIDPARAMS : D3D_OK;
     if (idx == NULL && ni)
         return DDERR_INVALIDPARAMS;
+    if (pipe_draw_short(d, pt, fvf, v, nv, idx, ni, 0))
+        return D3D_OK;
     struct vsrc s;
     if (!vsrc_from_fvf(&s, fvf, v, 0))
         return DDERR_INVALIDPARAMS;
@@ -1112,7 +1125,7 @@ static HRESULT draw_vb(struct device *d, D3DPRIMITIVETYPE pt, void *vbi, DWORD s
         return DDERR_INVALIDPARAMS;
     if (b->locked)
         return D3DERR_VERTEXBUFFERLOCKED;
-    if (idx && !b->codes && pipe_draw_short(d, pt, b->desc.dwFVF, b->data + start * b->stride, nv, idx, ni))
+    if (!b->codes && pipe_draw_short(d, pt, b->desc.dwFVF, b->data + start * b->stride, nv, idx, ni, 1))
         return D3D_OK;
     struct vsrc s;
     vsrc_from_fvf(&s, b->desc.dwFVF, b->data + start * b->stride, b->stride);
@@ -1750,6 +1763,8 @@ static HRESULT WINAPI d7_Load(IDirect3DDevice7 *This, IDirectDrawSurface7 *dst, 
     POINT p = { 0, 0 };
     if (dp)
         p = *dp;
+    if (hal_load(dev_from(This), dd_lcl(dst), p, dd_lcl(src), &r))
+        return D3D_OK;
     /* the top level, then the mipmap levels that both have, halving */
     IDirectDrawSurface7 *d = dst, *s = src;
     IDirectDrawSurface7_AddRef(d);

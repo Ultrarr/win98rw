@@ -1956,6 +1956,8 @@ static void swap_mem(struct surface *a, struct surface *b)
         SW(gbl.dwReserved1);
     }
 #undef SW
+    if (a->more.dwSurfaceHandle || b->more.dwSurfaceHandle)
+        d3d_hooks()->flipped(&a->lcl, &b->lcl);
     a->gbl.fpVidMem = (FLATPTR)a->bits;
     b->gbl.fpVidMem = (FLATPTR)b->bits;
     caps_mem(a);

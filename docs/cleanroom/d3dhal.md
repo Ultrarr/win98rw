@@ -44,9 +44,15 @@ Rage 128) as it is.
 - `BeginScene` and `EndScene` come as render state 62 (`SCENECAPTURE`), 1
   and 0, in the stream.
 - `Clear` is `D3DDP2OP_CLEAR` when the driver has it.
-- After a flip the surfaces of a chain have changed places. The render target must be announced
-  again (`SETRENDERTARGET`) before the next draw **and before the next clear**.
+- After a flip the surfaces of a chain have changed places, and their handles went with the
+  memory: the driver gets no `CreateSurfaceEx` for them again. The render target must be announced
+  again (`SETRENDERTARGET`, with the other handle) before the next draw **and before the next clear**.
   Without it BASE clears the buffer on the screen.
+- `IDirect3DDevice7::Load` from system to video memory is `D3DDP2OP_TEXBLT` with the handles of the two
+  textures. Every level of a mipmap has a handle of its own. win98rw does so when format, size and number of levels
+  are the same, else the levels go one by one through the driver's Blt. Savage4's driver copies at once and draws
+  later: a texture that is loaded again within a scene shows its last picture in the earlier draws, on SE too
+  (`D3DTEST /H` names it).
 - BASE refuses a stream of states with a null vertex pointer. The runtime
   passes a valid one.
 - `DrawPrimitives2` may answer `DDERR_WASSTILLDRAWING`; the call is repeated.
@@ -69,7 +75,7 @@ logs the driver's calls.
 
 | Sends what waits | Leaves it waiting |
 |---|---|
-| `EndScene` | `Clear` (it goes in the stream), `SetViewport`, render states, `SetTexture` |
+| `EndScene` | `Clear` (it goes in the stream), before `BeginScene` too, `SetViewport`, render states, `SetTexture`, `Load` |
 | a draw with another vertex format | a draw of another primitive, indexed or not |
 | a full vertex buffer | `PreLoad`, creating a surface, `SetColorKey` |
 | `Lock`, `Blt` or `GetDC` of the target, the depth buffer or a texture in use | the same on a texture that no waiting draw uses, on an offscreen surface; `Lock` of the front buffer |
@@ -80,7 +86,11 @@ A program's transformed vertices are copied into the buffer when there are few
 of them. Above a limit between 120 and 150, whatever their size, what waits is sent and they go at once
 from the program's memory. win98rw copies up to 128.
 win98rw also sends the batch before every change of the surfaces that it cannot
-assign to a texture, such as a mode change, and for a level of a mipmap that has no handle of its own.
+assign to a texture, such as a mode change, and at once after a clear of the front buffer.
+
+That the clear waits matters most. The Rage Pro's driver waits in it until the page of the last flip is on the
+screen. Unreal Gold clears right after `Flip` and works out its next picture for 2.5 million
+cycles before the first draw: sent at once, the clear took 2.2 million of them, sent with that draw nothing.
 
 ### Vertices that the runtime transformed
 
@@ -296,9 +306,6 @@ On single cards:
   target of 32 bits SE's picture is broken, win98rw's is right.
 - ViRGE and Verite 1000: SE reports `DDSCAPS_MODEX`, for a reason not found. One
   scene that writes outside a vertex buffer's range differs.
-
-Of its own, `IDirect3DDevice7::Load` copies level by level through the driver's Blt. SE
-queues it as `D3DDP2OP_TEXBLT`; the time is the same once something is drawn.
 
 Depth in (65535/65536, 1] goes to a driver that does not list its depth formats as
 65535/65536, because the Rage Pro takes 1.0 as nearer than 0.9

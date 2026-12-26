@@ -994,6 +994,8 @@ status register (3DAh, bit 3) has been seen going from the display
 period into the blank after the flip, or after 20 ms for cards that do
 not show the retrace. Meanwhile:
 
+- A HAL's `Flip` never sees `DDFLIP_WAIT`, as on SE: DirectDraw asks again itself. With
+  the flag ATI's BASE driver waits inside for a part of every frame.
 - `Flip` without `DDFLIP_WAIT` fails with `DDERR_WASSTILLDRAWING`; with it,
   it waits for the retrace and then flips. `DDFLIP_NOVSYNC` (DirectX 7)
   flips at once and clears both the pending flip and the one-time refusal.

@@ -134,6 +134,7 @@ DWORD tex_handle(LPDDRAWI_DDRAWSURFACE_LCL lcl);
 LPDDRAWI_DDRAWSURFACE_LCL tex_lcl(DWORD handle);
 HRESULT tex_notify(LPDDRAWI_DDRAWSURFACE_LCL lcl);
 HRESULT tex_swap_handles(LPDDRAWI_DDRAWSURFACE_LCL a, LPDDRAWI_DDRAWSURFACE_LCL b);
+void tex_flipped(LPDDRAWI_DDRAWSURFACE_LCL a, LPDDRAWI_DDRAWSURFACE_LCL b);
 void tex_surface_gone(LPDDRAWI_DDRAWSURFACE_LCL lcl);
 LPDDRAWI_DDRAWSURFACE_LCL tex_next_level(LPDDRAWI_DDRAWSURFACE_LCL l);  /* the next mipmap level or NULL */
 
@@ -153,7 +154,11 @@ HRESULT hal_scene(struct device *d, DWORD flag);
 HRESULT hal_clear(struct device *d, RECT *r, DWORD flags, DWORD color, float z, DWORD stencil);
 void hal_next_draw(void);
 void hal_handles_moved(void);
+void hal_flipped(LPDDRAWI_DDRAWSURFACE_LCL l, DWORD h);
+int dev_all_native(void);
 HRESULT hal_texture(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL l, DWORD memory, LPDDRAWI_DDRAWSURFACE_LCL *out);
+/* IDirect3DDevice7::Load by the driver; 0: DirectDraw has to copy */
+int hal_load(struct device *d, LPDDRAWI_DDRAWSURFACE_LCL to, POINT p, LPDDRAWI_DDRAWSURFACE_LCL from, const RECT *r);
 void hal_evict_managed(void);
 void hal_ddraw_gone(struct d3d *d3d);
 void hal_surface_gone(LPDDRAWI_DDRAWSURFACE_LCL l, DWORD handle);
@@ -447,6 +452,7 @@ struct device {
     /* the target and the depth buffer that were neither lost nor new to
      * the driver (hal.c), and dd_changes then */
     struct { LPDDRAWI_DDRAWSURFACE_LCL rt, zb; DWORD changes; } sound, told;
+    DWORD sent_rt, sent_zb;             /* their handles in the last SETRENDERTARGET */
     int by_handle;                      /* the texture came by TEXTUREHANDLE, not SetTexture */
     int sets_given;                     /* the driver gets the program's coordinate sets and TEXCOORDINDEX */
     int nactive;                        /* enabled lights, in camera space: */
@@ -457,6 +463,7 @@ struct device {
         int ambient_on;                 /* ambient is not black */
         float range2, att0, att1, att2;
         float cos_theta, cos_phi, falloff;
+        float back[3];                  /* dir for a normal of the model (directional lights, geom.c) */
     } *alights;
     struct tlv *tl;                     /* transformed vertices */
     int tl_screen;                      /* clipped vertices are on the screen, not in clip space */
@@ -512,7 +519,8 @@ void pipe_surface_use(LPDDRAWI_DDRAWSURFACE_LCL l);         /* send them before 
 HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *src, DWORD nv,
                   const WORD *idx, DWORD ni, DWORD flags);
 /* draw from d->tl / d->clipc as geom_process left them */
-int pipe_draw_short(struct device *d, D3DPRIMITIVETYPE pt, DWORD fvf, const BYTE *v, DWORD n, const WORD *idx, DWORD ni);
+int pipe_draw_short(struct device *d, D3DPRIMITIVETYPE pt, DWORD fvf, const BYTE *v, DWORD n, const WORD *idx, DWORD ni,
+                    int buffer);
 HRESULT pipe_draw_processed(struct device *d, D3DPRIMITIVETYPE pt, DWORD nv, const WORD *idx, DWORD ni);
 int pipe_tl_reserve(struct device *d, DWORD n);
 void dev_set_lightstate(struct device *d, DWORD s, DWORD v);
