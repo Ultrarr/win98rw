@@ -40,8 +40,8 @@ looked at ([CLEANROOM.md](../CLEANROOM.md)).
  our decompressors (codec.c + cvid.c, msvc.c, rle.c, iv32.c) or a codec
     DLL from SYSTEM.INI [drivers32] ("vidc.iv41=ir41_32.dll")
  DrawDib (drawdib.c): DrawDibBegin picks a decompressor and an output
-    format for the screen, DrawDibDraw decompresses into its buffer and
-    draws with SetDIBitsToDevice / StretchDIBits
+    format for the screen (5-6-5 on a 5-6-5 screen), DrawDibDraw decompresses
+    into its buffer and draws with SetDIBitsToDevice / StretchDIBits
 ```
 
 The DLLs are private (a copy per process): MSVFW32 at 70000000h,
@@ -91,14 +91,18 @@ previous picture in the caller's buffer, as Video for Windows expects.
 Indeo 3 is adapted from FFmpeg's decoder (LGPL-2.1-or-later, so
 `iv32.c` and its tables `iv32tab.h` carry that licence): it gives the same
 planes as FFmpeg for every frame of Age of Wonders' intro (2033 frames,
-640x480). YUV to RGB is the BT.601 integer formula of MPGFILE, each U, V
-sample covering 4x4 pixels. The two buffers live in the decompressor
+640x480). YUV to RGB is the BT.601 integer formula of MPGFILE, each product
+rounded, each U, V sample covering 4x4 pixels. The two buffers live in the decompressor
 instance, so a skipped block of an intra frame keeps what the buffer held
 before, as in Intel's codec.
 
 Cinepak keeps each codebook entry already converted to the output format,
-so a block is a copy of ready pixels; YUV to RGB is the format's own
-(R = Y + 2V, G = Y - U/2 - V, B = Y + 2U).
+so a block is a copy of ready dwords; YUV to RGB is the format's own
+(R = Y + 2V, G = Y - U/2 - V, B = Y + 2U). Video 1 and RLE write whole
+dwords as well. The loops are made once for each depth, and the P-MMX and
+P2 builds use MMX in Cinepak's codebooks and blocks and in Indeo 3's YUV to
+RGB (`w32/lib/yuvrgb.h`, shared with MPEG-1), with the same pixels as the
+486 build's tables.
 
 **8 bits per pixel from true-colour video** (the desktop is 8 bpp today):
 the decompressor dithers with a 2x2 ordered dither to a fixed palette, a
@@ -136,7 +140,8 @@ is on the way; empty chunks (dropped frames) repeat the previous picture.
 Our choices: files open for reading only (writing, saving, editing and
 the clipboard return `AVIERR_READONLY` / `AVIERR_UNSUPPORTED`); OpenDML
 (AVI 2.0, files over 1 GB) is not read; uncompressed video is returned as
-stored, other output formats for it are refused; `CLSID_AVIFile` has a
+stored, read from the file into the frame handed out, other output formats
+for it are refused; `CLSID_AVIFile` has a
 class factory for COM, but objects made through it cannot open a file
 (no `IPersistFile`).
 
@@ -153,28 +158,35 @@ the stream for its own `IGetFrame`.
 An AVIFile file handler (a COM server, `{D23571A7-C75B-409A-BDFE-AF85A5C0EE9A}`)
 for MPEG-1 system streams (`.MPG`, `.MPEG`, `.MPE`), video elementary
 streams (`.M1V`) and Layer II audio (`.MPA`, `.MP2`); `DllRegisterServer`
-puts it under those extensions. It hands out the video as 24-bit DIBs,
-every frame a key frame, and the sound as 16-bit PCM, so AVIFIL32's
+puts it under those extensions, and `w32/directx/DIRECTX.INF` does so in a
+new registry, so a game finds it without a setup. It hands out the video as
+24-bit DIBs, or, where the caller asks for them (`IAVIStream::SetFormat`,
+`IGetFrame::SetFormat`), as 16 bits (5-5-5, 5-6-5) or 32 bits: MCIAVI32 asks
+for the screen's pixels, which are then drawn as they are. Every frame is a
+key frame, and the sound is 16-bit PCM, so AVIFIL32's
 callers, MCIAVI32 (WINMM gives the MPEG extensions the `mpegvideo` type,
 which MCIAVI32 plays), QUARTZ and AMSTREAM play MPEG-1 with no change.
-The video stream also answers `IGetFrame` (24 or 32 bits).
+The video stream also answers `IGetFrame` (16, 24 or 32 bits).
 
 - `demux.c`: packs and packets (ISO 11172-1); the first video and the
   first audio stream are kept as lists of runs of the file, nothing else
   is held in memory. MPEG-2 program streams are refused.
 - `video.c` (ISO 11172-2): an index of the pictures and display order
   from one pass over the start codes; I, P and B pictures (D pictures
-  repeat the last anchor), the VLC tables turned into lookup tables, an
-  integer separable IDCT within the IEEE 1180 limits, MPEG-1 mismatch
-  control, half-pel motion compensation. Three picture buffers: the two
+  repeat the last anchor), the VLC tables (`vlc.h`) turned into lookup
+  tables, MPEG-1 mismatch control. Three picture buffers: the two
   anchors and the B picture. Reading in order decodes each picture once;
   a seek decodes the anchors from the I picture before it. B pictures
   right after the first I picture of an open GOP are dropped (they need a
-  picture before the file's start). BT.601 to RGB, the chroma part once
-  for each two pixels; prediction averages four pixels at a time.
+  picture before the file's start). BT.601 to RGB (`w32/lib/yuvrgb.h`), the
+  chroma part once for each two pixels and both rows it covers.
+- `block.h`: the blocks: an integer separable IDCT within the IEEE 1180
+  limits (with MMX, and Chen-Wang's without), rows and blocks that hold
+  only a DC value on their own, half-pel motion compensation, eight pixels
+  at a time with MMX, four without.
 - `audio.c` (ISO 11172-3): Layer II, all four allocation tables, mono,
-  stereo and joint stereo, grouped samples; float synthesis filter whose
-  32 bands go through half the cosines (the table is symmetric). A
+  stereo and joint stereo, grouped samples; float synthesis filter with a
+  fast 32-point cosine transform. A
   seek decodes the frame before as well, so the filter's state is right.
 - `handler.c`: IAVIFile, IPersistFile, IAVIStream, IGetFrame, the class
   factory and registration.
@@ -271,10 +283,13 @@ It opens a window of its own, hidden until the first play (`window v
 handle` puts the video into the program's window instead). A play runs
 in a thread of its own, or in the caller with `wait`. The sound is the
 clock: four quarter-second buffers stay queued on the wave mapper
-(converted to PCM by MSACM32 when the file's sound is compressed), and
+(converted to PCM by MSACM32 when the file's sound is compressed), filled
+one between two frames, and
 the frame shown is the one at the position `waveOutGetPosition` reports;
-frames it is late for are decompressed but not drawn. Without sound the
-tick count is the clock. The default time format is frames; after a play
+frames it is late for are decompressed but not drawn, or left out up to a
+key frame that is due already. Between frames
+the thread sleeps until the next one's time, a message or a command.
+Without sound the tick count is the clock. The default time format is frames; after a play
 to the end the position is the last frame, as in Wine.
 
 With `set video off` a play decodes no frames: only the sound plays,
@@ -384,9 +399,12 @@ time, draws the frame into the sample's rectangle and returns S_OK, or
 `MS_S_ENDOFSTREAM` after the last frame (and sets the end of stream
 event). Frames whose time has gone by are left out.
 
-The frames come from AVIFIL32's `IGetFrame` and go into the surface
-through the surface's DC with DrawDib, so any surface format the DC can
-take works, stretched to the sample's rectangle. The sound plays on the
+The frames come from AVIFIL32's `IGetFrame` in the surface's own pixels,
+where the decompressor makes them (16 bits 5-5-5 or 5-6-5, 24, 32), and
+their rows are copied into the locked surface. A sample's rectangle of
+another size than the video, a surface with a palette or one that cannot be
+locked gets them through its DC with DrawDib. With `AMMSF_NOCLOCK` no frame
+waits for its time or is left out. The sound plays on the
 file's MCI `avivideo` device with its video off (the driver then decodes
 no frames, and as on SE `play` does not show its window). The cooperative
 level of a DirectDraw object that the program passes in stays as it is. `GetFormat` gives the video's size in the display's pixel
@@ -400,6 +418,76 @@ behind the stream (`GetFilterGraph`, `GetFilter` and `OpenMoniker` say
 `E_NOTIMPL`); `Update` is done when it returns, also with
 `SSUPDATE_ASYNC` (it then sets the event too), and APC completion is not
 supported.
+
+## Speed against Windows 98 SE
+
+Both systems on one machine: QEMU with `-icount shift=3` (8 ns an
+instruction, a Pentium MMX with 64 MB, Cirrus Logic GD5446 at 640x480, each
+system with its own driver for it) on 26 December 2026. That counts
+instructions, not what a cache or a bus costs. The probe calls the same
+functions as the games' players; videos of 320x240, 60 frames, MPEG-1 of
+352x240. Times in microseconds a frame, "before" is win98rw the day before.
+
+| Decompressing (`ICDecompress`) | Windows 98 SE | before | win98rw |
+|---|---|---|---|
+| Cinepak to 8 bits | 2486 | 19000 | 2283 |
+| Cinepak to 16 bits | 1526 | 19000 | 1687 |
+| Cinepak to 24 / 32 bits | 1859 / 1770 | 24000 | 2422 / 1876 |
+| Video 1 of 8 bits to 8 bits | 1797 | 12416 | 1628 |
+| Video 1 of 16 bits to 5-5-5 / 5-6-5 / 24 bits | 1712 / 2083 / 5212 | 10526 | 1586 / 2105 / 3508 |
+| RLE8 to 8 bits | 2895 | 7996 | 2089 |
+
+| `DrawDibDraw` | Windows 98 SE | before | win98rw |
+|---|---|---|---|
+| 16-bit screen, Cinepak | 1550 | 22552 | 2075 |
+| twice the size | 8965 | | 5236 |
+| 400x300 | 9328 | | 3012 |
+| 16-bit screen, Video 1 of 8 bits | 4485 | | 2057 |
+| 16-bit screen, Video 1 of 16 bits | 1734 | | 2489 |
+| 8-bit screen, Video 1 of 8 bits | 4022 | 9200 | 3709 |
+| the same again (`DDF_UPDATE`) | 2226 | 7656 | 2090 |
+| twice the size | 11771 | | 6957 |
+| 8-bit screen, Cinepak | 2394 | | 4364 |
+
+| Playing, both with a Sound Blaster 16 | Windows 98 SE | win98rw |
+|---|---|---|
+| DirectShow, Cinepak: CPU, and twice the size | 5.3 %, 8.5 % | 4.8 %, 8.8 % |
+| DirectShow, Video 1: CPU, and twice the size | 8.4 %, 22.5 % | 4.8 %, 8.7 % |
+| DirectShow, MPEG-1: CPU, and twice the size | 61.0 %, 67.7 % | 57.3 %, 60.9 % |
+| `RenderFile` of an AVI / an MPEG file | 61 / 65 ms | 3.5 / 35 ms |
+| `Run` until the position moves, Cinepak / Video 1 / MPEG-1 | 35 / 86 / 173 ms | 105 / 92 / 207 ms |
+| a seek of a stopped graph, AVI / MPEG-1 | 0.2 / 0.5 ms (done at the next `Run`) | 2.9 / 55 ms |
+| MCI `avivideo`: CPU, opening | 93-97 %, 227 ms | 9 %, 3.3 ms |
+| MCI, MPEG-1 | does not open here | plays |
+| AMSTREAM, Cinepak: CPU, a frame with `AMMSF_NOCLOCK` | 6.3 %, 4.0 ms | 6.8 %, 2.2 ms |
+
+Before, a play of the Cinepak file through AMSTREAM took 47.7 % of the CPU,
+and an MPEG file 87 %, more than its time: 8.8 s for 4 s of video.
+
+The 486 build (`-icount shift=5`, 32 ns an instruction, no MMX), in
+milliseconds a frame, 16-bit screen:
+
+| | Windows 98 SE | win98rw |
+|---|---|---|
+| Cinepak to 8 / 16 / 24 / 32 bits | 10.5 / 6.5 / 7.5 / 7.1 | 8.7 / 8.2 / 12.1 / 9.5 |
+| Video 1 of 8 bits | 7.2 | 6.4 |
+| `DrawDibDraw`, Cinepak: 1:1, twice, 400x300 | 6.2 / 36.0 / 37.7 | 9.8 / 22.7 / 13.6 |
+| `DrawDibDraw`, Video 1: 1:1, twice, 400x300 | 18.0 / 54.6 / 52.1 | 10.2 / 23.1 / 14.0 |
+
+Where SE is still ahead:
+
+- Frames drawn at their own size: SE keeps the decompressed picture in
+  video memory, its chip copies it (a repeat costs 13 µs, ours 382 µs from
+  memory), and on an 8-bit screen its palette for true-colour video matches
+  the screen's places, where ours looks every pixel up (2.1 ms).
+- Cinepak without MMX to 16 bits and more, and 24-bit output.
+- `AVIStreamGetFrame` of uncompressed video: 5.8 ms against 3.6 for a frame
+  of 230 KB, the file's reading.
+- Seeks decode the frame at once, SE leaves that to the next `Run`.
+
+Indeo 3 is not in the tables: the one file at hand is put together by
+`scripts/mkiv32.py`, and SE's codec gives other pictures for it. Ours takes
+2.8 ms for a frame of 160x120 to 16 bits, a quarter of the time before.
 
 ## Tests
 
@@ -449,7 +537,9 @@ speed, and plays the file through MCI (its 1650 Hz tone is checked in
 the recording too). The host test `mpgtest` (in `make hosttest`) runs the
 decoders on `MPEG1.MPG`, `STEREO.MPG` (200x90, three B pictures in a row,
 stereo) and `TONE.MP2` against their `.REF` files, with every frame read
-out of order as well.
+out of order as well, in every output format, and with damaged data; it
+checks the IDCT by IEEE 1180. `make check-mpeg` runs it twice, with MMX and
+without.
 
 On Windows 98, run `AVITEST /AVI` with the four AVI files to skip the
 MPEG test and avoid registering MPGFILE.DLL. AVITEST writes `AVITEST.LOG`
@@ -480,5 +570,6 @@ DirectX Media too (`QZTEST.LOG`).
   interfaces.
 - MPEG audio Layer I and III, MPEG-2. Indeo is out (no free decoder); a
   user's own Indeo codec works through `[drivers32]`.
-- Speed: MMX paths, a direct 8-bit path for Microsoft Video 1 at 16 bits,
-  measurements on the laptops against Windows 98.
+- Speed: a picture kept in video memory for DrawDib's repeats and for
+  8-bit screens; measurements of videos on real machines and with files
+  made by Intel's Indeo 3 encoder.

@@ -5610,6 +5610,8 @@ At 8 bits that stretch takes 114 µs (main 136, SE 126). Milliseconds for 600×4
 - **What the call cost.** Of a 16×16 `BitBlt` two thirds went before the first pixel. `blit_small` in [blit.inc](../w32/gdi32/draw/blit.inc) draws a picture
   of less than 64×64 without them. A colour table has a number that changes with it (`surf_colors`), so that the kept map of its colours
   is found without a look at 256 colours.
+  A palette on an 8-bit screen keeps the last whole table's places too: every frame of a video brings the same one
+  ([directx/video.md](directx/video.md#speed-against-windows-98-se)).
 - **AND, XOR and OR** look a pixel up and combine it in one go, as copies do, instead of a buffer in between.
 - **All other operations** have code made for them ([mixcode.inc](../w32/gdi32/draw/mixcode.inc)) after 512 pixels: the brush lies in the instructions, and what
   a constant makes needless is left out. i486 instructions, no MMX. Shorter work goes through loops with fewer instructions than before.
