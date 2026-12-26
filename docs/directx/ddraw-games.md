@@ -314,9 +314,9 @@ instruction), microseconds a call:
 | Call | SE, 8 bpp | win98rw, 8 bpp | SE, 16 bpp | win98rw, 16 bpp |
 |---|---|---|---|---|
 | BltFast system to back screen | 2,677 | 2,495 | 5,088 | 4,954 |
-| BltFast system to system 64x64 | 81.8 | 99.5 | 113 | 133 |
-| BltFast system to system 24x24 | 43.8 | 45.8 | 48.0 | 50.6 |
-| BltFast system to system 8x8 | 35.9 | 31.1 | 36.2 | 32.2 |
+| BltFast system to system 64x64 | 81.8 | 77.4 | 113 | 110 |
+| BltFast system to system 24x24 | 43.8 | 37.7 | 48.0 | 42.5 |
+| BltFast system to system 8x8 | 35.9 | 31.1 | 36.2 | 29.7 |
 | BltFast keyed system to back 64x64 | 881 | 666 | 1,174 | 921 |
 | BltFast keyed system to back 13x17 | 104 | 98.9 | 115 | 111 |
 | BltFast video to back 64x32 | 25.6 | 38.9 | 25.1 | 39.2 |
@@ -324,7 +324,17 @@ instruction), microseconds a call:
 | Blt system to back 4/3 the size, screen | 10,829 | 30,765 | 10,824 | 61,571 |
 
 There the stretches are the furthest behind, up to 5.7 times at 16 bpp.
-Copies of 64 and 128 columns take 10 to 20 % longer.
+
+What is left was weighed against the call logs above and stays as it is:
+
+- *Stretches.* No logged `Blt` changes the size of a picture (74,157 copies
+  with `Blt` in Jazz 2, Dune Runner and Fallout). SE's speed on a
+  486 is one instruction a pixel, which needs code made for each stretch.
+- *Copies inside video memory.* Only Worms makes them. On SE it copies 36
+  times a frame from all its surfaces, so 2 µs a call are at most 0.07 ms of
+  a frame on the P-MMX, and 13 µs are at most 0.5 ms on the 486.
+- *Lock under a visible pointer* with a hosted driver: 37 µs, once for each
+  Lock of the screen. It needs the pointer in the card's hardware.
 
 QEMU counts instructions and gives a `rep` one for each step, so long copies
 look better against SE's `rep movsd` than they are on a real processor, and

@@ -113,6 +113,15 @@ static void rect_copy_486(BYTE *d, int dpitch, const BYTE *s, int spitch, unsign
             small_copy(d, dpitch, s, spitch, n, h);
         return;
     }
+    if (!(((unsigned)d | (unsigned)dpitch | n) & 3)) {
+        /* whole doublewords, as most sprites and tiles are */
+        int dskip = dpitch - (int)n, sskip = spitch - (int)n;
+        for (; h > 0; h--, d += dskip, s += sskip) {
+            unsigned q = n >> 2;
+            __asm__ volatile("rep movsl" : "+D"(d), "+S"(s), "+c"(q) : : "memory");
+        }
+        return;
+    }
     for (; h > 0; h--, d += dpitch, s += spitch) {
         unsigned a = 4 - ((unsigned)d & 3), q = (n - a - 1) >> 2;
         DWORD last = *(const DWORD *)(s + n - 4);

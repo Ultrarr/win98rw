@@ -148,9 +148,9 @@ bring news stay 1 to 2.4 us longer than SE's, which works in the interrupt.
 ## DirectDraw speed
 
 Done (#849): the calls that games make are [timed against SE](../directx/ddraw-games.md#cost-of-the-calls-games-make).
-Most now take SE's time or less. Left: stretches other than twice the size
-(twice SE's instructions with MMX, up to 5.7 times on a 486), blits inside
-video memory (about 2 us a call) and copies of 64 to 128 columns on a 486.
+Most now take SE's time or less. Left as they are, because the logged games
+make them rarely or never: stretches other than twice the size, blits inside
+video memory and a Lock of the screen under a visible pointer with SE's driver.
 
 ## K. Hardware 3D
 

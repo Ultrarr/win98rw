@@ -709,7 +709,7 @@ Chosen once at load (`blt_init`) from CPUID:
 
 | CPU | copy | fill | colour key |
 |---|---|---|---|
-| 486 (and anything without CPUID) | `rep movsd` between the two ends of a row, under 16 bytes a doubleword loop | `rep stosd`, under 32 bytes a loop | C, 4 pixels per test in 8 bpp |
+| 486 (and anything without CPUID) | `rep movsd` of whole doublewords, or between the two ends of a row; under 16 bytes a doubleword loop | `rep stosd`, under 32 bytes a loop | C, 4 pixels per test in 8 bpp |
 | Pentium (x87) | `fild`/`fistp` qword from 64 bytes a row | as the 486 | C |
 | MMX (Pentium MMX, Crusoe, Pentium II/III, M) | `movq` | `movq` | system memory: `pcmpeqb/w/d` merge; video memory: 32 bytes per test, see below |
 | SSE (Pentium III, Pentium M), into video memory | `prefetchnta` + `movntq`, `sfence` | `movntq` | as MMX |
