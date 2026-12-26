@@ -278,11 +278,11 @@ static HRESULT WINAPI s_stats(IDirectMusicSynth8 *t, LPDMUS_SYNTHSTATS st)
     st->dwValidStats = DMUS_SYNTHSTATS_VOICES | DMUS_SYNTHSTATS_TOTAL_CPU | DMUS_SYNTHSTATS_CPU_PER_VOICE |
                        DMUS_SYNTHSTATS_LOST_NOTES | DMUS_SYNTHSTATS_FREE_MEMORY | DMUS_SYNTHSTATS_PEAK_VOLUME;
     st->dwVoices = s->eng.voices_on;
-    /* CPU time per audio time, in tenths of a per cent, since the last call */
+    /* CPU time per audio time, in hundredths of a per cent as on SE, since the last call */
     LARGE_INTEGER f;
     QueryPerformanceFrequency(&f);
     u64 audio_ticks = s->audio_frames * (u64)f.QuadPart / s->eng.rate;
-    st->dwTotalCPU = audio_ticks ? (DWORD)(s->cpu_ticks * 1000 / audio_ticks) : 0;
+    st->dwTotalCPU = audio_ticks ? (DWORD)(s->cpu_ticks * 10000 / audio_ticks) : 0;
     st->dwCPUPerVoice = st->dwVoices ? st->dwTotalCPU / st->dwVoices : 0;
     st->dwLostNotes = s->eng.lost;
     st->dwFreeMemory = 16u << 20;

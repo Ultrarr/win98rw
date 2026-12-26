@@ -11,8 +11,10 @@
 #include "mixk.h"
 
 #define BLOCK 256                       /* frames mixed at a time */
+#define GRAIN 16                        /* and always so many times over: the MMX loops take them in eights */
 #define LEAD_MS 40
 #define LEAD_STEP_MS 20
+#define SPARE_MS 25                     /* so much of the lead left: a program's call need not mix */
 #define LEAD_MAX 16384                  /* bytes: the lead grows no further, so Stop is heard soon */
 
 /* 10^(-i/2000) for one 6.02 dB step, as 2^30 fixed point */
@@ -38,11 +40,21 @@ static s32 db_gain(LONG mb)
     return (s32)((dbtab[x % 602] >> (x / 602)) >> 15);
 }
 
+/* 32768 is a gain only for both sides (mixk.h) */
+static void both_or_less(s32 *l, s32 *r)
+{
+    if (*l != *r) {
+        *l = *l < 32768 ? *l : 32767;
+        *r = *r < 32768 ? *r : 32767;
+    }
+}
+
 /* volume and pan (hundredths of dB) to the two sides' gains */
 static void side_gains(LONG vol, LONG pan, s32 *l, s32 *r)
 {
     *l = db_gain(vol - (pan > 0 ? pan : 0));
-    *r = db_gain(vol + (pan < 0 ? pan : 0));
+    *r = pan ? db_gain(vol + (pan < 0 ? pan : 0)) : *l;
+    both_or_less(l, r);
 }
 
 /* CPUID leaf 1: family and feature bits; 0 without CPUID (a 486) */
@@ -67,6 +79,7 @@ static int cpu_info(u32 *family, u32 *features)
  * comparisons). */
 static mixk_fn kern = mixk_c;
 static putk_fn putk = putk_c;
+static twice_fn twice = twice_c;
 static u8 nearest, have_mmx;
 
 /* once: the kernels and the table of gains */
@@ -93,6 +106,7 @@ static void mix_setup(void)
     if (have_mmx) {
         kern = mixk_mmx;
         putk = putk_mmx;
+        twice = twice_mmx;
     }
     dbgout("dsound: mixer %s\n", have_mmx ? "MMX" : nearest ? "integer, nearest frame" : "integer");
 }
@@ -109,8 +123,16 @@ static void silence(u32 off, u32 n)
 /* ms of the card's sound in bytes, whole frames */
 static u32 ms_bytes(u32 ms) { return card.pfmt.nAvgBytesPerSec * ms / 1000 / card.hw_frame * card.hw_frame; }
 
+/* Looks at the card once: card.heard is what the hardware played. Returns
+ * what the card took of the ring. */
+static u32 look(void)
+{
+    card.heard = snd.heard();
+    return snd.share->played;
+}
+
 /* the first ring byte the mixer may write now, on a whole frame */
-static u32 first_free(void) { return (snd.played() + card.guard + card.hw_frame - 1) / card.hw_frame * card.hw_frame; }
+static u32 first_free(void) { return (look() + card.guard + card.hw_frame - 1) / card.hw_frame * card.hw_frame; }
 
 /* the ring as it was opened last, by this process or another: the buffers
  * that play go on from where they are */
@@ -159,9 +181,13 @@ static void silence_ahead(u32 p)
     snd.share->silenced = lim;
 }
 
+/* frames of b for one of the card, 16.16. One DIV: the quotient fits, as
+ * no rate is 65536 times another. */
 static u32 step_of(const struct dsbuf *b)
 {
-    return (u32)((u64)b->freq * 65536 / card.pfmt.nSamplesPerSec);
+    u32 q, r;
+    __asm__("divl %4" : "=a"(q), "=d"(r) : "a"(b->freq << 16), "d"(b->freq >> 16), "rm"(card.pfmt.nSamplesPerSec) : "cc");
+    return q;
 }
 
 /* the buffer reached its end while mixing: it plays out until the card
@@ -174,36 +200,63 @@ static void ended(struct dsbuf *b, u32 at)
     b->frac = 0;
 }
 
-/* mixes n frames of b into acc (stereo pairs); at = ring position of
- * acc[0]; heard 0: without its sound */
-static void mix_one(struct dsbuf *b, s32 *acc, u32 n, u32 at, int heard)
+/* what the mixer multiplies the two sides by (mixk.h) */
+static void buf_gains(const struct dsbuf *b, s32 *l, s32 *r)
 {
-    s32 gl = 0, gr = 0;
-    if (heard)
-        side_gains(b->vol, b->pan, &gl, &gr);
+    side_gains(b->vol, b->pan, l, r);
     if (b->flags & DSBCAPS_CTRL3D) {
-        gl = gl * b->g3l >> 15;
-        gr = gr * b->g3r >> 15;
+        *l = *l * b->g3l >> 15;
+        *r = *r * b->g3r >> 15;
+        both_or_less(l, r);
     }
+}
+
+/* n frames being mixed: acc, stereo pairs, and half,
+ * the buffers at half the card's rate, frame by frame. 11 kHz sounds on a
+ * 22 kHz card are what most games play: they are summed first and
+ * interpolated once, all together (twice). */
+struct block {
+    s32 acc[2 * BLOCK], half[BLOCK + 2];
+    u32 n, at;                          /* at: ring position of acc[0] */
+    int halves;                         /* half is in use */
+};
+
+/* mixes b with the gains gl and gr */
+static void mix_one(struct dsbuf *b, struct block *k, s32 gl, s32 gr)
+{
     struct mixsrc s;
+    u32 step = step_of(b), n = k->n;
     s.mem = b->data->mem;
     if (b->nfx) {                       /* the effects' copy, processed as far as this block reads */
-        fx_ahead(b, (u32)(((u64)b->frac + (u64)n * step_of(b)) >> 16) + 2);
+        fx_ahead(b, (u32)(((u64)b->frac + (u64)n * step) >> 16) + 2);
         s.mem = b->fxmem;
     }
     s.frames = b->frames;
     s.idx = b->pos;
     s.frac = b->frac;
-    s.step = step_of(b);
     s.gl = gl;
     s.gr = gr;
     s.bits = b->isfloat ? MIXK_FLOAT : (u8)b->fmt.wBitsPerSample;
     s.ch = (u8)b->fmt.nChannels;
     s.looping = b->looping;
-    s.lerp = !card.nearest && s.step != 65536;
-    u32 done = kern(&s, acc, n);
+    int half = step == 32768 && !b->frac;
+    u32 done;
+    if (half) {
+        if (!k->halves)
+            memset(k->half, 0, (n + 2) * 4);
+        k->halves = 1;
+        s.step = 65536;
+        s.lerp = 0;
+        done = kern(&s, k->half, n / 2);
+        if (!s.ended)                   /* the frame after them, for the interpolation */
+            mixk_one(&s, k->half + n);
+    } else {
+        s.step = step;
+        s.lerp = !card.nearest && step != 65536;
+        done = kern(&s, k->acc, n);
+    }
     if (s.ended) {
-        ended(b, at + done * card.hw_frame);
+        ended(b, k->at + (done << half) * card.hw_frame);
         return;
     }
     b->pos = s.idx;
@@ -222,7 +275,9 @@ static void skip(struct dsbuf *b, u32 n, u32 at)
             ended(b, at);
             return;
         }
-        idx %= b->frames;
+        idx -= b->frames;
+        if (idx >= b->frames)
+            idx %= b->frames;
     }
     b->pos = (u32)idx;
     if (b->nfx)
@@ -244,8 +299,14 @@ static void put(s32 *acc, u32 n, int shared, int heard)
     s32 g = db_gain(snd.share->volume);
     u32 r = card.ring_size, o = card.mixed % r, f = card.hw_frame, at = card.mixed;
     card.mixed += n * f;
-    if (shared && !heard)
-        return;                         /* there is silence, or the others' sound */
+    if (!heard) {                       /* there is silence, or the others' sound */
+        if (shared)
+            return;
+        if ((int)(snd.share->silenced - card.mixed) < 0)
+            silence(at, n * f);
+        snd.share->written = card.mixed;
+        return;
+    }
     if (g != 32768)
         for (u32 i = 0; i < 2 * n; i++)
             acc[i] = (s32)((s64)acc[i] * g >> 15);
@@ -270,8 +331,6 @@ static void put(s32 *acc, u32 n, int shared, int heard)
 
 static void check_notify(struct dsbuf *b, u32 now)
 {
-    if (!b->nnotify)
-        return;
     u32 from = b->last_play, to = now * b->frame;
     if (to == from - b->frame)          /* still on the frame Play started at (buf_signal_start) */
         return;
@@ -308,11 +367,11 @@ void buf_signal_stop(struct dsbuf *b)
             SetEvent(b->notify[i].hEventNotify);
 }
 
-u32 buf_play_cursor(struct dsbuf *b)
+u32 buf_play_cursor(const struct dsbuf *b)
 {
     if (!b->playing || !b->dev->open)
         return b->pos;
-    u32 p = snd.heard();
+    u32 p = card.heard;
     if (b->ending && (int)(p - b->end_at) >= 0)
         return 0;
     if ((int)(p - b->started_at) < 0)
@@ -451,6 +510,75 @@ static void primary_focus(DWORD fg)
     }
 }
 
+/* the buffers that the hardware played out */
+static void played_out(void)
+{
+    EACH_BUF(b)
+        if (b->playing && b->ending && (int)(card.heard - b->end_at) >= 0) {
+            if (b->nnotify)
+                check_notify(b, b->frames);     /* the offsets up to its end were passed */
+            b->playing = b->ending = 0;
+            b->pos = 0;
+            buf_signal_stop(b);
+        }
+}
+
+/* the offsets that the play cursors reached */
+static void notify_all(void)
+{
+    EACH_BUF(b)
+        if (b->playing && b->nnotify && !b->primary)
+            check_notify(b, buf_play_cursor(b));
+}
+
+/* The mixer comes after p + guard: the card played silence there
+ * (silence_ahead). The buffers go on without it, and the lead grows. */
+static void late(u32 low)
+{
+    u32 n = ((low - card.mixed + card.hw_frame - 1) / card.hw_frame + 1) & ~1u;
+    int any = 0;
+    EACH_BUF(b)
+        if (b->playing && !b->ending && !b->primary) {
+            skip(b, n, low);
+            any = 1;
+        }
+    card.mixed += n * card.hw_frame;
+    if (!any)
+        return;
+    u32 max = (card.ring_size / 2 < LEAD_MAX ? card.ring_size / 2 : LEAD_MAX) / card.hw_frame * card.hw_frame;
+    u32 more = ms_bytes(LEAD_STEP_MS);
+    if (card.lead + more <= max)
+        card.lead += more;
+}
+
+/* n frames, a multiple of GRAIN and at most BLOCK, of all buffers into the ring */
+static void mix_block(u32 n, DWORD fg, int shared)
+{
+    static struct block k __attribute__((aligned(8)));     /* under ds_cs */
+    k.n = n;
+    k.at = card.mixed;
+    k.halves = 0;
+    int any = 0;
+    EACH_BUF(b) {
+        if (!b->playing || b->ending || b->primary)
+            continue;
+        s32 l = 0, r = 0;
+        if (audible(b, fg))
+            buf_gains(b, &l, &r);
+        if (l | r | (s32)b->nfx) {      /* effects run on, as the sound does */
+            if (!any)
+                memset(k.acc, 0, n * 8);
+            any = 1;
+            mix_one(b, &k, l, r);
+        } else {
+            skip(b, n, k.at + frames_left(b, n) * card.hw_frame);
+        }
+    }
+    if (k.halves)
+        twice(k.half, k.acc, n, !card.nearest);
+    put(k.acc, n, shared, any);
+}
+
 void mix_update(void)
 {
     if (!card.users)
@@ -459,7 +587,7 @@ void mix_update(void)
     if (!mix_sync(fg))
         return;
     primary_focus(fg);
-    u32 p = snd.played();
+    u32 p = look();
     if (object_of(fg, 1)) {
         ring_held();
         return;
@@ -470,50 +598,19 @@ void mix_update(void)
         card.held = 0;
         card.mixed = first_free();
     }
-    u32 heard = snd.heard();
     int shared = snd.share->users > 1;
-    /* buffers that the hardware played out */
-    EACH_BUF(b) {
-        if (b->playing && b->ending && (int)(heard - b->end_at) >= 0) {
-            check_notify(b, b->frames);   /* the offsets up to its end were passed */
-            b->playing = b->ending = 0;
-            b->pos = 0;
-            buf_signal_stop(b);
-        }
+    played_out();
+    u32 low = p + card.guard, target = low + card.lead;
+    if ((int)(card.mixed - low) < 0) {
+        late(low);
+        target = low + card.lead;
     }
-    u32 low = p + card.guard;
-    if ((int)(card.mixed - low) < 0) {    /* late: the card played silence (silence_ahead) */
-        u32 n = (low - card.mixed + card.hw_frame - 1) / card.hw_frame;
-        EACH_BUF(b)
-            if (b->playing && !b->ending && !b->primary)
-                skip(b, n, low);
-        card.mixed += n * card.hw_frame;
-        u32 max = (card.ring_size / 2 < LEAD_MAX ? card.ring_size / 2 : LEAD_MAX) / card.hw_frame * card.hw_frame;
-        u32 more = ms_bytes(LEAD_STEP_MS);
-        if (card.lead + more <= max)
-            card.lead += more;
-    }
-    u32 target = p + card.guard + card.lead;
     /* all that is written below: the mixed part and the silence after it */
     u32 room = p + card.ring_size - card.guard - card.mixed;
     int locked = !shared && snd.lock && (int)room > 0 && snd.lock(card.mixed % card.ring_size, room);
-    s32 acc[2 * BLOCK];
-    while ((int)(target - card.mixed) >= (int)card.hw_frame) {
-        u32 n = (target - card.mixed) / card.hw_frame;
-        if (n > BLOCK)
-            n = BLOCK;
-        memset(acc, 0, n * 8);
-        int any = 0;
-        EACH_BUF(b)
-            if (b->playing && !b->ending && !b->primary) {
-                int on = audible(b, fg);
-                any |= on;
-                if (on || b->nfx)       /* effects run on, as the sound does */
-                    mix_one(b, acc, n, card.mixed, on);
-                else
-                    skip(b, n, card.mixed + frames_left(b, n) * card.hw_frame);
-            }
-        put(acc, n, shared, any);
+    while ((int)(target - card.mixed) >= (int)(GRAIN * card.hw_frame)) {
+        u32 n = (target - card.mixed) / card.hw_frame / GRAIN * GRAIN;
+        mix_block(n < BLOCK ? n : BLOCK, fg, shared);
     }
     if (shared)
         snd.silence();
@@ -521,9 +618,38 @@ void mix_update(void)
         silence_ahead(p);
     if (locked)
         snd.unlock();
-    EACH_BUF(b)
-        if (b->playing && !b->primary)
-            check_notify(b, buf_play_cursor(b));
+    notify_all();
+}
+
+/* no other program has DirectSound open, and no object writes the ring */
+static int alone(void)
+{
+    const struct sndshare *s = snd.share;
+    if (!s->open || s->users != 1 || s->leader != card.pid || s->foreign || card.epoch != s->epoch || card.held)
+        return 0;
+    for (u32 i = 0; i < s->nobjs; i++)
+        if (s->objs[i].level == DSSCL_WRITEPRIMARY)
+            return 0;
+    return 1;
+}
+
+/* For the program's calls, which a game makes many times a frame: the
+ * mixer's thread comes by every MIX_MS and mixes for them. They mix
+ * themselves only when it did not come (something held it up). */
+void mix_look(void)
+{
+    if (!card.users)
+        return;
+    if (alone()) {
+        u32 spare = ms_bytes(SPARE_MS);
+        u32 p = look();
+        if ((int)(card.mixed - p - card.guard) >= (int)(spare < card.lead ? spare : card.lead / 2)) {
+            played_out();
+            notify_all();
+            return;
+        }
+    }
+    mix_update();
 }
 
 /* DSTEST's measure of the mixer (exported): ms of sound of `voices`
@@ -604,16 +730,6 @@ EXPORT DWORD WINAPI W98RW_DsMixBench(DWORD voices, DWORD rate, DWORD ms, DWORD m
 
 CRITICAL_SECTION ds_cs;
 
-/* from the mixer's thread: a thread inside a DSOUND method holds the lock
- * and mixes itself, so this one does not wait for it */
-static void ds_pump(void)
-{
-    if (!TryEnterCriticalSection(&ds_cs))
-        return;
-    mix_update();
-    LeaveCriticalSection(&ds_cs);
-}
-
 /* The mixer's own thread, as Windows 98's DirectSound has one: it mixes
  * every MIX_MS while the card is open. Mixing never runs on a thread of
  * the program outside the program's own DirectSound calls: a program may
@@ -621,16 +737,30 @@ static void ds_pump(void)
  * DirectSound there (the Miles Sound System of MechWarrior 2 does), and a
  * thread suspended while it mixed would hold the lock for ever. */
 #define MIX_MS 10
+#define IDLE_MS 20                      /* while nothing plays: Play has the lead to be heard in */
 static HANDLE mix_th;
 static volatile LONG mix_on;
+
+/* Mixes, and returns the ms to the next time. A thread inside a DSOUND
+ * method holds the lock and looks after the mixing itself, so this one
+ * does not wait for it. */
+static DWORD pump(void)
+{
+    if (!TryEnterCriticalSection(&ds_cs))
+        return MIX_MS;
+    mix_update();
+    int any = 0;
+    EACH_BUF(b)
+        any |= b->playing;
+    LeaveCriticalSection(&ds_cs);
+    return any ? MIX_MS : IDLE_MS;
+}
 
 static DWORD WINAPI mix_thread(LPVOID arg)
 {
     (void)arg;
-    while (mix_on) {
-        ds_pump();
-        Sleep(MIX_MS);
-    }
+    while (mix_on)
+        Sleep(pump());
     return 0;
 }
 
@@ -658,53 +788,4 @@ void mix_run(int on)
         mix_th = NULL;
         timeEndPeriod(MIX_MS);
     }
-}
-
-/* ------------------------------------------------------------- 3D sound */
-
-static float fsqrt(float x)
-{
-    float r;
-    __asm__("fsqrt" : "=t"(r) : "0"(x));
-    return r;
-}
-
-/* Distance and direction to gains (our model, cheaper than the original
- * one): beyond the minimum distance the gain falls as
- * 1 / (1 + rolloff * (distance / min - 1)), up to the maximum distance;
- * the side the sound is on (along the listener's right axis) takes the
- * other channel down. No Doppler, cones or HRTF yet. */
-void buf_3d(struct dsbuf *b)
-{
-    const DS3DBUFFER *s = &b->p3d;
-    const DS3DLISTENER *l = &b->dev->lis;
-    if (s->dwMode == DS3DMODE_DISABLE) {
-        b->g3l = b->g3r = 32768;
-        return;
-    }
-    float x = s->vPosition.x, y = s->vPosition.y, z = s->vPosition.z;
-    if (s->dwMode != DS3DMODE_HEADRELATIVE) {
-        x -= l->vPosition.x;
-        y -= l->vPosition.y;
-        z -= l->vPosition.z;
-    }
-    float dist = fsqrt(x * x + y * y + z * z) * (l->flDistanceFactor > 0 ? l->flDistanceFactor : 1);
-    float mn = s->flMinDistance > 0 ? s->flMinDistance : 1, mx = s->flMaxDistance;
-    if (dist > mx)
-        dist = mx;
-    float g = 1;
-    if (dist > mn)
-        g = 1 / (1 + l->flRolloffFactor * (dist / mn - 1));
-    /* the listener's right: top x front */
-    const D3DVECTOR *f = &l->vOrientFront, *t = &l->vOrientTop;
-    float rx = t->y * f->z - t->z * f->y, ry = t->z * f->x - t->x * f->z, rz = t->x * f->y - t->y * f->x;
-    float rl = fsqrt(rx * rx + ry * ry + rz * rz), len = fsqrt(x * x + y * y + z * z);
-    float side = 0;
-    if (s->dwMode == DS3DMODE_HEADRELATIVE)
-        side = len > 0 ? x / len : 0;
-    else if (rl > 0 && len > 0)
-        side = (x * rx + y * ry + z * rz) / (rl * len);
-    float gl = side > 0 ? 1 - side : 1, gr = side < 0 ? 1 + side : 1;
-    b->g3l = (s32)(g * gl * 32768);
-    b->g3r = (s32)(g * gr * 32768);
 }
