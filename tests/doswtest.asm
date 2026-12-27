@@ -3,7 +3,7 @@
 ; command shell in a new VM shown "in a window" (in the background), reads
 ; that VM's screen and types into it, moves it to full screen and back, and
 ; checks that a windowed VM which sets a graphics mode the window cannot
-; show (mode 0Fh) waits until it is made full screen (GFXTEST checks the
+; show (a VESA mode) waits until it is made full screen (GFXTEST checks the
 ; modes it can show). Usage: DOSWTEST [/T]
 ;
 ; SPDX-License-Identifier: GPL-2.0-or-later
@@ -278,8 +278,9 @@ child_shell:
         jmp     .hang
 
 child_gfx:
-        mov     ax, 000Fh               ; waits here until full screen: the
-        int     10h                     ; window shows only the modes of vvga.c
+        mov     ax, 4F02h               ; waits here until full screen: the
+        mov     bx, 0101h               ; window shows only the modes of vvga.c
+        int     10h
         push    0A000h
         pop     es
         xor     di, di

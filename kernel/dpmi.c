@@ -58,6 +58,10 @@ static u16 enter_seg, enter_off, ret_seg, ret_off, raw_seg, raw_off;
  * BIOS, so that the INT goes through v86.c as a real-mode program's does
  * (vm_int10: a mode set in a DOS window, the virtual VGA) */
 static u16 i10_seg, i10_off;
+/* the same for INT 16h (vm_int16): a client that waits for a key would
+ * otherwise wait inside the BIOS, where no VM is switched out, and stop
+ * the desktop */
+static u16 i16_seg, i16_off;
 
 /* The VBE 2.0 protected-mode interface (INT 10h AX=4F0Ah, BL=00h) for a video BIOS that says VBE 2.0 or newer but has none (QEMU's
  * SeaVGABIOS). Programs that see VBE 2.0 may take the interface for
@@ -1028,6 +1032,8 @@ INIT void dpmi_init(void)
     v86_callback_alloc(raw_to_pm, &raw_seg, &raw_off);
     if (!v86_int_stub(0x10, rm_return, &i10_seg, &i10_off))
         i10_seg = 0;
+    if (!v86_int_stub(0x16, rm_return, &i16_seg, &i16_off))
+        i16_seg = 0;
     /* real-mode callbacks of DOS VMs' clients (0303h): consecutive stubs */
     for (u16 seg, off; n_rmcb < MAX_RMCB && v86_callback_try(rmcb_hit, &seg, &off); n_rmcb++) {
         if (!n_rmcb) {

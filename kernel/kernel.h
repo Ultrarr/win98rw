@@ -362,10 +362,12 @@ struct vm {
     u8 tick_isr;                /* a timer IRQ in service: 1 virtual, 2 also at the PIC */
     u8 tick_last;               /* the last IRQ delivered was the timer's */
     u32 tick_at;                /* when tick_isr was set (vtd_ms) */
+    struct { u32 sp, at; u16 ss; } tick_in[4];  /* timer interrupts it has not returned from (tick_room) */
     u16 virr, visr, vmask;                  /* vpicd.c: IRQs VxDs virtualize */
     u32 iret_ret[16];                       /* where an IRET_Proc IRET goes */
     u8 kq[16], kq_r, kq_n, klast;           /* keyboard bytes (vkd) */
     u8 crtc_idx, vflip, crtc[32];           /* CRTC while not focused */
+    u8 polled;                  /* it asked for a key and the others ran (vm_int16) */
     u8 vga_bios;                            /* the BIOS sets a mode, a mini-VDD watches */
     u8 tdac_idx, tdac_sub;                  /* DAC reads in a window in text mode (vvga_text_dac) */
     u8 tdac_widx, tdac_wsub, tregs_ok;      /* text mode in a window: DAC writes, registers set up */
@@ -521,6 +523,7 @@ struct vvga {
     u32 kframe[16];             /* pages the kernel touched (vvga_kfault) */
     u16 kmask;                  /* which of them are mapped now */
     u8 kplane[16];              /* the plane each was filled from */
+    u8 pm_full;                 /* a DPMI client drew planar and got the full screen (vvga_fault) */
 };
 int vvga_mode_ok(u8 mode);
 int vvga_set_mode(struct vm *v, u8 mode);   /* INT 10h AH=00h in a window; 0: no memory */
@@ -528,8 +531,8 @@ void vvga_off(struct vm *v);                /* back to a text mode */
 int vvga_on(struct vm *v);
 void vvga_free(struct vm *v);
 void vvga_map(struct vm *v, u32 scratch);   /* its A0000h pages, while not on the screen */
-int vvga_fault(struct regs *r, uptr cr2);   /* #PF in planar video memory */
-int vvga_pm_fault(struct regs *r, uptr cr2);   /* the same from a DPMI client: full screen */
+int vvga_fault(struct regs *r, uptr cr2, int pm);   /* #PF in planar video memory (pm: of a DPMI client) */
+u16 vm_crtc_port(void);                     /* 3D4h, or 3B4h while the card is monochrome */
 int vvga_planar(uptr lin, u32 n);           /* lin..+n is a windowed VM's planar video memory */
 void vvga_kwrite(uptr lin, const u8 *src, u32 n);  /* the kernel's copy there, through the write logic */
 int vvga_kfault(uptr cr2, u32 err);         /* the same, from kernel code serving the VM */

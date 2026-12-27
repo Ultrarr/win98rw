@@ -57,7 +57,7 @@ better, write that down and close it.
 | 6 | Direct3D | [Wine's Direct3D 8 tests](directx/winetest.md#what-they-find-today), with cube and volume textures | `device` crashes without cube textures (SE 12 failures), `stateblock` has 20 failures against 0, `visual` 5 against 0. Games of 2000 to 2002 use cube textures for reflections. | Counts not above SE's, Direct3D 9's records fall as well, `D3D8TEST`, `D3D9TEST`, the speed table of [d3d8.md](directx/d3d8.md). | `w32/d3dc`, `w32/d3d8`, `w32/d3d9` |
 | 7 | Windows | [Controls and DDE worse than SE](directx/winetest.md#the-system-dlls) | `dde` 28 failures against 0, `uitools` 3 / 0, `header` 17 / 4, `progress` 8 / 3, `updown` 9 / 3, `trackbar` 6 / 3. Mostly messages at creation. | Counts not above SE's, `test-user32`, `test-shell`. Run `dde` on SE again first: its count there is doubtful. | `w32/user32`, `w32/comctl32` |
 | 8 | Sound | [Hardware buffers of DirectSound](testing/sound.md#three-more-cards-against-windows-98-se) | On SE an SBPCI128 starts a sound at once, here it starts 45 to 65 ms later. | `DSCURS` on SBPCI128 in 86Box on both systems, `GetCaps`, StarCraft and Unreal Gold with this card. | `w32/dsound`, `kernel/dsound.c` |
-| 9 | Kernel | [DOS graphics in a window](DOSGFX.md#left) | VESA modes, mode 0Fh and drawing from protected mode need the full screen; Dangerous Dave 2 and Flashback are black or wrong in a window (panning, split screen). | `GFXTEST`, `DOSWTEST`, both games in a window and after Alt+Enter, against SE. | `kernel/vvga.c`, DOSPRMPT |
+| 9 | Kernel | [DOS graphics in a window](DOSGFX.md#left) | Done (#PRNUM): Dangerous Dave 2, Flashback and Doom II play in a window and after Alt+Enter both ways; mode 0Fh, split screen, panning and drawing from protected mode work there. SE stops or garbles all three games in a window and refuses VESA modes, so those stay full screen. | `GFXTEST`, `DOSWTEST`, both games in a window and after Alt+Enter, against SE. | `kernel/vvga.c`, DOSPRMPT |
 | 10 | Direct3D | [Several textures and stencil](directx/d3d.md) in software | These pixels still take 300 to 900 clocks, plain ones about 120. Light maps in one pass and shadows use them. | The pixel table against SE, `D3DTEST` and `GLSOFT`, since `tri.c` is shared. Start after the OpenGL and Direct3D comparison ends. | `w32/d3dim`, `w32/w98gl` |
 | 11 | Windows | Tests without a count on SE | `cursoricon` 1236, `clipboard` 427, `dc` 1133, `dib` 3516, `metafile` 2555: SE crashes or runs out of time, so nobody knows which failures are ours. | Run function by function on SE, put its own failures aside, fix the rest. | `w32/user32`, `w32/gdi32` |
 | 12 | Sound | [Video at its own size](directx/video.md#speed-against-windows-98-se) | A Cinepak frame on an 8-bit screen takes 4.4 ms against 2.4, on a 486 at 16 bits 9.8 against 6.2, and playing starts after 105 ms against 35. Intros of games. | The same tables on both systems, `AVITEST`, pictures equal. | `w32/msvfw32`, `w32/quartz`, `w32/avifil32` |
@@ -286,9 +286,9 @@ Left:
 - The pages of the Control Panel did not follow Tab and the arrow keys.
   Done ([#830](https://github.com/Ultrarr/win98rw/pull/830)).
 - DOS windows, left as they are for now:
-  - planar VGA graphics drawn from protected mode, mode 0Fh and VESA
-    modes are not shown in a window: the program waits for the full
-    screen or goes there by itself;
+  - planar VGA graphics drawn from protected mode and mode 0Fh were not
+    shown in a window. Done (#PRNUM), queue item 9. VESA modes still need
+    the full screen, as on SE;
   - a DOS program started by a console Win32 program ran in VM 1 and
     the desktop waited until it ended. Done (#880), queue item 2.
 

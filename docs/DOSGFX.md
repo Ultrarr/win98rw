@@ -12,14 +12,31 @@ focus, the API) and `apps/dosprmpt/` (the window).
 | 06h | 640 × 200, 2 colours (CGA) | B8000h, interleaved | double height |
 | 0Dh | 320 × 200, 16 colours | planar | double size |
 | 0Eh | 640 × 200, 16 colours | planar | double height |
+| 0Fh | 640 × 350, monochrome | planar, planes 0 and 2 | as is |
 | 10h | 640 × 350, 16 colours | planar | as is |
 | 11h, 12h | 640 × 480, 2 and 16 colours | planar | as is |
 | 13h | 320 × 200, 256 colours | linear (chain-4) | double size |
 | 13h unchained ("mode X") | 320 × 200 or 240, 256 colours | planar | double size |
 
-Not in a window: mode 0Fh (monochrome), VESA modes (INT 10h AX=4F02h) and
-modes of a chip's own BIOS. Setting one of these in a window makes the VM
-wait until the GUI puts it full screen, as before.
+Not in a window: VESA modes (INT 10h AX=4F02h) and modes of a chip's own
+BIOS. Setting one of these in a window makes the VM wait until the GUI
+puts it full screen. Windows 98 SE does the same: "This program cannot run
+in a window because of the way it uses the display".
+
+Measured on Windows 98 SE (QEMU, 27 December 2026):
+
+| Program | SE, in a window | win98rw, in a window |
+|---|---|---|
+| mode 0Fh | shown, plane 0 grey, plane 2 white | the same picture |
+| line compare (split screen), pixel panning | not shown: one picture from the start address | shown |
+| a VESA mode | refused | goes to the full screen |
+| Dangerous Dave 2, brought back with Alt+Enter | stripes; the full screen stays broken after it | the game, there and back |
+| Flashback, brought back | suspended, "You cannot run this graphics application in a window" | the intro, there and back |
+| Doom II, brought back | suspended, the same message | the game, there and back |
+
+SE takes a program started from Run to the full screen when it sets a
+graphics mode; ours stays in its window until Alt+Enter, and goes to the
+full screen by itself only where a table row or the next section says so.
 
 ## The virtual VGA
 
@@ -46,11 +63,15 @@ the VGA's logic against the four planes:
 - reads: loading the latches; read mode 0 (read map) and 1 (colour
   compare and don't care).
 
-The instructions: MOV (all forms), MOVS, STOS and LODS with REP, the ALU
+The instructions: MOV (all forms), MOVS, STOS, LODS, CMPS and SCAS with
+REP, REPE and REPNE, shifts and rotates (not through carry), the ALU
 group (ADD, OR, ADC, SBB, AND, SUB, XOR, CMP) with registers and
 immediates, TEST, XCHG, INC, DEC, NOT, NEG, MOVZX, MOVSX, with segment,
 operand size and address size prefixes. A REP string instruction is one
-fault. An instruction the decoder does not know makes the VM wait for
+fault. A long forward STOS or MOVS runs a page and a plane at a time where
+that gives the same bytes (`string_run`): clearing the screen and copying
+a picture into it take about 300 times fewer instructions than byte by
+byte (QEMU `-icount`, 16,000 bytes in four planes). An instruction the decoder does not know makes the VM wait for
 the full screen (the log says which one), as a mode it does not know;
 so does an operand past 64 KiB of its segment (32-bit addressing), which
 the CPU does not allow in V86 mode.
@@ -77,11 +98,17 @@ runs in the window too.
 **DPMI programs.** A DPMI client's INT 10h reaches the window the same
 way, whether it comes as an INT from protected mode or as a call of the
 real-mode vector (INT 31h/0302h, as DOS/4GW passes it on): the host runs
-it through a V86 stub that executes INT 10h, so `vm_int10` sees it. The
-emulation of planar memory decodes real-mode instructions only: a client
-that touches planar video memory from protected mode (Doom in its
-unchained mode 13h) makes the VM wait for the full screen
-(`vvga_pm_fault`), and the instruction runs again on the real VGA there.
+it through a V86 stub that executes INT 10h, so `vm_int10` sees it. INT
+16h goes the same way, to `vm_int16`: a client that waited for a key did it
+inside the BIOS, where the kernel does not switch VMs, and the desktop
+stood still until a key came.
+
+A client that draws in planar video memory from protected mode (Doom in
+its unchained mode 13h) gets the full screen first: such games are made for
+a fast card, and a fault for every byte is slow. When the user brings it
+back into the window with Alt+Enter, it goes on there: the emulator
+decodes 16-bit and 32-bit code with the client's selectors, and touches
+only memory the client itself may use (`mem_ok`).
 
 **Ports.** Ports 3C0h-3CFh and 3DAh of a windowed VM come to its virtual
 VGA (the attribute flip-flop, which reading 3DAh resets; DAC read and
@@ -104,6 +131,20 @@ Programs time things in frames: the Sound Blaster drivers of The 7th
 Guest wait 34 frames for the card's test interrupt, which never came
 when every read was a new frame. GFXTEST checks both (14, 15).
 
+**Timer ticks.** Drawing in planar memory costs a program in a window far
+more than on a card. Flashback draws in its timer handler, 400 times a
+second, and ends the interrupt at the PIC first; when the handler took
+longer than the timer's period every time, each tick came inside the one
+before until the BIOS's stack was used up, and the VM ended with a page
+fault. At most four ticks may now be open at once, the next waits for an
+IRET, as VTD does it in 9x (`tick_room`, `kernel/vm.c`): the game gets
+slower and goes on.
+
+**Asking for a key.** INT 16h AH=01h in a window lets the other VMs run
+first, but only once for each question. It used to ask again after every
+turn of the desktop, which always has work, so a program that empties the
+key buffer before its first picture (Flashback) stayed black.
+
 **The BIOS.** The VM's video BIOS would program the real card (and some
 BIOSes keep their own mode state), so while the virtual VGA is in a
 graphics mode the kernel answers the INT 10h functions programs use
@@ -124,6 +165,10 @@ after the attribute controller (palette registers, colour plane enable,
 colour select, pel mask). The size is what the CRTC shows (horizontal
 display end, vertical display end, maximum scan line and double
 scanning, offset, start address), so tweaked modes show at their size.
+The lower part of a split screen (line compare), byte and pixel panning,
+and the bit that keeps panning out of the lower part count too, so smooth
+scrolling is smooth in the window. A change of a CRTC register alone makes
+a new picture.
 The screen header of `W98RW_DosVmScreen` has flag 20h while the window
 shows graphics. The window asks for the picture only when something
 changed and draws it with `StretchDIBits`: 320-pixel modes and modes of
@@ -206,16 +251,22 @@ modes 0 and 1, the BIOS's 8 × 16 characters, a file read by DOS into
 one plane and into all four, and with `cd.iso` in a drive, as in the
 `video` group, a file and a sector of it into all four), full screen and back in
 mode 12h with the picture checked again, copying a block as a bitmap,
-and mode X. DOSPRMPT checks the pixels of the picture it gets.
-`DOSWTEST` checks that a mode the window cannot show (0Fh) still waits
-for the full screen.
+mode X with string instructions over page ends and overlaps and shifts
+(the same checks pass on QEMU's own VGA), mode 0Fh, a split screen with
+panning in mode 0Dh, and mode X drawn by a 16-bit DPMI client, which goes
+to the full screen, waits there for a key in protected mode, and draws on
+in the window. It also empties the key buffer, which must end. DOSPRMPT
+checks the pixels of the picture it gets. `DOSWTEST` checks that a mode
+the window cannot show (VESA 101h) still waits for the full screen.
+The probes that ran on SE are in the private helpers repository,
+`templates/qemu/dosgfx`.
 
 ## Left
 
 - Text mode details while graphics are on: INT 10h AH=08h (read a
-  character) returns 0; split screen (line compare) and horizontal
-  panning are not shown; mode 0Fh and VESA modes need the full screen.
+  character) returns 0; pixel panning of a text mode is not shown.
+- VESA modes in a window: not planned, Windows 98 SE refuses them too.
+- RCL and RCR on planar memory still take the full screen.
 - A graphics cursor drawn by the mouse driver (full screen).
-- Planar graphics a DPMI program draws from protected mode: the
-  emulator of planar memory decodes real-mode instructions only, so such
-  a program goes to the full screen (above).
+- Speed of planar drawing a byte at a time in a window: each access is a
+  page fault. Full screen is not affected.

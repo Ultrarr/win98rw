@@ -1810,10 +1810,10 @@ mode.
 | Carmageddon (DOS) | install, sound setup, a race in a window and full screen | #226 | see the Windows version |
 | The 7th Guest | install, menu, the intro with sound, the first rooms | #221, #224 | |
 | Rayman | menu, the map, level 1 | #221, #224, #231 | |
-| Dangerous Dave 2 | the game in a window and full screen, also on the 486 profile with 20 MiB | #222 | in a window on an 8 bpp desktop the EGA colours are approximate, and horizontal panning is not shown |
+| Dangerous Dave 2 | the game in a window and full screen, also on the 486 profile with 20 MiB | #222 | in a window on an 8 bpp desktop the EGA colours are approximate; scrolling is smooth there too |
 | Another World (CD) | install, the intro up to the code wheel | #222 | |
 | Aladdin | up to its question from the manual | #222 | |
-| Flashback (CD) | the intro and cut scenes full screen | #222 | in a window the screen stays black until Alt+Enter |
+| Flashback (CD) | the intro and cut scenes, in a window and full screen | #222, #PRNUM | in a window slower than full screen |
 | Dune Runner, DOS version | menus (VESA), a race | #227 | |
 
 ## What the emulators cannot show
