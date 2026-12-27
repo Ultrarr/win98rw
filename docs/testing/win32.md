@@ -442,8 +442,8 @@ Known differences: while a file is open `FindFirstFile` shows its times as
 they are now, SE those of the directory until a flush or the close.
 `FindFirstFile` and `GetFileInformationByHandle` give the last write of a
 file on a CD in steps of two seconds too, SE to the second. SE takes
-times in the last days of 2107 and then gives 0. Drives that DOS serves
-(diskettes) have the write time only, and `GetFileTime` gives it for all
+times in the last days of 2107 and then gives 0. Drives left to DOS
+(diskettes with `W98RW_FLOPPY=OFF`) have the write time only, and `GetFileTime` gives it for all
 three. The last use of a file on a USB disk does not change when it is
 only read, so that the disk is not written to (our choice).
 

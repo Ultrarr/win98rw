@@ -1,0 +1,158 @@
+drive A:
+1 names
+  free 2842 of 2847
+  Directory of another system [DIRECT~1] 0 10
+  Empty directory [EMPTYD~1] 0 10
+  WHO.TXT [] 14 20
+  Written by another system.txt [WRITTE~1.TXT] 14 20
+  open Written by another system.txt, 3: ok, error 0
+  read: 1 error 0
+  [this is disk A] of 14
+  open written BY another SYSTEM.TXT, 3: ok, error 0
+  read: 1 error 0
+  [this is disk A] of 14
+  . [] 0 10
+  .. [] 0 10
+  Inner file with a long name.txt [INNERF~1.TXT] 14 20
+  open A long name on a diskette.txt, 2: ok, error 0
+  write: 1 error 0
+  close: 1 error 0
+  open A long name on a diskette, the second.txt, 2: ok, error 0
+  write: 1 error 0
+  close: 1 error 0
+  open MixedCase.Txt, 2: ok, error 0
+  write: 1 error 0
+  close: 1 error 0
+  open lower.txt, 2: ok, error 0
+  write: 1 error 0
+  close: 1 error 0
+  open two.dots.in it.text, 2: ok, error 0
+  write: 1 error 0
+  close: 1 error 0
+  open bad*name.txt, 2: fails, error 2
+  mkdir: 1 error 0
+  mkdir again: 0 error 183
+  open Directory with a long name\A file inside it.document, 2: ok, error 0
+  write: 1 error 0
+  close: 1 error 0
+  Directory of another system [DIRECT~1] 0 10
+  Empty directory [EMPTYD~1] 0 10
+  WHO.TXT [] 14 20
+  Written by another system.txt [WRITTE~1.TXT] 14 20
+  A long name on a diskette.txt [ALONGN~1.TXT] 3000 20
+  A long name on a diskette, the second.txt [ALONGN~2.TXT] 700 20
+  MixedCase.Txt [MIXEDC~1.TXT] 10 20
+  lower.txt [LOWER.TXT] 10 20
+  two.dots.in it.text [TWODOT~1.TEX] 10 20
+  Directory with a long name [DIRECT~2] 0 10
+  . [] 0 10
+  .. [] 0 10
+  A file inside it.document [AFILEI~1.DOC] 5000 20
+  short 24 [A:\DIRECT~2\AFILEI~1.DOC]
+  rename: 1 error 0
+  move: 1 error 0
+  copy: 1 error 0
+  copy again: 0 error 80
+  delete: 1 error 0
+  delete by 8.3: 1 error 0
+  rmdir, not empty: 0 error 5
+  attributes: 1 error 0
+  delete it: 0 error 5
+  Directory of another system [DIRECT~1] 0 10
+  Empty directory [EMPTYD~1] 0 10
+  WHO.TXT [] 14 20
+  Written by another system.txt [WRITTE~1.TXT] 14 20
+  Copied on the same diskette.txt [COPIED~1.TXT] 3000 20
+  lower.txt [LOWER.TXT] 10 21
+  Directory with a long name [DIRECT~2] 0 10
+  Renamed to another long name.txt [RENAME~1.TXT] 3000 20
+  . [] 0 10
+  .. [] 0 10
+  A file inside it.document [AFILEI~1.DOC] 5000 20
+  Moved here.txt [MOVEDH~1.TXT] 700 20
+  free 2816 of 2847
+2 a full disk
+  open Fills the diskette.bin, 2: ok, error 0
+  wrote 1441792, the last 0, error 112
+  close: 1 error 0
+  free 0 of 2847
+  open No room for this one.txt, 2: ok, error 0
+  write: 0 error 112
+  close: 1 error 0
+  Directory of another system [DIRECT~1] 0 10
+  Empty directory [EMPTYD~1] 0 10
+  WHO.TXT [] 14 20
+  Written by another system.txt [WRITTE~1.TXT] 14 20
+  Copied on the same diskette.txt [COPIED~1.TXT] 3000 20
+  Fills the diskette.bin [FILLST~1.BIN] 1441792 20
+  No room for this one.txt [NOROOM~1.TXT] 0 20
+  lower.txt [LOWER.TXT] 10 21
+  Directory with a long name [DIRECT~2] 0 10
+  Renamed to another long name.txt [RENAME~1.TXT] 3000 20
+  delete: 1 error 0
+  delete: 1 error 0
+  free 2816 of 2847
+@DISK protect B
+3 write protection
+  open Written by another system.txt, 3: ok, error 0
+  read: 1 error 0
+  [this is disk B] of 14
+  Directory of another system [DIRECT~1] 0 10
+  Empty directory [EMPTYD~1] 0 10
+  WHO.TXT [] 14 20
+  Written by another system.txt [WRITTE~1.TXT] 14 20
+  open New file on it.txt, 2: fails, error 19
+  open Written by another system.txt, 3: ok, error 0
+  write: 0 error 19
+  flush: 1 error 0
+  time: 1 error 0
+  close: 1 error 0
+  open Written by another system.txt, 5: fails, error 19
+  delete: 0 error 5
+  rename: 0 error 19
+  attributes: 0 error 5
+  mkdir: 0 error 5
+  rmdir: 0 error 19
+  copy: 0 error 19
+  open Written by another system.txt, 3: ok, error 0
+  read: 1 error 0
+  [this is disk B] of 14
+  open WHO.TXT, 3: ok, error 0
+  read: 1 error 0
+  [this is disk B] of 14
+  free 2842 of 2847
+@DISK load A
+4 the first disk
+  Directory of another system [DIRECT~1] 0 10
+  Empty directory [EMPTYD~1] 0 10
+  WHO.TXT [] 14 20
+  Written by another system.txt [WRITTE~1.TXT] 14 20
+  Copied on the same diskette.txt [COPIED~1.TXT] 3000 20
+  lower.txt [LOWER.TXT] 10 21
+  Directory with a long name [DIRECT~2] 0 10
+  Renamed to another long name.txt [RENAME~1.TXT] 3000 20
+  open The last one.txt, 2: ok, error 0
+  write: 1 error 0
+  close: 1 error 0
+@DISK eject
+5 no disk
+  open Written by another system.txt, 3: fails, error 21
+  search *.* fails, error 21
+  open New file on it.txt, 2: fails, error 21
+  open Written by another system.txt, 3: fails, error 21
+  open Written by another system.txt, 5: fails, error 21
+  delete: 0 error 5
+  rename: 0 error 5
+  attributes: 0 error 5
+  mkdir: 0 error 5
+  rmdir: 0 error 21
+  copy: 0 error 5
+  open Written by another system.txt, 3: fails, error 21
+  open WHO.TXT, 3: fails, error 21
+@DISK load A
+6 back
+  open The last one.txt, 3: ok, error 0
+  read: 1 error 0
+  [eeeeeeeeeeeeeeee] of 1234
+@DISK end
+done

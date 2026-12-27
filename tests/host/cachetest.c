@@ -178,12 +178,49 @@ int ata_write_async(u32 dev, u64 lba, u32 n, const void *data)
     return 0;
 }
 
+/* the diskette in drive A: (fdc.c): a write goes in the background until
+ * fdc_quiesce; it is refused (busy) or fails and leaves half of itself */
+static u8 floppy[128 * 512];
+static u32 fd_lba, fd_n, fd_busy, fd_bad, fd_writes, fd_order[64];
+static const void *fd_data;
+int fdc_idle(void) { return !fd_data; }
+int fdc_empty(u32 i) { return i != 0; }
+int fdc_protected(u32 i) { (void)i; return 0; }
+int fdc_start(u32 i, u32 lba, u32 n, void *buf, int write)
+{
+    assert(!i && write && n && lba + n <= 128 && !fd_data);
+    if (fd_busy)
+        return -1;
+    fd_data = buf;
+    fd_lba = lba;
+    fd_n = n;
+    fd_order[fd_writes++ & 63] = lba;
+    return 0;
+}
+void fdc_quiesce(void)
+{
+    if (!fd_data)
+        return;
+    memcpy(floppy + fd_lba * 512, fd_data, (fd_bad ? fd_n / 2 : fd_n) * 512);
+    fd_data = NULL;
+    bc_fd_done(fd_bad ? -1 : 0);
+}
+
 int cddisk_probe(u32 dev, u32 lba, u32 n) { (void)lba; (void)n; assert(dev < 2); return 0; }
 u64 disk_sectors(u32 dev) { assert(dev < 2); return SECTORS; }
 static u32 reads;
 int disk_rw(u32 dev, u64 lba, u32 n, void *buf, int write)
 {
     ata_quiesce();
+    if (disk_is_fd(dev)) {
+        fdc_quiesce();
+        assert(lba + n <= 128 && !(write && fd_busy));
+        if (write)
+            memcpy(floppy + lba * 512, buf, n * 512);
+        else
+            memcpy(buf, floppy + lba * 512, n * 512);
+        return write && fd_bad ? -1 : 0;
+    }
     u8 *p = sector(dev, lba, n);
     if (write) {
         now += cost;
@@ -640,6 +677,68 @@ static void commits(void)
     assert(done > 1000 && parts > 300 && error > 50 && longest < 400);
 }
 
+/* The diskettes' write-back: the data first and the tables when the
+ * operation is complete, each sector once, nothing lost when the BIOS has
+ * the drive or a write fails, nothing of it in a drain of the disks. */
+static void put_fd(u32 lba, u8 c)
+{
+    struct bcb *b = bc_new(DISK_FD0, lba);
+    assert(b);
+    memset(b->data, c, 512);
+    bc_dirty(b);
+    bc_put(b);
+}
+static void diskette(void)
+{
+    u32 disks = bc_dirty_count();
+    bc_fd_first(DISK_FD0, 33);
+    fd_busy = 1;
+    for (u32 i = 0; i < 40; i++)
+        put_fd(40 + i, (u8)(i + 1));
+    put_fd(1, 0xF1);                /* the FAT, the directory */
+    put_fd(19, 0xD1);
+    assert(bc_dirty_count() == disks && bc_fd_dirty(DISK_FD0) == 42);
+    assert(!bc_fd_pump() && bc_fd_dirty(DISK_FD0) == 42 && !bc_fd_failures(DISK_FD0));
+    bc_flush(-1);
+    assert(bc_fd_dirty(DISK_FD0) == 42);
+    fd_busy = 0;
+    fd_writes = 0;
+    bc_fd_finish(DISK_FD0);
+    for (u32 guard = 0; bc_fd_dirty(DISK_FD0); guard++) {
+        assert(guard < 20);
+        fdc_quiesce();
+        bc_fd_pump();
+    }
+    fdc_quiesce();
+    assert(fd_writes == 4 && fd_order[0] == 40 && fd_order[1] == 76 && fd_order[2] == 1 && fd_order[3] == 19);
+    for (u32 i = 0; i < 40; i++)
+        assert(floppy[(40 + i) * 512] == i + 1 && floppy[(40 + i) * 512 + 511] == i + 1);
+    assert(floppy[512] == 0xF1 && floppy[19 * 512] == 0xD1);
+
+    /* one that fails stays dirty and is counted; changed meanwhile, the
+     * newer data get out later */
+    fd_bad = 1;
+    put_fd(50, 0x77);
+    put_fd(51, 0x78);
+    bc_fd_finish(DISK_FD0);
+    assert(!fdc_idle());
+    put_fd(51, 0x79);
+    fdc_quiesce();
+    assert(bc_fd_dirty(DISK_FD0) == 2 && bc_fd_failures(DISK_FD0) == 1);
+    fd_bad = 0;
+    now += 60000;
+    assert(!bc_flush(DISK_FD0) && !bc_fd_dirty(DISK_FD0));
+    assert(floppy[50 * 512] == 0x77 && floppy[51 * 512 + 511] == 0x79);
+
+    /* another disk: what is left of the first one is dropped */
+    fd_busy = 1;
+    put_fd(60, 0x60);
+    bc_drop(DISK_FD0);
+    fd_busy = 0;
+    assert(!bc_fd_dirty(DISK_FD0) && !bc_fd_pump() && floppy[60 * 512] == 21);
+    assert(bc_dirty_count() == disks);
+}
+
 #ifdef BORROW
 /* A program writes twice what the cache holds without waiting for the disk.
  * What the cache had read stays. The memory goes back a second after the
@@ -772,6 +871,7 @@ int main(void)
     borrow();
     commits();
     sorting();
+    diskette();
     puts("cachetest: borrowed memory: PASS");
     return 0;
 }
@@ -818,7 +918,8 @@ int main(void)
     assert(!pins);
     commits();
     sorting();
-    puts("cachetest: direct, synchronous and background writes, retry, drive flush, held sectors: PASS");
+    diskette();
+    puts("cachetest: direct, synchronous and background writes, retry, drive flush, held sectors, diskettes: PASS");
     return 0;
 }
 #endif

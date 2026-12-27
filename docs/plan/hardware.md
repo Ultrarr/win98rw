@@ -127,4 +127,5 @@ has been done.
 | Z505LE | [Transformation with SSE](../directx/d3d.md#transformation-and-lighting) on a Pentium III; Direct3D and OpenGL through the Rage Mobility driver; YMF744. |
 | C1VP, C1MW, Flybook | The P2 build on a Crusoe, then Direct3D and OpenGL on Rage Mobility and Radeon M6. |
 | any with a disk and a CD-ROM drive on one cable, a desktop PC too | [Both at once](../testing/win32.md#a-disk-and-a-cd-rom-drive-on-one-channel): the log has `ata: CD-ROM 0` and `ata0` on the same channel, copy a large folder from the CD and compare it, `CDSHARE` with a disc that has its `DATA.BIN`, an audio CD while files are copied, take the disc out during a copy. |
+| any with a diskette drive | [Diskettes](../cleanroom/disk.md#11-diskettes): the log has `fdc: diskette drive A:`. Copy files with long names to a disk and back and compare them, read the disk on Windows, change it, take it out while the light is on and put it back, write-protect it, an old disk with bad sectors, `FORMAT A:`. How long 1 MB takes against Windows 98. |
 | any with the port | A joystick, a USB stick, an audio CD in a real drive. |

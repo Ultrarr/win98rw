@@ -111,6 +111,7 @@ void op_space(struct vol *v, u32 *spc, u32 *total, u32 *freec);
 
 /* f's directory entry must be written: with the date and time f has now
  * (stamp: a program set them), or with the time of the writing */
+int read_only(const struct vol *v);
 static inline void node_dirty(struct fnode *f, int stamp)
 {
     f->flags = (u8)((f->flags & ~F_TOUCH) | F_DIRTY | (stamp ? 0 : F_TOUCH));
@@ -132,11 +133,18 @@ static inline void node_entry(const struct fnode *f, struct dirent *e)
 /* after a program wrote n bytes: once as much waits to be written as may
  * (bc_mark), the writer pays for its share of the writing, and the cache
  * never fills up with changes (which would make one long write of all) */
-static inline int write_paced(u32 n) { return bc_over(0) && bc_drain(n / 512 + 8, ~0u); }
+static inline int write_paced(u32 dev, u32 n)
+{
+    if (disk_is_fd(dev))            /* as many again: the writer could not wait before (room_wait) */
+        return bc_fd_dirty(dev) > 2 * bc_fd_mark() && !bc_flush((int)dev);
+    return bc_over(0) && bc_drain(n / 512 + 8, ~0u);
+}
 
 /* kfsvol.c */
 extern u8 drv_vol[26];                      /* drive -> vols index + 1 */
 u32 disk_bios(u32 dev);
+struct vol *kfs_vol_as_is(u32 drive);       /* kfs_vol without a look at the medium */
+int vols_none(u32 dev);                     /* the disk was taken out */
 extern u32 kfs_on;                          /* the kernel serves drives */
 extern u32 cds_lin;                         /* DOS's current directory structures, linear, */
 extern u32 ncds;                            /* and how many there are */
@@ -166,6 +174,7 @@ struct fnode *kfs_handle_file(u32 h, u32 *pos);     /* of KERNEL32's handle h, n
 int mscdex(struct regs *r);
 
 /* kfslock.c */
+void cds_flag(u32 d, int ours);             /* drive d is redirected to the kernel, or DOS's */
 extern u32 remounts;                        /* volumes waiting for DOS to let go */
 u32 dget(u32 lin, u32 n);                   /* n bytes of DOS's memory, the HMA included */
 void kfs_sft_fill(u32 sft, const char *full, u32 drive, u16 magic, u32 index, u32 attr, u32 datetime, u32 size);   /* kfsdos.c */

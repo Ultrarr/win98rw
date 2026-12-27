@@ -29,6 +29,7 @@
 #include "ifs.h"
 
 #define KIO_SLOTS 2
+#define FD_SLOT KIO_SLOTS           /* one more for the diskette drives, whose reads go beside a disk's */
 #define KIO_SLOT_BYTES 65536        /* at most: a cache run (128 sectors), a DOS read, 31 CD blocks */
 #define KIO_TRIES 6                 /* our choice */
 #define KIO_KEEP_MS 500
@@ -43,7 +44,7 @@ static struct slot {
     u32 n, at;                      /* units held; vtd_ms when the read ended */
     u8 *buf;
     u32 size;                       /* of buf */
-} slots[KIO_SLOTS];
+} slots[KIO_SLOTS + 1];
 
 struct kio_ctx kio_ctx;
 volatile u32 kio_gen;               /* background requests ended (wakes the waiters) */
@@ -54,7 +55,7 @@ static u8 woke;                     /* a request ended since kio_irq_wake looked
 static u8 quick[3];                 /* a disk's / a CD's last four reads, the last four writes: bit set if it ended within KIO_SPIN_MS */
 #define Q_WRITE 2
 struct kio_run kio_missing;         /* what the probe found missing (n 0: nothing) */
-static struct kio_run failed;       /* the last read into a slot that failed (n 0: none) */
+static struct kio_run failed, fd_failed;    /* the last read into a slot that failed (n 0: none), of a disk, of a diskette */
 /* A CD-ROM drive that gave a background read no answer at all (n times in
  * a row) was reset. It is asked again, in the background too: a call that
  * asks itself would hold everyone for another 10 s. After SILENT_TRIES the
@@ -75,7 +76,7 @@ static int expired(const struct slot *s)
 
 static struct slot *holding(u32 dev, u64 lba, u32 n)
 {
-    for (u32 i = 0; i < KIO_SLOTS; i++) {
+    for (u32 i = 0; i <= KIO_SLOTS; i++) {
         struct slot *s = &slots[i];
         if (s->state != S_READY || s->dev != dev || lba < s->lba || lba + n > s->lba + s->n)
             continue;
@@ -113,7 +114,7 @@ int kio_take(u32 dev, u64 lba, u32 n, void *buf)
 /* sectors written (or about to be): what a slot has of them is old */
 void kio_forget(u32 dev, u64 lba, u32 n)
 {
-    for (u32 i = 0; i < KIO_SLOTS; i++) {
+    for (u32 i = 0; i <= KIO_SLOTS; i++) {
         struct slot *s = &slots[i];
         if (s->state == S_READY && s->dev == dev && lba < s->lba + s->n && s->lba < lba + n)
             s->state = S_FREE;
@@ -122,7 +123,7 @@ void kio_forget(u32 dev, u64 lba, u32 n)
 
 void kio_drop_all(void)
 {
-    for (u32 i = 0; i < KIO_SLOTS; i++)
+    for (u32 i = 0; i <= KIO_SLOTS; i++)
         if (slots[i].state == S_READY)
             slots[i].state = S_FREE;
 }
@@ -131,7 +132,7 @@ void kio_drop_all(void)
  * is no longer in use, so the kernel holds none while no one waits */
 void kio_timer(void)
 {
-    for (u32 i = 0; i < KIO_SLOTS; i++) {
+    for (u32 i = 0; i <= KIO_SLOTS; i++) {
         struct slot *s = &slots[i];
         if (expired(s))
             s->state = S_FREE;
@@ -167,6 +168,17 @@ int kio_silent(u32 dev)
     return silent.n >= SILENT_TRIES && silent.dev == dev;
 }
 
+void kio_fd_ended(int result)
+{
+    struct slot *s = &slots[FD_SLOT];
+    s->state = result ? S_FREE : S_READY;
+    fd_failed.dev = s->dev;
+    fd_failed.lba = s->lba;
+    fd_failed.n = result ? s->n : 0;
+    s->at = vtd_ms_seen();
+    kio_wake();
+}
+
 /* ata.c: a background request ended (a read into a slot: result 0 ok) */
 void kio_ended(int read, int result, u32 began)
 {
@@ -196,7 +208,8 @@ void kio_ended(int read, int result, u32 began)
  * cannot go in the background */
 static int start(void)
 {
-    struct slot *s = NULL;
+    int floppy = disk_is_fd(kio_missing.dev);
+    struct slot *s = floppy ? &slots[FD_SLOT] : NULL;
     for (u32 i = 0; i < KIO_SLOTS && !s; i++)
         if (slots[i].state == S_FREE || expired(&slots[i]))
             s = &slots[i];
@@ -224,7 +237,8 @@ static int start(void)
     s->dev = kio_missing.dev;
     s->lba = kio_missing.lba;
     s->n = kio_missing.n;
-    int k = kio_missing.dev >= KIO_CD ? atapi_read_async(kio_missing.dev - KIO_CD, (u32)kio_missing.lba, kio_missing.n, s->buf)
+    int k = floppy ? fdc_start(s->dev - DISK_FD0, (u32)s->lba, s->n, s->buf, 0) :
+            kio_missing.dev >= KIO_CD ? atapi_read_async(kio_missing.dev - KIO_CD, (u32)kio_missing.lba, kio_missing.n, s->buf)
                                : ata_read_async(kio_missing.dev, kio_missing.lba, kio_missing.n, s->buf);
     if (k) {
         s->state = S_FREE;
@@ -240,6 +254,11 @@ int kio_holds_writes(void)
 {
     return wanted && vtd_ms_seen() - wanted_at < 100;
 }
+
+/* the same for the diskettes' next write (fdc.c) */
+static u8 fd_waits;
+static u32 fd_waits_at;
+int kio_fd_holds(void) { return fd_waits && vtd_ms_seen() - fd_waits_at < 100; }
 
 /* ------------------------------------------------------------ the probe */
 
@@ -301,7 +320,7 @@ static int wait_end(struct regs *r, u32 gen)
          * wakes a thread, a key) */
         if (!spun) {
             spun = 1;
-            if (ata_spin(KIO_SPIN_MS) && kio_gen != gen)
+            if (!ata_idle() && ata_spin(KIO_SPIN_MS) && kio_gen != gen)
                 return KIO_AGAIN;
             continue;
         }
@@ -343,6 +362,12 @@ int kio_wait_write(struct regs *r, int spin)
     return wait_end(r, gen);
 }
 
+/* The same for a diskette's write (bc_fd_pump) */
+int kio_wait_fd(struct regs *r)
+{
+    return kio_off() || !kio_ctx.kind ? KIO_GO : wait_end(r, kio_gen);
+}
+
 /* The caller did a part of its work and what is left is in its state: if
  * somebody else can run, they do (1), and the call is made again at the
  * caller's next turn. */
@@ -359,6 +384,19 @@ int kio_fetch(void)
     kio_probing = 0;
     if (!kio_missing.n || kio_off())
         return 0;
+    if (disk_is_fd(kio_missing.dev)) {
+        if (fd_failed.n && fd_failed.dev == kio_missing.dev && fd_failed.lba == kio_missing.lba) {
+            fd_failed.n = 0;
+            return 0;
+        }
+        /* else a write or another read goes, or the BIOS has the
+         * controller: its end is waited for */
+        fd_waits = slots[FD_SLOT].state != S_READING && !fdc_idle();
+        fd_waits_at = vtd_ms_seen();
+        if (slots[FD_SLOT].state != S_READING && !fd_waits && start())
+            return fdc_lent();
+        return 1;
+    }
     if (kio_missing.dev < KIO_CD ? kio_missing.dev >= ata_count : kio_missing.dev - KIO_CD >= atapi_count)
         return 0;                   /* a USB disk: read as before */
     if (failed.n && failed.dev == kio_missing.dev && failed.lba == kio_missing.lba) {
@@ -387,6 +425,8 @@ int kio_fetch(void)
  * not. 1: what kio_fetch waits for ended. */
 int kio_fetched(u32 gen)
 {
+    if (disk_is_fd(kio_missing.dev))
+        return kio_gen != gen;
     return kio_gen != gen || (quick[kio_missing.dev >= KIO_CD] == 0xF && ata_spin(KIO_SPIN_MS) && kio_gen != gen);
 }
 

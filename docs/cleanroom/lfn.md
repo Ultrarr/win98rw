@@ -37,9 +37,9 @@ not specified there.
 - A call whose drive (from the path, or the current drive, or BL/DL for
   the drive calls) is one the kernel serves, a search handle the kernel
   gave out, or a DOS file handle whose SFT entry is the kernel's. Every
-  other call goes on to DOS unchanged, which answers AX=7100h: a floppy
-  drive DOS and the BIOS serve has no long names, as on Windows 98 with
-  real-mode drivers.
+  other call goes on to DOS unchanged, which answers AX=7100h. That is
+  so for a [diskette drive](disk.md#11-diskettes) only when it was left to
+  DOS and the BIOS (`W98RW_FLOPPY=OFF`), as on Windows 98 with real-mode drivers.
 - Calls that need DOS's own state (a file handle, the current
   directory) are turned into DOS's 8.3 call with the path in 8.3 names:
   open (716Ch, 71A9h) becomes AH=6Ch, change directory (713Bh) AH=3Bh.
@@ -229,13 +229,10 @@ the same from DOS on a FAT12 diskette). What SE does:
 Where win98rw answers otherwise: a file that is created again shows the new
 last write in the directory when it is closed, on SE at once; handles 0 and
 1 of a DOS program are one device here (they were two when the desktop of SE
-had started the program). On diskettes, which DOS serves, AL=4 to 7 give
-error 1.
+had started the program). On a drive left to DOS AL=4 to 7 give error 1.
 
 ## Not done (our choice)
 
-- Long names on drives DOS serves (the floppy drives): AX=7100h. Creation and
-  last use of their files (AX=5704h to 5707h): error 1.
 - 7142h, 71A2h-71A5h.
 
 ## Debugging

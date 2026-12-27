@@ -155,11 +155,11 @@ static int first_due(u32 *due)
 {
     u32 d;
     int ev = vmmev_next(due);
-    if (!dpmi_tick_due(&d))
-        return ev;
-    if (!ev || (int)(d - *due) < 0)
-        *due = d;
-    return 1;
+    if (dpmi_tick_due(&d) && (!ev || (int)(d - *due) < 0))
+        ev = 1, *due = d;
+    if (fdc_due(&d) && (!ev || (int)(d - *due) < 0))
+        ev = 1, *due = d;
+    return ev;
 }
 
 /* The next interrupt: the end of the base period or, before it, the 5 ms

@@ -47,13 +47,21 @@ static BOOL tail_ok(LPCSTR n, u32 most)
     return fail(*n ? ERROR_PATH_NOT_FOUND : ERROR_BAD_PATHNAME);
 }
 
+/* The error of a call that changes the disk: Windows 98 says "access
+ * denied" for an empty drive, and most calls (all) for a protected disk */
+static u32 changed_err(u32 e, int all)
+{
+    e = dos_err(e);
+    return all && (e == ERROR_NOT_READY || e == ERROR_WRITE_PROTECT) ? ERROR_ACCESS_DENIED : e;
+}
+
 /* a path call to the kernel (428h op) or else to DOS (ax) */
 static BOOL path_op(u32 op, u32 ax, LPCSTR n, u32 wait)
 {
     int e = kio_pathop(n, op, NULL, NULL, NULL, wait);
     if (e < 0)
         return path_call(ax, n);
-    return no_error(dos_err((u32)e));
+    return no_error(changed_err((u32)e, op != 4));
 }
 
 __attribute__((noinline)) EXPORT BOOL WINAPI DeleteFileA(LPCSTR n) { return path_op(2, 0x4100, n, K32_WAITS()); }
@@ -169,7 +177,7 @@ static DWORD move_err(u32 e, LPCSTR from, LPCSTR to)
         return GetLastError();
     if ((e & 0xFFFF) == 5 && GetFileAttributesA(to) != INVALID_FILE_ATTRIBUTES)
         return ERROR_ALREADY_EXISTS;
-    if ((e & 0xFFFF) == 3 && no_drive(to))
+    if (((e & 0xFFFF) == 3 && no_drive(to)) || (e & 0xFFFF) == ERROR_NOT_READY)
         return ERROR_ACCESS_DENIED;
     return dos_err(e);
 }
@@ -411,7 +419,7 @@ __attribute__((noinline)) EXPORT BOOL WINAPI SetFileAttributesA(LPCSTR name, DWO
                     FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE);
     int e = kio_pathop(name, 1, &c, NULL, NULL, K32_WAITS());
     if (e >= 0)
-        return no_error(dos_err((u32)e));
+        return no_error(changed_err((u32)e, 1));
     if (no_floppy_b(name))
         return fail(ERROR_ACCESS_DENIED);
     if (!name || !xb_put_name(name, 0))

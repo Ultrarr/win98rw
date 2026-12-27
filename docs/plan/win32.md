@@ -806,7 +806,7 @@ does for pictures. Not started:
   makes its last use today, [as on SE](../testing/win32.md#the-times-of-a-file).
   Done (#798): the same for [DOS and Win16 programs](../cleanroom/lfn.md#the-times-of-an-open-file)
   (INT 21h AX=5704h to 5707h), compared with SE call by call (TIMEPROB).
-  Left: files on diskettes, which DOS serves, have the last write only
+  Files on diskettes have all three since the kernel [serves them](../cleanroom/disk.md#11-diskettes)
 - [x] Done (#825). Small differences from SE, measured there first: My
   Computer lists [Control Panel](../testing/shell.md#control-panel-in-my-computer)
   and `ShellExecuteEx` opens item ID lists; [damaged MIDI files](../testing/sound.md#damaged-midi-files)

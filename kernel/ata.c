@@ -1068,6 +1068,7 @@ int ata_flushing(u32 dev)
  * from the kernel's own wait where no other program can run. */
 void ata_watch(void)
 {
+    fdc_tick(bc_busy());
     if (!rq.async || rq.result != 1 || vtd_ms_seen() - rq.since < 5 * LOST_MS)
         return;
     if (would_interrupt()) {
