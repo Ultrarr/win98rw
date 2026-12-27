@@ -643,11 +643,6 @@ DirectX Media too (`QZTEST.LOG`).
   which SE has; encoding of any kind.
 - MPEG audio Layer I, MPEG-2. Indeo is out (no free decoder); a
   user's own Indeo codec works through `[drivers32]`.
-- A program that plays through `waveOut` and then only sleeps, without
-  messages or other waits, hears gaps: while another program is the one that
-  idles, nothing refills the card's buffer (seen with MCI `waveaudio` and
-  `Sleep(1000)`: 0.37 s of sound for each second). `avivideo` and DirectShow
-  play from a thread of their own and are not affected.
 - Speed: a picture kept in video memory for DrawDib's repeats and for
   8-bit screens; measurements of videos on real machines and with files
   made by Intel's Indeo 3 encoder.

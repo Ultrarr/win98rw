@@ -869,6 +869,37 @@ costs is in [BENCH.md](../BENCH.md#programs-on-a-cd), the rules in
 [SWAP.md](../SWAP.md#pages-from-a-cd-rom). Only the emulated drive was
 tried, no real one.
 
+## A disk and a CD-ROM drive on one channel
+
+`make CPU=486 B=build images`, then `scripts/cdshare.sh`, about three minutes (its first, second, fourth and
+fifth part run in CI's full tests). It boots the machine with a slow CD-ROM drive beside the disk and runs
+[CDSHARE](../../tests/cdshare.c): one thread reads the CD at random places, one copies it to the disk, two write files,
+flush them, write over their middle and read them back, all at once, and the main thread measures the pauses. Every byte is compared in the guest.
+Then the script runs `fsck.fat` on the disk from outside and compares every file again. The parts:
+
+| Part | What |
+|---|---|
+| `slave` | the CD-ROM drive is the system disk's slave. [CDPORT](../../tests/cdport.asm) `/P` checks that a DOS program cannot reach the ports |
+| `master` | the CD-ROM drive is the master of the second channel, the disk that gets the files its slave |
+| `dma` | as `slave`, with `W98RW_IDEDMA=ON` |
+| `silent` | one read of the CD takes 20 s: the log shows the drive's reset, the disk goes on, no byte is wrong, no pause of a second. If the drive stays silent the program gets an error after 30 s (tried by hand) |
+| `dos` | CDPORT stands in for a DOS CD-ROM driver: the channel stays with the BIOS, a file that DOS copies is right |
+| `apart` | the CD-ROM drive on the other channel, to compare |
+
+`SE=IMAGE` runs `slave`, `master` or `apart` on a copy of a disk with Windows 98 SE. [Results](../BENCH.md#a-cd-rom-drive-on-the-disks-channel).
+
+`CDAT=1` puts the CD on the disk's channel in [loadgap.sh](#pauses-while-dlls-load), [cdpage.sh](#programs-on-a-cd) and
+[setuptest.py](../SETUP.md) too. The `ifs` run does it by itself, as `ifs-…shared`. All of them pass, and so did the whole main group with FSTEST with the CD
+put there by hand. A Setup CD that starts by El Torito on this channel keeps it with the BIOS.
+
+By hand, 27 December 2026:
+
+- **86Box** (`templates/cloud86box/cdshare` in the helper repository): Soltek SL-56A5 with DMA and the CD as slave and as master, ASUS PVI-486SP3 with
+  programmed I/O and CHS: CDSHARE and CDPORT pass, `fsck.fat` finds nothing, all files are right.
+- **CD audio** (86Box, SL-56A5): `CDSHARE 30 C A` plays an audio track on the disk's channel while two threads write 1878 times. After 30016 ms the play is at 30093 ms.
+- **SE's drivers** `ESDI_506.PDR`, CDTSD, CDVSD, VOLTRACK and CDFS in `SYSTEM\IOSUBSYS` of `ifs.img`: with the CD on its own channel the log is the same as
+  before, and CDFS mounts the disc. On the disk's channel the kernel's drivers serve it, and all tests of the run pass. Before, that run stopped.
+
 ## Heap damage
 
 W32TEST 111–117 exercises empty heaps, partially committed arenas,

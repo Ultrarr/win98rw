@@ -153,12 +153,29 @@ done
 # TIMEPRBD the times of open files (AH=57h) on C:
 group system && for m in $(machines 486:20 pentium3:64); do
     use "$m"
-    log=$logs/ifs-$id.log ok=1
-    boot 90 "$cpu" "$ram" "$log" -drive "$snap,file=$b/ifs.img,index=0" -drive "$snap,file=$b/ifs-disk.img,index=1" \
-        -drive "$ide,file=$b/cd.iso,index=2,media=cdrom,readonly=on" -drive "file=$b/floppy.img,format=raw,if=floppy,snapshot=on"
-    rc=$?
-    has 'is the partition of type 7f' 'IFSTEST: mounted on drive' 'ifs: [D-H]: mounted by the FSD' \
-        'vcache: FSD 1 registered' 'IFSTEST: PASS' 'IFSDOS: PASS' 'IFSW32: PASS' 'IFSDOS: ALL RELEASED' \
-        'is CD-ROM drive 0' 'isofs: [D-H]: ISO 9660 + Joliet' 'CDDOS: PASS' 'CDW32: PASS' 'LFNDOS: PASS' 'TIMEPROB: PASS' 'ALL TESTS DONE'
-    report "ifs-$id" '^(ifs|isofs|IFSTEST|IFSDOS|IFSW32|CDDOS|CDW32|LFNDOS|TIMEPROB): '
+    # shared: the CD-ROM drive is the system disk's slave, and the partition's
+    # disk goes to the other channel
+    for layout in '' shared; do
+        disk2=1 cdrom=2
+        [[ -z $layout ]] || disk2=2 cdrom=1
+        log=$logs/ifs-$id$layout.log ok=1
+        boot 90 "$cpu" "$ram" "$log" -drive "$snap,file=$b/ifs.img,index=0" -drive "$snap,file=$b/ifs-disk.img,index=$disk2" \
+            -drive "$ide,file=$b/cd.iso,index=$cdrom,media=cdrom,readonly=on" -drive "file=$b/floppy.img,format=raw,if=floppy,snapshot=on"
+        rc=$?
+        has 'is the partition of type 7f' 'IFSTEST: mounted on drive' 'ifs: [D-H]: mounted by the FSD' \
+            'vcache: FSD 1 registered' 'IFSTEST: PASS' 'IFSDOS: PASS' 'IFSW32: PASS' 'IFSDOS: ALL RELEASED' \
+            'is CD-ROM drive 0' 'isofs: [D-H]: ISO 9660 + Joliet' 'CDDOS: PASS' 'CDW32: PASS' 'LFNDOS: PASS' 'TIMEPROB: PASS' 'ALL TESTS DONE'
+        report "ifs-$id$layout" '^(ifs|isofs|IFSTEST|IFSDOS|IFSW32|CDDOS|CDW32|LFNDOS|TIMEPROB): '
+    done
 done
+
+# The disk and the CD-ROM drive on one channel, both at work at once: every
+# file is looked at from outside too, and a drive that does not answer
+group system && {
+    parts=(slave master silent dos)
+    pids=()
+    for p in "${parts[@]}"; do B=$b QEMU=$qemu KEEP=$logs "$root/scripts/cdshare.sh" "$p" > "$logs/cdshare-$p.txt" 2>&1 & pids+=($!); done
+    for i in "${!parts[@]}"; do
+        wait "${pids[i]}"; result "cdshare-${parts[i]}" $(( ! $? )) || cat "$logs/cdshare-${parts[i]}.txt"
+    done
+}

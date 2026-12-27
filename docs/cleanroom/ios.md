@@ -79,8 +79,8 @@ Static assertions check the sizes and offsets that drivers depend on.
   VxDs, while the system is still initialising, so that port drivers may
   allocate temporary V86 data areas (`_Allocate_Temp_V86_Data_Area`) as
   in Windows 98.
-- For every IDE channel with an ATAPI device (which the kernel does not
-  serve, [disk.md](disk.md)) the kernel creates a device node
+- For every IDE channel with an ATAPI device and no disk of the kernel's
+  ([disk.md](disk.md#a-cd-rom-drive-on-the-disks-channel)) the kernel creates a device node
   `ROOT\*PNP0600\000n` with the channel's ports (1F0h-1F7h and 3F6h, or
   170h-177h and 376h) and IRQ (14 or 15) as its boot and allocated
   configuration, class `hdc`, hardware ID `*PNP0600`, and in its software

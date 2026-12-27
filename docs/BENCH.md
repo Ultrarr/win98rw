@@ -6444,6 +6444,36 @@ disk with 12 ms per seek and 1.5 MiB/s, CD with 120 ms and 1200 KiB/s. [All samp
 - **Checks.** test-qemu.sh on the 486 build: main, sound, video and usb pass. In system `system-tests-pentium3-64m` fails GUITEST check
   282 with the same sum as main `5b0bfa6`, the other 20 runs pass. [cdpage.sh](testing/win32.md#programs-on-a-cd) with changed, missing and unreadable discs passes. Not run: a physical drive.
 
+### A CD-ROM drive on the disk's channel
+
+The disk of such a channel was the BIOS's: every read stopped all programs. Now it is [the kernel's](cleanroom/disk.md#a-cd-rom-drive-on-the-disks-channel).
+27 December, `CDAT=1 scripts/loadgap.sh`, plain 486, 20 MiB, disk with 12 ms per seek and 1.5 MiB/s, one run each. Longest gap of the busy peer, ms.
+
+| | Before | Now | Now, the CD on the other channel |
+|---|---:|---:|---:|
+| The program's own DLL | 296 | 1 | 1 |
+| Another at the same base, relocated | 239 | 2 | 2 |
+| DSOUND.DLL | 107 | 2 | 1 |
+| COMDLG32.DLL and its imports | 89 | 1 | 1 |
+| A small program with its own DLL | 286 | 4 | 4 |
+| FM.EXE until idle | 189 | 45 | 42 |
+| 100 loads of a cached DLL | 253 | 20 | 19 |
+| FM.EXE until idle, time | 1425 | 607 | |
+
+[CDSHARE](testing/win32.md#a-disk-and-a-cd-rom-drive-on-one-channel) reads the CD at random places, copies it to the disk and writes and compares
+other files at once for 12 s. A thread above all others sleeps 5 ms at a time: its longest sleep, QEMU 486, 20 MiB, CD with 60 ms per seek and 2400 KiB/s:
+
+| | win98rw | Windows 98 SE |
+|---|---:|---:|
+| CD on the disk's channel | 37 ms, none over 50 | 274 ms, 28 over 50 |
+| CD on the other channel | 36 ms, none over 50 | 303 ms, 48 over 50 |
+| One read of the CD takes 20 s, CD on the disk's channel | 41 ms, none over 50 (10.2 s before a silent drive was asked again in the background) | 424 ms, 40 over 50 |
+
+After the silent read a program on SE got wrong bytes from the CD without an error; here it gets the right ones. The last SE number is from a CDSHARE that goes on after that.
+
+QEMU runs at the host's speed, so only the pauses compare, not the amounts of data. In 86Box the longest was 7 ms on a
+Pentium MMX with DMA, 5 with the CD as master, and 26 on a 486 with programmed I/O and CHS.
+
 ### Code that a window's title needs
 
 The first window of FM.EXE was slow again on main `c7fa246`, 25 December. `scripts/loadgap.sh`, plain 486, disk with 12 ms per seek and

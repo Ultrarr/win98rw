@@ -4,9 +4,10 @@
  * The sound card is driven from ring 3 like a DOS game does it (the DPMI
  * client has IOPL 3); the kernel takes the card's IRQ for us and counts it
  * (vendor API 403h-405h, kernel/kdrv.c). The card plays a ring buffer in
- * DOS memory with auto-init DMA; we write ahead of its play position from
- * the program's own calls and waits ("the pump", run from KERNEL32's idle
- * hook and from our API calls) until there are threads for it.
+ * DOS memory with auto-init DMA; we write ahead of its play position in
+ * "the pump": on a thread of ours in the program's process, which sleeps
+ * until there is something to do (core.c), and in the program's own calls
+ * and waits (KERNEL32's idle hook) when that time has come.
  *
  * WINMM sits in the shared arena: its data is shared by all processes.
  * State that points into a program's memory (wave headers, callbacks)
@@ -30,7 +31,9 @@
 u32 now_ms(void);
 DWORD me(void);                         /* current process id */
 void pump(void);                        /* service everything of this process */
-void pump_soon(void);                   /* there is work: pump from the next wait */
+void pump_soon(void);                   /* this process has work: its thread looks when it is due */
+void pump_later(void);                  /* the same without a thread (yet): from the next wait */
+#define NEVER 0xFFFFFFFFu               /* the xxx_next: ms until the pump has work of that kind, at least 1 */
 void cb_sync(int on);       /* core.c: callbacks of this thread's calls wait until called */
 void notify(DWORD cbflags, DWORD_PTR cb, DWORD_PTR inst, HANDLE h, UINT msg,
             DWORD_PTR p1, DWORD_PTR p2);    /* WINMM's DriverCallback */
@@ -227,11 +230,14 @@ MMRESULT midi_unprepare(MIDIHDR *p);
 /* -------------------------------------------------------------- wave.c */
 void wave_pump(void);
 int wave_busy(void);                    /* this process has a wave device open */
+u32 wave_next(void);
+u32 ring_look(const struct stream *s);  /* the same for a ring: how long it may go on alone */
 int pick_format(const struct pcm *a, struct pcm *hw, int (*ok)(const struct pcm *));  /* nearest the card has */
 int pcm_of(const WAVEFORMATEX *f, struct pcm *p);
 /* ------------------------------------------------------------ wavein.c */
 void wavein_pump(void);
 int wavein_busy(void);
+u32 wavein_next(void);
 void wavein_process_end(DWORD pid);
 /* ------------------------------------------------------------ timers (core.c) */
 void timer_pump(void);
@@ -255,6 +261,7 @@ struct mstrm;
 struct mstrm *mstream_of(HANDLE h);     /* a MIDI stream's handle, else NULL */
 HMIDIOUT mstream_out(struct mstrm *s);
 int streams_busy(void);
+u32 streams_next(void);
 void stream_pump(void);
 void streams_process_end(DWORD pid);
 /* ------------------------------------------------------------ spk.c */

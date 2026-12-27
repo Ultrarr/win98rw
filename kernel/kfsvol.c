@@ -701,12 +701,16 @@ INIT void kfs_init(void)
             /* a BIOS disk we cannot place may be this one: its channel
              * stays with the BIOS */
             kprintf("kfs: ata%u is not a BIOS disk we can place: its channel stays with the BIOS\n", i);
-            u16 io = ata[i].io;
-            for (u32 j = 0; j < ata_count; j++)
-                if (ata[j].io == io)
-                    ata[j].sectors = 0;
+            ata_leave(ata[i].io != 0x1F0);
         }
     }
+    /* The BIOS disk may be a CD the machine started from (El Torito): the
+     * BIOS then reads the CD-ROM drive, on the channel it shares with a disk */
+    for (u32 ch = 0; ch < 2 && unmatched_bios; ch++)
+        if (ata_shared(ch)) {
+            kprintf("kfs: a BIOS disk is none of ours: channel %u, with a CD-ROM drive, stays with the BIOS\n", ch);
+            ata_leave(ch);
+        }
     ata_irq_start();                /* the channels left to us: by interrupt from here on */
     for (u32 i = 0; i < ata_count; i++)
         if (ata[i].sectors)
