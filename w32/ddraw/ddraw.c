@@ -615,7 +615,8 @@ void dd_lcl(struct ddraw *dd)
                   DDSCL_CREATEDEVICEWINDOW | DDSCL_MULTITHREADED | DDSCL_FPUSETUP | DDSCL_FPUPRESERVE)
 
 /* The flags for a window other than the program's main one, as SE takes
- * them (tools/coopwin): a focus window is named alone, or together with
+ * them (tools/coopwin, tools/ddrules): a focus window is named alone (or
+ * with DDSCL_NOWINDOWCHANGES, which changes nothing), or together with
  * exclusive mode and a window of DirectDraw's own; a device window needs
  * a focus window named before. */
 static HRESULT window_flags(struct ddraw *dd, HWND hwnd, DWORD flags)
@@ -625,7 +626,8 @@ static HRESULT window_flags(struct ddraw *dd, HWND hwnd, DWORD flags)
     case 0:
         return DD_OK;
     case DDSCL_SETFOCUSWINDOW:
-        return flags != DDSCL_SETFOCUSWINDOW ? DDERR_INVALIDPARAMS : excl_owner == dd ? DDERR_HWNDALREADYSET : DD_OK;
+        return flags & ~(DDSCL_SETFOCUSWINDOW | DDSCL_NOWINDOWCHANGES) ? DDERR_INVALIDPARAMS :
+               excl_owner == dd ? DDERR_HWNDALREADYSET : DD_OK;
     case DDSCL_SETDEVICEWINDOW:
         return !(flags & DDSCL_NORMAL) && (flags & full) != full ? DDERR_INVALIDPARAMS :
                dd->focus ? DD_OK : DDERR_NOFOCUSWINDOW;
@@ -649,7 +651,7 @@ static HRESULT WINAPI dd_SetCooperativeLevel(void *This, HWND hwnd, DWORD flags)
     HRESULT hr = window_flags(dd, hwnd, flags);
     if (FAILED(hr))
         return hr;
-    if (flags == DDSCL_SETFOCUSWINDOW) {
+    if ((flags & ~DDSCL_NOWINDOWCHANGES) == DDSCL_SETFOCUSWINDOW) {
         dd->focus = hwnd;
         return DD_OK;
     }
@@ -1075,8 +1077,8 @@ static DWORD id_number(const char *id, const char *what)
     return 0;
 }
 
-/* A display driver's HAL: its DLL and the file's version, the card's name
- * and PCI numbers. The GUID is made of those numbers, as on Windows 98 SE:
+/* A driver: its DLL and the file's version, the card's name and PCI
+ * numbers. The GUID is made of those numbers, as on Windows 98 SE:
  * two cards or two versions of a driver never share one. */
 static void identify_driver(DDDEVICEIDENTIFIER2 *d, const char *dll)
 {
@@ -1118,15 +1120,17 @@ static HRESULT WINAPI dd_GetDeviceIdentifier(void *This, void *id, DWORD flags)
     DD_METHOD();
     if (!id)
         return DDERR_INVALIDPARAMS;
+    if (flags & ~DDGDI_GETHOSTIDENTIFIER)
+        return DDERR_INVALIDPARAMS;
     DDDEVICEIDENTIFIER2 d;
     memset(&d, 0, sizeof d);
     const char *dll = native_dll();
     if (dll) {
         identify_driver(&d, dll);
-    } else {
-        strncpy_(d.szDriver, "display", sizeof d.szDriver);
-        strncpy_(d.szDescription, hal_name() ? hal_name() : "win98rw DirectDraw HEL", sizeof d.szDescription);
+    } else {        /* the chip drivers and the HEL are in this DLL */
         d.liDriverVersion.QuadPart = ((u64)4 << 48) | ((u64)10 << 32) | 1;
+        identify_driver(&d, "ddraw.dll");
+        strncpy_(d.szDescription, hal_name() ? hal_name() : "win98rw DirectDraw HEL", sizeof d.szDescription);
     }
     d.dwWHQLLevel = 1;              /* same compatibility answer as GetCaps */
     memcpy(id, &d, ver == DD7 ? sizeof(DDDEVICEIDENTIFIER2) : sizeof(DDDEVICEIDENTIFIER));

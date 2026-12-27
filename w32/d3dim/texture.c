@@ -206,13 +206,22 @@ static HRESULT WINAPI t_GetHandle(void *This, void *dev, D3DTEXTUREHANDLE *h)
 
 static HRESULT WINAPI t_PaletteChanged(void *This, DWORD start, DWORD count) { return D3D_OK; }
 
+/* the next level of a texture, or of a face of a cube map: the other faces
+ * hang on the first one too */
+static HRESULT level_below(IDirectDrawSurface7 *s, IDirectDrawSurface7 **out)
+{
+    DDSCAPS2 mip = { DDSCAPS_MIPMAP | DDSCAPS_TEXTURE, 0, 0, { 0 } }, own;
+    if (SUCCEEDED(IDirectDrawSurface7_GetCaps(s, &own)))
+        mip.dwCaps2 = own.dwCaps2 & DDSCAPS2_CUBEMAP_ALLFACES;
+    return IDirectDrawSurface7_GetAttachedSurface(s, &mip, out);
+}
+
 int mips_down(IDirectDrawSurface7 **d, IDirectDrawSurface7 **s)
 {
-    DDSCAPS2 mip = { DDSCAPS_MIPMAP | DDSCAPS_TEXTURE, 0, 0, { 0 } };
     IDirectDrawSurface7 *nd, *ns;
-    if (FAILED(IDirectDrawSurface7_GetAttachedSurface(*d, &mip, &nd)))
+    if (FAILED(level_below(*d, &nd)))
         return 0;
-    if (FAILED(IDirectDrawSurface7_GetAttachedSurface(*s, &mip, &ns))) {
+    if (FAILED(level_below(*s, &ns))) {
         IDirectDrawSurface7_Release(nd);
         return 0;
     }
@@ -248,33 +257,34 @@ static HRESULT WINAPI t_Load(void *This, void *src_iface)
     }
     HRESULT hr = D3D_OK;
     IDirectDrawPalette *pal = NULL;
-    if (SUCCEEDED(IDirectDrawSurface7_GetPalette(s1, &pal))) {
+    const DWORD bits = s->lcl->lpGbl->ddpfSurface.dwRGBBitCount;
+    if (bits == t->lcl->lpGbl->ddpfSurface.dwRGBBitCount && SUCCEEDED(IDirectDrawSurface7_GetPalette(s1, &pal))) {
         IDirectDrawPalette *dp = NULL;
         if (SUCCEEDED(IDirectDrawSurface7_GetPalette(d1, &dp))) {
             PALETTEENTRY e[256];
-            IDirectDrawPalette_GetEntries(pal, 0, 0, 256, e);
-            IDirectDrawPalette_SetEntries(dp, 0, 0, 256, e);
+            const DWORD n = 1u << (bits & 15);
+            if (SUCCEEDED(IDirectDrawPalette_GetEntries(pal, 0, 0, n, e)))
+                IDirectDrawPalette_SetEntries(dp, 0, 0, n, e);
             IDirectDrawPalette_Release(dp);
         } else
-            IDirectDrawSurface7_SetPalette(d1, pal);
+            hr = DDERR_NOPALETTEATTACHED;       /* and nothing is copied (DDRULES, loads) */
         IDirectDrawPalette_Release(pal);
     }
     DDCOLORKEY ck;
     if (SUCCEEDED(IDirectDrawSurface7_GetColorKey(s1, DDCKEY_SRCBLT, &ck)))
         IDirectDrawSurface7_SetColorKey(d1, DDCKEY_SRCBLT, &ck);
-    for (;;) {
+    while (SUCCEEDED(hr)) {
         DDSURFACEDESC2 a, b;
         a.dwSize = b.dwSize = sizeof a;
         IDirectDrawSurface7_GetSurfaceDesc(d1, &a);
         IDirectDrawSurface7_GetSurfaceDesc(s1, &b);
-        if (a.dwWidth != b.dwWidth || a.dwHeight != b.dwHeight ||
-            (a.ddpfPixelFormat.dwRGBBitCount != b.ddpfPixelFormat.dwRGBBitCount &&
-             !((a.ddpfPixelFormat.dwFlags | b.ddpfPixelFormat.dwFlags) & DDPF_FOURCC))) {
-            hr = DDERR_INVALIDPARAMS;
+        const int fourcc = (a.ddpfPixelFormat.dwFlags | b.ddpfPixelFormat.dwFlags) & DDPF_FOURCC;
+        if (a.ddpfPixelFormat.dwRGBBitCount != b.ddpfPixelFormat.dwRGBBitCount && !fourcc) {
+            hr = DDERR_UNSUPPORTED;
             break;
         }
-        if ((a.ddpfPixelFormat.dwFlags | b.ddpfPixelFormat.dwFlags) & DDPF_FOURCC) {
-            /* DirectDraw knows the layouts and converts DXTn */
+        if (fourcc || a.dwWidth != b.dwWidth || a.dwHeight != b.dwHeight) {
+            /* DirectDraw knows the layouts, converts DXTn and stretches */
             if (FAILED(hr = IDirectDrawSurface7_Blt(d1, NULL, s1, NULL, DDBLT_WAIT, NULL)) || !mips_down(&d1, &s1))
                 break;
             continue;

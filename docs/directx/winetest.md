@@ -141,7 +141,7 @@ QEMU and writes its results as a list (`build/wine/win98.lst`), so the
 records can be read against what Windows 98 itself gives. DISK.IMG is a
 raw disk image with Windows 98 installed that boots to the desktop, such as
 the reference image of [../BENCH.md](../BENCH.md#the-reference-image) after its first
-boot; the script works on a copy, puts the tests in `C:\WINETEST`, starts
+boot; its desktop needs 16 bits a pixel. The script works on a copy, puts the tests in `C:\WINETEST`, starts
 the runner from a batch file in the Start Menu's StartUp folder and stops
 QEMU at the runner's last line. After a test that times out Windows 98
 starts no more programs, so the script then boots a fresh copy and goes
@@ -237,7 +237,7 @@ At the time of writing (Wine 11.0, `winetest.lst`):
 
 | DLL | Tests that run to the end | Tests that crash | Not started |
 |---|---|---|---|
-| ddraw | `d3d` (42), `dsurface` (53), `refcount` (1), `visual` (0) | `ddraw1`, `ddraw2`, `ddraw4`, `ddraw7`, `ddrawmodes` | |
+| ddraw | `d3d` (0), `ddrawmodes` (0), `dsurface` (15), `refcount` (0), `visual` (0) | `ddraw1`, `ddraw2`, `ddraw4`, `ddraw7` | |
 | dsound | `capture` (0), `ds3d` (0), `ds3d8` (0), `dsound` (0), `dsound8` (0), `duplex` (0), `propset` (0); `test_implicit_mta` of `dsound` and `dsound8` is left out (it checks `CoGetApartmentType`, a Windows 7 call) | | |
 | dsdmo | `dsdmo` (0) | | |
 | d3d8 | `stateblock` (20: world matrices above 3 are not kept, vertex shader handles in state blocks), `visual` (5: windowed back buffers do not rotate on `Present`; 60 skipped, most for hardware vertex processing) | `device` (no cube textures, not even in the scratch pool; the test then uses the null pointer at `device.c:5481`) | |
@@ -252,10 +252,20 @@ programs (`tests/wine/win98.lst`):
 
 | DLL | Tests that run to the end | Tests that crash | Not started |
 |---|---|---|---|
-| ddraw | `d3d` (1 failure: no RGB device), `ddrawmodes` (0), `dsurface` (4), `refcount` (0), `visual` (0) | `ddraw1`, `ddraw2`, `ddraw4`, `ddraw7` (they end with exit code -1 and no summary) | |
+| ddraw | `d3d` (0), `ddrawmodes` (0), `dsurface` (5), `refcount` (0), `visual` (0) | `ddraw1`, `ddraw2`, `ddraw4`, `ddraw7` (they end with exit code -1 and no summary) | |
 | dsound | `capture`, `ds3d`, `ds3d8`, `propset` (0), `dsound` (4), `dsound8` (6) | `duplex` | |
 | d3d8 | `device` (12), `stateblock` (0), `visual` (0) | | |
 | d3d9 | | | all: DirectX 8.1 has no `D3D9.DLL` |
+
+The `ddraw` counts of SE are from a 16-bit desktop. On one of 8 bits its RGB device
+does not start and `d3d` ends at once with one failure, which was the count here before
+27 December 2026.
+
+The 15 failures of `dsurface` are the memory of surfaces that name none. The test wants video memory; our VBE
+driver has no blitter, so [they go to system memory](ddraw.md#surfaces-and-memory), where copies are faster. SE skips
+that part: CIRRUSMM.DRV reports nothing in video memory. With the same CIRRUSMM.DRV on
+win98rw `d3d` and `ddrawmodes` have 0 failures and `dsurface` 1, at a line that fails on SE too. SE's other four are
+`GetDDInterface` with a null pointer, which it accepts, and three reference counts of DirectDraw objects.
 
 ### The system DLLs
 

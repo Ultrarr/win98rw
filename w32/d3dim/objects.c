@@ -229,11 +229,12 @@ HRESULT vp_create(struct d3d *d3d, int ver, void **out)
 }
 
 /* the DirectX 7 viewport of a DirectX 3/5/6 one: the rectangle on the
- * target; the clip volume is applied by the geometry (vp_scale) */
+ * target; the clip volume, whose depth becomes 0 to 1, is applied by the
+ * geometry (viewport_fixup) */
 void vp_to7(struct viewport *v, D3DVIEWPORT7 *o)
 {
-    const D3DVIEWPORT *p = &v->v1;      /* a D3DVIEWPORT2 has these at the same places */
-    *o = (D3DVIEWPORT7){ p->dwX, p->dwY, p->dwWidth, p->dwHeight, p->dvMinZ, p->dvMaxZ };
+    const D3DVIEWPORT2 *p = &v->map;
+    *o = (D3DVIEWPORT7){ p->dwX, p->dwY, p->dwWidth, p->dwHeight, 0, 1 };
 }
 
 static HRESULT WINAPI v_QueryInterface(void *This, REFIID riid, void **out)
@@ -277,17 +278,23 @@ static void vp_changed(struct viewport *v)
         dev_viewport_changed(v->dev, v);
 }
 
-static HRESULT set_viewport(struct viewport *v, const void *d, int v2)
+/* Windows 98 SE keeps one viewport whichever structure gave it, as the
+ * clip volume of a D3DVIEWPORT2 (DDRULES, viewports). */
+static HRESULT set_viewport(struct viewport *v, const D3DVIEWPORT2 *p)
 {
-    _Static_assert(sizeof v->v1 == sizeof v->vp2 && offsetof(D3DVIEWPORT, dvMinZ) == offsetof(D3DVIEWPORT2, dvMinZ),
-                   "the two viewport structures");
-    if (!d || *(const DWORD *)d != sizeof v->v1)
-        return DDERR_INVALIDPARAMS;
     if (!v->dev)
         return D3DERR_VIEWPORTHASNODEVICE;
-    memcpy(&v->v1, d, sizeof v->v1);
+    const DDRAWI_DDRAWSURFACE_GBL *t = v->dev->rt->lpGbl;
+    /* the devices of Direct3D 1 take anything, but draw with the last
+     * viewport that makes sense */
+    if (v->dev->ver > 1 && (!vp_maps(p) || p->dwX > t->wWidth || p->dwWidth > t->wWidth - p->dwX ||
+                            p->dwY > t->wHeight || p->dwHeight > t->wHeight - p->dwY))
+        return DDERR_INVALIDPARAMS;
+    v->vp2 = *p;
     v->set = 1;
-    v->v2 = v2;
+    if (!vp_maps(p))
+        return D3D_OK;
+    v->map = *p;
     vp_changed(v);
     return D3D_OK;
 }
@@ -299,20 +306,22 @@ static HRESULT WINAPI v_GetViewport(void *This, D3DVIEWPORT *d)
         return DDERR_INVALIDPARAMS;
     if (!v->set)
         return D3DERR_VIEWPORTDATANOTSET;
-    D3DVIEWPORT o = v->v1;
-    if (v->v2) {
-        /* the D3DVIEWPORT that does the same mapping */
-        const D3DVIEWPORT2 *p = &v->vp2;
-        o.dvScaleX = p->dvClipWidth ? (float)p->dwWidth / p->dvClipWidth : 1;
-        o.dvScaleY = p->dvClipHeight ? (float)p->dwHeight / p->dvClipHeight : 1;
-        o.dvMaxX = p->dvClipX + p->dvClipWidth;
-        o.dvMaxY = p->dvClipY;
-    }
-    *d = o;
+    const D3DVIEWPORT2 *p = &v->vp2;
+    *d = (D3DVIEWPORT){ sizeof *d, p->dwX, p->dwY, p->dwWidth, p->dwHeight, (float)p->dwWidth / p->dvClipWidth,
+                        (float)p->dwHeight / p->dvClipHeight, p->dvClipX + p->dvClipWidth, p->dvClipY, 0, 1 };
     return D3D_OK;
 }
 
-static HRESULT WINAPI v_SetViewport(void *This, D3DVIEWPORT *d) { return set_viewport(VP(This), d, 0); }
+/* Only the rectangle and the scales count: dvMaxX and dvMaxY are those that
+ * put the clip volume's middle in the middle, and the depth is 0 to 1. */
+static HRESULT WINAPI v_SetViewport(void *This, D3DVIEWPORT *d)
+{
+    if (!d || d->dwSize != sizeof *d)
+        return DDERR_INVALIDPARAMS;
+    float w = d->dvScaleX ? (float)d->dwWidth / d->dvScaleX : 0, h = d->dvScaleY ? (float)d->dwHeight / d->dvScaleY : 0;
+    D3DVIEWPORT2 p = { sizeof p, d->dwX, d->dwY, d->dwWidth, d->dwHeight, w ? -w / 2 : 0, h / 2, w, h, 0, 1 };
+    return set_viewport(VP(This), &p);
+}
 
 static HRESULT WINAPI v_GetViewport2(void *This, D3DVIEWPORT2 *d)
 {
@@ -321,23 +330,28 @@ static HRESULT WINAPI v_GetViewport2(void *This, D3DVIEWPORT2 *d)
         return DDERR_INVALIDPARAMS;
     if (!v->set)
         return D3DERR_VIEWPORTDATANOTSET;
-    D3DVIEWPORT2 o = v->vp2;
-    if (!v->v2) {
-        const D3DVIEWPORT *p = &v->v1;
-        o.dvClipWidth = p->dvScaleX ? p->dwWidth / p->dvScaleX : 2;
-        o.dvClipHeight = p->dvScaleY ? p->dwHeight / p->dvScaleY : 2;
-        o.dvClipX = -o.dvClipWidth / 2;
-        o.dvClipY = o.dvClipHeight / 2;
-    }
-    *d = o;
+    *d = v->vp2;
     return D3D_OK;
 }
 
-static HRESULT WINAPI v_SetViewport2(void *This, D3DVIEWPORT2 *d) { return set_viewport(VP(This), d, 1); }
+static HRESULT WINAPI v_SetViewport2(void *This, D3DVIEWPORT2 *d)
+{
+    return d && d->dwSize == sizeof *d ? set_viewport(VP(This), d) : DDERR_INVALIDPARAMS;
+}
 
-/* transform vertices with the device's matrices and this viewport; the
+static LONG near_pixel(float x)         /* x >= 0; a half goes down */
+{
+    LONG n = (LONG)x;
+    return n + (x - n > 0.5f);
+}
+
+/* Transform vertices with the device's matrices and this viewport; the
  * input is D3DVERTEX/D3DLVERTEX-like (position first), the output
- * D3DTLVERTEX with the input's colours and texture coordinates */
+ * D3DTLVERTEX with the input's colours and texture coordinates.
+ * D3DTRANSFORM_CLIPPED writes the place before the viewport and the clip
+ * code to lpHOut and leaves the place of a vertex outside alone, except for
+ * rhw; D3DTRANSFORM_UNCLIPPED puts every vertex on the screen and has no
+ * codes (DDRULES, viewports). */
 static HRESULT WINAPI v_TransformVertices(void *This, DWORD n, D3DTRANSFORMDATA *td, DWORD flags, DWORD *offscreen)
 {
     struct viewport *v = VP(This);
@@ -346,46 +360,64 @@ static HRESULT WINAPI v_TransformVertices(void *This, DWORD n, D3DTRANSFORMDATA 
     struct device *d = v->dev;
     if (!d)
         return D3DERR_VIEWPORTHASNODEVICE;
-    struct viewport *old = d->cur_vp;
-    dev_viewport_changed(d, v);
-    geom_update(d);
+    D3DVIEWPORT2 p = v->map;
+    if (!vp_maps(&p))
+        p = (D3DVIEWPORT2){ sizeof p, p.dwX, p.dwY, p.dwWidth, p.dwHeight, -1, 1, 2, 2, 0, 1 };
+    D3DMATRIX m;
+    mat_mul(&m, &d->world, &d->view);
+    mat_mul(&m, &m, &d->proj);
+    const float left = (float)p.dwX, top = (float)p.dwY, right = left + p.dwWidth, bottom = top + p.dwHeight;
+    const float hw = p.dwWidth * 0.5f, hh = p.dwHeight * 0.5f, dz = 1 / (p.dvMaxZ - p.dvMinZ);
+    const float fx = 2 / p.dvClipWidth, ox = -p.dvClipX * fx - 1, fy = 2 / p.dvClipHeight, oy = 1 - p.dvClipY * fy;
+    const float hz = p.dvMinZ * (dz < 0 ? -dz : dz);
+    const int clip = !(flags & D3DTRANSFORM_UNCLIPPED);
     DWORD and_ = ~0u, or_ = 0;
-    LONG x0 = 0x7FFFFFFF, y0 = 0x7FFFFFFF, x1 = -0x7FFFFFFF, y1 = -0x7FFFFFFF;
-    struct vsrc s = { .fvf = D3DFVF_XYZ, .pos = td->lpIn, .pos_s = td->dwInSize };
-    struct tlv tl[64];
-    WORD codes[64];
+    D3DRECT e = td->drExtent;           /* grows, by two pixels more, and stays in the viewport */
     for (DWORD i = 0; i < n; i++) {
-        if (!(i % 64))
-            geom_process(d, &s, i, n - i < 64 ? n - i : 64, tl, codes, 0);
         const D3DLVERTEX *in = (const D3DLVERTEX *)((const BYTE *)td->lpIn + i * td->dwInSize);
         D3DTLVERTEX *o = (D3DTLVERTEX *)((BYTE *)td->lpOut + i * td->dwOutSize);
-        struct tlv t = tl[i % 64];
-        WORD code = codes[i % 64];
-        and_ &= code;
-        or_ |= code;
-        o->sx = t.x; o->sy = t.y; o->sz = t.z; o->rhw = t.rhw;
+        float c[4];
+        mat_point(&m, &in->x, c);
+        const float w = c[3], x = c[0] * fx + ox * w, y = c[1] * fy + oy * w, z = (c[2] - p.dvMinZ * w) * dz;
+        DWORD code = 0;
+        if (clip) {
+            code = (x < -w ? D3DCLIP_LEFT : 0) | (x > w ? D3DCLIP_RIGHT : 0) | (y > w ? D3DCLIP_TOP : 0) |
+                   (y < -w ? D3DCLIP_BOTTOM : 0) | (z < 0 ? D3DCLIP_FRONT : 0) | (z > w ? D3DCLIP_BACK : 0);
+            and_ &= code;
+            or_ |= code;
+            if (td->lpHOut) {
+                td->lpHOut[i].dwFlags = code;
+                td->lpHOut[i].hx = c[0]; td->lpHOut[i].hy = c[1]; td->lpHOut[i].hz = c[2] - w * hz;
+            }
+        }
+        const float iw = clip && !w ? 2097152.0f : 1 / w;
+        o->rhw = iw;
         o->color = in->color; o->specular = in->specular; o->tu = in->tu; o->tv = in->tv;
-        if (!code) {
-            LONG x = (LONG)t.x, y = (LONG)t.y;
-            if (x < x0) x0 = x;
-            if (x > x1) x1 = x;
-            if (y < y0) y0 = y;
-            if (y > y1) y1 = y;
+        if (code)
+            continue;
+        float sx = left + hw + x * iw * hw, sy = top + hh - y * iw * hh;
+        if (d->ver == 1) {              /* a Direct3D 1 device keeps them in the viewport */
+            sx = clampf(sx, left, right);
+            sy = clampf(sy, top, bottom);
         }
-        if (td->lpHOut) {
-            td->lpHOut[i].dwFlags = code;
-            td->lpHOut[i].hx = t.x; td->lpHOut[i].hy = t.y; td->lpHOut[i].hz = t.z;
-        }
+        o->sx = sx; o->sy = sy; o->sz = z * iw;
+        if (!w)
+            continue;                   /* nowhere */
+        const LONG px = near_pixel(clampf(sx, left, right)), py = near_pixel(clampf(sy, top, bottom));
+        if (px < e.x1) e.x1 = px;
+        if (px > e.x2) e.x2 = px;
+        if (py < e.y1) e.y1 = py;
+        if (py > e.y2) e.y2 = py;
     }
-    td->dwClipIntersection = n ? and_ : 0;
+    e.x1 -= 2; e.y1 -= 2; e.x2 += 2; e.y2 += 2;
+    if (e.x1 < (LONG)p.dwX) e.x1 = (LONG)p.dwX;
+    if (e.y1 < (LONG)p.dwY) e.y1 = (LONG)p.dwY;
+    if (e.x2 > (LONG)right) e.x2 = (LONG)right;
+    if (e.y2 > (LONG)bottom) e.y2 = (LONG)bottom;
+    td->drExtent = e;
+    td->dwClipIntersection = n && clip ? and_ : 0;
     td->dwClipUnion = or_;
-    if (x0 <= x1) {
-        td->drExtent.x1 = x0; td->drExtent.y1 = y0; td->drExtent.x2 = x1; td->drExtent.y2 = y1;
-    }
-    *offscreen = n ? and_ : 0;
-    d->cur_vp = old;
-    if (old)
-        dev_viewport_changed(d, old);
+    *offscreen = td->dwClipIntersection;
     return D3D_OK;
 }
 
