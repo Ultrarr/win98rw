@@ -258,6 +258,14 @@ boundaries are the same, up to the last digits. Not the same:
 - **`GetDIBits`** (S3, 3dfx): with 0 lines and `biBitCount` 0 it fills in
   the header with `BI_BITFIELDS` for 16 and 32 bits a pixel, and the next
   call, still with 0 lines, writes the masks.
+- **Cheap escapes** (3dfx): hundreds of `ExtEscape` calls for each frame.
+  GDI32 copies up to 264 bytes past the program's count, clears only what
+  the last call left, and looks for a [moved screen](3dfx.md#4-the-screen-moves)
+  only when the address in the PDEVICE has changed.
+- **A cheap `IsBadReadPtr`** (ATI): called for every vertex. It and
+  `IsBadWritePtr` [touch one byte of each page](../testing/win32.md#isbadreadptr-and-isbadwriteptr).
+- **An empty `DEVMODE` that fails** (3dfx):
+  [ChangeDisplaySettings](../testing/display.md#changing-the-mode).
 - **DirectDraw's inner structures** (ATI): the `lpLcl` behind the
   interface pointers of the object and of its surfaces.
 - **Memory** (Banshee): 3dfx's driver takes 85 MB in blocks of up to
@@ -287,7 +295,8 @@ With the vendors' drivers in 86Box (a Pentium MMX), on SE and here, on
   | win98rw | 1241 | 1819 | 2337 | 1845 | 1538 |
 
 - Quake II 3.24, the time demo `demo1` in 640×480×16, is in
-  [GAMES.md](../GAMES.md#quake-ii-with-opengl).
+  [GAMES.md](../GAMES.md#quake-ii-with-opengl), Half-Life and Unreal Gold
+  [below it](../GAMES.md#half-life-and-unreal-gold-with-opengl).
 
 ## What is not there
 

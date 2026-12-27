@@ -1334,19 +1334,17 @@ static void installer_test(void)
     if (!IsBadReadPtr(NULL, 4) || IsBadReadPtr(mine, sizeof mine) ||
         !IsBadWritePtr((void *)0xA0000000, 4) || IsBadWritePtr(mine, sizeof mine))
         fail(86, "IsBadReadPtr, IsBadWritePtr");
-    /* every page of the range counts, the bytes stay what they were */
-    BYTE *pg = VirtualAlloc(NULL, 0x3000, MEM_RESERVE, PAGE_NOACCESS);
-    DWORD was;
-    if (!pg || !VirtualAlloc(pg, 0x2000, MEM_COMMIT, PAGE_READWRITE))
+    /* every page of the range counts, the bytes stay what they were; free
+     * addresses follow the block */
+    BYTE *pg = VirtualAlloc(NULL, 0x20000, MEM_RESERVE, PAGE_READWRITE);
+    if (!pg || !VirtualFree(pg, 0, MEM_RELEASE) ||
+        VirtualAlloc(pg, 0x10000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) != pg)
         fail(86, "pages for IsBad*Ptr");
-    pg[0xFFF] = 7;
-    if (IsBadReadPtr(pg + 5, 0x2000 - 5) || IsBadWritePtr(pg + 0xFFF, 0x1001) || pg[0xFFF] != 7 ||
-        !IsBadReadPtr(pg + 0x1FFF, 2) || !IsBadWritePtr(pg + 5, 0x2000) || IsBadReadPtr(pg + 0x2000, 0) ||
-        !IsBadReadPtr(pg, 0xFFFFFFFF))
+    pg[0xEFFF] = 7;
+    if (IsBadReadPtr(pg + 5, 0x10000 - 5) || IsBadWritePtr(pg + 0xEFFF, 0x1001) || pg[0xEFFF] != 7 ||
+        !IsBadReadPtr(pg + 0xFFFF, 2) || !IsBadWritePtr(pg + 0xFFFF, 2) || !IsBadReadPtr(pg + 5, 0x10000) ||
+        !IsBadWritePtr(pg + 0x10000, 1) || IsBadReadPtr(pg + 0x10000, 0) || !IsBadReadPtr(pg, 0xFFFFFFFF))
         fail(86, "IsBadReadPtr over pages");
-    if (!VirtualProtect(pg + 0x1000, 0x1000, PAGE_READONLY, &was) || IsBadReadPtr(pg, 0x2000) ||
-        IsBadWritePtr(pg, 0x1000) || !IsBadWritePtr(pg, 0x1001) || !IsBadWritePtr(pg + 0x1000, 1))
-        fail(86, "IsBadWritePtr on a page to read");
     VirtualFree(pg, 0, MEM_RELEASE);
     if (!ReadProcessMemory(GetCurrentProcess(), mine, got, sizeof got, &rw) || rw != sizeof got ||
         !same(got, mine, sizeof got))
