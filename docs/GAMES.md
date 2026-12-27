@@ -269,11 +269,20 @@ systems.
 On both systems: setup, the films, the menu, the mission map and the first
 training mission in 640x480x16 with the software rasteriser, at the same
 speed (33 to 35 frames in 8 s on SE, 33 on win98rw, in the same scene).
-Under `-icount` the software rasteriser was three times slower than SE's in a
-mission: [specular colour and fog](directx/d3d.md#pixels-by-state-against-windows-98-se)
-took the slowest pixel loop. They have a quick one since 27 December 2026; the
-game itself was not measured again. On
-win98rw also the whole training mission, twice, with music, speech and
+That rate followed the host's clock. Counted by the guest's, the mission was
+two to three times slower than on SE, because
+[specular colour and fog](directx/d3d.md#pixels-by-state-against-windows-98-se)
+took the slowest pixel loop. Since #867 it is faster than on SE, with the same
+picture:
+
+| First training mission, camera still, no sound card, frames a second | Windows 98 SE | win98rw before #867 | after |
+|---|---:|---:|---:|
+| 86Box, Pentium MMX 200, Cirrus GD5446 PCI (60 s) | 1.15 | 0.54 | 1.95 |
+| QEMU, `-icount shift=3` (40 s) | 1.22 | 0.38 | 1.66 |
+
+One run each, 27 December 2026.
+
+On win98rw also the whole training mission, twice, with music, speech and
 effects; the end of the first real mission, "Ночь бурения"; saving from its
 results page; the map; exit; a second start and loading the save, which
 opens the next two missions.
