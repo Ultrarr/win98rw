@@ -10,6 +10,10 @@
 #include <gluos.h>                      /* windows.h without GDI: its Arc and others are class names here */
 #include <GL/gl.h>
 #include <GL/glext.h>
+/* only the mipmaps of 3D textures call it, and the linker drops those */
+#ifndef __cplusplus
+void APIENTRY glTexImage3D(GLenum, GLint, GLint, GLsizei, GLsizei, GLsizei, GLint, GLenum, GLenum, const GLvoid *);
+#endif
 /* only for OpenGL's version; MinGW's strtod is one of its own library */
 #ifdef __cplusplus
 extern "C"
