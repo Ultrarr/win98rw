@@ -210,6 +210,7 @@ void decl_read(const struct dc_elem *e, const BYTE *p, float *out);
 #define VS_CONSTS 256
 
 struct vs_ins;
+struct vs_step;
 struct dc_vs {
     LONG ref;
     DWORD version;              /* 0xFFFE0101 ... */
@@ -230,6 +231,11 @@ struct dc_vs {
     } *defs;
     struct dc_decl *decl;       /* D3D8: the declaration it was created with */
     void *obj;                  /* D3D9: its COM object, freed with it */
+    /* what a draw goes through (vscomp.c), for the registers for_run */
+    struct vs_step *each, *once;        /* for every few vertices, once */
+    void *for_run;
+    int straight, addressed;    /* no flow control; constants by a0 */
+    DWORD out_same, out_twice;  /* outputs the same for all vertices; those written by more than one instruction */
 };
 /* 0 on success; err (if not NULL) gets a short reason */
 int vs_create(struct dc_vs *vs, const DWORD *code, DWORD maxver, const char **err);
@@ -339,7 +345,6 @@ struct dc_sent {
     be_surf *tex[DC_STAGES];
 };
 
-struct vs_run;                  /* vs.h: the registers of a running shader */
 
 struct dc_dev {
     struct be *be;
@@ -358,7 +363,7 @@ struct dc_dev {
     BYTE *conv;                 /* converted vertices for the fixed function path */
     DWORD conv_max;
     /* the vertex shader path (shade.c) */
-    struct vs_run *run;
+    void *run;                  /* struct vs_run (vs.h), the registers of a running shader, at the next 16 bytes */
     BYTE *tl;                   /* what goes to the back end */
     DWORD tl_max;
     WORD *tlidx;                /* the indices when something was clipped */

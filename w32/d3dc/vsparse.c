@@ -34,6 +34,12 @@ static const struct { BYTE dst, src, fetch; } ops[] = {
 
 static int reg_type(DWORD t) { return (int)(((t >> 28) & 7) | ((t >> 8) & 0x18)); }
 
+/* does a component of the result need only that of the sources? */
+static int by_component(DWORD op)
+{
+    return op == OP_MOV || op == OP_MOVA || (op >= OP_ADD && op <= OP_MUL) || (op >= OP_MIN && op <= OP_SGE);
+}
+
 /* ------------------------------------------------------------- the parser */
 
 struct parse {
@@ -269,6 +275,7 @@ int vs_create(struct dc_vs *vs, const DWORD *code, DWORD maxver, const char **er
         if (ps.err)
             break;
         in->nfetch = ops[op].fetch;
+        in->need = op == OP_DP3 || op == OP_M3x4 || op == OP_M3x3 || op == OP_M3x2 ? 7 : by_component(op) ? in->mask : 15;
         if (next && ps.p != next) { ps.err = "instruction length"; break; }
         if (in->dst == DST_A0 && op != OP_MOV && op != OP_MOVA) { ps.err = "a0 written by arithmetic"; break; }
         /* flow control: link the blocks */
@@ -346,6 +353,7 @@ int vs_create(struct dc_vs *vs, const DWORD *code, DWORD maxver, const char **er
 
 void vs_free(struct dc_vs *vs)
 {
+    vs_uncompile(vs);
     mem_free(vs->code);
     mem_free(vs->ins);
     mem_free(vs->defs);
