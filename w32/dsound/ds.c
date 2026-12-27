@@ -182,6 +182,19 @@ static ULONG WINAPI du_release(void *self)
 }
 static const void *const devunk_vt[] = { du_qi, du_addref, du_release };
 
+/* A new object has these too, before it has a primary buffer: its 3D buffers
+ * are placed without one. */
+static void listener_defaults(struct dsdev *d)
+{
+    memset(&d->lis, 0, sizeof d->lis);
+    d->lis.dwSize = sizeof d->lis;
+    d->lis.flDistanceFactor = DS3D_DEFAULTDISTANCEFACTOR;
+    d->lis.flRolloffFactor = DS3D_DEFAULTROLLOFFFACTOR;
+    d->lis.flDopplerFactor = DS3D_DEFAULTDOPPLERFACTOR;
+    d->lis.vOrientFront.z = 1;
+    d->lis.vOrientTop.y = 1;
+}
+
 static HRESULT WINAPI d_create(void *self, LPCDSBUFFERDESC desc, LPLPDIRECTSOUNDBUFFER out, IUnknown *outer)
 {
     LOCKED;
@@ -202,12 +215,7 @@ static HRESULT WINAPI d_create(void *self, LPCDSBUFFERDESC desc, LPLPDIRECTSOUND
                 return DSERR_OUTOFMEMORY;
             d->primary->primary = 1;
             d->primary->frame = card.pfmt.nBlockAlign;
-            d->lis.dwSize = sizeof d->lis;
-            d->lis.flDistanceFactor = DS3D_DEFAULTDISTANCEFACTOR;
-            d->lis.flRolloffFactor = DS3D_DEFAULTROLLOFFFACTOR;
-            d->lis.flDopplerFactor = DS3D_DEFAULTDOPPLERFACTOR;
-            d->lis.vOrientFront.z = 1;
-            d->lis.vOrientTop.y = 1;
+            listener_defaults(d);
         } else {
             InterlockedIncrement(&d->primary->ref);
             d->primary->flags |= fl & (DSBCAPS_CTRLVOLUME | DSBCAPS_CTRLPAN | DSBCAPS_CTRL3D);
@@ -272,6 +280,8 @@ static HRESULT WINAPI d_create(void *self, LPCDSBUFFERDESC desc, LPLPDIRECTSOUND
         if (f->wBitsPerSample == 8)
             memset(b->data->mem, 0x80, size);
     }
+    if (fl & DSBCAPS_CTRL3D)
+        buf_3d(b);
     *out = (LPDIRECTSOUNDBUFFER)b;
     return DS_OK;
 }
@@ -338,6 +348,8 @@ static HRESULT WINAPI d_duplicate(void *self, LPDIRECTSOUNDBUFFER src, LPLPDIREC
     b->p3d = s->p3d;
     if (s->hw)
         hw_dup(b);
+    if (b->flags & DSBCAPS_CTRL3D)
+        buf_3d(b);
     *out = (LPDIRECTSOUNDBUFFER)b;
     return DS_OK;
 }
@@ -446,6 +458,7 @@ static struct dsdev *new_dev(int is8)
         d->ref = 1;
         d->all = 1;
         d->is8 = (u8)is8;
+        listener_defaults(d);
         com_add();
         LOCKED;
         d->next = card.devs;

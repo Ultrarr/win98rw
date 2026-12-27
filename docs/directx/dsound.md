@@ -106,9 +106,9 @@ driver.
 - **Memory.** The program writes straight into the memory that the driver
   plays: its own (SBPCI128) or some the kernel gave it (DS-XG).
 - **Volume and pan** are the buffer's own, the primary's, the focus and the
-  3D gains added up, in hundredths of a decibel. We do 3D for these buffers
-  with the same numbers as in the mixer, as left and right volume; a
-  driver's own 3D is not used, so all cards sound the same.
+  3D gains added up, in hundredths of a decibel. We do 3D for these buffers,
+  as left and right volume, at [levels](../testing/sound.md#3d-levels) near
+  those of SBPCI128's driver on SE; a driver's own 3D is not used.
 - **Focus.** A buffer that must not be heard goes on at the lowest volume.
 - **Primary format.** With a new format the primary buffer is released and
   made again while the driver stays open, so the secondary buffers keep
@@ -178,6 +178,19 @@ DirectSound 8 objects refuse 3D buffers that are stereo or have
 `DSBCAPS_CTRLPAN`; the older interfaces take both. `IKsPropertySet`
 comes from secondary buffers and from a 3D primary buffer (and its
 listener), as on Windows 98.
+
+### 3D levels
+
+`gains_3d` (`ds3d.c`) follows [what is heard from SE](../testing/sound.md#3d-levels):
+
+    distance  1 / (1 + rolloff * (d / min - 1)), d up to the maximum distance
+    s         how far the sound is to one side, 0 to 1
+    far side  (1 - s) ^ 1.5 in the mixer, 1 - s in a driver's buffer
+    both      0.57 in the mixer
+
+`DS3DMODE_DISABLE` plays at the level of a plain buffer. An object without a
+primary buffer has the default listener. There are no cones, no Doppler effect
+and no filtering behind the listener yet.
 
 ### Deferred 3D settings and focus
 
@@ -496,6 +509,7 @@ Check 101 starts DSTEST a second time (`/C`): its sound must be in the
 ring, its window in front silences a sticky buffer, its
 `DSSCL_WRITEPRIMARY` takes the buffers away, and after it is terminated
 they play again ([several programs](#several-programs)).
+Check 103 compares [3D levels](#3d-levels) with a plain buffer's in the ring.
 Check 98 suspends the main thread from a 5 ms timer callback and calls
 `GetCurrentPosition` there while the main thread keeps calling WINMM
 ([the mixer's thread](#the-mixers-thread)).

@@ -1050,6 +1050,32 @@ StarCraft was not run: [a check for the laptop](../plan/hardware.md#checks-waiti
 ours ([tests](../directx/dsound.md#tests)); expect
 `DSHWTEST: memory of the driver's: PASS` and `DSHWTEST: PASS`.
 
+### 3D levels
+
+27 December 2026, SBPCI128 in 86Box. A 500 Hz tone was recorded at places
+around the listener, in dB against the same tone in a buffer without 3D. SE's
+driver does 3D itself in hardware buffers; ours are the levels of `ds3d.c`.
+The louder and the other side:
+
+| Place | Mixer: SE | now | Hardware: SE | now |
+|---|---|---|---|---|
+| 1 m ahead | -4.9 | -4.9 | 0 | 0 |
+| 1 m, 15° to the right | -4.9, -8.8 | -4.9, -8.8 | 0, -3.2 | 0, -2.2 |
+| 30° | -4.9, -14.0 | -4.9, -14.0 | 0, -7.1 | 0, -6.1 |
+| 45° | -4.9, -21.0 | -4.9, -21.0 | 0, -12.1 | 0, -10.4 |
+| 60° | -4.9, -30.8 | -4.9, -31.2 | 0, -19.2 | 0, -17.4 |
+| 90° | -4.9, silent | -4.9, silent | 0, silent | 0, silent |
+| 2 m ahead | -10.9 | -10.9 | -4.9 | -6.1 |
+| 8 m ahead | -22.9 | -23.0 | -16.0 | -18.2 |
+| 32 m ahead | -32.6 | -35.3 | -27.8 | -30.4 |
+
+Before, the mixer had the levels of the hardware column, and a program that
+never made a primary buffer heard its 3D sounds without place or distance.
+DSTEST check 103 looks at both. SE's driver also takes high tones down
+behind the listener (3000 Hz by 21 dB); ours does not. Both kinds of
+buffer are 3 dB louder here than on SE with this card, from its mixer's
+setting.
+
 ### ES1688 waveOut against Windows 98 SE
 
 ES1688.DRV on 86Box (master 3053ce7, 56A5 board, Pentium MMX 200, Rage

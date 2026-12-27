@@ -104,6 +104,8 @@ void hw_acquire(struct dsbuf *b)
     u8 *old = m->mem;
     if (b->hw || b->playing || m->ref != 1 || b->nlk || b->lk_lost || !hw_new(b, m->size))
         return;
+    if (b->flags & DSBCAPS_CTRL3D)
+        buf_3d(b);
     memcpy(m->mem, old, m->size);
     mem_free(old);
     hw_wrote(b, 0, m->size);

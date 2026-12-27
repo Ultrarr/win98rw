@@ -633,6 +633,39 @@ static void check_deferred(void)
     say("DSTEST: deferred 3D settings checked\r\n");
 }
 
+/* 3D levels as heard from Windows 98 SE's mixer, on an object that has no
+ * primary buffer and so no listener of the program's */
+static void check_3d_levels(void)
+{
+    LPDIRECTSOUND was = ds, own;
+    LPDIRECTSOUND3DBUFFER b3;
+    int flat, left, right;
+    OK(103, DirectSoundCreate(NULL, &own, NULL), "DirectSoundCreate");
+    OK(103, IDirectSound_SetCooperativeLevel(own, GetForegroundWindow(), DSSCL_NORMAL), "SetCooperativeLevel");
+    ds = own;
+    LPDIRECTSOUNDBUFFER a = make(103, DSBCAPS_GLOBALFOCUS, 22050, 16, 4410, 600);
+    LPDIRECTSOUNDBUFFER b = make(103, DSBCAPS_GLOBALFOCUS | DSBCAPS_CTRL3D, 22050, 16, 4410, 600);
+    ds = was;
+    OK(103, IDirectSoundBuffer_Play(a, 0, 0, DSBPLAY_LOOPING), "Play");
+    ring_sides(103, &left, &flat);
+    IDirectSoundBuffer_Stop(a);
+    OK(103, IDirectSoundBuffer_QueryInterface(b, &IID_IDirectSound3DBuffer, (void **)&b3), "IDirectSound3DBuffer");
+    OK(103, IDirectSoundBuffer_Play(b, 0, 0, DSBPLAY_LOOPING), "Play");
+    ring_sides(103, &left, &right);
+    num("3D level where the listener is, of 100", 100 * right / flat);
+    CHECK(103, left == right && right * 100 > flat * 54 && right * 100 < flat * 60, "3D level where the listener is");
+    OK(103, IDirectSound3DBuffer_SetPosition(b3, 1.41421f, 0.0f, 1.41421f, DS3D_IMMEDIATE), "ahead on the right");
+    ring_sides(103, &left, &right);
+    num("3D level at 2 m, 45 degrees: right, of 100", 100 * right / flat);
+    num("  left", 100 * left / flat);
+    CHECK(103, right * 100 > flat * 26 && right * 100 < flat * 31, "3D level at 2 m");
+    CHECK(103, spk || (left * 100 > flat * 3 && left * 100 < flat * 6), "3D level of the far side");
+    IDirectSound3DBuffer_Release(b3);
+    IDirectSoundBuffer_Release(b);
+    IDirectSoundBuffer_Release(a);
+    IDirectSound_Release(own);
+}
+
 /* a window of another thread, which is what focus goes by */
 static HWND other;
 static volatile LONG other_ready;
@@ -1040,6 +1073,7 @@ void __stdcall start(void)
         check_suspend();
         check_3d();
         check_deferred();
+        check_3d_levels();
         check_focus();
         check_two();
         check_release();
