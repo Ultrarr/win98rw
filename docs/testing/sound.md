@@ -239,6 +239,12 @@ about a third of its rounds. So a speed measured there with the speaker on
 says nothing about a real machine: measure with `-icount` and
 `-rtc clock=vm`, in 86Box, or with a sound card.
 
+Since #866 the samples are given up there, and the same saved game draws
+131-135 frames a second with the speaker and 135 without sound, the
+guest's clock within 2 % of the host's (two runs each). Counted by
+`-icount shift=3` the speaker costs that game about 4 %: 137-140 frames a
+virtual second against 143-144.
+
 The clock makes lost ticks good from the RTC, however many they are. (For
 a day a loss of more than 500 ms in a second was left out as "not lost
 ticks"; under such a QEMU the clock then almost stood still.) With 40 % or
