@@ -198,10 +198,14 @@ static __attribute__((noinline)) int sample_clock(u32 *ms, u64 *counts)
  * moves the numbers on the page, and the kernel reads the counter too. The
  * counter can start over a moment before its IRQ 0 comes: from last on it
  * may then look less far than it did to the call before. Until the kernel
- * knows, the time stands still (told), and never goes back. */
+ * knows, the time stands still (told), and never goes back. After the PIT
+ * got another period last is 0 and shows nothing: a count this small may be
+ * of a period that the kernel does not know yet, and the time would be up to
+ * 5 ms late, once. */
+#define CLOCK_JUST 64                   /* PIT counts, 54 us: longer than interrupts are off here */
 static inline __attribute__((always_inline)) int pit_clock(u32 *ms, u64 *counts)
 {
-    u32 flags, d, t, p, now, lo32;
+    u32 flags, d, t, p, now, lo32, once = 1;
     if (!hint)
         return 0;
     __asm__ volatile("pushfl\n\tpopl %0\n\tcli" : "=r"(flags) :: "memory");
@@ -210,6 +214,7 @@ static inline __attribute__((always_inline)) int pit_clock(u32 *ms, u64 *counts)
         __asm__ volatile("pushl %0\n\tpopfl" :: "r"(flags) : "memory", "cc");
         return sample_clock(ms, counts);
     }
+again:
     __asm__ volatile("outb %b0, $0x43\n\tinb $0x40, %b0\n\tmovb %b0, %h0\n\tinb $0x40, %b0\n\txchgb %b0, %h0"
                      : "=a"(d) : "0"(0));   /* latch channel 0: what is left of the period, 0: 65536 */
     if (d - 1 < p)
@@ -219,6 +224,15 @@ static inline __attribute__((always_inline)) int pit_clock(u32 *ms, u64 *counts)
         d = d ? p - d : 0;
     }
     t = hint->clock.last;
+    if (d >= t && d < CLOCK_JUST && once && (flags & 0x200)) {
+        once = 0;                       /* let IRQ 0 in, if it waits, and look again */
+        __asm__ volatile("sti\n\tnop\n\tcli" ::: "memory");
+        p = hint->clock.period;
+        if (p)
+            goto again;
+        __asm__ volatile("sti");
+        return sample_clock(ms, counts);
+    }
     d = d < t ? p - t + d : d - t;      /* since then: the counter may have started over once */
     t = hint->clock.frac;
     now = hint->ms;

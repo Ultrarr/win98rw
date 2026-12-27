@@ -1059,16 +1059,28 @@ static void ret_arm(const struct regs *r, u32 now)
     u32 at[4], n = 0, sp = r->esp;
     if (ret_set || dr7_now || (r->eflags & EFL_TF) || (sp & 3) || sel_base((u16)r->ss) || !sel_big((u16)r->ss) || !ct_wanted(now))
         return;
-    for (u32 k = 0; k < RET_SCAN && n < 4; k++, sp += 4) {
-        if ((!k || !(sp & 0xFFF)) && !there(sp, 4))
-            break;
-        u32 v = *(const u32 *)(uptr)sp, i = 0;
-        if (v < CLIENT_LIN_BASE || v >= SHARED_LIN_BASE)
-            continue;
-        while (i < n && at[i] != v)
-            i++;
-        if (i == n && after_call(v))
-            at[n++] = v;
+    /* A program that starts is found in the loader every time, with nothing
+     * of its own on the stack: the whole scan. So a page at a time, and the
+     * many addresses of the stack itself (frames) are passed at once. */
+    const u32 low = sp & ~0xFFFu, scan_end = sp + RET_SCAN * 4;
+    while (sp != scan_end && n < 4 && there(sp, 4)) {
+        const u32 *p = (const u32 *)(uptr)sp;
+        u32 end = (sp | 0xFFF) + 1;
+        if (end - sp > scan_end - sp)
+            end = scan_end;
+        sp = end;
+        for (const u32 *e = (const u32 *)(uptr)end; p != e; p++) {
+            u32 v = *p, i = 0;
+            if (v - CLIENT_LIN_BASE >= SHARED_LIN_BASE - CLIENT_LIN_BASE || v - low < 0x2000)
+                continue;
+            while (i < n && at[i] != v)
+                i++;
+            if (i == n && after_call(v)) {
+                at[n++] = v;
+                if (n == 4)
+                    break;
+            }
+        }
     }
     if (!n)
         return;
