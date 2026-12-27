@@ -77,6 +77,57 @@ by CDW32 on the system images' CD (see the IFS run): QEMU's drive has one
 data track and no audio, so the checks are the table of contents, the
 time formats and a silent play that ends after its length.
 
+### Sound while the program sleeps
+
+A program may write its sound and then call one long `Sleep`. Until
+PR-NUM WINMM refilled the card's ring, finished headers and sent MIDI events
+only from the program's own WINMM calls and from KERNEL32's idle hook, which
+runs in the process that waits last. Next to any other program that waited
+or worked, nothing did it for the sleeper, and the ring (64 KiB, 0.37 s at
+44.1 kHz in 16-bit stereo) ran dry.
+
+Now a program that has something playing or recording has a WINMM thread, the
+one that already made its callbacks. It wakes when the next piece of work is
+due: a header ends, a quarter of the ring has played, a stream's event or a
+timer comes. A driver of our own is looked at that rarely; a WDM driver at
+least every 10 ms and a native 16-bit one every 20 ms, because their buffers
+are short. The program's own calls still do the work when they come first,
+and put the thread's next look off. A program without sound has no such thread.
+DirectSound mixes on its own thread and never had the fault.
+
+`W32RUN SNDGAP` plays and only sleeps, first next to a copy of itself that
+waits, then next to one that never stops working. Expect `SNDGAP: PASS`;
+`/N` only measures, `/T` writes to the debug console. It fails with the old
+WINMM on Sound Blaster 16, the PC speaker, the native backend and the WDM
+one, and passes now on all of them, with `SB16SND.DRV` of Windows 98 too. Measured on QEMU's Sound Blaster 16, 44.1 kHz stereo (the range covers
+both neighbours):
+
+| Case, 1 s asleep | Before | Now | Windows 98 SE |
+|---|---|---|---|
+| One buffer, then `Sleep`: sound lost | 631 ms | none | none |
+| Headers with an event: longest time between two | 106 to 110 ms | 50 to 58 ms | 155 to 270 ms |
+| `PlaySound`, 0.7 s: device still in use after 1 s | 340 ms | 0 | 33 to 234 ms |
+| MIDI stream: events not played, of 9 | 8 | 0 | 0 |
+| MIDI stream: an event late by | not played | 0 ms | 4 to 109 ms |
+| DirectSound: end late by | 35 ms | 33 to 35 ms | 69 to 88 ms |
+
+The waveIn case only counts when the device records; QEMU's WAV recorder gives
+nothing, and there it says so. `RECTEST /R` covers recording on AC'97.
+
+The cost for a program that plays and works has not grown. Turns of a loop in
+3 s on a Pentium MMX (`-icount shift=3`), more is better:
+
+| Playing, and calling | Before | Now | Windows 98 SE |
+|---|---|---|---|
+| headers with an event, nothing | 26270 | 26231 | 25878 |
+| the same, `PeekMessage` | 19180 | 19530 | 25198 |
+| the same, `timeGetTime` | 26032 | 26042 | 25293 |
+| callbacks, nothing | 26420 | 26466 | 26644 |
+| callbacks, `PeekMessage` | 19212 | 19636 | 25995 |
+| callbacks, `timeGetTime` | 26197 | 26296 | 26062 |
+| DirectSound, nothing | 26325 | 26350 | 26641 |
+| no sound, `PeekMessage` | 19876 | 19903 | 25972 |
+
 ### Damaged MIDI files
 
 What the sequencer opens was compared with Windows 98 SE on a set of

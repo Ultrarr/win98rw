@@ -123,6 +123,22 @@ static u32 fill(struct wave *w, WAVEHDR **done)
     return n;
 }
 
+/* the header that fills up next, or the ring that must be read */
+u32 wavein_next(void)
+{
+    struct wave *w = open_i;
+    if (!w || w->pid != me() || !w->running)
+        return NEVER;
+    u32 ms = ring_look(&rec);
+    if (w->head) {
+        u32 left = (w->head->dwBufferLength - w->head->dwBytesRecorded) / w->app_frame;
+        u32 t = (u32)((u64)left * 1000 / w->app.rate) + 1;
+        if (t < ms)
+            ms = t;
+    }
+    return ms;
+}
+
 void wavein_pump(void)
 {
     struct wave *w = open_i;

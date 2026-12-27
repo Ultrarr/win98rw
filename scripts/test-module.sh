@@ -114,8 +114,8 @@ case $suite in
         run=("${install_drivers[@]}" 'W32RUN W16TEST /T')
         expect=('DRVINST: PASS' 'DRVFIND: PASS' 'W16TEST: PASS') ;;
     sound)
-        run=('SET W98RW_SOUND=auto' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'W32RUN RECTEST /T')
-        expect=('SNDTEST: device Sound Blaster 16' 'SNDTEST: PASS' 'DSTEST: PASS' 'RECTEST: PASS') ;;
+        run=('SET W98RW_SOUND=auto' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'W32RUN RECTEST /T' 'W32RUN SNDGAP /T')
+        expect=('SNDTEST: device Sound Blaster 16' 'SNDTEST: PASS' 'DSTEST: PASS' 'RECTEST: PASS' 'SNDGAP: PASS') ;;
     registry)
         cp "$root/tests/registry/REGTEST.REG" "$set/"
         run=("${install_drivers[@]}" 'W32RUN REGEDIT /S REGTEST.REG'

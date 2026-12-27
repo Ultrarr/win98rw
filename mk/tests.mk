@@ -315,6 +315,8 @@ $(eval $(call crt,REGTEST,tests/regtest.c,,advapi32))
 # --- Sound, input and video ------------------------------------------------
 $(eval $(call console,SNDTEST,tests/sndtest.c,,winmm))
 $(eval $(call console,DSTEST,tests/dstest.c,,dsound winmm))
+# sound that goes on while its program sleeps or another one takes the processor
+$(eval $(call console,SNDGAP,tests/sndgap.c,,winmm))
 # waveIn and DirectSound capture; /R records QEMU's input
 $(eval $(call console,RECTEST,tests/rectest.c,,dsound winmm))
 $(eval $(call console,DMTEST,tests/dmtest.c,,ole32 uuid winmm))
