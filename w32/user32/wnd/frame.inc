@@ -213,7 +213,9 @@ static void nc_draw_all(struct wnd *w, enum caption as, const char *title)
         RECT mb = r;
         mb.bottom = mb.top + mh - 1;
         menu_bar_draw(w, dc, &mb);
-        dot(dc, mb.left, mb.bottom, rc_w(&mb), 1, sysbrush(COLOR_BTNFACE));    /* the line below it */
+        /* the line below it: black in a window without a raised or sunken edge */
+        dot(dc, mb.left, mb.bottom, rc_w(&mb), 1,
+            sysbrush(w->exstyle & (WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE) ? COLOR_BTNFACE : COLOR_WINDOWFRAME));
         r.top += mh;
     }
     if (w->exstyle & WS_EX_CLIENTEDGE) {

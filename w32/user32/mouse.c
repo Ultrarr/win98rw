@@ -515,16 +515,17 @@ EXPORT void WINAPI mouse_event(DWORD f, DWORD dx, DWORD dy, DWORD data, ULONG_PT
     pointer_extra = 0;
 }
 
-/* the screen has a new size: ClipCursor's rectangle is no more; centre: the
- * pointer goes to the middle */
+/* the screen has a new mode: ClipCursor's rectangle is no more; centre: the
+ * pointer goes to the middle. Either way the window under it sets its shape
+ * again, also as the desktop's mode comes back (Tomb Raider II after a film). */
 void mouse_screen(int centre)
 {
     clip_on = 0;
     if (centre) {
         mouse_x = scr_w / 2;
         mouse_y = scr_h / 2;
-        pointer_recheck();
     }
+    pointer_recheck();
     pointer_keep_in(&mouse_x, &mouse_y);
     mouse_restore();
 }

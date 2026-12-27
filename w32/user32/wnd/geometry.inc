@@ -59,12 +59,13 @@ static void std_client(struct wnd *w, const RECT *wr, RECT *c)
     if (c->bottom < c->top) c->bottom = c->top;
 }
 
-/* what the class says of a window whose size changes (WVR_*) */
-static UINT class_redraw(const struct wnd *w, const RECT *wr, const RECT *old)
+/* what the class says of a client area that changes its size (WVR_*), also
+ * in a window that keeps its own: a menu bar comes or goes (MOVETEST) */
+static UINT class_redraw(const struct wnd *w, const RECT *cr, const RECT *old)
 {
     UINT style = w->cls->wc.style;
-    return ((style & CS_HREDRAW) && rc_w(wr) != rc_w(old) ? WVR_HREDRAW : 0) |
-           ((style & CS_VREDRAW) && rc_h(wr) != rc_h(old) ? WVR_VREDRAW : 0);
+    return ((style & CS_HREDRAW) && rc_w(cr) != rc_w(old) ? WVR_HREDRAW : 0) |
+           ((style & CS_VREDRAW) && rc_h(cr) != rc_h(old) ? WVR_VREDRAW : 0);
 }
 
 /* the pixels of the old client area that a new one at c keeps: as many as
@@ -105,7 +106,7 @@ static int client_for(struct wnd *w, const RECT *wr, const RECT *old_wr, const R
         std_client(w, wr, &c);
         *cr = c;
         if (from)
-            valid_client(class_redraw(w, wr, old_wr), &c, old_cr, from, to);
+            valid_client(class_redraw(w, &c, old_cr), &c, old_cr, from, to);
         return 1;
     }
     if (old_wr && old_cr) {
@@ -129,7 +130,7 @@ static int client_for(struct wnd *w, const RECT *wr, const RECT *old_wr, const R
             rc_off(to, dx, dy);
             rc_off(from, dx, dy);
         } else if (from)
-            valid_client(redraw | class_redraw(w, wr, old_wr), &c, old_cr, from, to);
+            valid_client(redraw | class_redraw(w, &c, old_cr), &c, old_cr, from, to);
     } else {
         c = *wr;
         SendMessageA(h, WM_NCCALCSIZE, FALSE, (LPARAM)&c);
