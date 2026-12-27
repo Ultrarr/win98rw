@@ -48,13 +48,19 @@ struct icd {
     int (APIENTRY *SetLayerPaletteEntries)(HDC, int, int, int, const COLORREF *);
     int (APIENTRY *GetLayerPaletteEntries)(HDC, int, int, int, COLORREF *);
     BOOL (APIENTRY *RealizeLayerPalette)(HDC, int, BOOL);
+    DWORD (APIENTRY *CreateContextFormat)(HDC, int);    /* W98GL.DLL's alone: it does not keep windows' formats */
 };
 /* the display driver's OpenGL driver, loaded for good; NULL: it has none */
 const struct icd *icd_get(HDC dc);
+/* the one that draws in software, W98GL.DLL (docs/cleanroom/opengl-software.md) */
+const struct icd *icd_software(void);
+enum { SOFTWARE_FORMATS = 24 };         /* behind the driver's */
+/* whose format *f is, which becomes the number there; the caller knows that it exists */
+const struct icd *icd_of_format(HDC dc, int *f);
 
 /* ---- pixel formats (format.c) */
 
-/* the format of the DC's window; 0 if none is set */
+/* the format of the DC's window, or of the memory DC; 0 if none is set */
 int window_format(HDC dc);
 int WINAPI wglDescribePixelFormat(HDC dc, int i, UINT n, LPPIXELFORMATDESCRIPTOR d);
 

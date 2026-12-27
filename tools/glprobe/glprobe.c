@@ -6,7 +6,8 @@
  * SwapBuffers and with GetPixel from the screen after it.
  *
  * Switches: /F formats only, /E errors and order only, /D drawing only,
- * /S speed only, /X full screen in 640x480x16, /P every pixel's sum in 8 x
+ * /S speed only, /G the state of a new context, /C small pictures pixel
+ * by pixel, /L the speed of filling large areas, /X full screen in 640x480x16, /P every pixel's sum in 8 x
  * 6 tiles, /R with /E the calls that some drivers crash or hang in, /T no
  * file: the log goes to C:\GLPROBE.LOG and the emulator's debug console,
  * with /T to the console alone.
@@ -673,7 +674,159 @@ static void drawing(void)
     DeleteObject(hf);
 }
 
+/* ------------------------------------------------- state and pixels */
+
+/* every value glGet knows, by its number */
+static void state(void)
+{
+    glGetError();
+    for (GLenum e = 0x0B00; e < 0x8100; e = e == 0x0E00 ? 0x8000 : e + 1) {
+        GLfloat v[16];
+        char t[400];
+        int n, k = 16;
+        for (int i = 0; i < 16; i++)
+            v[i] = -12345;
+        glGetFloatv(e, v);
+        if (glGetError())
+            continue;
+        while (k > 1 && v[k - 1] == -12345)
+            k--;
+        n = wsprintfA(t, "GLPROBE: state %04x:", e);
+        for (int i = 0; i < k; i++) {
+            GLfloat m = v[i] < 0 ? -v[i] : v[i];
+            n += wsprintfA(t + n, m >= 1000000 ? " %s%lue3" : " %s%lu.%03lu", v[i] < 0 ? "-" : "",
+                           m >= 1000000 ? (unsigned long)(m < 4e12f ? m / 1000 : 4e9f) : (unsigned long)m,
+                           m >= 1000000 ? 0 : (unsigned long)((m - (float)(unsigned long)m) * 1000 + 0.5f));
+        }
+        note(t);
+    }
+}
+
+/* the lowest left w x h pixels, top row first */
+static void close_up(const char *name, int w, int h)
+{
+    char t[1000];
+    int e = glGetError();
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, pix);
+    out("GLPROBE: close %s: errors %x %x", name, e, glGetError());
+    for (int y = h - 1; y >= 0; y--) {
+        int n = wsprintfA(t, "GLPROBE: close %s %2d:", name, y);
+        for (int x = 0; x < w; x++) {
+            const BYTE *q = pix + (y * w + x) * 4;
+            n += wsprintfA(t + n, " %02x%02x%02x", q[0], q[1], q[2]);
+        }
+        note(t);
+    }
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+}
+
+static void closely(void)
+{
+    static const BYTE tex[4][4] = { { 255, 0, 0, 255 }, { 0, 255, 0, 128 }, { 0, 0, 255, 64 }, { 200, 200, 200, 0 } };
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(0, W, 0, H, -1, 1);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    glClearColor(0, 0, 0, 0);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glColor3ub(60, 100, 5);
+    rect(0, 0, 8, 8, 1, 1);
+    close_up("flat", 8, 8);
+    glBegin(GL_QUADS);
+    glColor3ub(0, 0, 0); glVertex2i(0, 0);
+    glColor3ub(100, 255, 30); glVertex2i(16, 0);
+    glColor3ub(100, 255, 30); glVertex2i(16, 4);
+    glColor3ub(0, 0, 0); glVertex2i(0, 4);
+    glEnd();
+    close_up("ramp", 16, 4);
+    glClearColor(0.235f, 0.39f, 0.02f, 0);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glClearColor(0, 0, 0, 0);
+    close_up("clear", 8, 4);
+    glColor3f(1, 1, 1);
+    glBegin(GL_TRIANGLES);
+    glVertex2f(0.5f, 0.5f); glVertex2f(12.5f, 0.5f); glVertex2f(0.5f, 8.5f);
+    glVertex2f(14, 8); glVertex2f(3, 8); glVertex2f(14, 1);
+    glEnd();
+    close_up("triangles", 16, 10);
+    glBegin(GL_LINES);
+    glVertex2f(0, 0); glVertex2f(10, 0);
+    glVertex2f(0.5f, 2.5f); glVertex2f(9.5f, 6.5f);
+    glVertex2f(15.5f, 0.5f); glVertex2f(12.5f, 9.5f);
+    glVertex2f(1, 9); glVertex2f(1, 4);
+    glVertex2f(9.5f, 9.5f); glVertex2f(5.5f, 7.5f);
+    glEnd();
+    close_up("lines", 16, 10);
+    glLineWidth(3);
+    glBegin(GL_LINES);
+    glVertex2f(1.5f, 1.5f); glVertex2f(9.5f, 3.5f);
+    glVertex2f(13.5f, 1.5f); glVertex2f(12.5f, 8.5f);
+    glEnd();
+    glLineWidth(1);
+    close_up("wide lines", 16, 10);
+    glPointSize(1);
+    glBegin(GL_POINTS); glVertex2f(1, 1); glVertex2f(3.5f, 1.5f); glVertex2f(5.9f, 1.1f); glEnd();
+    glPointSize(2);
+    glBegin(GL_POINTS); glVertex2f(1.5f, 6.5f); glVertex2f(5, 6); glEnd();
+    glPointSize(3);
+    glBegin(GL_POINTS); glVertex2f(9.5f, 6.5f); glVertex2f(14, 6); glEnd();
+    glPointSize(1);
+    close_up("points", 16, 10);
+    glEnable(GL_POINT_SMOOTH);
+    glEnable(GL_LINE_SMOOTH);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glPointSize(5);
+    glBegin(GL_POINTS); glVertex2f(3.5f, 3.5f); glEnd();
+    glPointSize(1);
+    glBegin(GL_LINES); glVertex2f(7.5f, 1.5f); glVertex2f(15.5f, 5.5f); glVertex2f(8.5f, 8.5f); glVertex2f(15.5f, 8.5f); glEnd();
+    glDisable(GL_POINT_SMOOTH);
+    glDisable(GL_LINE_SMOOTH);
+    close_up("smooth", 16, 10);
+    glBindTexture(GL_TEXTURE_2D, 900);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 2, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glEnable(GL_TEXTURE_2D);
+    glDisable(GL_BLEND);
+    rect(0, 0, 8, 8, 1, 1);
+    close_up("nearest", 8, 8);
+    glEnable(GL_BLEND);
+    glColor3ub(200, 200, 200);
+    rect(0, 0, 8, 8, 1, 1);
+    close_up("nearest blended", 8, 8);
+    glDisable(GL_BLEND);
+    glColor3f(1, 1, 1);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    rect(0, 0, 8, 8, 1, 1);
+    close_up("linear", 8, 8);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP);
+    rect(0, 0, 8, 8, 1, 1);
+    close_up("linear clamped", 8, 8);
+    glDisable(GL_TEXTURE_2D);
+    glColor4f(1, 0.5f, 0, 0.25f);
+    glEnable(GL_POLYGON_STIPPLE);
+    static const BYTE st[128] = { 0x0F, 0, 0, 0, 0x33, 0, 0, 0, 0x55, 0, 0, 0, 0x80, 0, 0, 0 };
+    glPolygonStipple(st);
+    rect(0, 0, 12, 6, 1, 1);
+    glDisable(GL_POLYGON_STIPPLE);
+    close_up("stipple", 16, 6);
+    glEnable(GL_LINE_STIPPLE);
+    glLineStipple(2, 0x3353);
+    glBegin(GL_LINE_STRIP); glVertex2f(0.5f, 0.5f); glVertex2f(15.5f, 0.5f); glVertex2f(15.5f, 9.5f); glVertex2f(0.5f, 5.5f); glEnd();
+    glDisable(GL_LINE_STIPPLE);
+    close_up("line stipple", 16, 10);
+}
+
 /* ------------------------------------------------------------- speed */
+
+/* for the instruction profiler (tools/qprof): MOV EAX, 4D5250xxh starts
+ * phase xx, 0 stops */
+#define PHASE(n) __asm__ volatile(".byte 0xB8," #n ",0x50,0x52,0x4D" ::: "eax")
 
 static double now(void)
 {
@@ -691,6 +844,7 @@ static void texture_speed(void)
     static GLuint name[COUNT];
     int n, k = 0;
     double t = now(), u = t;
+    PHASE(4);
     glEnable(GL_TEXTURE_2D);
     glColor3f(1, 1, 1);
     glGenTextures(COUNT, name);
@@ -706,6 +860,7 @@ static void texture_speed(void)
             u = now();
         }
     }
+    PHASE(5);
     for (t = now(); now() - t < 2000; k++) {
         for (int i = 0; i < n; i++) {
             glBindTexture(GL_TEXTURE_2D, name[i]);
@@ -715,6 +870,7 @@ static void texture_speed(void)
     }
     glFinish();
     out("GLPROBE: speed: %d frames with %d textures in 10 s", (int)(k * 10000.0 / (now() - t)), n);
+    PHASE(0);
     glDeleteTextures(n, name);
     glDisable(GL_TEXTURE_2D);
 }
@@ -723,10 +879,12 @@ static void speed(void)
 {
     double t = now();
     int n = 0, k;
+    PHASE(1);
     for (; now() - t < 1000; n++)
         for (k = 0; k < 1000; k++)
             glColor4ubv(pix);
     out("GLPROBE: speed: glColor4ubv %d ns", (int)((now() - t) * 1e6 / (1000.0 * n)));
+    PHASE(2);
     view2d();
     glDisable(GL_TEXTURE_2D);
     t = now();
@@ -745,6 +903,7 @@ static void speed(void)
     }
     glFinish();
     out("GLPROBE: speed: %d frames of 1000 triangles in 10 s", (int)(n * 10000.0 / (now() - t)));
+    PHASE(3);
     t = now();
     for (n = 0; now() - t < 1000; n++) {
         glClear(GL_COLOR_BUFFER_BIT);
@@ -755,10 +914,57 @@ static void speed(void)
     texture_speed();
 }
 
+/* quads of 256 x 192 pixels, many times over */
+static void fill_speed(void)
+{
+    static const struct { const char *what; int tex, lin, z, blend, smooth, persp; } c[] = {
+        { "one colour", 0, 0, 0, 0, 0, 0 },        { "Gouraud, depth", 0, 0, 1, 0, 1, 0 },
+        { "texture", 1, 0, 0, 0, 0, 0 },           { "texture, depth, perspective", 1, 0, 1, 0, 0, 1 },
+        { "bilinear, depth, perspective", 1, 1, 1, 0, 0, 1 },
+        { "bilinear, colours, depth, perspective", 1, 1, 1, 0, 1, 1 },
+        { "texture, blended", 1, 0, 0, 1, 0, 0 },  { "bilinear, blended, perspective", 1, 1, 1, 1, 0, 1 },
+        { "light map: bilinear, multiplied", 1, 1, 1, 2, 0, 1 },
+    };
+    view3d();
+    for (int i = 0; i < 64 * 64 * 4; i++)
+        pix[i] = (BYTE)(i * 7 + (i >> 8) * 3);
+    glBindTexture(GL_TEXTURE_2D, 901);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 64, 64, 0, GL_RGBA, GL_UNSIGNED_BYTE, pix);
+    glDepthFunc(GL_LEQUAL);
+    for (int i = 0; i < (int)(sizeof c / sizeof *c); i++) {
+        (c[i].tex ? glEnable : glDisable)(GL_TEXTURE_2D);
+        (c[i].z ? glEnable : glDisable)(GL_DEPTH_TEST);
+        (c[i].blend ? glEnable : glDisable)(GL_BLEND);
+        glBlendFunc(c[i].blend == 2 ? GL_ZERO : GL_SRC_ALPHA, c[i].blend == 2 ? GL_SRC_COLOR : GL_ONE_MINUS_SRC_ALPHA);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, c[i].lin ? GL_LINEAR : GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, c[i].lin ? GL_LINEAR : GL_NEAREST);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        glColor3f(1, 1, 1);
+        float k = c[i].persp ? 1.25f : 1;       /* the far side: as large on the screen */
+        double t = now();
+        int n = 0;
+        for (; now() - t < 700; n++) {
+            glBegin(GL_QUADS);
+            if (c[i].smooth) glColor3ub(200, 100, 50);
+            glTexCoord2f(0, 0); glVertex3f(-1.6f, -1.2f, -3);
+            if (c[i].smooth) glColor3ub(50, 100, 200);
+            glTexCoord2f(3, 0); glVertex3f(1.6f * k, -1.2f * k, -3 * k);
+            if (c[i].smooth) glColor3ub(100, 250, 20);
+            glTexCoord2f(3, 3); glVertex3f(1.6f * k, 1.2f * k, -3 * k);
+            if (c[i].smooth) glColor3ub(20, 10, 250);
+            glTexCoord2f(0, 3); glVertex3f(-1.6f, 1.2f, -3);
+            glEnd();
+            glFinish();
+        }
+        out("GLPROBE: fill: %s: %d thousand pixels a second", c[i].what, (int)(n * 49152.0 / (now() - t)));
+    }
+    SwapBuffers(gdc);
+}
+
 void WINAPI start(void)
 {
     const char *a = GetCommandLineA();
-    int f = 0, e = 0, d = 0, s = 0, console = 0;
+    int f = 0, e = 0, d = 0, s = 0, g = 0, k = 0, l = 0, console = 0;
     for (; *a; a++)
         if (*a == '/')
             switch (a[1] & 0xDF) {
@@ -766,12 +972,15 @@ void WINAPI start(void)
             case 'E': e = 1; break;
             case 'D': d = 1; break;
             case 'S': s = 1; break;
+            case 'G': g = 1; break;
+            case 'C': k = 1; break;
+            case 'L': l = 1; break;
             case 'X': full = 1; break;
             case 'P': tiles = 1; break;
             case 'R': risky = 1; break;
             case 'T': console = 1; break;
             }
-    if (!f && !e && !d && !s)
+    if (!f && !e && !d && !s && !g && !k && !l)
         f = e = d = s = 1;
     if (!console)
         log_open("GLPROBE", CREATE_ALWAYS);
@@ -802,12 +1011,18 @@ void WINAPI start(void)
     }
     if (e)
         order();
-    if ((d || s) && start_gl(1)) {
+    if ((d || s || g || k || l) && start_gl(1)) {
         strings();
+        if (g)
+            state();
+        if (k)
+            closely();
         if (d)
             drawing();
         if (s)
             speed();
+        if (l)
+            fill_speed();
         out("GLPROBE: end: MakeCurrent %d, DeleteContext %d", wglMakeCurrent(NULL, NULL), wglDeleteContext(grc));
     }
     DestroyWindow(win);

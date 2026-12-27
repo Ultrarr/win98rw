@@ -135,3 +135,10 @@ $(B)/D3DRM.DLL: $(D3DRM_OBJS) w32/d3drm/d3drm.def $(B)/obj/ver-D3DRM.o
 # OPENGL32.DLL (docs/cleanroom/opengl.md): OpenGL through the display
 # driver's own OpenGL driver, a private DLL at 73400000h
 $(eval $(call system_dll,OPENGL32.DLL,0x73400000,$(addprefix w32/opengl32/,glstubs.c icd.c format.c wgl.c font.c) w32/lib/advreg.c w32/lib/mini.c,user32 gdi32,w32/opengl32/opengl32.def))
+
+# W98GL.DLL (docs/cleanroom/opengl-software.md): OpenGL without a card's
+# driver, loaded by OPENGL32.DLL when a program uses such a pixel format.
+# Triangles are set up by Direct3D's rasterizer; the pixels are its own.
+W98GLFAST := $(addprefix w32/w98gl/,span.c raster.c vertex.c clip.c light.c buffer.c)
+$(eval $(call pe_objects,W98GLFAST,$(W98GLFAST) $(addprefix w32/d3dim/rast/,tri.c num.c),$(GUIFLAGS) -fno-math-errno -fno-strict-aliasing))
+$(eval $(call system_dll,W98GL.DLL,0x73800000,$(filter-out $(W98GLFAST),$(wildcard w32/w98gl/*.c)) w32/lib/mini.c,user32 gdi32,$(W98GLFAST_OBJS),-fno-math-errno -fno-strict-aliasing))
