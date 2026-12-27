@@ -428,6 +428,7 @@ static int validate(struct swctx *c)
         c->span = span_generic;
         c->span_white = NULL;
         c->gtri = NULL;
+        c->mixes = NULL;
         c->fast = 0;
     }
     c->ok = 1;
