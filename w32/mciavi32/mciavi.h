@@ -11,6 +11,7 @@
 #include <mmreg.h>
 #include <msacm.h>
 #include "../lib/mini.h"
+#include "../lib/openmedia.h"
 
 static inline LONG iabs_(LONG v) { return v < 0 ? -v : v; }
 #define NBUF 4                          /* sound buffers queued at a time */
@@ -20,7 +21,7 @@ struct avi {
     CRITICAL_SECTION cs;                /* the picture: DrawDib, the frame buffer */
     WCHAR file[MAX_PATH];
     PAVIFILE f;
-    PAVISTREAM vs, as;
+    PAVISTREAM vs, as;                  /* vs NULL: a file of sound, its samples the frames */
     BITMAPINFOHEADER *vfmt;             /* with the palette */
     LONG frames, first;                 /* video frames, the stream's first */
     DWORD rate, scale;                  /* video frames a second = rate / scale */

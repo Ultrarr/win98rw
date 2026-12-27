@@ -1,11 +1,11 @@
 /* MCI: mciSendCommand and mciSendString, and the two device types WINMM
  * has built in: the MIDI sequencer plays Standard MIDI Files (format 0
  * and 1, and RIFF RMID) through a MIDI stream (mstream.c) on the MIDI
- * mapper, and waveaudio plays PCM .WAV files through waveOut. Other
- * device types go to installable MCI drivers (mcidrv.c; "avivideo" is
- * our MCIAVI32.DLL) and "cdaudio" to mcicda.c. A command string that
- * names a file nobody opened opens it for that command (play: until the
- * end of the play), as Windows does.
+ * mapper, and waveaudio plays .WAV files through waveOut, PCM and what the
+ * wave mapper takes. Other device types go to installable MCI drivers
+ * (mcidrv.c; "avivideo" is our MCIAVI32.DLL) and "cdaudio" to mcicda.c. A
+ * command string that names a file nobody opened opens it for that command
+ * (play: until the end of the play), as Windows does.
  *
  * A file is read whole into the process's heap; its tracks are merged by
  * time, and a play builds one stream buffer from the position to the end:
@@ -51,7 +51,7 @@ static struct seq {
     u8 owed;
     u8 wave;                            /* waveaudio: len, pos and to are bytes of the data */
     u8 autoclose;                       /* opened by a command string: closes after it */
-    WAVEFORMATEX wf;
+    union { WAVEFORMATEX wf; u8 wfb[64]; };    /* with what follows it: MS ADPCM has 32 bytes more */
     const u8 *pcm;                      /* the data chunk, in data */
     HWAVEOUT wo;
     WAVEHDR wh;
@@ -295,11 +295,15 @@ static u32 tick_at(struct seq *s, u64 us)
 }
 
 /* waveaudio: the time format to bytes and back */
+static u32 wave_rate(const struct seq *s)       /* bytes a second */
+{
+    return s->wf.wFormatTag == WAVE_FORMAT_PCM ? s->wf.nSamplesPerSec * s->wf.nBlockAlign : s->wf.nAvgBytesPerSec;
+}
 static u32 wave_in(struct seq *s, u32 v)
 {
     u32 al = s->wf.nBlockAlign;
     u64 b = s->fmt == MCI_FORMAT_BYTES ? v / al * al : s->fmt == MCI_FORMAT_SAMPLES ? (u64)v * al
-            : (u64)v * s->wf.nSamplesPerSec / 1000 * al;
+            : (u64)v * wave_rate(s) / 1000 / al * al;
     return b > 0xFFFFFFFFu ? 0xFFFFFFFFu : (u32)b;
 }
 
@@ -309,7 +313,7 @@ static u32 wave_out(struct seq *s, u32 b)
     if (!al)
         return 0;
     return s->fmt == MCI_FORMAT_BYTES ? b : s->fmt == MCI_FORMAT_SAMPLES ? b / al
-           : (u32)((u64)(b / al) * 1000 / s->wf.nSamplesPerSec);
+           : (u32)((u64)b * 1000 / wave_rate(s));
 }
 
 static u32 to_ticks(struct seq *s, u32 v)
@@ -357,12 +361,14 @@ static MCIERROR parse_wave(struct seq *s)
         if (n > end - body)
             n = end - body;
         if (!memcmp(p + at, "fmt ", 4) && n >= 16) {
-            memcpy(&s->wf, p + body, 16);
-            s->wf.cbSize = 0;
+            memset(s->wfb, 0, sizeof s->wfb);
+            memcpy(s->wfb, p + body, n < sizeof s->wfb ? n : sizeof s->wfb);
+            if (s->wf.wFormatTag == WAVE_FORMAT_PCM || s->wf.cbSize > sizeof s->wfb - sizeof s->wf)
+                s->wf.cbSize = 0;
             have_fmt = 1;
         } else if (!memcmp(p + at, "data", 4) && have_fmt) {
             const WAVEFORMATEX *f = &s->wf;
-            if (f->wFormatTag != WAVE_FORMAT_PCM || !f->nBlockAlign || !f->nSamplesPerSec)
+            if (!f->nBlockAlign || !f->nSamplesPerSec || !wave_rate(s))
                 return MCIERR_INVALID_FILE;
             s->pcm = p + body;
             s->len = n / f->nBlockAlign * f->nBlockAlign;
@@ -475,7 +481,9 @@ static MCIERROR play_wave(struct seq *s, u32 from, u32 to)
         ended(s);
         return 0;
     }
-    MMRESULT r = waveOutOpen(&s->wo, WAVE_MAPPER, &s->wf, (DWORD_PTR)wave_cb, (DWORD_PTR)s, CALLBACK_FUNCTION);
+    /* The wave mapper decodes what is written at once: well for ADPCM, but
+     * not for a song of MPEG audio. SE has no codec for that either. */
+    MMRESULT r = s->wf.wFormatTag == WAVE_FORMAT_MPEGLAYER3 ? WAVERR_BADFORMAT : waveOutOpen(&s->wo, WAVE_MAPPER, &s->wf, (DWORD_PTR)wave_cb, (DWORD_PTR)s, CALLBACK_FUNCTION);
     if (r) {
         s->wo = NULL;
         return r == MMSYSERR_ALLOCATED ? MCIERR_WAVE_OUTPUTSINUSE : MCIERR_WAVE_OUTPUTSUNSUITABLE;

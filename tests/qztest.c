@@ -10,7 +10,8 @@
  * AMSTREAM.DLL: CVID.AVI as a multimedia stream into a DirectDraw surface
  * frame by frame (IDirectDrawStreamSample::Update), its sound played,
  * the end of the stream, a seek, the pictures by CRC. The sound of its
- * runs is in QEMU's recording with AVITEST's.
+ * runs is in QEMU's recording with AVITEST's. MP3 files and one in a WAV
+ * file: a run of each, and their sound as samples (IAudioMediaStream).
  *
  * Imports QUARTZ and AMSTREAM only through OLE32, and DDRAW, AVIFIL32,
  * MSVFW32, USER32, GDI32 and KERNEL32; runs on Windows 98 with DirectX Media too (there QUARTZ
@@ -359,6 +360,28 @@ static void test_own_window(void)
     graph_free(&q);
 }
 
+/* a file with sound only */
+static void test_sound(const WCHAR *file, const char *name)
+{
+    struct qz q;
+    long code, vis;
+    LONGLONG d = 0, cur = 0;
+    graph_new(&q);
+    HRESULT r = IGraphBuilder_RenderFile(q.gb, file, NULL);
+    CHECK(r == S_OK, "RenderFile(%s): %x", name, r);
+    CHECK(IMediaSeeking_GetDuration(q.ms, &d) == S_OK && d >= 10000000 && d < 12000000, "%s: %d ms", name, (int)(d / 10000));
+    CHECK(IVideoWindow_get_Visible(q.vw, &vis) == E_NOINTERFACE, "%s: no window", name);
+    CHECK(IBasicAudio_put_Volume(q.ba, -600) == S_OK, "%s: volume", name);
+    DWORD t0 = GetTickCount();
+    CHECK(SUCCEEDED(IMediaControl_Run(q.mc)) && IMediaEventEx_WaitForCompletion(q.me, 8000, &code) == S_OK && code == EC_COMPLETE,
+          "%s to the end", name);
+    DWORD ms = GetTickCount() - t0;
+    CHECK(ms >= 900, "%s took %d ms", name, (int)ms);
+    CHECK(IMediaSeeking_GetCurrentPosition(q.ms, &cur) == S_OK && cur == d, "%s: ends at %d ms", name, (int)(cur / 10000));
+    graph_free(&q);
+    note("DirectShow: ran %s in %d ms", name, (int)ms);
+}
+
 /* the surface's 160x120 32-bit picture, rows bottom up as in a DIB */
 static unsigned surface_crc(IDirectDrawSurface *s)
 {
@@ -469,6 +492,76 @@ static void test_amstream(void)
     IDirectDraw_Release(dd);
 }
 
+static int same(const void *a, const void *b, unsigned n)
+{
+    for (unsigned i = 0; i < n; i++)
+        if (((const BYTE *)a)[i] != ((const BYTE *)b)[i])
+            return 0;
+    return 1;
+}
+
+/* the sound of a file as samples through IAudioMediaStream: all of it in
+ * the format want (NULL: the file's own), which takes `bytes` */
+static void test_audio_stream(const WCHAR *file, const char *name, const WAVEFORMATEX *want, DWORD bytes)
+{
+    IAMMultiMediaStream *mm;
+    IMediaStream *ms;
+    IAudioMediaStream *as;
+    IAudioData *data;
+    IAudioStreamSample *smp;
+    WAVEFORMATEX wf, other;
+    HANDLE eos;
+    CHECK(CoCreateInstance(&CLSID_AMMultiMediaStream, NULL, CLSCTX_INPROC_SERVER, &IID_IAMMultiMediaStream, (void **)&mm) == S_OK &&
+          IAMMultiMediaStream_Initialize(mm, STREAMTYPE_READ, 0, NULL) == S_OK &&
+          IAMMultiMediaStream_AddMediaStream(mm, NULL, &MSPID_PrimaryAudio, 0, &ms) == S_OK &&
+          IMediaStream_QueryInterface(ms, &IID_IAudioMediaStream, (void **)&as) == S_OK, "an audio stream");
+    IMediaStream_Release(ms);
+    CHECK(IAudioMediaStream_GetFormat(as, &wf) == MS_E_NOSTREAM, "GetFormat before OpenFile");
+    if (want)
+        CHECK(IAudioMediaStream_SetFormat(as, want) == S_OK, "SetFormat before OpenFile");
+    HRESULT r = IAMMultiMediaStream_OpenFile(mm, file, 0);
+    CHECK(r == S_OK, "OpenFile(%s): %x", name, r);
+    CHECK(IAudioMediaStream_GetFormat(as, &wf) == S_OK && wf.wFormatTag == WAVE_FORMAT_PCM &&
+          (!want || same(&wf, want, sizeof(PCMWAVEFORMAT))), "%s: format", name);
+    other = wf;
+    other.nSamplesPerSec *= 2;
+    CHECK(IAudioMediaStream_SetFormat(as, &wf) == S_OK && IAudioMediaStream_SetFormat(as, &other) == E_INVALIDARG,
+          "SetFormat after OpenFile");
+
+    static BYTE buf[6000], first[6000];
+    DWORD size = 0, actual = 1, all = 0, n = 0;
+    BYTE *p = NULL;
+    CHECK(CoCreateInstance(&CLSID_AMAudioData, NULL, CLSCTX_INPROC_SERVER, &IID_IAudioData, (void **)&data) == S_OK, "AMAudioData");
+    CHECK(IAudioData_GetInfo(data, &size, &p, &actual) == MS_E_NOTINIT, "GetInfo without a buffer");
+    CHECK(IAudioData_SetBuffer(data, sizeof buf, buf, 0) == S_OK && IAudioData_SetFormat(data, &wf) == S_OK &&
+          IAudioData_GetInfo(data, &size, &p, &actual) == S_OK && size == sizeof buf && p == buf && !actual, "the buffer");
+    CHECK(IAudioMediaStream_CreateSample(as, data, 0, &smp) == S_OK, "CreateSample");
+    CHECK(IAudioStreamSample_Update(smp, 0, NULL, NULL, 0) == MS_E_NOTRUNNING, "Update when stopped");
+    CHECK(IAMMultiMediaStream_GetEndOfStreamEventHandle(mm, &eos) == S_OK && IAMMultiMediaStream_SetState(mm, STREAMSTATE_RUN) == S_OK,
+          "SetState(RUN)");
+    STREAM_TIME a = -1, b = -1, d = 0, now = 0;
+    while ((r = IAudioStreamSample_Update(smp, 0, NULL, NULL, 0)) == S_OK && n < 1000) {
+        CHECK(IAudioData_GetInfo(data, NULL, NULL, &actual) == S_OK && actual, "a sample with nothing in it");
+        if (!n++)
+            memcpy(first, buf, sizeof buf);
+        all += actual;
+    }
+    /* a conversion may keep a sample or two back */
+    CHECK(r == MS_S_ENDOFSTREAM && all <= bytes && all + 16 >= bytes, "%s: %x after %d bytes, not %d", name, r, (int)all, (int)bytes);
+    CHECK(WaitForSingleObject(eos, 0) == WAIT_OBJECT_0, "the end of stream event");
+    CHECK(IAMMultiMediaStream_GetDuration(mm, &d) == S_OK && IAMMultiMediaStream_GetTime(mm, &now) == S_OK && now == d,
+          "%s: at the end it is %d ms", name, (int)(now / 10000));
+    CHECK(IAMMultiMediaStream_Seek(mm, 0) == S_OK && IAudioStreamSample_Update(smp, 0, NULL, NULL, 0) == S_OK &&
+          IAudioStreamSample_GetSampleTimes(smp, &a, &b, NULL) == S_OK && a == 0 &&
+          b == (STREAM_TIME)sizeof buf * 10000000 / wf.nAvgBytesPerSec && same(buf, first, sizeof buf), "%s: from the start again", name);
+    IAMMultiMediaStream_SetState(mm, STREAMSTATE_STOP);
+    IAudioStreamSample_Release(smp);
+    IAudioData_Release(data);
+    IAudioMediaStream_Release(as);
+    CHECK(IAMMultiMediaStream_Release(mm) == 0, "the last Release of the stream");
+    note("AMSTREAM: %d bytes of %s in %d samples", (int)all, name, (int)n);
+}
+
 void WINAPI start(void)
 {
     /* the videos and DLLs are next to the program (C:\VIDEO on the test disk) */
@@ -506,7 +599,13 @@ void WINAPI start(void)
     pump();
     test_own_window();
     pump();
+    test_sound(L"MP3.WAV", "MP3.WAV");
+    test_sound(L"JOINT.MP3", "JOINT.MP3");
+    pump();
     test_amstream();
+    test_audio_stream(L"JOINT.MP3", "JOINT.MP3", NULL, 46080 * 4);
+    static const WAVEFORMATEX half = { WAVE_FORMAT_PCM, 1, 11025, 11025, 1, 8, 0 };
+    test_audio_stream(L"MP3.WAV", "MP3.WAV", &half, 23616 / 2);
     pump();
     AVIFileExit();
     CoUninitialize();
