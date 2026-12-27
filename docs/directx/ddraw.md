@@ -51,14 +51,23 @@ With the HAL of a display driver `GetDeviceIdentifier` answers as on SE:
 `szDescription` the card's name, the four IDs come from the PCI device and
 the version from the DLL's version resource. The GUID is
 {D7B70EE0-4340-11CF-B063-0020AFC2CD35} with its first DWORD XORed with the
-vendor, the second with the device, the third with the low part of the
-version and the last with the revision and the high part. The subsystem ID
-is taken into the third one; the emulated card has none, so that place is
-a guess. Half-Life's Direct3D renderer looks at the IDs.
+vendor, the second with the device, the third with the subsystem and the
+low part of the version and the last with the revision and the high part
+(checked with CIRRUSMM.DRV on a card with a subsystem ID). Half-Life's
+Direct3D renderer looks at the IDs. The built-in drivers and the HEL
+answer the same way with `ddraw.dll`, where they are, and their own
+description. Flags other than `DDGDI_GETHOSTIDENTIFIER` are
+`DDERR_INVALIDPARAMS`.
+
+`DirectDrawEnumerateW` and `DirectDrawEnumerateExW` never call back on
+Windows 98: `DDERR_UNSUPPORTED`, and `DirectDrawEnumerateW` without a
+callback `DDERR_INVALIDPARAMS`. `DirectDrawEnumerateExA` refuses flags it does
+not know.
 
 ### Focus and device windows
 
-`DDSCL_SETFOCUSWINDOW` is given alone, or together with
+`DDSCL_SETFOCUSWINDOW` is given alone, with `DDSCL_NOWINDOWCHANGES`
+(which changes nothing), or together with
 `DDSCL_CREATEDEVICEWINDOW | DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN`. The other
 two window flags need a focus window named before (`DDERR_NOFOCUSWINDOW`),
 and `CREATEDEVICEWINDOW` takes no window of the program. A new focus window
@@ -546,6 +555,23 @@ A mip chain without `DDSD_MIPMAPCOUNT` stops at the first level that has a side 
 64×1 only one. It goes down to 1×1 only when `IDirectDraw7` makes it on a driver with DirectX 7's callbacks
 (`CreateSurfaceEx` in `GUID_Miscellaneous2Callbacks`: BASE has it, ATIR3 does not, `VMPROBE /L`). The built-in
 drivers go down to 1×1 for `IDirectDraw7` too. `MIPMAP` always comes back with `DDSD_MIPMAPCOUNT`, 1 for a single level.
+
+### Cube maps and the palettes of levels
+
+Measured on SE with `DDRULES.EXE` (`tools/ddrules`), whose log win98rw repeats. Only `IDirectDraw7` makes
+a cube map: `DDSCAPS2_CUBEMAP` with one face or more.
+
+- The surface that comes back is the first face named, in the order of the flags. The other faces are attached to
+  it from the last (`NEGATIVEZ`) to the first, then its own levels. Each face has its own chain of levels.
+- `GetAttachedSurface` of `IDirectDrawSurface7` finds a face by its flag and a level under
+  the first face by `DDSCAPS2_MIPMAPSUBLEVEL`.
+- `DDERR_INVALIDPARAMS`: no face, sides that differ or are no power of two, an older interface.
+  `DDERR_INVALIDCAPS`: a face without `CUBEMAP`, no `TEXTURE`. `DDERR_DDSCAPSCOMPLEXREQUIRED`: no `COMPLEX`.
+- They are in system memory. In video memory they are `DDERR_UNSUPPORTED`, as on SE with a driver
+  that has none: no driver is asked for one yet, and the software renderer does not draw them.
+
+`SetPalette` on a mipmap level is `DDERR_NOTONMIPMAPSUBLEVEL`, but only through `IDirectDrawSurface7`; the older
+interfaces give the level a palette of its own.
 
 ### Kinds and formats
 
@@ -1283,7 +1309,8 @@ of widths 1 to 37 at 8/16/32 bpp,
 [FourCC textures](#fourcc-textures-in-system-memory), stretching (including 2x widths
 1 to 19), copies, fills and growing stretches of every width at every
 alignment with the border around them (`t_widths`), mirroring,
-clipping with 70 rectangles, GetDC, windowed indexed and padded RGB565
+clipping with 70 rectangles, GetDC, [the driver's name, cube maps and
+palettes of levels](#cube-maps-and-the-palettes-of-levels), windowed indexed and padded RGB565
 copies, palette stamps and DAC readback after a mode switch, flip
 chains of one and two back buffers, lost surfaces, Alt+Tab to a
 window of another thread and back (`WM_ACTIVATEAPP`, the desktop mode,

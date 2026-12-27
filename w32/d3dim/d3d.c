@@ -91,13 +91,23 @@ const struct d3d_driver *drv_find(REFCLSID guid, int ver)
     for (int i = 0; i < n; i++)
         if (IsEqualGUID(guid, l[i]->guid))
             return l[i];
-    /* devices that are not listed, but made: MMX (on a CPU without MMX
-     * too, as Windows does; it is the same rasterizer here) and Ramp */
-    if (ver <= 3 && IsEqualGUID(guid, &IID_IDirect3DMMXDevice))
-        return &sw_mmx;
-    if (ver <= 3 && IsEqualGUID(guid, &IID_IDirect3DRampDevice))
-        return &sw_ramp;
-    return NULL;
+    /* a device that is not listed, but made: MMX (on a CPU without MMX
+     * too, as Windows does; it is the same rasterizer here) */
+    return IsEqualGUID(guid, &IID_IDirect3DMMXDevice) ? &sw_mmx : NULL;
+}
+
+/* there is a HAL to ask for */
+static int have_hal(void) { return hal_driver() || (dd_soft_hal && dd_soft_hal()); }
+
+/* what CreateDevice says to a device that drv_find does not have (DDRULES,
+ * devices): Windows 98 SE knows these but has no driver for them */
+HRESULT drv_missing(REFCLSID guid, int ver)
+{
+    int hal = IsEqualGUID(guid, &IID_IDirect3DHALDevice), tnl = IsEqualGUID(guid, &IID_IDirect3DTnLHalDevice);
+    if (ver == 7 && (hal || tnl) && !have_hal())
+        return E_OUTOFMEMORY;
+    return hal || IsEqualGUID(guid, &IID_IDirect3DRefDevice) || IsEqualGUID(guid, &IID_IDirect3DNullDevice) ||
+           (ver != 3 && IsEqualGUID(guid, &IID_IDirect3DRampDevice)) ? E_NOINTERFACE : DDERR_INVALIDPARAMS;
 }
 
 static int is_hw(const struct d3d_driver *drv) { return (drv->caps.dwDevCaps & D3DDEVCAPS_HWRASTERIZATION) != 0; }
@@ -396,7 +406,7 @@ static HRESULT WINAPI d3d_CreateViewport(void *This, void **out, IUnknown *outer
 static HRESULT WINAPI d3d_CreateVertexBuffer(void *This, D3DVERTEXBUFFERDESC *desc, void **out, DWORD flags, IUnknown *outer)
 {
     CREATE_METHOD();
-    if (!desc || desc->dwSize < sizeof *desc)
+    if (!desc)
         return DDERR_INVALIDPARAMS;
     return vb_create(d, ver, desc, flags, out);
 }
@@ -410,20 +420,27 @@ static HRESULT WINAPI d3d_EnumZBufferFormats(void *This, REFCLSID dev, LPD3DENUM
 {
     int ver;
     d3d_from(This, &ver);
-    if (!cb)
+    if (!cb || !dev)
         return DDERR_INVALIDPARAMS;
-    const struct d3d_driver *drv = dev ? drv_find(dev, ver) : NULL;
-    if (!drv)
-        return DDERR_INVALIDPARAMS;
+    int ramp = IsEqualGUID(dev, &IID_IDirect3DRampDevice);
+    const struct d3d_driver *drv = ramp && ver == 3 ? &sw_ramp : drv_find(dev, ver);
+    if (!drv) {
+        if (ramp || IsEqualGUID(dev, &IID_IDirect3DRefDevice) || IsEqualGUID(dev, &IID_IDirect3DNullDevice))
+            return D3D_OK;              /* none */
+        return !have_hal() && (IsEqualGUID(dev, &IID_IDirect3DHALDevice) ||
+                               (ver == 7 && IsEqualGUID(dev, &IID_IDirect3DTnLHalDevice)))
+               ? DDERR_NOZBUFFERHW : DDERR_INVALIDPARAMS;
+    }
     if (drv->display && hal_depth_formats(cb, ctx))
         return D3D_OK;
-    /* 16 bits; 24 bits in 32; 32 bits; with a stencil: 15 + 1, 24 + 8 */
-    static const struct { BYTE bits, sbits; DWORD z, s; } fmt[5] = {
-        { 16, 0, 0xFFFF, 0 }, { 32, 0, 0xFFFFFF00, 0 }, { 32, 0, 0xFFFFFFFF, 0 },
-        { 16, 1, 0xFFFE, 0x0001 }, { 32, 8, 0xFFFFFF00, 0xFF },
+    /* 16 bits, and 24 bits with a stencil of 8: what SE lists. The
+     * rasterizer has 15 + 1, 24 and 32 bits too, for those who just make
+     * such a buffer. */
+    static const struct { BYTE bits, sbits; DWORD z, s; } fmt[2] = {
+        { 16, 0, 0xFFFF, 0 }, { 32, 8, 0xFFFFFF00, 0xFF },
     };
-    for (int i = 0; i < 5; i++) {
-        if (drv->display && (i || !(drv->caps.dwDeviceZBufferBitDepth & DDBD_16)))
+    for (int i = 0; i < 2; i++) {
+        if (drv->display ? i || !(drv->caps.dwDeviceZBufferBitDepth & DDBD_16) : i && ramp)
             continue;
         DDPIXELFORMAT f;
         memset(&f, 0, sizeof f);

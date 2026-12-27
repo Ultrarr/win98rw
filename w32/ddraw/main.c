@@ -48,7 +48,6 @@ EXPORT HRESULT WINAPI DirectDrawCreateClipper(DWORD flags, LPDIRECTDRAWCLIPPER *
 }
 
 static const char desc_a[] = "Primary Display Driver", name_a[] = "display";
-static const WCHAR desc_w[] = L"Primary Display Driver", name_w[] = L"display";
 
 EXPORT HRESULT WINAPI DirectDrawEnumerateA(LPDDENUMCALLBACKA cb, void *ctx)
 {
@@ -59,19 +58,18 @@ EXPORT HRESULT WINAPI DirectDrawEnumerateA(LPDDENUMCALLBACKA cb, void *ctx)
     return DD_OK;
 }
 
+/* Windows 98 SE has no wide enumeration and never calls the callback
+ * (DDRULES, enumerate) */
 EXPORT HRESULT WINAPI DirectDrawEnumerateW(LPDDENUMCALLBACKW cb, void *ctx)
 {
-    DD_LOCK();
-    if (!cb)
-        return DDERR_INVALIDPARAMS;
-    cb(NULL, (WCHAR *)desc_w, (WCHAR *)name_w, ctx);
-    return DD_OK;
+    return cb ? DDERR_UNSUPPORTED : DDERR_INVALIDPARAMS;
 }
 
 EXPORT HRESULT WINAPI DirectDrawEnumerateExA(LPDDENUMCALLBACKEXA cb, void *ctx, DWORD flags)
 {
     DD_LOCK();
-    if (!cb)
+    if (!cb || (flags & ~(DWORD)(DDENUM_ATTACHEDSECONDARYDEVICES | DDENUM_DETACHEDSECONDARYDEVICES |
+                                 DDENUM_NONDISPLAYDEVICES)))
         return DDERR_INVALIDPARAMS;
     cb(NULL, (char *)desc_a, (char *)name_a, ctx, NULL);
     return DD_OK;
@@ -79,13 +77,8 @@ EXPORT HRESULT WINAPI DirectDrawEnumerateExA(LPDDENUMCALLBACKEXA cb, void *ctx, 
 
 EXPORT HRESULT WINAPI DirectDrawEnumerateExW(LPDDENUMCALLBACKEXW cb, void *ctx, DWORD flags)
 {
-    DD_LOCK();
-    if (!cb)
-        return DDERR_INVALIDPARAMS;
-    cb(NULL, (WCHAR *)desc_w, (WCHAR *)name_w, ctx, NULL);
-    return DD_OK;
+    return DDERR_UNSUPPORTED;
 }
-
 
 /* ------------------------------------------------------------ Direct3D */
 

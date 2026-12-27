@@ -557,9 +557,23 @@ void be_transform(struct be *b, DWORD t, const float *m)
 {
     IDirect3DDevice7_SetTransform(b->dev, (D3DTRANSFORMSTATETYPE)t, (D3DMATRIX *)m);
 }
-HRESULT be_light(struct be *b, DWORD i, const void *l)
+static float in_range(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+/* Direct3D 7 refuses what these versions take: any range for a directional
+ * light, any attenuation and angles for a spot. */
+HRESULT be_light(struct be *b, DWORD i, const void *light)
 {
-    return map_hr(IDirect3DDevice7_SetLight(b->dev, i, (D3DLIGHT7 *)l));
+    D3DLIGHT7 l = *(const D3DLIGHT7 *)light;
+    if (l.dltType == D3DLIGHT_DIRECTIONAL)
+        l.dvRange = 0;
+    if (l.dltType == D3DLIGHT_SPOT) {
+        l.dvAttenuation0 = in_range(l.dvAttenuation0, 0, 1e30f);
+        l.dvAttenuation1 = in_range(l.dvAttenuation1, 0, 1e30f);
+        l.dvAttenuation2 = in_range(l.dvAttenuation2, 0, 1e30f);
+        l.dvPhi = in_range(l.dvPhi, 0, 3.14159265f);
+        l.dvTheta = in_range(l.dvTheta, 0, l.dvPhi);
+    }
+    return map_hr(IDirect3DDevice7_SetLight(b->dev, i, &l));
 }
 HRESULT be_light_enable(struct be *b, DWORD i, int on) { return map_hr(IDirect3DDevice7_LightEnable(b->dev, i, on)); }
 void be_material(struct be *b, const void *m) { IDirect3DDevice7_SetMaterial(b->dev, (D3DMATERIAL7 *)m); }

@@ -122,8 +122,10 @@ has been done.
 | 20CT, 70CT | A [memory card in the PCMCIA socket](../testing/pccard.md#on-a-laptop): put in, copy, take out. |
 | 20CT, 70CT | The [log by cable](../SERIAL.md); COM1 of the 20CT may be set to infrared in its setup. |
 | all | An MP3 file (44.1 kHz stereo, 128 kbit/s) and a WAV file through `play` in [MCI](../directx/video.md#mci-the-avivideo-driver) and in a DirectShow player: no gaps, and on the 20CT whether its 486 keeps up at all. |
+| all | [Sound while the program sleeps](../testing/sound.md#sound-while-the-program-sleeps): `W32RUN SNDGAP` with a card of each kind (ESS on the C1X, YMF711 on the 70CT, YMF744 on the Z505LE and C1VP, the PC speaker on the 20CT). Expect `SNDGAP: PASS` and no break in the tones. |
 | 70CT | Sound of the YMF711, display on the F65550, with our drivers and with those of its own Windows 98. |
 | C1X | ES1879 sound, NM2200 display, the battery program of its own Windows 98. |
 | Z505LE | [Transformation with SSE](../directx/d3d.md#transformation-and-lighting) on a Pentium III; Direct3D and OpenGL through the Rage Mobility driver; YMF744. |
 | C1VP, C1MW, Flybook | The P2 build on a Crusoe, then Direct3D and OpenGL on Rage Mobility and Radeon M6. |
+| any with a disk and a CD-ROM drive on one cable, a desktop PC too | [Both at once](../testing/win32.md#a-disk-and-a-cd-rom-drive-on-one-channel): the log has `ata: CD-ROM 0` and `ata0` on the same channel, copy a large folder from the CD and compare it, `CDSHARE` with a disc that has its `DATA.BIN`, an audio CD while files are copied, take the disc out during a copy. |
 | any with the port | A joystick, a USB stick, an audio CD in a real drive. |

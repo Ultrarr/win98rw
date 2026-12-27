@@ -776,7 +776,7 @@ int targets_lost(struct device *d)
 {
     if (d->sound.rt == d->rt && d->sound.zb == d->zb && d->sound.changes == dd_changes->moved)
         return 0;
-    if (dd_lost(d->rt) || (d->zb && dd_lost(d->zb)))
+    if (!d->target || dd_lost(d->rt) || (d->zb && dd_lost(d->zb)))
         return 1;
     d->sound.rt = d->rt;
     d->sound.zb = d->zb;
@@ -811,9 +811,10 @@ static void copy_tl(struct device *d, const struct vsrc *s, DWORD nv)
  * are clipped at, *depth: at the near and far planes too. */
 static int all_inside(const struct device *d, const void *pos, DWORD nv, DWORD size, struct rectf *r, int *depth)
 {
-    if (!geom_guard(d, r))
-        *r = (struct rectf){ (float)d->vp.dwX, (float)d->vp.dwY, (float)(d->vp.dwX + d->vp.dwWidth),
-                             (float)(d->vp.dwY + d->vp.dwHeight) };
+    if (!geom_guard(d, r)) {
+        RECT on = viewport_drawn(d);
+        *r = (struct rectf){ (float)on.left, (float)on.top, (float)on.right, (float)on.bottom };
+    }
     *depth = d->zb && d->rs[D3DRENDERSTATE_ZENABLE];
     int x0 = r->left > 0 ? bits(r->left) : 0, y0 = r->top > 0 ? bits(r->top) : 0, x1 = bits(r->right), y1 = bits(r->bottom);
     int z1 = *depth ? 0x3F7FFFFF : 0x7F800000;

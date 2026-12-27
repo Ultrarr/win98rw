@@ -66,6 +66,29 @@ static u64 us_of(struct mstrm *s, u32 ticks)
     return td ? (u64)ticks * s->tempo / (td & 0x7FFF) : 0;
 }
 
+/* ms until the next event of this process's streams */
+u32 streams_next(void)
+{
+    DWORD pid = me();
+    u32 best = NEVER;
+    for (int i = 0; i < MAX_STRM; i++) {
+        struct mstrm *s = &strm[i];
+        if (s->magic != MSTRM_MAGIC || s->pid != pid || !s->running || !s->head)
+            continue;
+        const MIDIHDR *h = s->head;
+        u32 off = (u32)h->dwReserved[0], ms = 1;
+        if (!s->starved && off + 12 <= h->dwBytesRecorded) {
+            u64 due = s->base + us_of(s, *(const DWORD *)(h->lpData + off));
+            u64 now = s->clk + (u64)(now_ms() - s->last_ms) * 1000;
+            if (due > now)
+                ms = due - now > 1000000 ? 1000 : ((u32)(due - now) + 999) / 1000;
+        }
+        if (ms < best)
+            best = ms;
+    }
+    return best;
+}
+
 static void notes_off(struct mstrm *s)
 {
     for (u32 c = 0; c < 16; c++) {
@@ -278,6 +301,7 @@ EXPORT MMRESULT WINAPI midiStreamProperty(HMIDISTRM hs, LPBYTE p, DWORD f)
         else if (*v & 0xFFFF)
             s->timediv = *v & 0xFFFF;
     }
+    pump_soon();                        /* the next event may be due sooner now */
     return MMSYSERR_NOERROR;
 }
 

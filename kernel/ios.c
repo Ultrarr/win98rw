@@ -2359,8 +2359,8 @@ INIT void ios_services(void)
     u16 equip = (u16)(peek8(0x410) | peek8(0x411) << 8);
     IDA->num_floppies = (equip & 1) ? (u8)(((equip >> 6) & 3) + 1) : 0;
     for (u32 i = 0; i < ata_count; i++) {   /* the channels the kernel drives itself */
-        if (ata[i].card)
-            continue;
+        if (ata[i].card || (!ata[i].sectors && (ata_atapi >> (ata[i].io != 0x1F0) & 1)))
+            continue;               /* the BIOS's, with a CD-ROM drive: a port driver may take it */
         if (ata[i].io == 0x1F0)
             IDA->esdi_p_in_use = 1;
         else
@@ -2458,7 +2458,7 @@ static INIT void boot_drivers(void)
     }
     u32 first = ndrv;
     for (u32 ch = 0; ch < 2; ch++)
-        if (ata_atapi >> ch & 1) {
+        if ((ata_atapi >> ch & 1) && !ata_shared(ch)) {     /* the port driver would take our disk too */
             u32 dn = configmg_ide_node(ch);
             if (dn)
                 ata_irq_give(ch);   /* its IRQ goes to the port driver (VPICD) */

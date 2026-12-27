@@ -108,7 +108,6 @@ static MMRESULT ring_open(const struct pcm *f)
     share.written = first_free();
     share.silenced = playing.done + playing.ring_size;
     ring_write(0, NULL, playing.ring_size, 0);
-    pump_soon();
     return MMSYSERR_NOERROR;
 }
 

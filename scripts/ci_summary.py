@@ -13,6 +13,7 @@ FAILURE = re.compile(r"^([A-Z0-9]+): FAIL\b[ :#]*(\d+)?[: ]*(.*)")
 COMPONENTS = {
     "DSTEST": ("DirectSound", "tests/dstest.c", "sound"),
     "SNDTEST": ("WINMM", "tests/sndtest.c", "sound"),
+    "SNDGAP": ("WINMM", "tests/sndgap.c", "sound"),
     "RECTEST": ("Audio capture", "tests/rectest.c", "sound"),
     "DMTEST": ("DirectMusic", "tests/dmtest.c", ""),
     "DMKSTEST": ("WDM DirectMusic", "tests/dmkstest.c", ""),

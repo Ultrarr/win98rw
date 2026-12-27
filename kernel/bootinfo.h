@@ -53,6 +53,7 @@ struct bootinfo {
     u16 apm_flags;                      /* INT 15h AX=5300h CX */
     u16 apm_cs32, apm_cs16, apm_ds;     /* AX=5303h: real-mode segments of the 32-bit interface */
     u32 apm_entry;                      /* and the offset of its entry point */
+    u16 dos_cds;                        /* CD-ROM drives a DOS driver serves (INT 2Fh AX=1500h) */
 } PACKED;
 extern struct bootinfo boot;
 extern struct bootinfo *boot_src;  /* the loader's own copy, until VM 1 runs */

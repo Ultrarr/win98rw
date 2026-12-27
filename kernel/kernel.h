@@ -846,6 +846,7 @@ int kio_take(u32 dev, u64 lba, u32 n, void *buf);  /* from a slot: 1 if it had t
 void kio_forget(u32 dev, u64 lba, u32 n);   /* written: a slot's copy is old */
 void kio_drop_all(void);
 void kio_timer(void);
+int kio_silent(u32 dev);                            /* ata.c: a CD-ROM drive that does not answer: do not ask */
 void kio_ended(int read, int result, u32 began);   /* ata.c: a background request ended (began: vtd_ms) */
 int kio_off(void);                          /* W98RW_DISKWAIT=OFF */
 int kio_fetch(void);                        /* after a probe: what is missing comes in the background (1), kio_gen changes then */

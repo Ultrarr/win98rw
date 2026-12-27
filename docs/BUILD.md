@@ -91,7 +91,7 @@ Success requires the expected markers and emulator exit status.
 | `test-opengl` | GLTEST: [OPENGL32.DLL](cleanroom/opengl.md#checks) with our own OpenGL driver on W16DISP, then on a display driver without one; GLSOFT: [OpenGL in software](cleanroom/opengl-software.md#checks) |
 | `test-input` | DITEST: DINPUT and DINPUT8 with [typed keys and a moved mouse](directx/dinput.md) |
 | `test-w16` | Driver installation and W16TEST, including repeated loads of W16FAIL, opening W16MID through W16DLG and LFNPROBE ([long file names](cleanroom/win16-thunks.md#41-long-file-names)), NODEV16 ([printing and ports](cleanroom/no-printer.md#16-bit-code)) and TIMEPRBW ([times of files](cleanroom/lfn.md#the-times-of-an-open-file)) |
-| `test-sound` | SNDTEST, DSTEST and RECTEST on Sound Blaster 16 |
+| `test-sound` | SNDTEST, DSTEST, RECTEST and SNDGAP on Sound Blaster 16 |
 | `test-sound-native` | SNDTEST, MIDITEST and DSTEST on the 16-bit W16SND and W16MID drivers |
 | `test-sound-ac97` | AC'97 and AdLib, two sample rate modes, DMTEST and both recorded WAV checks |
 | `test-registry` | Driver setup, RegEdit import/export, REGTEST and REGEDIT /T |
