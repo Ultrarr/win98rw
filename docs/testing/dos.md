@@ -87,7 +87,7 @@ It passed all 141 checks on Windows 98 SE and here on 27 December 2026
 |---|---|---|
 | `CreateProcess` returns, a program of 1.5 s runs on | 28 ms | 8 ms |
 | longest wait of the window meanwhile | 68 ms | 56 ms |
-| 20 short programs one after another, three times | 1665, 1008, 885 ms | 419, 407, 418 ms |
+| 20 short programs one after another, three times | 1665, 1008, 885 ms | 323, 276, 281 ms |
 
 The same in both: the program has the caller's standard handles even with
 `bInheritHandles` FALSE. Handles given in `STARTUPINFO` are used, those of

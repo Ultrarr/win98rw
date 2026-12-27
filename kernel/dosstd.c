@@ -230,6 +230,10 @@ static int put(struct dstd *s, u32 h, u32 pos, const u8 *p, u32 n)
     }
     if (s->out_n + sizeof c + n > DOSSTD_OUT_MAX)
         return E_ACC;                   /* a call that did not come by dstd_int21 */
+    if (!s->out_n) {                    /* the process takes it in its next turn, with what comes until then */
+        sched_hint.dosstd++;
+        sched_hint.alone = 0;
+    }
     c.pos = pos;
     c.n = (u16)n;
     c.h = (u8)h;

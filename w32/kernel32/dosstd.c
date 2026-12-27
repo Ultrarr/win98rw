@@ -105,7 +105,7 @@ EXPORT DWORD WINAPI W98RW_DosVmConsole(void) { return cur->dos_con; }
 EXPORT DWORD WINAPI W98RW_DosVmServe(DWORD vm)
 {
     struct serve *s = VirtualAlloc(NULL, sizeof *s, MEM_COMMIT, PAGE_READWRITE);
-    u32 b = vm, key = 0, si, n, code = 1;
+    u32 b = vm, key = 0, si, n, code = 1, ended = 0;
     if (!s)
         return 1;
     if (cur->dos_con & DOSCON_CHILD)
@@ -155,8 +155,10 @@ EXPORT DWORD WINAPI W98RW_DosVmServe(DWORD vm)
             dosvm_disown(vm);
             b = vm;
             k32_vcall(W98RW_DOSSTD_DONE, &b, &key, NULL, NULL, NULL);
-            break;
-        } else if (!s->st.out_n) {
+            /* whoever waits for this process finds the machine gone, with
+             * its memory and its open files */
+            ended = 1;
+        } else if (ended || !s->st.out_n) {
             k32_wait_dosstd(seen);
         }
     }

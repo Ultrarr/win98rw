@@ -176,7 +176,8 @@ the desktop; the three handovers must happen, DPMITEST must pass, the
 memory must read the same afterwards, the window and the thread must be
 there, the free memory as before (give or take the disk cache); a DOS
 program without DPMI must run without a handover, and with
-`W98RW_DOSRUN=OFF` DPMITEST must get no DPMI. Before the handovers it ends
+`W98RW_DOSRUN=OFF` DPMITEST must pass in a DOS machine of its own, next to
+the desktop. Before the handovers it ends
 a DOS window [from outside](testing/dos.md#a-dos-window-ended-from-outside):
 a DOS machine left behind would keep them off.
 
