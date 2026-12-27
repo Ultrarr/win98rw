@@ -507,6 +507,8 @@ struct dc {
     int pal_bg;                 /* SelectPalette with bForceBackground */
     HBITMAP def_bitmap;
     int org_x, org_y;           /* surface position of device (0,0) */
+    int bounds;                 /* SetBoundsRect: BOUNDS_... */
+    RECT bounds_rc;             /* device coordinates */
     int vp_x, vp_y, win_x, win_y; /* viewport and window origins */
     int wex, wey, vex, vey;     /* window and viewport extents (SetMapMode) */
     double squeeze;             /* a metafile plays: its picture's width scale by its height scale; else 0 */
@@ -550,6 +552,7 @@ struct dc {
     u32 eff_gen;                /* goes up when eff is made anew */
 };
 enum { BANDS_EFF = 1, BANDS_FEW, BANDS_MANY };
+enum { BOUNDS_ON = 1, BOUNDS_SET };     /* drawing is added to bounds_rc; there is something in it */
 struct vis_part { int n; RECT r[1]; };    /* from the DC's (0,0) */
 struct dc *dc_get(HDC h);
 void dc_update(struct dc *d);           /* recompute eff */
@@ -560,9 +563,16 @@ const struct area *line_bands(struct dc *d);    /* what a line is clipped to (pe
  * in surface coordinates (NULL: it does not know), before it looks at eff. */
 extern const volatile u32 *gdi_pictures;    /* how many USER32 has; never NULL */
 void gdi_over_(struct dc *d, const RECT *r);
+void gdi_over_picture(struct dc *d, const RECT *r);
+void bounds_add(struct dc *d, const RECT *r);
+/* somebody wants to know what is drawn */
+static inline int gdi_told(const struct dc *d)
+{
+    return *gdi_pictures | (u32)(d->bounds & BOUNDS_ON);
+}
 static inline void gdi_over(struct dc *d, const RECT *r)
 {
-    if (*gdi_pictures && d->s->is_screen)
+    if (gdi_told(d))
         gdi_over_(d, r);
 }
 void gdi_over_points(struct dc *d, const POINT *p, int n);
@@ -580,31 +590,42 @@ enum {
     MFO_ENDPATH, MFO_CLOSEFIGURE, MFO_FLATTENPATH, MFO_WIDENPATH, MFO_ABORTPATH,
     MFO_SELECTCLIPPATH, MFO_FILLPATH, MFO_STROKEANDFILLPATH, MFO_STROKEPATH,
     MFO_REALIZEPALETTE, MFO_POLYLINE, MFO_POLYGON, MFO_POLYLINETO, MFO_POLYBEZIER,
-    MFO_POLYBEZIERTO, MFO_SETMITERLIMIT
+    MFO_POLYBEZIERTO, MFO_SETMITERLIMIT, MFO_OFFSETWINDOWORG, MFO_OFFSETVIEWPORTORG
 };
 struct mfrec;
 void mf_op(struct dc *d, int op, int a0, int a1, int a2, int a3, int a4, int a5, int a6, int a7);
-#define MF0(d, op) do { if ((d)->mf) mf_op(d, op, 0, 0, 0, 0, 0, 0, 0, 0); } while (0)
-#define MF1(d, op, a) do { if ((d)->mf) mf_op(d, op, (int)(a), 0, 0, 0, 0, 0, 0, 0); } while (0)
-#define MF2(d, op, a, b) do { if ((d)->mf) mf_op(d, op, (int)(a), (int)(b), 0, 0, 0, 0, 0, 0); } while (0)
-#define MF3(d, op, a, b, c) do { if ((d)->mf) mf_op(d, op, (int)(a), (int)(b), (int)(c), 0, 0, 0, 0, 0); } while (0)
-#define MF4(d, op, a, b, c, e) do { if ((d)->mf) mf_op(d, op, (int)(a), (int)(b), (int)(c), (int)(e), 0, 0, 0, 0); } while (0)
-#define MF6(d, op, a, b, c, e, f, g) do { if ((d)->mf) mf_op(d, op, a, b, c, e, f, g, 0, 0); } while (0)
-#define MF8(d, op, a, b, c, e, f, g, h, i) do { if ((d)->mf) mf_op(d, op, a, b, c, e, f, g, h, i); } while (0)
-#define MF(d, call) do { if ((d)->mf) call; } while (0)
+/* A Windows metafile's DC keeps nothing but the records: every call says
+ * TRUE after its record and nothing else happens, and the calls that ask
+ * for the DC's state fail (docs/cleanroom/metafile-dc.md). */
+#define MF_IS_WMF(d) ((d)->rec == REC_WMF)
+#define MF_REC(d, call) do { if ((d)->mf) { call; if (MF_IS_WMF(d)) return 1; } } while (0)
+#define MF0(d, op) MF_REC(d, mf_op(d, op, 0, 0, 0, 0, 0, 0, 0, 0))
+#define MF1(d, op, a) MF_REC(d, mf_op(d, op, (int)(a), 0, 0, 0, 0, 0, 0, 0))
+#define MF2(d, op, a, b) MF_REC(d, mf_op(d, op, (int)(a), (int)(b), 0, 0, 0, 0, 0, 0))
+#define MF3(d, op, a, b, c) MF_REC(d, mf_op(d, op, (int)(a), (int)(b), (int)(c), 0, 0, 0, 0, 0))
+#define MF4(d, op, a, b, c, e) MF_REC(d, mf_op(d, op, (int)(a), (int)(b), (int)(c), (int)(e), 0, 0, 0, 0))
+#define MF(d, call) MF_REC(d, call)
 void mf_select(struct dc *d, HGDIOBJ h);
+void mf_restored(struct dc *d);                 /* RestoreDC gave d the objects it has */
+#define MF_TEXTOUT 0x80000000                   /* an ETO_ flag of mf_text: TextOut, not ExtTextOut */
 extern struct mfrec *mf_recorders;
-void text_steps(struct dc *d, int X, int Y, const char *s, UINT n, const INT *dx, INT *to, RECT *box);
+void text_steps(struct dc *d, const char *s, UINT n, const INT *dx, INT *to, SIZE *cell);
 void mf_deleted(HGDIOBJ h);                     /* an object is gone: recorders forget it */
 void mf_poly(struct dc *d, int op, const POINT *p, int n);
 void mf_polypoly(struct dc *d, int polygon, const POINT *p, const int *counts, int npoly);
 void mf_polydraw(struct dc *d, const POINT *p, const BYTE *t, int n);
-void mf_text(struct dc *d, HDC h, int x, int y, UINT opt, const RECT *rc, const char *s, UINT n, const INT *dx);
+void mf_text(struct dc *d, int x, int y, UINT opt, const RECT *rc, const char *s, UINT n, const INT *dx);
 void mf_comment(struct dc *d, UINT n, const BYTE *p);
-void mf_blt(struct dc *d, int x, int y, int w, int h, HDC hs, int sx, int sy, int sw, int sh, DWORD rop, int stretch);
+void mf_blt(struct dc *d, int x, int y, int w, int h, HDC hs, int sx, int sy, int sw, int sh, DWORD rop, int how);
+enum { MF_PATBLT, MF_BITBLT, MF_STRETCHBLT };   /* how */
 void mf_stretchdib(struct dc *d, int x, int y, int w, int h, int sx, int sy, int sw, int sh,
                    const void *bits, const BITMAPINFO *bmi, UINT usage, DWORD rop);
-void mf_fill(struct dc *d, const RECT *rc, int n, HBRUSH b, DWORD rop);
+void mf_dibtodev(struct dc *d, int x, int y, int w, int h, int sx, int sy, UINT start, UINT lines,
+                 const void *bits, const BITMAPINFO *bmi, UINT usage);
+void mf_fill(struct dc *d, const RECT *rc, HBRUSH b);
+void mf_rgn(struct dc *d, int op, HRGN r, HBRUSH b, int w, int h);
+enum { MF_FILLRGN = 71, MF_FRAMERGN, MF_INVERTRGN, MF_PAINTRGN };       /* op */
+void mf_escape(struct dc *d, int code, int n, const void *in);
 void mf_cliprgn(struct dc *d, HRGN r, int mode);
 void mf_dc_deleted(struct dc *d);
 void mf_lose_file(struct gobj *o);      /* it is another process's, which closes the file's handle */

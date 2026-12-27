@@ -1813,11 +1813,15 @@ static int band_stop(struct part *p, int dy, int bottom, int end)
 
 static inline __attribute__((always_inline)) void blit_over(struct dc *d, int x, int y, int w, int h)
 {
-    if (!*gdi_pictures)
+    if (!gdi_told(d))
         return;
     RECT r;
-    rc_set(&r, imin(x, x + w), imin(y, y + h), imax(x, x + w) + 1, imax(y, y + h) + 1);
-    gdi_over(d, &r);
+    rc_set(&r, imin(x, x + w), imin(y, y + h), imax(x, x + w), imax(y, y + h));
+    if (d->bounds & BOUNDS_ON)
+        bounds_add(d, &r);
+    r.right++;
+    r.bottom++;
+    gdi_over_picture(d, &r);
 }
 
 /* from's rectangles in bands (region.c). A DC's list is that of each visible
@@ -2901,7 +2905,7 @@ BOOL stretch_blit(struct dc *d, int dx, int dy, int dw, int dh, struct surf *src
 }
 
 /* wait: the program's own code called, so others may run in between */
-static BOOL stretch_dcs(HDC hd, int x, int y, int w, int h, HDC hs, int sx, int sy, int sw, int sh, DWORD rop, int wait)
+static BOOL stretch_dcs(HDC hd, int x, int y, int w, int h, HDC hs, int sx, int sy, int sw, int sh, DWORD rop, int how, int wait)
 {
     struct part part = { 0 };
 again:;
@@ -2909,12 +2913,14 @@ again:;
     if (!d)
         return FALSE;
     struct dc *s = dc_get(hs);
-    if (!s && uses_src(rop >> 16 & 0xFF))
+    if (!s ? uses_src(rop >> 16 & 0xFF) : MF_IS_WMF(s))
         return FALSE;
     if (d->mf) {
-        mf_blt(d, x, y, w, h, s ? hs : NULL, sx, sy, sw, sh, rop, sw != w || sh != h);
+        if (!s && how == MF_STRETCHBLT)
+            return FALSE;
         wait = 0;
     }
+    MF(d, mf_blt(d, x, y, w, h, hs, sx, sy, sw, sh, rop, how));
     int X = lx(d, x), Y = ly(d, y), SX = s ? lx(s, sx) : 0, SY = s ? ly(s, sy) : 0;
     int dw = lx(d, x + w) - X, dh = ly(d, y + h) - Y;
     int iw = s ? lx(s, sx + sw) - SX : sw, ih = s ? ly(s, sy + sh) - SY : sh;
@@ -2927,7 +2933,7 @@ again:;
 EXPORT_TURN BOOL WINAPI StretchBlt(HDC hd, int x, int y, int w, int h, HDC hs, int sx, int sy, int sw, int sh, DWORD rop)
 {
     GDI_TURN;
-    return stretch_dcs(hd, x, y, w, h, hs, sx, sy, sw, sh, rop, turn_);
+    return stretch_dcs(hd, x, y, w, h, hs, sx, sy, sw, sh, rop, MF_STRETCHBLT, turn_);
 }
 
 /* win98rw, for USER32's DrawIconEx: an icon at its own size, the mask
@@ -3116,7 +3122,7 @@ EXPORT_TURN BOOL WINAPI BitBlt(HDC hd, int x, int y, int w, int h, HDC hs, int s
     GDI_TURN;
     if (blit_quick(hd, x, y, w, h, hs, sx, sy, rop))
         return h;
-    BOOL r = stretch_dcs(hd, x, y, w, h, hs, sx, sy, w, h, rop, turn_);
+    BOOL r = stretch_dcs(hd, x, y, w, h, hs, sx, sy, w, h, rop, MF_BITBLT, turn_);
     return r && h ? (h < 0 ? -h : h) : r;
 }
 

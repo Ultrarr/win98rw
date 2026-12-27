@@ -23,8 +23,8 @@ EXPORT BOOL WINAPI MoveToEx(HDC h, int x, int y, POINT *o)
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
-    MF2(d, MFO_MOVETO, x, y);
     if (o) *o = d->cur;
+    MF2(d, MFO_MOVETO, x, y);
     d->cur.x = x; d->cur.y = y;
     if (d->path_open)
         d->path_open = 2;           /* the next line starts a figure here */
@@ -78,7 +78,7 @@ EXPORT_TURN BOOL WINAPI Polyline(HDC h, const POINT *p, int n)
 {
     GDI_TURN;
     struct dc *d = dc_get(h);
-    if (!d || n < 2)
+    if (!d || n < 1 || (n < 2 && !MF_IS_WMF(d)))
         return FALSE;
     MF(d, mf_poly(d, MFO_POLYLINE, p, n));
     struct turns t;
@@ -100,7 +100,7 @@ EXPORT_TURN BOOL WINAPI PolylineTo(HDC h, const POINT *p, DWORD n)
 {
     GDI_TURN;
     struct dc *d = dc_get(h);
-    if (!d || !n)
+    if (!d || !n || MF_IS_WMF(d))
         return FALSE;
     struct turns t;
     turns_init(&t, h, d, turn_);
@@ -120,7 +120,7 @@ EXPORT_TURN BOOL WINAPI PolyPolyline(HDC h, const POINT *p, const DWORD *c, DWOR
 {
     GDI_TURN;
     struct dc *d = dc_get(h);
-    if (!d)
+    if (!d || MF_IS_WMF(d))
         return FALSE;
     struct turns t;
     turns_init(&t, h, d, turn_);
@@ -299,12 +299,18 @@ static int shape_driver(struct dc *d, int kind, const RECT *q, const struct pen 
 /* a shape in q and its outline, which may be a wide one */
 static void shape_over(struct dc *d, const RECT *q)
 {
-    if (!*gdi_pictures)
+    if (!gdi_told(d))
         return;
     struct pen *p = cur_pen(d);
     int w = p && p->style != PS_NULL ? pen_width(d, p) : 0;
+    if (d->bounds & BOUNDS_ON) {
+        RECT b = { q->left - w / 2, q->top - w / 2, q->right - 1 + (w + 1) / 2, q->bottom - 1 + (w + 1) / 2 };
+        bounds_add(d, &b);
+        if (w == 1)
+            bounds_add(d, NULL);
+    }
     RECT r = { q->left - w, q->top - w, q->right + w, q->bottom + w };
-    gdi_over(d, &r);
+    gdi_over_picture(d, &r);
 }
 
 EXPORT_TURN BOOL WINAPI Rectangle(HDC h, int l, int t, int r, int b)
@@ -921,7 +927,7 @@ again:;
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
-    MF(d, mf_blt(d, x, y, w, hh, NULL, 0, 0, 0, 0, rop, 0));
+    MF(d, mf_blt(d, x, y, w, hh, NULL, 0, 0, 0, 0, rop, MF_PATBLT));
     if (w < 0) { x += w; w = -w; }
     if (hh < 0) { y += hh; hh = -hh; }
     RECT r;
@@ -942,7 +948,7 @@ EXPORT BOOL WINAPI W98RW_GdiFill(HDC h, const RECT *rc, HBRUSH b)
         return FALSE;
     if (!obj_get(b, O_BRUSH))
         b = d->brush;
-    MF(d, mf_fill(d, rc, 1, b, PATCOPY));
+    MF(d, mf_fill(d, rc, b));
     RECT r;
     lrect(d, &r, rc->left, rc->top, rc->right, rc->bottom);
     rc_order(&r);
@@ -1051,7 +1057,7 @@ static void tile_rects(struct dc *d, const RECT *rc, int n, const struct brush_f
             fill_brush(d, rc, f, 0xF0, NULL);
         return;
     }
-    if (*gdi_pictures)
+    if (gdi_told(d))
         for (int i = 0; i < n; i++)
             gdi_over(d, &rc[i]);
     begin(d);
@@ -1072,7 +1078,6 @@ static void tile_rects(struct dc *d, const RECT *rc, int n, const struct brush_f
  * invert: every pixel, whatever the brush b */
 static void fill_area(HDC h, struct dc *d, const struct area *a, HBRUSH b, int invert, int program)
 {
-    MF(d, mf_fill(d, a->r, a->n, b, invert ? DSTINVERT : PATCOPY));
     struct brush_fill f;
     struct rgn_walk w;
     if (!invert)
@@ -1105,24 +1110,26 @@ static void fill_area(HDC h, struct dc *d, const struct area *a, HBRUSH b, int i
     area_free(&w.own);
 }
 
-static BOOL fill_region(HDC h, HRGN r, HBRUSH b, int invert, int program)
+static BOOL fill_region(HDC h, HRGN r, HBRUSH b, int op, int program)
 {
     struct dc *d = dc_get(h);
     struct area *a = rgn(r);
     if (!d)
         return FALSE;
-    if (a)
-        fill_area(h, d, a, b, invert, program);
+    if (a) {
+        MF(d, mf_rgn(d, op, r, b, 0, 0));
+        fill_area(h, d, a, b, op == MF_INVERTRGN, program);
+    }
     return TRUE;
 }
-EXPORT_TURN BOOL WINAPI FillRgn(HDC h, HRGN r, HBRUSH b) { GDI_TURN; return fill_region(h, r, b, 0, turn_); }
+EXPORT_TURN BOOL WINAPI FillRgn(HDC h, HRGN r, HBRUSH b) { GDI_TURN; return fill_region(h, r, b, MF_FILLRGN, turn_); }
 EXPORT_TURN BOOL WINAPI PaintRgn(HDC h, HRGN r)
 {
     GDI_TURN;
     struct dc *d = dc_get(h);
-    return d && fill_region(h, r, d->brush, 0, turn_);
+    return d && fill_region(h, r, d->brush, MF_PAINTRGN, turn_);
 }
-EXPORT_TURN BOOL WINAPI InvertRgn(HDC h, HRGN r) { GDI_TURN; return fill_region(h, r, NULL, 1, turn_); }
+EXPORT_TURN BOOL WINAPI InvertRgn(HDC h, HRGN r) { GDI_TURN; return fill_region(h, r, NULL, MF_INVERTRGN, turn_); }
 /* what is less than w from the region's left and right edges or less than
  * hh from its top and bottom ones: all but the pixels with a rectangle of
  * the region that far around them */
@@ -1135,6 +1142,8 @@ EXPORT_TURN BOOL WINAPI FrameRgn(HDC h, HRGN r, HBRUSH b, int w, int hh)
         return FALSE;
     if (!a)
         return TRUE;
+    if (d->mf)
+        mf_rgn(d, MF_FRAMERGN, r, b, w, hh);
     w = iabs(w);
     hh = iabs(hh);
     area_init(&in);

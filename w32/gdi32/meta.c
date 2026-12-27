@@ -3,11 +3,12 @@
  * Recording: CreateEnhMetaFile and CreateMetaFile give a memory DC (on a
  * 1x1 bitmap, reporting the display) with a recorder attached (dc->mf).
  * The drawing and attribute calls of draw.c, curve.c, dib.c and obj.c
- * tell the recorder what they were asked (the MF hook) and then go on
- * as on any DC, so every query on the DC answers as Windows does. The
- * recorder writes enhanced (EMF) or Windows (WMF) records, in logical
- * coordinates as the calls give them; objects selected into the DC are
- * written as creation records the first time.
+ * tell the recorder what they were asked (the MF hook). On an enhanced
+ * metafile's DC they then go on as on any DC, so every query answers as
+ * Windows does; a Windows metafile's has no state at all. The recorder
+ * writes enhanced (EMF) or Windows (WMF) records, in logical coordinates
+ * as the calls give them. Which records and what is in them is Windows
+ * 98's (docs/cleanroom/metafile-dc.md).
  *
  * Playback: a WMF's records are calls on the target DC as they are (its
  * mapping applies). An EMF is fitted into the rectangle PlayEnhMetaFile
@@ -106,7 +107,11 @@ struct mfrec {
     u32 nrec, maxrec;           /* records; the longest (WMF, in words) */
     int bad;                    /* out of memory: CloseMetaFile fails */
     HGDIOBJ *tab;               /* index -> object (EMF indexes from 1) */
+    u32 *sum;                   /* WMF: of a region's contents, when it was written */
     int nobjs, maxobj;
+    HGDIOBJ pen, brush, font;   /* EMF: selected by the records so far; the DC's follow at the next drawing */
+    PALETTEENTRY *colors;       /* EMF: all colours of the palettes, once each */
+    int ncolors;
     RECT bounds;                /* device units, inclusive */
     int have_bounds;
     RECT frame;                 /* .01 mm, from CreateEnhMetaFile */
@@ -216,23 +221,39 @@ static void bound_dev(struct mfrec *m, int x, int y)
     if (x > m->bounds.right) m->bounds.right = x;
     if (y > m->bounds.bottom) m->bounds.bottom = y;
 }
-static void bound(struct dc *d, int x, int y) { bound_dev(d->mf, lpx(d, x), lpy(d, y)); }
-static void bound_rect(struct dc *d, int l, int t, int r, int b)
+/* the same of a rectangle, as far as the clip region reaches */
+static void bound_rect(struct dc *d, const RECT *r)
 {
-    bound(d, l, t);
-    bound(d, r, b);
+    RECT x = { r->left, r->top, r->right + 1, r->bottom + 1 };
+    if (r->right < r->left || r->bottom < r->top || (d->has_clip && !rc_and(&x, &x, &d->clip.box)))
+        return;
+    bound_dev(d->mf, x.left, x.top);
+    bound_dev(d->mf, x.right - 1, x.bottom - 1);
 }
-/* the logical rectangle of points, for EMF's rclBounds */
-static void put_bounds(struct mfrec *m, const POINT *p, int n)
+
+/* A logical rectangle in device units, the right and bottom edges without
+ * the pixels that are not drawn. An empty one is (0, 0)-(-1, -1). */
+static void box_of(struct dc *d, int l, int t, int r, int b, RECT *q)
 {
-    RECT r = { 0, 0, -1, -1 };
-    for (int i = 0; i < n; i++) {
-        if (!i || p[i].x < r.left) r.left = p[i].x;
-        if (!i || p[i].y < r.top) r.top = p[i].y;
-        if (!i || p[i].x > r.right) r.right = p[i].x;
-        if (!i || p[i].y > r.bottom) r.bottom = p[i].y;
+    rc_set(q, lpx(d, l), lpy(d, t), lpx(d, r), lpy(d, b));
+    rc_order(q);
+    q->right--;
+    q->bottom--;
+    if (q->right < q->left || q->bottom < q->top)
+        rc_set(q, 0, 0, -1, -1);
+}
+
+/* the box of points in device units; from: also the current position */
+static void points_box(struct dc *d, const POINT *p, int n, int from, RECT *r)
+{
+    rc_set(r, 0, 0, -1, -1);
+    for (int i = from ? -1 : 0; i < n; i++) {
+        const POINT *q = i < 0 ? &d->cur : p + i;
+        int x = lpx(d, q->x), y = lpy(d, q->y);
+        if (i <= 0 && (i < 0 || !from))
+            rc_set(r, x, y, x, y);
+        rc_set(r, imin(r->left, x), imin(r->top, y), imax(r->right, x), imax(r->bottom, y));
     }
-    put(m, &r, 16);
 }
 
 /* ---------------------------------------------------- simple records */
@@ -290,23 +311,18 @@ static const struct { u16 emf, wmf; u8 n, colors; } ops[] = {
     [MFO_STROKEPATH] = { 64, 0, 0, 0 },
     [MFO_REALIZEPALETTE] = { 52, 0x0035, 0, 0 },
     [MFO_SETMITERLIMIT] = { 58, 0, 1, 0 },      /* the bits of a FLOAT */
+    [MFO_OFFSETWINDOWORG] = { 0, 0x020F, 2, 0 },
+    [MFO_OFFSETVIEWPORTORG] = { 0, 0x0211, 2, 0 },
 };
+
+enum { SYNC_PEN = 1, SYNC_BRUSH = 2, SYNC_FONT = 4, SYNC_ALL = 7 };
+static void mf_sync(struct dc *d, int what);
 
 void mf_op(struct dc *d, int op, int a0, int a1, int a2, int a3, int a4, int a5, int a6, int a7)
 {
     struct mfrec *m = d->mf;
     int a[8] = { a0, a1, a2, a3, a4, a5, a6, a7 }, n = ops[op].n;
-    switch (op) {
-    case MFO_MOVETO: case MFO_LINETO: case MFO_SETPIXEL: case MFO_EXTFLOODFILL:
-        bound(d, a0, a1);
-        if (op == MFO_LINETO)
-            bound(d, d->cur.x, d->cur.y);
-        break;
-    case MFO_RECTANGLE: case MFO_ELLIPSE: case MFO_ROUNDRECT: case MFO_ARC: case MFO_CHORD:
-    case MFO_PIE: case MFO_ARCTO:
-        bound_rect(d, a0, a1, a2, a3);
-        break;
-    }
+    RECT r = { 0, 0, -1, -1 };
     if (m->wmf) {
         u32 f = ops[op].wmf;
         if (!f)
@@ -320,11 +336,46 @@ void mf_op(struct dc *d, int op, int a0, int a1, int a2, int a3, int a4, int a5,
         rec_ints(m, f, w, k);
         return;
     }
+    switch (op) {
+    case MFO_LINETO: case MFO_SETPIXEL:
+        points_box(d, (POINT[]){ { a0, a1 } }, 1, op == MFO_LINETO, &r);
+        bound_rect(d, &r);
+        break;
+    case MFO_RECTANGLE: case MFO_ELLIPSE: case MFO_ROUNDRECT: case MFO_ARC: case MFO_CHORD:
+    case MFO_PIE: case MFO_ARCTO:       /* the record has the last pixels' place, in logical units again */
+        box_of(d, a0, a1, a2, a3, &r);
+        if (r.right < r.left)
+            return;
+        bound_rect(d, &r);
+        a[0] = dpx(d, r.left);
+        a[1] = dpy(d, r.top);
+        a[2] = dpx(d, r.right);
+        a[3] = dpy(d, r.bottom);
+        break;
+    case MFO_FILLPATH: case MFO_STROKEANDFILLPATH: case MFO_STROKEPATH:
+        for (int i = 0; d->path && i < d->path->n; i++) {
+            int x = d->path->p[i].x >> 4, y = d->path->p[i].y >> 4;
+            if (!i)
+                rc_set(&r, x, y, x, y);
+            rc_set(&r, imin(r.left, x), imin(r.top, y), imax(r.right, x), imax(r.bottom, y));
+        }
+        if (d->path && d->path->n) {
+            r.right--;
+            r.bottom--;
+        }
+        break;
+    }
+    if (op == MFO_SAVEDC)
+        mf_sync(d, SYNC_ALL);
+    else if (op == MFO_EXTFLOODFILL)
+        mf_sync(d, SYNC_BRUSH);
+    else if (op == MFO_LINETO || (op >= MFO_RECTANGLE && op <= MFO_ARCTO))
+        mf_sync(d, SYNC_PEN | SYNC_BRUSH);
     if (!ops[op].emf)
         return;
     u32 at = rec_begin(m, ops[op].emf);
     if (op == MFO_FILLPATH || op == MFO_STROKEANDFILLPATH || op == MFO_STROKEPATH)
-        put(m, &m->bounds, 16);                 /* of what is drawn so far */
+        put(m, &r, 16);
     put_ints(m, a, n);
     rec_end(m, at);
 }
@@ -339,10 +390,23 @@ static int stock_index(HGDIOBJ h)
     return -1;
 }
 
+/* a number that changes with a region's contents: a WMF keeps the region as
+ * it was, and one that has changed is written again */
+static u32 rgn_sum(HGDIOBJ h)
+{
+    const struct area *a = rgn(h);
+    const u32 *p = a ? (const u32 *)a->r : NULL;
+    u32 v = 0;
+    for (int i = 0; a && i < a->n * 4; i++)
+        v = (v ^ p[i]) * 16777619 + 1;
+    return v;
+}
+
 static int obj_index(struct mfrec *m, HGDIOBJ h)
 {
+    const u32 v = rgn_sum(h);
     for (int i = 0; i < m->nobjs; i++)
-        if (m->tab[i] == h)
+        if (m->tab[i] == h && m->sum[i] == v)
             return i;
     return -1;
 }
@@ -356,68 +420,143 @@ static int obj_slot(struct mfrec *m, HGDIOBJ h)
         int cap = m->nobjs ? m->nobjs * 2 : 16;
         while (cap <= i)
             cap *= 2;
-        HGDIOBJ *o = mem_alloc((unsigned)cap * sizeof *o);
+        HGDIOBJ *o = mem_alloc((unsigned)cap * (sizeof *o + sizeof *m->sum));
         if (!o) {
             m->bad = 1;
             return -1;
         }
+        u32 *sum = (u32 *)(o + cap);            /* in the same block */
         if (m->tab) {
             memcpy(o, m->tab, (unsigned)m->nobjs * sizeof *o);
+            memcpy(sum, m->sum, (unsigned)m->nobjs * sizeof *sum);
             mem_free(m->tab);
         }
         m->tab = o;
+        m->sum = sum;
         m->nobjs = cap;
     }
     m->tab[i] = h;
+    m->sum[i] = rgn_sum(h);
     if (i + 1 > m->maxobj)
         m->maxobj = i + 1;
     return i;
 }
 
-/* a DIB of a bitmap (or of a DC's rectangle): BITMAPINFO (32 bpp, top
- * row last) followed by the bits; *hdr the size of the BITMAPINFO */
-static u8 *dib_of(HDC src, HBITMAP bm, int x, int y, int w, int h, u32 *size, u32 *hdr)
+/* A DIB of the bitmap bm or, without one, of src's rectangle: a BITMAPINFO,
+ * bottom row first, followed by the bits; *hdr the size of the BITMAPINFO.
+ * It is as deep as the picture; in a WMF all without a palette have 24 bits. */
+static u8 *dib_of(struct mfrec *m, HDC src, HBITMAP bm, int x, int y, int w, int h, u32 *size, u32 *hdr)
 {
-    if (w <= 0 || h <= 0)
+    struct gobj *g = bm ? obj_get(bm, O_BITMAP) : NULL;
+    const struct dc *sd = dc_get(src);
+    const struct surf *from = g ? g->u.bmp : sd ? sd->s : NULL;
+    if (w <= 0 || h <= 0 || !from)
         return NULL;
-    u32 bits = (u32)w * (u32)h * 4;
-    u8 *p = mem_alloc(sizeof(BITMAPINFOHEADER) + bits);
+    const int bpp = m->wmf && from->bpp > 8 ? 24 : from->bpp, colors = bpp <= 8 ? 1 << bpp : 0;
+    const u32 bits = (((u32)w * (u32)bpp + 31) >> 5) * 4 * (u32)h, head = sizeof(BITMAPINFOHEADER) + (u32)colors * 4;
+    u8 *p = mem_alloc(head + bits);
     if (!p)
         return NULL;
-    BITMAPINFOHEADER *bi = (BITMAPINFOHEADER *)p;
-    bi->biSize = sizeof *bi;
-    bi->biWidth = w;
-    bi->biHeight = h;
-    bi->biPlanes = 1;
-    bi->biBitCount = 32;
-    bi->biCompression = BI_RGB;
-    bi->biSizeImage = bits;
-    HDC mem = CreateCompatibleDC(NULL);
+    BITMAPINFO *bi = (BITMAPINFO *)p;
+    bi->bmiHeader.biSize = sizeof bi->bmiHeader;
+    bi->bmiHeader.biWidth = w;
+    bi->bmiHeader.biHeight = h;
+    bi->bmiHeader.biPlanes = 1;
+    bi->bmiHeader.biBitCount = (WORD)bpp;
+    if (bpp == 1 && !from->plain)               /* a mono bitmap: ones are white */
+        memset(&bi->bmiColors[1], 0xFF, 3);
+    else if (colors)
+        memcpy(bi->bmiColors, from->pal_is_screen ? screen_pal : from->pal, (u32)colors * 4);
+    HDC mem = CreateCompatibleDC(NULL), of = src ? NULL : CreateCompatibleDC(NULL);
     void *pix = NULL;
-    HBITMAP sec = CreateDIBSection(mem, (BITMAPINFO *)bi, DIB_RGB_COLORS, &pix, NULL, 0);
-    if (!sec || !pix) {
-        DeleteDC(mem);
+    HBITMAP sec = CreateDIBSection(mem, bi, DIB_RGB_COLORS, &pix, NULL, 0);
+    if (sec && pix) {
+        SelectObject(mem, sec);
+        if (!src)
+            SelectObject(of, bm);
+        BitBlt(mem, 0, 0, w, h, src ? src : of, x, y, SRCCOPY);
+        GdiFlush();
+        memcpy(p + head, pix, bits);
+    } else {
         mem_free(p);
-        return NULL;
+        p = NULL;
     }
-    HGDIOBJ old = SelectObject(mem, sec);
-    if (src)
-        BitBlt(mem, 0, 0, w, h, src, x, y, SRCCOPY);
-    else {
-        HDC m2 = CreateCompatibleDC(NULL);
-        HGDIOBJ o2 = SelectObject(m2, bm);
-        BitBlt(mem, 0, 0, w, h, m2, 0, 0, SRCCOPY);
-        SelectObject(m2, o2);
-        DeleteDC(m2);
-    }
-    GdiFlush();
-    memcpy(p + sizeof *bi, pix, bits);
-    SelectObject(mem, old);
-    DeleteObject(sec);
     DeleteDC(mem);
-    *size = sizeof *bi + bits;
-    *hdr = sizeof *bi;
+    if (of)
+        DeleteDC(of);
+    if (sec)
+        DeleteObject(sec);
+    *size = head + bits;
+    *hdr = head;
     return p;
+}
+
+/* a region in a WMF: 11 words, then for each band of rectangles the count
+ * of its edges, its top and bottom, the edges, the count again; the size
+ * covers 8 bytes more */
+static void put_region(struct mfrec *m, HGDIOBJ h, const struct area *a)
+{
+    int bands = 0, most = 0, bytes = 22 + 8;
+    for (int i = 0, k; i < a->n; i += k, bands++) {
+        for (k = 1; i + k < a->n && a->r[i + k].top == a->r[i].top; k++)
+            ;
+        most = imax(most, 2 * k);
+        bytes += 8 + 4 * k;
+    }
+    u32 at = rec_begin(m, 0x06FF);
+    PUT(m, 0, 6, (int)(u32)h, 0, bytes, bands, most, a->box.left, a->box.top, a->box.right, a->box.bottom);
+    for (int i = 0, k; i < a->n; i += k) {
+        for (k = 1; i + k < a->n && a->r[i + k].top == a->r[i].top; k++)
+            ;
+        PUT(m, 2 * k, a->r[i].top, a->r[i].bottom);
+        for (int j = i; j < i + k; j++)
+            PUT(m, a->r[j].left, a->r[j].right);
+        PUT(m, 2 * k);
+    }
+    PUT(m, 0, 0, 0, 0);
+    rec_end(m, at);
+}
+
+/* the colours of a palette are in the end record of an EMF, each once */
+static void add_colors(struct mfrec *m, const PALETTEENTRY *e, int n)
+{
+    PALETTEENTRY *all = n ? mem_alloc_raw((unsigned)(m->ncolors + n) * sizeof *all) : NULL;
+    if (!all)
+        return;
+    int k = m->ncolors;
+    if (k)
+        memcpy(all, m->colors, (unsigned)k * sizeof *all);
+    mem_free(m->colors);
+    m->colors = all;
+    for (int i = 0; i < n; i++) {
+        PALETTEENTRY c = e[i];
+        int j = 0;
+        c.peFlags = 0;
+        while (j < k && memcmp(&all[j], &c, sizeof c))
+            j++;
+        if (j == k)
+            all[k++] = c;
+    }
+    m->ncolors = k;
+}
+
+static void put_palette(struct mfrec *m, HGDIOBJ h, int i)
+{
+    UINT n = GetPaletteEntries(h, 0, 0, NULL);
+    struct { WORD version, n; PALETTEENTRY e[1]; } *lp = mem_alloc(4 + n * 4);
+    if (!lp)
+        return;
+    lp->version = 0x300;
+    lp->n = (WORD)n;
+    GetPaletteEntries(h, 0, n, lp->e);
+    u32 at = rec_begin(m, m->wmf ? 0x00F7 : 49);
+    if (!m->wmf) {
+        PUT(m, i);
+        add_colors(m, lp->e, (int)n);
+    }
+    put(m, lp, 4 + n * 4);
+    rec_end(m, at);
+    mem_free(lp);
 }
 
 /* the creation record of an object; its index, or -1 */
@@ -427,17 +566,21 @@ static int obj_record(struct mfrec *m, HGDIOBJ h)
     if (!g)
         return -1;
     int type = g->type;
-    if (type != O_PEN && type != O_BRUSH && type != O_FONT)
+    if (type != O_PEN && type != O_BRUSH && type != O_FONT && type != O_PAL && (type != O_RGN || !m->wmf))
         return -1;
     int i = obj_slot(m, h);
     if (i < 0)
         return -1;
     u32 at;
-    if (type == O_PEN) {
+    if (type == O_RGN)
+        put_region(m, h, g->u.rgn);
+    else if (type == O_PAL)
+        put_palette(m, h, i);
+    else if (type == O_PEN) {
         LOGPEN lp = { 0 };
         GetObjectA(h, sizeof lp, &lp);
         if (m->wmf)
-            RECORD(m, 0x02FA, (int)lp.lopnStyle, lp.lopnWidth.x, lp.lopnWidth.y, WORDS(lp.lopnColor));
+            RECORD(m, 0x02FA, (int)lp.lopnStyle, lp.lopnWidth.x, lp.lopnWidth.y, WORDS(lp.lopnColor), 0);
         else
             RECORD(m, 38, i, (int)lp.lopnStyle, lp.lopnWidth.x, lp.lopnWidth.y, (int)lp.lopnColor);
     } else if (type == O_BRUSH) {
@@ -456,15 +599,16 @@ static int obj_record(struct mfrec *m, HGDIOBJ h)
                 hdr = own->hdr;
                 use = own->use;
             } else
-                dib = dib_of(NULL, pat, 0, 0, bm.bmWidth, bm.bmHeight, &size, &hdr);
+                dib = dib_of(m, NULL, pat, 0, 0, bm.bmWidth, bm.bmHeight, &size, &hdr);
             if (own || dib) {
                 const u8 *from = own ? own->data : dib;
                 if (m->wmf) {
                     at = rec_begin(m, 0x0142);
-                    PUT(m, BS_DIBPATTERN, (int)use);
+                    PUT(m, own ? BS_DIBPATTERN : BS_PATTERN, (int)use);
                 } else {
-                    at = rec_begin(m, 94);
-                    PUT(m, i, (int)use, 32, (int)hdr, (int)(32 + hdr), (int)(size - hdr));
+                    const int mono = !own && bm.bmBitsPixel == 1;       /* its colours are the DC's */
+                    at = rec_begin(m, mono ? 93 : 94);
+                    PUT(m, i, mono ? 2 : (int)use, 32, (int)hdr, (int)(32 + hdr), (int)(size - hdr));
                 }
                 put(m, from, size);
                 mem_free(dib);
@@ -488,149 +632,177 @@ static int obj_record(struct mfrec *m, HGDIOBJ h)
             at = rec_begin(m, 0x02FB);
             PUT(m, lf.lfHeight, lf.lfWidth, lf.lfEscapement, lf.lfOrientation, lf.lfWeight);
             put(m, &lf.lfItalic, 8);
-            put(m, lf.lfFaceName, 32);
+            put(m, lf.lfFaceName, ((u32)strlen(lf.lfFaceName) / 2 + 1) * 2);
+            PUT(m, 0);
         } else {
+            struct { LOGFONTW lf; BYTE rest[228]; } w;          /* an EXTLOGFONTW */
+            memset(&w, 0, sizeof w);
+            memcpy(&w.lf, &lf, 28);             /* the same up to the face */
+            MultiByteToWideChar(CP_ACP, 0, lf.lfFaceName, -1, w.lf.lfFaceName, 32);
+            w.lf.lfFaceName[31] = 0;
             at = rec_begin(m, 82);
             PUT(m, i);
-            put(m, &lf, 28);                    /* LOGFONTW: the same up to the face */
-            WCHAR face[32];
-            memset(face, 0, sizeof face);
-            MultiByteToWideChar(CP_ACP, 0, lf.lfFaceName, -1, face, 32);
-            face[31] = 0;
-            put(m, face, 64);
+            put(m, &w, sizeof w);
         }
         rec_end(m, at);
     }
     return i;
 }
 
+/* the number of an object in the records; -1: it cannot be written */
+static int obj_number(struct mfrec *m, HGDIOBJ h)
+{
+    int s = m->wmf ? -1 : stock_index(h);
+    if (s >= 0)
+        return s | (int)0x80000000;
+    s = obj_index(m, h);
+    return s >= 0 ? s : obj_record(m, h);
+}
+
+static void rec_select(struct mfrec *m, u32 type, HGDIOBJ h)
+{
+    int i = obj_number(m, h);
+    if (i != -1)
+        RECORD(m, type, i);
+}
+
+/* An enhanced metafile gets a pen, a brush or a font when something is
+ * drawn with it: mf_sync. */
 void mf_select(struct dc *d, HGDIOBJ h)
 {
     struct mfrec *m = d->mf;
     struct gobj *g = obj_get(h, 0);
-    if (!g || (g->type != O_PEN && g->type != O_BRUSH && g->type != O_FONT))
+    if (g->type == O_PAL)
+        rec_select(m, m->wmf ? 0x0234 : 48, h);
+    else if (m->wmf)
+        rec_select(m, 0x012D, h);
+}
+
+static void mf_sync(struct dc *d, int what)
+{
+    struct mfrec *m = d->mf;
+    if (m->wmf)
         return;
-    int s = m->wmf ? -1 : stock_index(h), i = s >= 0 ? s : obj_index(m, h);
-    if (i < 0)
-        i = obj_record(m, h);
-    if (i >= 0)
-        RECORD(m, m->wmf ? 0x012D : 37, s >= 0 ? i | (int)0x80000000 : i);
+    if (what & SYNC_PEN && m->pen != d->pen)
+        rec_select(m, 37, m->pen = d->pen);
+    if (what & SYNC_BRUSH && m->brush != d->brush)
+        rec_select(m, 37, m->brush = d->brush);
+    if (what & SYNC_FONT && m->font != d->font)
+        rec_select(m, 37, m->font = d->font);
+}
+
+void mf_restored(struct dc *d)
+{
+    d->mf->pen = d->pen;                /* SaveDC wrote them all */
+    d->mf->brush = d->brush;
+    d->mf->font = d->font;
 }
 
 /* an object the program deletes leaves the recorders that wrote it */
 void mf_deleted(HGDIOBJ h)
 {
+    int type = obj_get(h, 0)->type;
     for (struct mfrec *m = mf_recorders; m; m = m->next) {
+        struct dc *d = dc_get(m->hdc);
         int i = obj_index(m, h);
-        if (i < 0)
-            continue;
-        RECORD(m, m->wmf ? 0x01F0 : 40, i);
-        m->tab[i] = NULL;
+        if (i >= 0) {
+            mf_sync(d, SYNC_ALL);
+            RECORD(m, m->wmf ? 0x01F0 : 40, i);
+            m->tab[i] = NULL;
+            if (type == O_PEN)          /* selected once more before the next drawing */
+                m->pen = NULL;
+            else if (type == O_BRUSH)
+                m->brush = NULL;
+            else if (type == O_FONT)
+                m->font = NULL;
+        }
+        for (int k = 0; type == O_RGN && k < m->nobjs; k++)
+            if (m->tab[k] == h)
+                m->tab[k] = (HGDIOBJ)INVALID_HANDLE_VALUE;      /* an older shape of it stays in the file */
     }
 }
 
 /* ----------------------------------------------------------- polygons */
 
-/* a cubic Bezier flattened to points (for WMF, which has no curves) */
-static int bezier_flat(const POINT *p, int n, POINT start, POINT *out, int max)
+/* points as an EMF has them: 16 bits each if they fit */
+static int points_small(const POINT *p, int n)
 {
-    int k = 0;
-    POINT cur = start;
-    for (int i = 0; i + 2 < n && k + 8 < max; i += 3) {
-        for (int s = 1; s <= 8; s++) {
-            double t = s / 8.0, u = 1 - t;
-            double x = u * u * u * cur.x + 3 * u * u * t * p[i].x + 3 * u * t * t * p[i + 1].x + t * t * t * p[i + 2].x;
-            double y = u * u * u * cur.y + 3 * u * u * t * p[i].y + 3 * u * t * t * p[i + 1].y + t * t * t * p[i + 2].y;
-            out[k].x = (int)(x + (x < 0 ? -0.5 : 0.5));
-            out[k].y = (int)(y + (y < 0 ? -0.5 : 0.5));
-            k++;
-        }
-        cur = p[i + 2];
-    }
-    return k;
+    for (int i = 0; i < n; i++)
+        if (p[i].x != (short)p[i].x || p[i].y != (short)p[i].y)
+            return 0;
+    return 1;
 }
-
-static void wmf_points(struct mfrec *m, u32 f, const POINT *p, int n)
+static void put_emf_points(struct mfrec *m, const POINT *p, int n, int small)
 {
-    u32 at = rec_begin(m, f);
-    PUT(m, n);
-    put_points(m, p, n);
-    rec_end(m, at);
+    if (!small)
+        put_points(m, p, n);
+    for (int i = 0; small && i < n; i++)
+        PUT(m, (int)((u32)(u16)p[i].x | (u32)p[i].y << 16));
 }
+enum { SMALL_POINTS = 83 };             /* from a record's type to the one with 16 bits */
 
 void mf_poly(struct dc *d, int op, const POINT *p, int n)
 {
     struct mfrec *m = d->mf;
     if (n <= 0 || !p)
         return;
-    for (int i = 0; i < n; i++)
-        bound(d, p[i].x, p[i].y);
-    if (op == MFO_POLYLINETO || op == MFO_POLYBEZIERTO)
-        bound(d, d->cur.x, d->cur.y);
-    if (!m->wmf) {
-        static const u16 t[] = { [MFO_POLYLINE] = 4, [MFO_POLYGON] = 3, [MFO_POLYLINETO] = 6,
-                                 [MFO_POLYBEZIER] = 2, [MFO_POLYBEZIERTO] = 5 };
-        u32 at = rec_begin(m, t[op]);
-        put_bounds(m, p, n);
+    if (m->wmf) {                       /* lines and polygons are all it knows */
+        u32 at = rec_begin(m, op == MFO_POLYGON ? 0x0324 : 0x0325);
         PUT(m, n);
         put_points(m, p, n);
         rec_end(m, at);
         return;
     }
-    if (op == MFO_POLYLINE || op == MFO_POLYGON) {
-        wmf_points(m, op == MFO_POLYGON ? 0x0324 : 0x0325, p, n);
-        return;
-    }
-    /* the To forms and curves: a polyline from the current position, then
-     * the position moves to the end */
-    POINT *q = mem_alloc_raw((unsigned)(n * 8 + 2) * sizeof *q);
-    if (!q)
-        return;
-    int k = 1;
-    q[0] = d->cur;
-    if (op == MFO_POLYBEZIER) {
-        q[0] = p[0];
-        k += bezier_flat(p + 1, n - 1, p[0], q + 1, n * 8);
-    } else if (op == MFO_POLYBEZIERTO)
-        k += bezier_flat(p, n, d->cur, q + 1, n * 8);
-    else {
-        memcpy(q + 1, p, (unsigned)n * sizeof *q);
-        k += n;
-    }
-    wmf_points(m, 0x0325, q, k);
-    if (op != MFO_POLYBEZIER)
-        RECORD(m, 0x0214, q[k - 1].y, q[k - 1].x);
-    mem_free(q);
+    static const u16 t[] = { [MFO_POLYLINE] = 4, [MFO_POLYGON] = 3, [MFO_POLYLINETO] = 6,
+                             [MFO_POLYBEZIER] = 2, [MFO_POLYBEZIERTO] = 5 };
+    const int small = points_small(p, n);
+    RECT r;
+    points_box(d, p, n, op == MFO_POLYLINETO || op == MFO_POLYBEZIERTO, &r);
+    bound_rect(d, &r);
+    mf_sync(d, SYNC_PEN | SYNC_BRUSH);
+    u32 at = rec_begin(m, t[op] + (small ? SMALL_POINTS : 0));
+    put(m, &r, 16);
+    PUT(m, n);
+    put_emf_points(m, p, n, small);
+    rec_end(m, at);
 }
 
+/* An open polygon of several gets its first point once more at its end. */
 void mf_polypoly(struct dc *d, int polygon, const POINT *p, const int *counts, int npoly)
 {
     struct mfrec *m = d->mf;
-    int total = 0;
-    for (int i = 0; i < npoly; i++)
-        total += counts[i];
+    int total = 0, more = 0;
+    for (int i = 0; i < npoly; total += counts[i++])
+        if (polygon && counts[i] > 0 && memcmp(p + total, p + total + counts[i] - 1, sizeof *p))
+            more++;
     if (npoly <= 0 || total <= 0)
         return;
-    for (int i = 0; i < total; i++)
-        bound(d, p[i].x, p[i].y);
-    if (!m->wmf) {
-        u32 at = rec_begin(m, polygon ? 8 : 7);
-        put_bounds(m, p, total);
-        PUT(m, npoly, total);
-        put_ints(m, counts, npoly);
-        put_points(m, p, total);
-        rec_end(m, at);
-        return;
+    const int small = points_small(p, total);
+    u32 at;
+    if (m->wmf) {
+        at = rec_begin(m, 0x0538);
+        PUT(m, npoly);
+    } else {
+        RECT r;
+        points_box(d, p, total, 0, &r);
+        bound_rect(d, &r);
+        mf_sync(d, SYNC_PEN | SYNC_BRUSH);
+        at = rec_begin(m, (polygon ? 8 : 7) + (small ? SMALL_POINTS : 0));
+        put(m, &r, 16);
+        PUT(m, npoly, total + more);
     }
-    if (!polygon) {
-        for (int i = 0, k = 0; i < npoly; k += counts[i++])
-            wmf_points(m, 0x0325, p + k, counts[i]);
-        return;
+    for (int pass = 0; pass < 2; pass++) {
+        const POINT *q = p;
+        for (int i = 0; i < npoly; q += counts[i++]) {
+            int open = polygon && counts[i] > 0 && memcmp(q, q + counts[i] - 1, sizeof *q) != 0;
+            if (!pass)
+                PUT(m, counts[i] + open);
+            else {
+                put_emf_points(m, q, counts[i], small && !m->wmf);
+                put_emf_points(m, q, open, small && !m->wmf);
+            }
+        }
     }
-    u32 at = rec_begin(m, 0x0538);
-    PUT(m, npoly);
-    put_ints(m, counts, npoly);
-    put_points(m, p, total);
     rec_end(m, at);
 }
 
@@ -639,10 +811,12 @@ void mf_polydraw(struct dc *d, const POINT *p, const BYTE *t, int n)
     struct mfrec *m = d->mf;
     if (m->wmf || n <= 0)
         return;
-    for (int i = 0; i < n; i++)
-        bound(d, p[i].x, p[i].y);
+    RECT r;
+    points_box(d, p, n, 0, &r);
+    bound_rect(d, &r);
+    mf_sync(d, SYNC_PEN | SYNC_BRUSH);
     u32 at = rec_begin(m, 56);
-    put_bounds(m, p, n);
+    put(m, &r, 16);
     PUT(m, n);
     put_points(m, p, n);
     put(m, t, (u32)n);
@@ -651,49 +825,59 @@ void mf_polydraw(struct dc *d, const POINT *p, const BYTE *t, int n)
 
 /* --------------------------------------------------------------- text */
 
-void mf_text(struct dc *d, HDC h, int x, int y, UINT opt, const RECT *rc, const char *s, UINT n, const INT *dx)
+/* A WMF has the text as it was given. An EMF has it in Unicode with every
+ * step, and its box is where it would be if the point were its top left
+ * corner, whatever the alignment. */
+void mf_text(struct dc *d, int x, int y, UINT opt, const RECT *rc, const char *s, UINT n, const INT *dx)
 {
     struct mfrec *m = d->mf;
-    INT *w = mem_alloc((n ? n : 1) * sizeof *w);
-    if (!w)
-        return;
-    RECT box;
-    const int here = d->align & TA_UPDATECP;
-    text_steps(d, here ? d->cur.x : x, here ? d->cur.y : y, s, n, dx, w, &box);
-    bound_dev(m, box.left, box.top);
-    bound_dev(m, box.right, box.bottom);
-    const int withrc = rc && (opt & (ETO_OPAQUE | ETO_CLIPPED));
-    if (withrc)
-        bound_rect(d, rc->left, rc->top, rc->right, rc->bottom);
+    const int plain = (opt & MF_TEXTOUT) != 0, withrc = rc && (opt & (ETO_OPAQUE | ETO_CLIPPED));
+    u32 at;
+    opt &= ~MF_TEXTOUT;
     if (m->wmf) {
-        u32 at = rec_begin(m, 0x0A32);
-        PUT(m, y, x, (int)n, (int)(withrc ? opt : opt & ~(ETO_OPAQUE | ETO_CLIPPED)));
+        at = rec_begin(m, plain ? 0x0521 : 0x0A32);
+        if (plain)
+            PUT(m, (int)n);
+        else
+            PUT(m, y, x, (int)n, (int)(withrc ? opt : opt & ~(ETO_OPAQUE | ETO_CLIPPED)));
         if (withrc)
             put_ints(m, (const int *)rc, 4);
         put(m, s, n);
         put(m, "", n & 1);
-        put_ints(m, w, (int)n);
+        if (plain)
+            PUT(m, y, x);
+        else if (dx)
+            put_ints(m, dx, (int)n);
         rec_end(m, at);
-        mem_free(w);
         return;
     }
-    u32 at = rec_begin(m, 83);                  /* EMR_EXTTEXTOUTA */
+    INT *w = mem_alloc((n + 1) * (sizeof *w + sizeof(WCHAR)));
+    if (!w)
+        return;
+    WCHAR *wide = (WCHAR *)(w + n + 1);
+    SIZE cell;
+    text_steps(d, s, n, dx, w, &cell);
+    if (n)
+        MultiByteToWideChar(CP_ACP, 0, s, (int)n, wide, (int)n);
+    RECT box = { 0, 0, -1, -1 };
+    if (n && cell.cx > 0) {
+        int X = lpx(d, x), Y = lpy(d, y);
+        rc_set(&box, X, Y, X + (int)cell.cx - 1, Y + (int)cell.cy - 1);
+        bound_rect(d, &box);
+    }
+    mf_sync(d, SYNC_BRUSH | SYNC_FONT);
+    at = rec_begin(m, 84);                      /* EMR_EXTTEXTOUTW */
     put(m, &box, 16);
-    PUT(m, GM_COMPATIBLE);
-    /* exScale, eyScale: .01 mm per device unit */
-    float sx = (float)(GetDeviceCaps(h, HORZSIZE) * 100.0 / GetDeviceCaps(h, HORZRES));
-    float sy = (float)(GetDeviceCaps(h, VERTSIZE) * 100.0 / GetDeviceCaps(h, VERTRES));
-    put(m, &sx, 4);
-    put(m, &sy, 4);
-    u32 strpad = (n + 3) & ~3u;
+    /* exScale, eyScale: .01 mm per device unit, both of the width */
+    float scale = (float)(GetDeviceCaps(m->hdc, HORZSIZE) * 100.0 / GetDeviceCaps(m->hdc, HORZRES));
+    u32 bits;
+    memcpy(&bits, &scale, sizeof bits);
+    PUT(m, GM_COMPATIBLE, (int)bits, (int)bits);
     PUT(m, x, y, (int)n, 76, (int)opt);         /* 76, offString: after the fixed part */
-    RECT r = { 0, 0, -1, -1 };
-    if (rc)
-        r = *rc;
-    put(m, &r, 16);
-    PUT(m, (int)(76 + strpad));                 /* offDx */
-    put(m, s, n);
-    put(m, "\0\0\0", strpad - n);
+    static const RECT none;
+    put(m, withrc ? rc : &none, 16);
+    PUT(m, (int)(76 + (n + (n & 1)) * 2));      /* offDx */
+    put(m, wide, (n + (n & 1)) * 2);
     put(m, w, n * 4);
     rec_end(m, at);
     mem_free(w);
@@ -702,44 +886,67 @@ void mf_text(struct dc *d, HDC h, int x, int y, UINT opt, const RECT *rc, const 
 void mf_comment(struct dc *d, UINT n, const BYTE *p)
 {
     struct mfrec *m = d->mf;
-    if (m->wmf)
-        return;
     u32 at = rec_begin(m, 70);
     PUT(m, (int)n);
     put(m, p, n);
     rec_end(m, at);
 }
 
-/* ------------------------------------------------------------ bitmaps */
-
-/* BitBlt, StretchBlt and PatBlt (hs NULL): the source rectangle as a DIB */
-void mf_blt(struct dc *d, int x, int y, int w, int h, HDC hs, int sx, int sy, int sw, int sh, DWORD rop, int stretch)
+void mf_escape(struct dc *d, int code, int n, const void *in)
 {
     struct mfrec *m = d->mf;
-    bound_rect(d, x, y, x + w, y + h);
+    if (n < 0 || !in)
+        n = 0;
+    u32 at = rec_begin(m, 0x0626);
+    PUT(m, code, n);
+    put(m, in, (u32)n);
+    rec_end(m, at);
+}
+
+/* ------------------------------------------------------------ bitmaps */
+
+/* BitBlt, StretchBlt and PatBlt: the source rectangle as a DIB of its own,
+ * so the place in it is (0, 0). Windows 98 has the whole bitmap in a WMF
+ * and counts the rows from the wrong end when it plays a part of it. */
+void mf_blt(struct dc *d, int x, int y, int w, int h, HDC hs, int sx, int sy, int sw, int sh, DWORD rop, int how)
+{
+    struct mfrec *m = d->mf;
     u32 size = 0, hdr = 0;
-    u8 *dib = hs ? dib_of(hs, NULL, sx, sy, iabs(sw), iabs(sh), &size, &hdr) : NULL;
+    const u32 code = rop >> 16 & 0xFF;
+    if ((code >> 2 & 0x33) == (code & 0x33))            /* the source does not count */
+        hs = NULL;
+    u8 *dib = hs ? dib_of(m, hs, NULL, sx, sy, iabs(sw), iabs(sh), &size, &hdr) : NULL;
     if (m->wmf) {
-        if (!dib) {
+        if (how == MF_PATBLT) {
             RECORD(m, 0x061D, WORDS(rop), h, w, y, x);
             return;
         }
-        u32 at = rec_begin(m, 0x0B41);          /* META_DIBSTRETCHBLT */
-        PUT(m, WORDS(rop), iabs(sh), iabs(sw), 0, 0, h, w, y, x);
+        if (!dib) {
+            RECORD(m, 0x0940, WORDS(rop), 0, 0, 0, h, w, y, x);
+            return;
+        }
+        u32 at = rec_begin(m, how == MF_STRETCHBLT ? 0x0B41 : 0x0940);
+        PUT(m, WORDS(rop));
+        if (how == MF_STRETCHBLT)
+            PUT(m, iabs(sh), iabs(sw));
+        PUT(m, 0, 0, h, w, y, x);
         put(m, dib, size);
         rec_end(m, at);
         mem_free(dib);
         return;
     }
-    u32 at = rec_begin(m, stretch ? 77 : 76);
-    PUT(m, x, y, x + w - 1, y + h - 1, x, y, w, h, (int)rop, 0, 0);     /* xSrc, ySrc: the DIB is the rectangle */
-    float xf[6] = { 1, 0, 0, 1, 0, 0 };
+    RECT r;
+    box_of(d, x, y, x + w, y + h, &r);
+    bound_rect(d, &r);
+    mf_sync(d, SYNC_BRUSH);
+    u32 at = rec_begin(m, 77);                  /* STRETCHBLT, also for the others */
+    put(m, &r, 16);
+    PUT(m, x, y, w, h, (int)rop, 0, 0);
+    static const float xf[6] = { 1, 0, 0, 1, 0, 0 };
     put(m, xf, 24);
-    PUT(m, hs ? (int)GetBkColor(hs) : 0, DIB_RGB_COLORS);
-    const int fixed = dib ? stretch ? 108 : 100 : 0;    /* size and hdr are 0 without a DIB */
-    PUT(m, fixed, (int)hdr, fixed + (int)hdr, (int)(size - hdr));
-    if (stretch)
-        PUT(m, iabs(sw), iabs(sh));
+    PUT(m, dib ? (int)GetBkColor(hs) : 0, DIB_RGB_COLORS);
+    const int fixed = dib ? 108 : 0;            /* size and hdr are 0 without a DIB */
+    PUT(m, fixed, (int)hdr, fixed + (int)hdr, (int)(size - hdr), dib ? iabs(sw) : 0, dib ? iabs(sh) : 0);
     put(m, dib, size);
     rec_end(m, at);
     mem_free(dib);
@@ -771,44 +978,116 @@ void mf_stretchdib(struct dc *d, int x, int y, int w, int h, int sx, int sy, int
     struct mfrec *m = d->mf;
     if (!bi || !bits)
         return;
-    bound_rect(d, x, y, x + w, y + h);
     u32 hdr, nbits;
     dib_sizes(bi, usage, &hdr, &nbits);
+    RECT r;
+    box_of(d, x, y, x + w, y + h, &r);
+    if (!m->wmf) {
+        bound_rect(d, &r);
+        mf_sync(d, SYNC_BRUSH);
+    }
     u32 at = rec_begin(m, m->wmf ? 0x0F43 : 81);
     if (m->wmf)
         PUT(m, WORDS(rop), (int)usage, sh, sw, sy, sx, h, w, y, x);
-    else
-        PUT(m, x, y, x + w - 1, y + h - 1, x, y, sx, sy, sw, sh, 80, (int)hdr, (int)(80 + hdr), (int)nbits, (int)usage,
-            (int)rop, w, h);
+    else {
+        put(m, &r, 16);
+        PUT(m, x, y, sx, sy, sw, sh, 80, (int)hdr, (int)(80 + hdr), (int)nbits, (int)usage, (int)rop, w, h);
+    }
     put(m, bi, hdr);
     put(m, bits, nbits);
     rec_end(m, at);
 }
 
-/* FillRect, and region fills: the rectangles in a brush, as PatBlt */
-void mf_fill(struct dc *d, const RECT *rc, int n, HBRUSH b, DWORD rop)
+/* SetDIBitsToDevice in a WMF: only the scan lines that were given */
+void mf_dibtodev(struct dc *d, int x, int y, int w, int h, int sx, int sy, UINT start, UINT lines,
+                 const void *bits, const BITMAPINFO *bi, UINT usage)
+{
+    struct mfrec *m = d->mf;
+    u32 hdr, nbits;
+    dib_sizes(bi, usage, &hdr, &nbits);
+    if (bi->bmiHeader.biSize >= sizeof(BITMAPINFOHEADER) && bi->bmiHeader.biHeight)
+        nbits = imin((int)lines, iabs(bi->bmiHeader.biHeight)) * (nbits / (u32)iabs(bi->bmiHeader.biHeight));
+    u32 at = rec_begin(m, 0x0D33);
+    PUT(m, (int)usage, (int)lines, (int)start, sy, sx, h, w, y, x);
+    put(m, bi, hdr);
+    put(m, bits, nbits);
+    rec_end(m, at);
+}
+
+/* USER32's FillRect: a PatBlt in brush b */
+void mf_fill(struct dc *d, const RECT *rc, HBRUSH b)
 {
     HGDIOBJ old = d->brush;
-    if (b && b != old)
+    if (d->mf->wmf && b != old)
         mf_select(d, b);
-    for (int i = 0; i < n; i++)
-        mf_blt(d, rc[i].left, rc[i].top, rc[i].right - rc[i].left, rc[i].bottom - rc[i].top, NULL, 0, 0, 0, 0, rop, 0);
-    if (b && b != old)
+    d->brush = b;                       /* an EMF goes on with it, until something is drawn in the DC's */
+    mf_blt(d, rc->left, rc->top, rc->right - rc->left, rc->bottom - rc->top, NULL, 0, 0, 0, 0, PATCOPY, MF_PATBLT);
+    d->brush = old;
+    if (d->mf->wmf && b != old)
         mf_select(d, old);
+}
+
+/* a region's rectangles as GetRegionData has them; mem_free them */
+static u8 *rgn_data(HRGN r, u32 *n)
+{
+    *n = r ? GetRegionData(r, 0, NULL) : 0;
+    u8 *data = *n ? mem_alloc(*n) : NULL;
+    if (data && !GetRegionData(r, *n, (RGNDATA *)data)) {
+        mem_free(data);
+        data = NULL;
+    }
+    return data;
+}
+
+/* FillRgn, FrameRgn, InvertRgn, PaintRgn: op is the EMF record's type */
+void mf_rgn(struct dc *d, int op, HRGN g, HBRUSH b, int w, int h)
+{
+    struct mfrec *m = d->mf;
+    if (m->wmf) {
+        int i = obj_number(m, g);
+        if (op == MF_FILLRGN)
+            RECORD(m, 0x0228, i, obj_number(m, b));
+        else if (op != MF_FRAMERGN)
+            RECORD(m, op == MF_INVERTRGN ? 0x012A : 0x012B, i);
+        return;
+    }
+    u32 n;
+    u8 *data = rgn_data(g, &n);
+    if (!data)
+        return;
+    const RECT *in = &rgn(g)->box;
+    RECT r;
+    box_of(d, in->left, in->top, in->right, in->bottom, &r);
+    if (op == MF_FRAMERGN && r.right >= r.left)         /* w on every side */
+        rc_set(&r, r.left - w, r.top - w, r.right + w, r.bottom + w);
+    bound_rect(d, &r);
+    if (op == MF_PAINTRGN)
+        mf_sync(d, SYNC_BRUSH);
+    const int brush = op <= MF_FRAMERGN ? obj_number(m, b) : 0;
+    u32 at = rec_begin(m, (u32)op);
+    put(m, &r, 16);
+    PUT(m, (int)n);
+    if (op <= MF_FRAMERGN)
+        PUT(m, brush);
+    if (op == MF_FRAMERGN)
+        PUT(m, w, h);
+    put(m, data, n);
+    rec_end(m, at);
+    mem_free(data);
 }
 
 /* an EMF's clipping region (device units) */
 void mf_cliprgn(struct dc *d, HRGN r, int mode)
 {
     struct mfrec *m = d->mf;
-    if (m->wmf)
-        return;
-    DWORD n = r ? GetRegionData(r, 0, NULL) : 0;
-    u8 *data = n ? mem_alloc(n) : NULL;
-    if (n && (!data || !GetRegionData(r, n, (RGNDATA *)data))) {
-        mem_free(data);
+    if (m->wmf) {
+        rec_select(m, 0x012D, r);
         return;
     }
+    u32 n;
+    u8 *data = rgn_data(r, &n);
+    if (n && !data)
+        return;
     u32 at = rec_begin(m, 75);
     PUT(m, (int)n, mode);
     put(m, data, n);
@@ -887,6 +1166,9 @@ static HDC rec_new(int wmf, HDC ref, const char *file, const RECT *frame, const 
     }
     struct dc *d = dc_get(h);
     d->mf = m;
+    m->pen = d->pen;
+    m->brush = d->brush;
+    m->font = d->font;
     d->rec = wmf ? REC_WMF : REC_EMF;
     RECT all;
     rc_set(&all, 0, 0, screen.w, screen.h);
@@ -915,6 +1197,7 @@ static void rec_free(struct mfrec *m)
         CloseHandle(m->out);
     mem_free(m->buf);
     mem_free(m->tab);
+    mem_free(m->colors);
     mem_free(m);
 }
 
@@ -1022,7 +1305,6 @@ EXPORT HDC WINAPI CreateMetaFileW(LPCWSTR file)
 static HANDLE rec_close(struct mfrec *m, DWORD last)
 {
     HANDLE h = NULL, out = m->out;
-    DeleteDC(m->hdc);
     if (!m->bad) {
         m->out = NULL;
         if (!m->file[0] || fill_file(out, m->buf, m->len)) {
@@ -1032,6 +1314,7 @@ static HANDLE rec_close(struct mfrec *m, DWORD last)
             in_file(h, file);
         }
     }
+    DeleteDC(m->hdc);                   /* after the new handle, which so is another one */
     rec_free(m);
     if (h)
         SetLastError(last);
@@ -1044,7 +1327,11 @@ EXPORT HENHMETAFILE WINAPI CloseEnhMetaFile(HDC h)
     struct mfrec *m = rec_take(h, 0);
     if (!m)
         return NULL;
-    RECORD(m, 14, 0, 16, 20);                   /* EMR_EOF */
+    u32 at = rec_begin(m, 14);                  /* EMR_EOF */
+    PUT(m, m->ncolors, 16);
+    put(m, m->colors, (u32)m->ncolors * 4);
+    PUT(m, 20 + m->ncolors * 4);
+    rec_end(m, at);
     int pxw = GetDeviceCaps(h, HORZRES), pxh = GetDeviceCaps(h, VERTRES);
     int mmw = GetDeviceCaps(h, HORZSIZE), mmh = GetDeviceCaps(h, VERTSIZE);
     if (m->bad)
@@ -1052,14 +1339,10 @@ EXPORT HENHMETAFILE WINAPI CloseEnhMetaFile(HDC h)
     u32 *hdr = (u32 *)m->buf;
     RECT b = m->have_bounds ? m->bounds : (RECT){ 0, 0, -1, -1 };
     memcpy(&hdr[2], &b, 16);
-    RECT f;
-    if (m->have_frame)
-        f = m->frame;
-    else if (m->have_bounds)
+    RECT f = m->frame;
+    if (!m->have_frame)
         rc_set(&f, mdiv(b.left, mmw * 100, pxw), mdiv(b.top, mmh * 100, pxh),
                mdiv(b.right, mmw * 100, pxw), mdiv(b.bottom, mmh * 100, pxh));
-    else
-        rc_set(&f, 0, 0, -1, -1);
     memcpy(&hdr[6], &f, 16);
     hdr[1] = hdr[15] ? (88 + hdr[15] * 2 + 3) & ~3u : 88;   /* the header record: the description follows */
     hdr[10] = 0x464D4520;                       /* " EMF" */
@@ -1067,7 +1350,7 @@ EXPORT HENHMETAFILE WINAPI CloseEnhMetaFile(HDC h)
     hdr[12] = m->len;
     hdr[13] = m->nrec;
     hdr[14] = (u32)(m->maxobj > 1 ? m->maxobj : 1);
-    hdr[17] = 0;                                /* nPalEntries */
+    hdr[17] = (u32)m->ncolors;                  /* nPalEntries */
     hdr[18] = (u32)pxw;                         /* szlDevice */
     hdr[19] = (u32)pxh;
     hdr[20] = (u32)mmw;                         /* szlMillimeters */
@@ -1083,7 +1366,7 @@ EXPORT HMETAFILE WINAPI CloseMetaFile(HDC h)
         return NULL;
     rec_end(m, rec_begin(m, 0));                /* the end record */
     if (!m->bad) {
-        u16 w[9] = { (u16)(m->file[0] ? 2 : 1), 9, 0x300, (u16)(m->len / 2), (u16)((m->len / 2) >> 16),
+        u16 w[9] = { 1, 9, 0x300, (u16)(m->len / 2), (u16)((m->len / 2) >> 16),
                      (u16)m->maxobj, (u16)m->maxrec, (u16)(m->maxrec >> 16), 0 };
         memcpy(m->buf, w, 18);
     }
@@ -1092,20 +1375,21 @@ EXPORT HMETAFILE WINAPI CloseMetaFile(HDC h)
 
 /* ----------------------------------------------------- handles, files */
 
+/* as Windows 98 looks at them: it does not mind the signature */
 static int emf_ok(const u8 *p, u32 n)
 {
-    return n >= 88 && rd32(p) == 1 && rd32(p + 40) == 0x464D4520 && rd32(p + 48) <= n;
+    return n >= 88 && rd32(p) == 1 && rd32(p + 48) <= n;
 }
 
 static int wmf_ok(const u8 *p, u32 n)
 {
-    return n >= 18 && (rd16(p) == 1 || rd16(p) == 2) && rd16(p + 2) == 9;
+    return n >= 18 && (rd16(p) == 1 || rd16(p) == 2) && rd16(p + 2) == 9 && (rd16(p + 4) == 0x100 || rd16(p + 4) == 0x300);
 }
 
 EXPORT HENHMETAFILE WINAPI SetEnhMetaFileBits(UINT n, const BYTE *b)
 {
     if (!b || !emf_ok(b, n)) {
-        SetLastError(ERROR_INVALID_DATA);
+        SetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
     }
     return mf_copy(0, b, rd32(b + 48));
@@ -1246,7 +1530,7 @@ EXPORT UINT WINAPI GetEnhMetaFilePaletteEntries(HENHMETAFILE h, UINT n, LPPALETT
 EXPORT HMETAFILE WINAPI SetMetaFileBitsEx(UINT n, const BYTE *b)
 {
     if (!b || !wmf_ok(b, n)) {
-        SetLastError(ERROR_INVALID_DATA);
+        SetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
     }
     u32 len = rd32(b + 6) * 2;
@@ -1262,10 +1546,10 @@ EXPORT UINT WINAPI GetMetaFileBitsEx(HMETAFILE h, UINT n, LPVOID b)
         return 0;
     if (!b)
         return m->len;
-    if (n > m->len)
-        n = m->len;
-    memcpy(b, m->bits, n);
-    return n;
+    if (n < m->len)
+        return 0;
+    memcpy(b, m->bits, m->len);
+    return m->len;
 }
 
 /* a .WMF file: an Aldus placeable header (22 bytes) is skipped */
@@ -1291,7 +1575,13 @@ EXPORT HMETAFILE WINAPI GetMetaFileW(LPCWSTR file)
     return GetMetaFileA(narrow(file, f));
 }
 
-EXPORT BOOL WINAPI DeleteMetaFile(HMETAFILE h) { return mf_delete(h, 1); }
+EXPORT BOOL WINAPI DeleteMetaFile(HMETAFILE h)
+{
+    if (mf_delete(h, 1))
+        return TRUE;
+    SetLastError(ERROR_INVALID_PARAMETER);
+    return FALSE;
+}
 
 EXPORT HMETAFILE WINAPI CopyMetaFileA(HMETAFILE h, LPCSTR file)
 {
@@ -1324,9 +1614,9 @@ static HRGN region16(const u8 *p, u32 n)
      * maxScan, Bounding (4), then the scans */
     if (n < 22)
         return CreateRectRgn(0, 0, 0, 0);
-    int scans = rd16(p + 8);
+    int scans = rd16(p + 10);
     HRGN r = CreateRectRgn(0, 0, 0, 0);
-    u32 at = 20;
+    u32 at = 22;
     for (int s = 0; s < scans && at + 6 <= n; s++) {
         int cnt = rd16(p + at), top = rs16(p + at + 2), bot = rs16(p + at + 4);
         at += 6;
@@ -1339,7 +1629,7 @@ static HRGN region16(const u8 *p, u32 n)
     }
     if (!scans) {
         DeleteObject(r);
-        r = CreateRectRgn(rs16(p + 12), rs16(p + 14), rs16(p + 16), rs16(p + 18));
+        r = CreateRectRgn(rs16(p + 14), rs16(p + 16), rs16(p + 18), rs16(p + 20));
     }
     return r;
 }
@@ -1382,6 +1672,33 @@ static POINT *points16(const u8 *p, int n)
 static HBITMAP bitmap16(const u8 *p, const u8 *bits)
 {
     return CreateBitmap(rs16(p + 2), rs16(p + 4), p[8], p[9], bits);
+}
+
+/* The bitmap of a DIB of two colours that a mono bitmap was recorded as,
+ * black and white, or NULL if it is another: its colours are those of the
+ * DC it is drawn on. */
+static HBITMAP mono_bitmap(const BITMAPINFO *bi, const void *bits)
+{
+    const BITMAPINFOHEADER *h = &bi->bmiHeader;
+    const u32 *c = (const u32 *)((const u8 *)bi + h->biSize);
+    if (h->biSize < sizeof *h || h->biBitCount != 1 || h->biWidth <= 0 || (c[0] & 0xFFFFFF) || (c[1] & 0xFFFFFF) != 0xFFFFFF)
+        return NULL;
+    const int ht = iabs(h->biHeight), step = ((h->biWidth + 31) >> 5) * 4, pitch = ((h->biWidth + 15) >> 4) * 2;
+    u8 *b = mem_alloc_raw((u32)(pitch * ht) + 1);
+    for (int y = 0; b && y < ht; y++)
+        memcpy(b + y * pitch, (const u8 *)bits + (h->biHeight > 0 ? ht - 1 - y : y) * step, (u32)pitch);
+    HBITMAP bm = b ? CreateBitmap(h->biWidth, ht, 1, 1, b) : NULL;
+    mem_free(b);
+    return bm;
+}
+
+/* a pattern brush recorded as a DIB */
+static HBRUSH mono_brush(const BITMAPINFO *bi, const void *bits)
+{
+    HBITMAP bm = mono_bitmap(bi, bits);
+    HBRUSH b = bm ? CreatePatternBrush(bm) : NULL;
+    DeleteObject(bm);
+    return b;
 }
 
 static HBRUSH brush16(const u8 *p, const u8 *bits)
@@ -1547,18 +1864,26 @@ EXPORT BOOL WINAPI PlayMetaFileRecord(HDC dc, LPHANDLETABLE ht, LPMETARECORD mr,
         int stretch = fn == 0x0B41, fixed = stretch ? 20 : 16;
         DWORD rop = PC(0);
         if (np <= (u32)fixed + 2) {             /* no bitmap: a PatBlt (one reserved word) */
-            int o = stretch ? 3 : 1;
-            PatBlt(dc, P(o + 5), P(o + 4), P(o + 3), P(o + 2), rop);
+            int o = stretch ? 7 : 5;
+            PatBlt(dc, P(o + 3), P(o + 2), P(o + 1), P(o), rop);
             break;
         }
         const void *bits;
         const BITMAPINFO *bi = packed(p + fixed, np - fixed, DIB_RGB_COLORS, &bits);
         if (!bi)
             break;
-        if (stretch)
-            StretchDIBits(dc, P(9), P(8), P(7), P(6), P(5), P(4), P(3), P(2), bits, bi, DIB_RGB_COLORS, rop);
-        else
-            StretchDIBits(dc, P(7), P(6), P(5), P(4), P(3), P(2), P(5), P(4), bits, bi, DIB_RGB_COLORS, rop);
+        const int o = stretch ? 4 : 2;          /* ySrc, xSrc, then the target */
+        const int w = P(o + 3), h = P(o + 2), sw = stretch ? P(3) : w, sh = stretch ? P(2) : h;
+        HBITMAP mono = mono_bitmap(bi, bits);
+        if (mono) {
+            HDC mem = CreateCompatibleDC(NULL);
+            SelectObject(mem, mono);
+            const int top = iabs(bi->bmiHeader.biHeight) - P(o) - sh;
+            StretchBlt(dc, P(o + 5), P(o + 4), w, h, mem, P(o + 1), bi->bmiHeader.biHeight > 0 ? top : P(o), sw, sh, rop);
+            DeleteDC(mem);
+            DeleteObject(mono);
+        } else
+            StretchDIBits(dc, P(o + 5), P(o + 4), w, h, P(o + 1), P(o), sw, sh, bits, bi, DIB_RGB_COLORS, rop);
         break;
     }
     case 0x0F43: {                              /* STRETCHDIB */
@@ -1588,9 +1913,13 @@ EXPORT BOOL WINAPI PlayMetaFileRecord(HDC dc, LPHANDLETABLE ht, LPMETARECORD mr,
     case 0x0142: {                              /* DIBCREATEPATTERNBRUSH */
         HBRUSH b = NULL;
         if (np > 4) {
-            if (PU(0) == BS_PATTERN)
+            const void *bits;
+            const BITMAPINFO *bi = PU(0) == BS_PATTERN && np > 44 && rd32(p + 4) == 40 ? packed(p + 4, np - 4, PU(1), &bits) : NULL;
+            if (bi)                             /* so Windows 98 writes a bitmap's brush */
+                b = mono_brush(bi, bits);
+            else if (PU(0) == BS_PATTERN)
                 b = np >= 18 ? brush16(p + 4, p + 18) : NULL;
-            else
+            if (!b)
                 b = CreateDIBPatternBrushPt(p + 4, PU(1));
         }
         wmf_add(ht, nobj, b ? b : CreateSolidBrush(0));
@@ -1802,6 +2131,22 @@ static void trect(struct emfplay *e, const u8 *p, RECT *r)
     tpt(e, rs32(p), rs32(p + 4), &l, &t);
     tpt(e, rs32(p + 8), rs32(p + 12), &ri, &b);
     rc_set(r, l, t, ri, b);
+}
+
+/* The rectangle of a figure, whose right and bottom edges are recorded
+ * without the pixels that are not drawn. As Windows 98 adds them: as many of
+ * the metafile's units as come nearest to one pixel, none for a picture at
+ * twice its size. */
+static void figure_rect(struct emfplay *e, const u8 *p, RECT *r)
+{
+    int v[4];
+    const struct dc *d = dc_get(e->dc);
+    for (int i = 0; i < 2; i++) {
+        double s = tscale(e, i) * (i ? (double)d->vey / d->wey : (double)d->vex / d->wex), one = s ? 1 / s : 1;
+        v[i] = rs32(p + 4 * i);
+        v[i + 2] = rs32(p + 8 + 4 * i) + (int)(one + (one < 0 ? -0.4999 : 0.4999));
+    }
+    trect(e, (const u8 *)v, r);
 }
 
 static POINT *tpoints(struct emfplay *e, const u8 *p, u32 n, int small)
@@ -2191,7 +2536,8 @@ static BOOL emf_play_rec(struct emfplay *e, const u8 *r, u32 size)
             break;
         memcpy(pk, r + offb, cbb);
         memcpy(pk + cbb, r + offbits, cbbits);
-        emf_set(e, U(0), CreateDIBPatternBrushPt(pk, U(1)));
+        HBRUSH b = type == 93 ? mono_brush((const BITMAPINFO *)pk, pk + cbb) : NULL;
+        emf_set(e, U(0), b ? b : CreateDIBPatternBrushPt(pk, type == 93 ? DIB_RGB_COLORS : U(1)));
         mem_free(pk);
         break;
     }
@@ -2232,18 +2578,19 @@ static BOOL emf_play_rec(struct emfplay *e, const u8 *r, u32 size)
         break;
     }
     case 52: RealizePalette(dc); break;
-    case 42: case 43: trect(e, p, &rc);
+    case 42: case 43:
+        figure_rect(e, p, &rc);
         if (type == 42)
             Ellipse(dc, rc.left, rc.top, rc.right, rc.bottom);
         else
             Rectangle(dc, rc.left, rc.top, rc.right, rc.bottom);
         break;
     case 44:
-        trect(e, p, &rc);
+        figure_rect(e, p, &rc);
         RoundRect(dc, rc.left, rc.top, rc.right, rc.bottom, tlen(e, I(4), 0), tlen(e, I(5), 1));
         break;
     case 45: case 46: case 47: case 55: {       /* ARC, CHORD, PIE, ARCTO */
-        trect(e, p, &rc);
+        figure_rect(e, p, &rc);
         tpt(e, I(4), I(5), &x, &y);
         tpt(e, I(6), I(7), &x2, &y2);
         if (flipped(e)) {
@@ -2278,7 +2625,7 @@ static BOOL emf_play_rec(struct emfplay *e, const u8 *r, u32 size)
     case 67: SelectClipPath(dc, I(0)); break;
     case 68: AbortPath(dc); break;
     case 71: case 72: case 73: case 74: {       /* FILLRGN, FRAMERGN, INVERTRGN, PAINTRGN */
-        u32 cb = U(4), off = type == 71 ? 28 : type == 72 ? 36 : 20;
+        u32 cb = U(4), off = type == 71 ? 32 : type == 72 ? 40 : 28;
         if (off + cb > size)
             break;
         HRGN g = rgn_from(e, r + off, cb, 0);

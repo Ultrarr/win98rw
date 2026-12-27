@@ -1024,7 +1024,7 @@ static BOOL text_out(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UI
         n = 0;
     if (!(d = text_prep(d, h, s, (int)n, wait)))
         return FALSE;
-    MF(d, mf_text(d, h, x, y, opt, rc, s, n, dx));
+    MF(d, mf_text(d, x, y, opt, rc, s, n, dx));
     struct font *f = cur_font(d);
     if (d->align & TA_UPDATECP) { x = d->cur.x; y = d->cur.y; }
     INT sdx[JUSTIFIED], *more = NULL;
@@ -1072,6 +1072,11 @@ static BOOL text_out(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UI
             return FALSE;
         }
         goto moved;
+    }
+    if (d->bounds & BOUNDS_ON) {        /* as if every character could be the widest, on both sides */
+        RECT all = { at.x - fc->maxw, at.y, at.x + ((int)n + 1) * fc->maxw, at.y + fc->h };
+        if (n)
+            bounds_add(d, clip ? clip : &all);
     }
     if (rc && (opt & ETO_OPAQUE))
         fill_rect(d, &cl, dc_color(d, d->bk), R2_COPYPEN);
@@ -1144,24 +1149,27 @@ EXPORT_TURN BOOL WINAPI TextOutA(HDC h, int x, int y, LPCSTR s, int n)
 {
     GDI_TURN;
     struct dc *d = dc_get(h);
-    return (d && text_plain(d, x, y, (const u8 *)s, n)) || text_out(h, x, y, 0, NULL, s, (UINT)n, NULL, turn_);
+    return (d && text_plain(d, x, y, (const u8 *)s, n)) || text_out(h, x, y, MF_TEXTOUT, NULL, s, (UINT)n, NULL, turn_);
 }
 
-/* For the metafile recorder (mf_text): the box in device units of text at
- * X, Y, and the steps from character to character in to, in logical ones.
- * What is rounded is the length of the rest of the text, as on Windows 98. */
-void text_steps(struct dc *d, int X, int Y, const char *s, UINT n, const INT *dx, INT *to, RECT *box)
+/* For the enhanced metafile recorder (mf_text): the steps from character to
+ * character in to, in logical units, and the size of the text's cell in
+ * device units. What is rounded is the length of the rest of the text, as
+ * on Windows 98. */
+void text_steps(struct dc *d, const char *s, UINT n, const INT *dx, INT *to, SIZE *cell)
 {
     const struct face *fc = cur_font(d)->face;
-    const int side = d->align & (TA_LEFT | TA_RIGHT | TA_CENTER);
     int w = 0, sum = 0;
+    INT jdx[JUSTIFIED];
     face_prep(fc, s, (int)n);
+    const int just = !dx && justify(d, fc, s, (int)n, jdx, &w);
+    w = 0;
     for (UINT i = 0; i < n; i++) {
         if (dx) {
             sum += to[i] = dx[i];
             w = lwx(d, sum);
         } else {
-            w += to[i] = char_w(fc, (u8)s[i]) + d->extra;
+            w += to[i] = just ? jdx[i] : char_w(fc, (u8)s[i]) + d->extra;
         }
     }
     if (!dx)
@@ -1169,16 +1177,14 @@ void text_steps(struct dc *d, int X, int Y, const char *s, UINT n, const INT *dx
             now = dwx(d, sum += to[i]);
             to[i] = now - rest;
         }
-    /* the cell of upright text, also for a font at an angle */
-    X = lpx(d, X) - (side == TA_RIGHT ? w : side == TA_CENTER ? w / 2 : 0);
-    Y = lpy(d, Y) - ((d->align & TA_BASELINE) == TA_BASELINE ? fc->ascent : d->align & TA_BOTTOM ? fc->h : 0);
-    rc_set(box, X, Y, X + w - 1, Y + fc->h - 1);
+    cell->cx = w;
+    cell->cy = fc->h;
 }
 
 static BOOL text_extent(HDC h, LPCSTR s, int n, SIZE *sz, int wait)
 {
     struct dc *d = dc_get(h);
-    if (!d || !sz || n < 0 || (n && !s) || !(d = text_prep(d, h, s, n, wait)))
+    if (!d || MF_IS_WMF(d) || !sz || n < 0 || (n && !s) || !(d = text_prep(d, h, s, n, wait)))
         return FALSE;
     INT jdx[JUSTIFIED];
     int w;
@@ -1194,7 +1200,7 @@ EXPORT_TURN BOOL WINAPI GetTextExtentExPointA(HDC h, LPCSTR s, int n, int max, i
 {
     GDI_TURN;
     struct dc *d = dc_get(h);
-    if (!d || n < 0 || (n && !s))
+    if (!d || MF_IS_WMF(d) || n < 0 || (n && !s))
         return FALSE;
     const struct face *fc = cur_font(d)->face;
     face_prep(fc, s, n);
@@ -1253,6 +1259,10 @@ FRAME_CODE EXPORT BOOL WINAPI GetTextMetricsA(HDC h, TEXTMETRICA *tm)
     struct dc *d = dc_get(h);
     if (!d || !tm)
         return FALSE;
+    if (MF_IS_WMF(d)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
     struct font *f = cur_font(d);
     face_metrics(f->face, f, tm);
     if (scaled(d)) {                /* in logical units */
@@ -1269,7 +1279,7 @@ FRAME_CODE EXPORT BOOL WINAPI GetTextMetricsA(HDC h, TEXTMETRICA *tm)
 EXPORT BOOL WINAPI GetCharWidthA(HDC h, UINT a, UINT b, INT *w)
 {
     struct dc *d = dc_get(h);
-    if (!d || !w || b < a)
+    if (!d || MF_IS_WMF(d) || !w || b < a)
         return FALSE;
     char all[256];
     for (UINT i = a; i <= b && i - a < 256; i++)
@@ -1283,7 +1293,7 @@ EXPORT BOOL WINAPI GetCharWidth32A(HDC h, UINT a, UINT b, INT *w) { return GetCh
 EXPORT BOOL WINAPI GetCharABCWidthsA(HDC h, UINT a, UINT b, ABC *w)
 {
     struct dc *d = dc_get(h);
-    if (!d || !w || b < a)
+    if (!d || MF_IS_WMF(d) || !w || b < a)
         return FALSE;
     const struct face *fc = cur_font(d)->face;
     if (!fc->tt)                /* a raster font has none, as on Windows 98 */
@@ -1314,7 +1324,7 @@ EXPORT DWORD WINAPI GetGlyphOutlineA(HDC h, UINT ch, UINT fmt, LPGLYPHMETRICS gm
 EXPORT int WINAPI GetTextFaceA(HDC h, int n, LPSTR s)
 {
     struct dc *d = dc_get(h);
-    if (!d)
+    if (!d || MF_IS_WMF(d))
         return 0;
     const char *f = cur_font(d)->face->name;
     if (!s)
@@ -1325,7 +1335,7 @@ EXPORT int WINAPI GetTextFaceA(HDC h, int n, LPSTR s)
 EXPORT int WINAPI GetTextCharset(HDC h)
 {
     struct dc *d = dc_get(h);
-    return d ? cur_font(d)->face->charset : DEFAULT_CHARSET;
+    return d && !MF_IS_WMF(d) ? cur_font(d)->face->charset : DEFAULT_CHARSET;
 }
 EXPORT DWORD WINAPI GetFontLanguageInfo(HDC h) { return 0; }
 EXPORT DWORD WINAPI SetMapperFlags(HDC h, DWORD f) { struct dc *d = dc_get(h); if (!d) return GDI_ERROR; MF1(d, MFO_SETMAPPERFLAGS, f); return 0; }

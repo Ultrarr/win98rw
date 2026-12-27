@@ -76,6 +76,10 @@ EXPORT BOOL WINAPI GdiComment(HDC h, UINT n, const BYTE *p)
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
+    if (MF_IS_WMF(d)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
     MF(d, mf_comment(d, n, p));
     return TRUE;
 }

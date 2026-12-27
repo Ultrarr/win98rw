@@ -751,7 +751,7 @@ void fill_rects(struct dc *d, const RECT *rc, int n, u32 v, int rop2)
     int hw = drv || (!drv_on && accel_on && s->is_screen && rop2 == R2_COPYPEN);
     if (rop2 == R2_NOP)
         return;
-    if (*gdi_pictures)
+    if (gdi_told(d))
         for (int i = 0; i < n; i++)
             gdi_over(d, &rc[i]);
     if (hw)
@@ -1597,7 +1597,7 @@ EXPORT_TURN COLORREF WINAPI SetPixel(HDC h, int x, int y, COLORREF c)
     begin(d);
     u32 v = d->s->bpp == 8 && d->s->pal_is_screen ? dc_color(d, c) : point_pixel(d->s, c);
     int X = lx(d, x), Y = ly(d, y);
-    if (*gdi_pictures) {
+    if (gdi_told(d)) {
         RECT at = { X, Y, X + 1, Y + 1 };
         gdi_over(d, &at);
     }
@@ -1616,6 +1616,8 @@ EXPORT_TURN COLORREF WINAPI GetPixel(HDC h, int x, int y)
     struct dc *d = dc_get(h);
     if (!d)
         return CLR_INVALID;
+    if (MF_IS_WMF(d))
+        return 0;
     int X = lx(d, x), Y = ly(d, y);
     if (!area_hit(&d->eff, X, Y))
         return CLR_INVALID;
@@ -1629,6 +1631,8 @@ EXPORT COLORREF WINAPI GetNearestColor(HDC h, COLORREF c)
     struct dc *d = dc_get(h);
     if (!d)
         return CLR_INVALID;
+    if (MF_IS_WMF(d))
+        return 0;
     return point_rgb(d->s, static_screen(d->s) ? dc_color(d, c) : point_pixel(d->s, c));
 }
 

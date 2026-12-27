@@ -411,6 +411,10 @@ EXPORT_TURN int WINAPI SetDIBitsToDevice(HDC h, int x, int y, DWORD w, DWORD ht,
 {
     GDI_TURN;
     struct dc *md = dc_get(h);
+    if (md && md->mf && MF_IS_WMF(md) && bmi && bits) {
+        mf_dibtodev(md, x, y, (int)w, (int)ht, sx, sy, start, lines, bits, bmi, usage);
+        return (int)lines;
+    }
     if (md && md->mf && bmi && bits && bmi->bmiHeader.biSize >= sizeof(BITMAPINFOHEADER) &&
         bmi->bmiHeader.biSize <= sizeof(BITMAPV5HEADER) && !rle_is(bmi)) {
         /* recorded as a StretchDIBits of the rows that are drawn: a DIB of these */
