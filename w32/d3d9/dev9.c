@@ -15,7 +15,7 @@ static HRESULT WINAPI SetCursorProperties(IDirect3DDevice9 *This, UINT x, UINT y
 
 static void WINAPI SetCursorPosition(IDirect3DDevice9 *This, int x, int y, DWORD f)
 {
-    dc_move_cursor(&DEV(This)->dc, (int)x, (int)y);
+    move_cursor(DEV(This), (int)x, (int)y);
 }
 
 static HRESULT WINAPI CreateAdditionalSwapChain(IDirect3DDevice9 *This, D3DPRESENT_PARAMETERS *pp,
@@ -81,17 +81,17 @@ static HRESULT WINAPI CreateTexture(IDirect3DDevice9 *This, UINT w, UINT h, UINT
 static HRESULT WINAPI CreateVolumeTexture(IDirect3DDevice9 *This, UINT w, UINT h, UINT dp, UINT l, DWORD u,
                                           D3DFORMAT f, D3DPOOL p, IDirect3DVolumeTexture9 **out, HANDLE *shared)
 {
-    if (out)
-        *out = NULL;
-    return D3DERR_INVALIDCALL;          /* no volume textures (TextureCaps) */
+    if (shared)
+        return D3DERR_INVALIDCALL;
+    return dc_hr(voltex_create(DEV(This), w, h, dp, l, u, f, p, out));
 }
 
 static HRESULT WINAPI CreateCubeTexture(IDirect3DDevice9 *This, UINT e, UINT l, DWORD u, D3DFORMAT f, D3DPOOL p,
                                         IDirect3DCubeTexture9 **out, HANDLE *shared)
 {
-    if (out)
-        *out = NULL;
-    return D3DERR_INVALIDCALL;          /* no cube maps (TextureCaps) */
+    if (shared)
+        return D3DERR_INVALIDCALL;
+    return dc_hr(cube_create(DEV(This), e, l, u, f, p, out));
 }
 
 static HRESULT WINAPI CreateVertexBuffer(IDirect3DDevice9 *This, UINT n, DWORD u, DWORD fvf, D3DPOOL p,
@@ -156,23 +156,11 @@ static HRESULT WINAPI UpdateTexture(IDirect3DDevice9 *This, IDirect3DBaseTexture
 {
     if (!src || !dst)
         return D3DERR_INVALIDCALL;
-    struct tex *s = (struct tex *)src, *t = (struct tex *)dst;
-    if (s->o.r.type != RES_TEXTURE || t->o.r.type != RES_TEXTURE || s->o.r.fmt != t->o.r.fmt ||
-        s->o.r.pool != D3DPOOL_SYSTEMMEM || t->o.r.pool != D3DPOOL_DEFAULT)
-        return D3DERR_INVALIDCALL;
-    DWORD skip = 0;
-    while (skip < s->shown && s->levels[skip].o.r.w > t->o.r.w)
-        skip++;
-    DWORD n = t->shown;
-    if (s->shown - skip < n)
-        return D3DERR_INVALIDCALL;
-    for (DWORD i = 0; i < n; i++) {
-        HRESULT hr = be_copy(t->levels[i].o.r.surf, NULL, s->levels[i + skip].o.r.surf, NULL, 0);
-        if (FAILED(hr))
-            return dc_hr(hr);
-    }
-    tex_autogen(t);
-    return D3D_OK;
+    struct tex *t = (struct tex *)dst;
+    HRESULT hr = tex_update((struct tex *)src, t, t->shown);
+    if (SUCCEEDED(hr) && t->o.r.usage & D3DUSAGE_AUTOGENMIPMAP)
+        tex_autogen(t);
+    return dc_hr(hr);
 }
 
 static HRESULT WINAPI GetRenderTargetData(IDirect3DDevice9 *This, IDirect3DSurface9 *rt, IDirect3DSurface9 *dst)
@@ -226,7 +214,7 @@ static HRESULT WINAPI SetRenderTarget(IDirect3DDevice9 *This, DWORD i, IDirect3D
     if (!rt)
         return D3DERR_INVALIDCALL;
     struct surf *r = surf_from(rt);
-    if (!(r->o.r.usage & D3DUSAGE_RENDERTARGET))
+    if (!(r->o.r.usage & D3DUSAGE_RENDERTARGET) || r->o.c.dev != d)
         return D3DERR_INVALIDCALL;
     HRESULT hr = be_target(d->dc.be, r->o.r.surf, d->ds ? d->ds->o.r.surf : NULL);
     if (FAILED(hr))

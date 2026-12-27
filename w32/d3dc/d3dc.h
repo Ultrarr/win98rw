@@ -124,6 +124,9 @@ int be_scanline(struct be *b, DWORD *line, int *vblank);
 #define BE_TEXTURE_RT 4         /* a texture that is also a render target */
 be_surf *be_surf_create(struct be *b, DWORD w, DWORD h, DWORD fmt, int kind, int levels, HRESULT *hr);
 void be_surf_release(be_surf *s);
+/* a cube map: its first face; be_cube_face has all six, in Direct3D's order */
+be_surf *be_cube_create(struct be *b, DWORD edge, DWORD fmt, int kind, int levels, HRESULT *hr);
+be_surf *be_cube_face(be_surf *root, int face);     /* borrowed from the first face */
 be_surf *be_next_mip(be_surf *s);                  /* borrowed from the root surface */
 HRESULT be_lock(be_surf *s, const RECT *r, int readonly, void **bits, int *pitch);
 void be_unlock(be_surf *s);
@@ -220,6 +223,7 @@ struct dc_vs {
     int nins;
     BYTE in_usage[VS_INPUTS], in_index[VS_INPUTS];  /* dcl of vs_2_0; 0xFF none */
     DWORD in_read;              /* bit per input register */
+    int consts;                 /* the last constant it names, plus one */
     DWORD out_written;          /* bit per VS_OUTS register (vs.h) */
     DWORD out_whole;            /* those that every vertex writes all of */
     int alone;                  /* its flow depends on the vertex: one at a time */
@@ -275,6 +279,8 @@ struct dc_state {
     DWORD samp[DC_STAGES][DC_SAMP];
     void *tex[DC_STAGES];       /* the front end's texture object (it holds the references) */
     float world[4][16], view[16], proj[16], texm[DC_STAGES][16];
+    float (*worlds)[16];        /* all 256 once a program sets one above the third, or NULL: only kept,
+                                 * the pipeline blends with four */
     DWORD viewport[6];
     float material[17];
     float clip[6][4];
@@ -290,6 +296,7 @@ struct dc_state {
     DWORD fvf;                  /* fixed function vertex format, or 0 */
     struct dc_decl *decl;       /* the vertex declaration (D3D9, or made from an FVF) */
     struct dc_vs *vs;           /* NULL: fixed function */
+    DWORD vs_handle;            /* D3D8: what SetVertexShader took */
     struct vs_consts vsc;
     DWORD scissor[4];
     DWORD palette;
@@ -302,7 +309,10 @@ struct dc_mask {
     DWORD samp[DC_STAGES];
     DWORD tex;                  /* bit per stage */
     DWORD transform;            /* bits: 0-3 world, 4 view, 5 proj, 8.. texture */
-    int viewport, material, clip, lights, streams, indices, fvf, decl, vs, vsc_f, vsc_ib, scissor, palette;
+    DWORD worlds[8];            /* the other world matrices, bit per number */
+    int viewport, material, clip, lights, indices, fvf, decl, vs, vs_handle, scissor, palette;
+    DWORD streams, vsc_f[VS_CONSTS / 32], vsc_i, vsc_b;         /* bits by number */
+    int vsc;                    /* some of vsc_* are set */
 };
 
 struct dc_block {
@@ -310,6 +320,7 @@ struct dc_block {
     struct dc_state s;
     struct dc_block *next;
     DWORD handle;
+    int filled;                 /* CreateStateBlock has captured the state */
 };
 
 struct dc_dev;
@@ -321,9 +332,8 @@ struct dc_ops {
 };
 
 /* Software cursor of the primary swap chain. Reset preserves its image. */
-#define DC_CURSOR_SIZE 32
 struct dc_cursor {
-    DWORD pixels[DC_CURSOR_SIZE * DC_CURSOR_SIZE];
+    DWORD *pixels;              /* NULL: none yet */
     int w, h, hot_x, hot_y, x, y, visible;
 };
 
@@ -422,8 +432,9 @@ static inline void dc_set_samp(struct dc_dev *d, DWORD stage, DWORD t, DWORD v)
     }
 }
 void dc_set_transform(struct dc_dev *d, DWORD which, const float *m);   /* DCT_* */
-enum { DCT_WORLD0 = 0, DCT_WORLD3 = 3, DCT_VIEW = 4, DCT_PROJ = 5, DCT_TEX0 = 8 };
+enum { DCT_WORLD0 = 0, DCT_WORLD3 = 3, DCT_VIEW = 4, DCT_PROJ = 5, DCT_TEX0 = 8, DCT_WORLDS = 256 };    /* DCT_WORLDS + 4 to + 255 */
 const float *dc_get_transform(struct dc_dev *d, DWORD which);
+void dc_set_vs_handle(struct dc_dev *d, DWORD h);
 HRESULT dc_set_light(struct dc_dev *d, DWORD i, const float *l);
 HRESULT dc_get_light(struct dc_dev *d, DWORD i, float *l);
 HRESULT dc_light_enable(struct dc_dev *d, DWORD i, int on);
@@ -433,6 +444,7 @@ HRESULT dc_set_viewport(struct dc_dev *d, const DWORD *vp);
 void dc_set_clip(struct dc_dev *d, DWORD i, const float *p);
 HRESULT dc_set_texture(struct dc_dev *d, DWORD stage, void *tex);
 void dc_set_stream(struct dc_dev *d, DWORD n, void *vb, DWORD offset, DWORD stride);
+DWORD dc_stream_stride(struct dc_dev *d, DWORD n);
 void dc_set_indices(struct dc_dev *d, void *ib, int base);
 void dc_set_fvf(struct dc_dev *d, DWORD fvf);
 void dc_set_decl(struct dc_dev *d, struct dc_decl *decl);

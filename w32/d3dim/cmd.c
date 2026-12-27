@@ -32,6 +32,7 @@ void pipe_free(struct device *d)
 {
     mem_free(d->cmd);
     mem_free(d->tl);
+    mem_free(d->tw);
     mem_free(d->vout);
     mem_free(d->batch);
     mem_free(d->clipc);

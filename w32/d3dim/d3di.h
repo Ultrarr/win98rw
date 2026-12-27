@@ -553,6 +553,11 @@ struct device {
     int tl_screen;                      /* clipped vertices are on the screen, not in clip space */
     struct vsrc src;                    /* the program's vertices of the last draw (vsrc_at) */
     WORD *clipc;                        /* their clip codes (geom.c: C_*) */
+    /* The software device's stages with a cube map, a bit for each, want
+     * three coordinates. The third ones are here, for every vertex of tl
+     * and both stages; without a cube map nothing is. */
+    int cubes;
+    float (*tw)[2];
     DWORD tl_max;
     /* An execute buffer draws again and again from the same vertices in tl.
      * n: how many there are, 0 outside of Execute; outside: some of them lie
@@ -651,6 +656,8 @@ void geom_update(struct device *d);
  * lighting, fog and texture coordinates; geom_process does both */
 DWORD geom_transform(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *out, WORD *codes, int light);
 DWORD geom_draw(struct device *d, const struct vsrc *s, DWORD n, int light, DWORD always);
+/* the coordinates of the stages with cube maps, after geom_draw */
+void geom_cubes(struct device *d, const struct vsrc *s, DWORD n);
 void geom_shade(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *out, int light);
 DWORD geom_process(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *out, WORD *codes,
                    int light);

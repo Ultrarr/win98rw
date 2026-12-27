@@ -415,6 +415,24 @@ there):
   We do not touch the FPU control word (our choice):
   round to nearest, as the program leaves it.
 
+### Cube maps
+
+Only the software rasterizer draws them, and only a cube map with all six faces. Direct3D 8 and 9
+offer them there ([d3d8.md](d3d8.md#cube-and-volume-textures)); the caps of Direct3D 7 do not
+name them yet.
+
+- Each face is converted like a texture of its own (`rast/cube.c`), with its levels. A changed face is
+  converted again, the others stay.
+- Such a stage needs three coordinates, a direction. The geometry keeps two for each stage, so the third ones
+  have an array beside the vertices (`tw`), which exists only while a stage has a cube map
+  (`geom_cubes`, `cube_vertices`). Without one a draw goes the old way.
+- The direction is linear over the triangle. `cube_span` (`tri.c`) finds the face of its longest component,
+  cuts the span where the face changes and divides at the ends of each piece. A piece has up to 16
+  pixels, fewer where the division bends u or v by more than a quarter of a texel. The pixel loops see
+  an ordinary texture. The level comes from how fast the point moves on the face.
+- A face ends at its edges: the stage's address modes do not count, and the filter does not reach over to the
+  next face (our choice, as on the cards of the time).
+
 ## Texture memory
 
 The software devices need no video memory for textures: a managed

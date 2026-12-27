@@ -310,6 +310,11 @@ HRESULT dev_set_texture(struct device *d, DWORD stage, IUnknown *tex)
         IUnknown_Release(d->tex[stage]);
     d->tex[stage] = tex;
     d->tex_l[stage] = l;
+    if (stage < 2 && !d->drv->display) {
+        d->cubes &= ~(1 << stage);
+        if (l && (l->lpSurfMore->ddsCapsEx.dwCaps2 & DDSCAPS2_CUBEMAP))
+            d->cubes |= 1 << stage;
+    }
     if (!stage && d->by_handle) {
         d->by_handle = 0;
         d->dtss[0][D3DTSS_TEXTUREMAP] = ~0u;

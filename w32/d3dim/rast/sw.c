@@ -54,6 +54,12 @@ static unsigned tex_budget(void)
     return b < 1024 * 1024 ? 1024 * 1024 : b;
 }
 
+/* the converted textures of a surface: its own, then a cube map's faces */
+static struct swtex *tex_nth(struct swsurf *s, int n)
+{
+    return !n ? &s->tex : s->cube && n <= FACES ? &s->cube[n - 1] : NULL;
+}
+
 void sw_room(unsigned bytes, const struct swtex *keep)
 {
     unsigned budget = tex_budget();
@@ -62,16 +68,19 @@ void sw_room(unsigned bytes, const struct swtex *keep)
         DWORD bprio = 0, bage = 0;
         for (DWORD i = 0; i < nsurfs; i++) {
             struct swsurf *s = surfs[i];
-            if (!s || !s->tex.mem || &s->tex == keep || s->tex.used == sw_tick)
-                continue;
-            DWORD prio = 0, lod;
-            if (s->lcl && !dd_managed(s->lcl, &prio, &lod))
-                prio = 0;
-            DWORD age = sw_tick - s->tex.used;
-            if (!best || prio < bprio || (prio == bprio && age > bage)) {
-                best = &s->tex;
-                bprio = prio;
-                bage = age;
+            struct swtex *t;
+            for (int f = 0; s && (t = tex_nth(s, f)) != NULL; f++) {
+                if (!t->mem || t == keep || t->used == sw_tick)
+                    continue;
+                DWORD prio = 0, lod;
+                if (s->lcl && !dd_managed(s->lcl, &prio, &lod))
+                    prio = 0;
+                DWORD age = sw_tick - t->used;
+                if (!best || prio < bprio || (prio == bprio && age > bage)) {
+                    best = t;
+                    bprio = prio;
+                    bage = age;
+                }
             }
         }
         if (!best)
@@ -94,8 +103,10 @@ void sw_evict_managed(void)
     for (DWORD i = 0; i < nsurfs; i++) {
         struct swsurf *s = surfs[i];
         DWORD prio, lod;
-        if (s && s->tex.mem && s->lcl && dd_managed(s->lcl, &prio, &lod))
-            tex_drop(&s->tex);
+        struct swtex *t;
+        if (s && s->lcl && (s->tex.mem || s->cube) && dd_managed(s->lcl, &prio, &lod))
+            for (int f = 0; (t = tex_nth(s, f)) != NULL; f++)
+                tex_drop(t);
     }
     all_dirty();
 }
@@ -120,10 +131,14 @@ static DWORD PASCAL sw_CreateSurfaceEx(LPDDHAL_CREATESURFACEEXDATA d)
     struct swsurf *s = surfs[h - 1];
     if (!s && !(s = surfs[h - 1] = mem_alloc(sizeof *s)))
         goto nomem;
-    if (s->lcl != l)
+    if (s->lcl != l) {
         tex_drop(&s->tex);
+        cube_drop(s);
+    }
     s->lcl = l;
-    s->tex.valid = 0;                           /* new pixels (a texture Load) */
+    struct swtex *t;
+    for (int f = 0; (t = tex_nth(s, f)) != NULL; f++)
+        t->valid = 0;                           /* new pixels (a texture Load) */
     all_dirty();
     return DDHAL_DRIVER_HANDLED;
 nomem:
@@ -139,6 +154,7 @@ static DWORD PASCAL sw_DestroySurface(LPDDHAL_DESTROYSURFACEDATA d)
     struct swsurf *s = sw_surf(h);
     if (s && s->lcl == l) {
         tex_drop(&s->tex);
+        cube_drop(s);
         mem_free(s);
         surfs[h - 1] = NULL;
     }
@@ -344,11 +360,18 @@ static int set_depth(struct depth *d, LPDDRAWI_DDRAWSURFACE_LCL z)
     return 1;
 }
 
-/* the converted texture of a handle, NULL if there is none to use */
-static struct swtex *tex_of(const struct swctx *c, DWORD handle)
+/* the converted texture of a handle, NULL if there is none to use; of a
+ * cube map all faces, the first one here */
+static struct swtex *tex_of(const struct swctx *c, DWORD handle, struct swtex **cube)
 {
     struct swsurf *s = sw_surf(handle);
-    return s && s->lcl && !dd_lost(s->lcl) ? tex_get(s, c->rs[D3DRENDERSTATE_COLORKEYENABLE] != 0) : NULL;
+    *cube = NULL;
+    if (!s || !s->lcl || dd_lost(s->lcl))
+        return NULL;
+    int key = c->rs[D3DRENDERSTATE_COLORKEYENABLE] != 0;
+    if (s->lcl->lpSurfMore->ddsCapsEx.dwCaps2 & DDSCAPS2_CUBEMAP)
+        return *cube = cube_get(s, key);
+    return tex_get(s, key);
 }
 
 static int validate(struct swctx *c)
@@ -390,9 +413,11 @@ static int validate(struct swctx *c)
     for (int st = 0; st < c->nstages; st++)
         c->uses_tex[st] = stage_uses_tex(c->tss[st]);
     sw_tick++;
+    if (c->cubes)
+        cube_unclamp(c);
     for (int st = 0; st < 2; st++) {
         const DWORD *t = c->tss[st];
-        c->tex[st] = NULL;
+        c->tex[st] = c->cube[st] = NULL;
         c->texset[st] = (int)(t[D3DTSS_TEXCOORDINDEX] & 0xFFFF);
         c->wrap[st] = c->texset[st] < 8 ? rs[D3DRENDERSTATE_WRAP0 + c->texset[st]] : 0;
         c->maglin[st] = t[D3DTSS_MAGFILTER] != D3DTFG_POINT;
@@ -402,10 +427,14 @@ static int validate(struct swctx *c)
         union { DWORD u; float f; } bias = { t[D3DTSS_MIPMAPLODBIAS] };
         c->lodbias[st] = clampf(bias.f, -16, 16);
         if (st < c->nstages)
-            c->tex[st] = tex_of(c, t[D3DTSS_TEXTUREMAP]);
+            c->tex[st] = tex_of(c, t[D3DTSS_TEXTUREMAP], &c->cube[st]);
+        if (c->cube[st])
+            c->cubes |= 1 << st;
         if (c->tex[st])                         /* MAXMIPLEVEL counts from the full-size level */
             c->base[st] = imax(c->base[st] - c->tex[st]->skip, 0);
     }
+    if (c->cubes)
+        cube_clamp(c);
     c->persp = rs[D3DRENDERSTATE_TEXTUREPERSPECTIVE] != 0;
     c->gouraud = rs[D3DRENDERSTATE_SHADEMODE] != D3DSHADE_FLAT;
     c->spec = rs[D3DRENDERSTATE_SPECULARENABLE] != 0;
@@ -570,6 +599,16 @@ static inline void vert(const struct swctx *c, const struct vfmt *f, DWORD i, st
     }
 }
 
+/* the third coordinate of vertex i, for the stages with cube maps */
+static __attribute__((noinline)) void vert_cubes(const struct swctx *c, const struct vfmt *f, DWORD i, struct rv *o)
+{
+    const BYTE *p = f->base + i * f->size;
+    for (int st = 0; st < 2; st++) {
+        int set = c->texset[st];
+        o->s[st] = set < f->ntex && f->dim[set] > 2 ? ((const float *)(p + f->tex[set]))[2] : 0;
+    }
+}
+
 /* ------------------------------------------------------------- drawing */
 
 /* the flat-shading vertex first */
@@ -581,6 +620,11 @@ static void tri3(struct swctx *c, const struct vfmt *f, DWORD i0, DWORD i1, DWOR
     vert(c, f, i0, &a);
     vert(c, f, i1, &b);
     vert(c, f, i2, &d);
+    if (c->cubes) {
+        vert_cubes(c, f, i0, &a);
+        vert_cubes(c, f, i1, &b);
+        vert_cubes(c, f, i2, &d);
+    }
     tri_draw(c, &a, &b, &d, &a);
 }
 
@@ -591,6 +635,10 @@ static void line2(struct swctx *c, const struct vfmt *f, DWORD i0, DWORD i1, int
     struct rv a, b;
     vert(c, f, i0, &a);
     vert(c, f, i1, &b);
+    if (c->cubes) {
+        vert_cubes(c, f, i0, &a);
+        vert_cubes(c, f, i1, &b);
+    }
     if (!c->gouraud) {
         memcpy(b.col, a.col, sizeof b.col);
         memcpy(b.spc, a.spc, 3 * sizeof(float));
@@ -603,6 +651,8 @@ static void points(struct swctx *c, const struct vfmt *f, DWORD start, DWORD n)
     for (DWORD i = start; i < start + n && i < f->n; i++) {
         struct rv a;
         vert(c, f, i, &a);
+        if (c->cubes)
+            vert_cubes(c, f, i, &a);
         point_draw(c, &a);
     }
 }
@@ -691,6 +741,8 @@ static void state_op(struct swctx *c, BYTE cmd, const void *q, DWORD n, LPDWORD 
         }
         break;
     case D3DDP2OP_TEXTURESTAGESTATE:
+        if (c->cubes)
+            cube_unclamp(c);
         for (const D3DHAL_DP2TEXTURESTAGESTATE *s = q; n; n--, s++)
             if (s->wStage < STAGES && s->TSState < TSS_MAX)
                 c->tss[s->wStage][s->TSState] = s->dwValue;
@@ -714,9 +766,11 @@ static void state_op(struct swctx *c, BYTE cmd, const void *q, DWORD n, LPDWORD 
         break;
     case D3DDP2OP_TEXBLT:
         /* only the preload form (no destination): convert the texture now */
-        for (const D3DHAL_DP2TEXBLT *b = q; n; n--, b++)
+        for (const D3DHAL_DP2TEXBLT *b = q; n; n--, b++) {
+            struct swtex *cube;
             if (!b->dwDDDestSurface)
-                tex_of(c, b->dwDDSrcSurface);
+                tex_of(c, b->dwDDSrcSurface, &cube);
+        }
         break;
     case D3DDP2OP_CLEAR:
         clear(c, q, (int)n);

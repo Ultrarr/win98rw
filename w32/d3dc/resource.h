@@ -60,7 +60,7 @@ static DWORD WINAPI o_SetPriority(void *This, DWORD p)
 {
     struct dc_res *r = &OBJ(This)->r;
     DWORD old = r->priority;
-    if (D3D_VER == 8 || r->pool == D3DPOOL_MANAGED)
+    if (r->pool == D3DPOOL_MANAGED)
         r->priority = p;
     return old;
 }
@@ -76,6 +76,13 @@ static void obj_gone(struct child *c)
     struct obj *o = OBJ(c);
     if (!o->binds && o->destroy)
         o->destroy(o);
+}
+
+/* a new object goes to the program */
+static void obj_made(struct obj *o)
+{
+    if (o->r.pool == D3DPOOL_DEFAULT)
+        InterlockedIncrement(&o->c.dev->defaults);
 }
 
 ULONG WINAPI obj_Release(void *This) { return child_release(This, obj_gone); }
@@ -95,6 +102,8 @@ void obj_unbind(void *This)
 static void obj_done(struct obj *o)
 {
     priv_clear(&o->priv);
+    if (o->r.pool == D3DPOOL_DEFAULT)
+        InterlockedDecrement(&o->c.dev->defaults);
     mem_free(o);
 }
 
@@ -159,11 +168,18 @@ static HRESULT WINAPI s_LockRect(SurfaceIface *This, D3DLOCKED_RECT *lr, const R
     struct dc_res *r = &s->o.r;
     if (!lr)
         return D3DERR_INVALIDCALL;
-    if (D3D_VER == 9)
+    const RECT *part = NULL;
+    if (D3D_VER == 8 && s->container && s->container->r.type == RES_TEXTURE) {
+        if (r->lock_count)
+            return D3DERR_INVALIDCALL;  /* and leaves lr */
+        part = rc;                      /* takes any rectangle, even one outside */
+        rc = NULL;
+    } else
         *lr = (D3DLOCKED_RECT){ 0 };
     if (rc && (rc->left < 0 || rc->top < 0 || rc->right > (LONG)r->w || rc->bottom > (LONG)r->h || rc_empty(rc)))
         return D3DERR_INVALIDCALL;
-    if (r->lock_count || s->dc)
+    if (r->lock_count || s->dc ||
+        (s->implicit && (r->usage & D3DUSAGE_RENDERTARGET) && !(s->o.c.dev->pp.Flags & D3DPRESENTFLAG_LOCKABLE_BACKBUFFER)))
         return D3DERR_INVALIDCALL;
     void *bits;
     int pitch;
@@ -171,6 +187,8 @@ static HRESULT WINAPI s_LockRect(SurfaceIface *This, D3DLOCKED_RECT *lr, const R
         *lr = (D3DLOCKED_RECT){ 0 };
         return D3DERR_INVALIDCALL;
     }
+    if (part)
+        bits = (BYTE *)bits + part->top * pitch + part->left * (int)fmt_find(r->fmt)->bpp / 8;
     lr->pBits = bits;
     lr->Pitch = pitch;
     r->lock_count = 1;
@@ -181,7 +199,7 @@ static HRESULT WINAPI s_UnlockRect(SurfaceIface *This)
 {
     struct surf *s = surf_from(This);
     if (!s->o.r.lock_count)
-        return D3DERR_INVALIDCALL;
+        return D3D_VER == 8 && s->container && s->container->r.type == RES_TEXTURE ? D3D_OK : D3DERR_INVALIDCALL;
     be_unlock(s->o.r.surf);
     s->o.r.lock_count = 0;
 #if D3D_VER == 9
@@ -231,6 +249,8 @@ HRESULT surf_create(struct dev *d, DWORD w, DWORD h, DWORD fmt, int kind, DWORD 
 {
     if (!out)
         return D3DERR_INVALIDCALL;
+    if (D3D_VER == 8 && !fmt)           /* the one failure that leaves out */
+        return D3DERR_INVALIDCALL;
     *out = NULL;
     const struct fmt_info *f = fmt_find(fmt);
     if (!w || !h || !f || pool > D3DPOOL_SCRATCH)
@@ -249,6 +269,7 @@ HRESULT surf_create(struct dev *d, DWORD w, DWORD h, DWORD fmt, int kind, DWORD 
         return E_OUTOFMEMORY;
     }
     surf_set(s, bs, w, h, fmt, usage, pool);
+    obj_made(&s->o);
     *out = (SurfaceIface *)s;
     return D3D_OK;
 }
@@ -312,15 +333,23 @@ static HRESULT WINAPI t_AddDirtyRect(TextureIface *This, const RECT *r) { return
 
 static void tex_destroy(struct obj *o)
 {
-    for (DWORD i = 0; i < o->r.levels; i++)
+    for (DWORD i = 0; i < o->r.levels * TEX(o)->faces; i++)
         priv_clear(&TEX(o)->levels[i].o.priv);
     surf_destroy(o);
+}
+
+static UINT full_chain(UINT m)
+{
+    UINT n = 1;
+    for (; m > 1; m >>= 1)
+        n++;
+    return n;
 }
 
 /* A level holds its texture alive. Allocate all wrappers with their owner
  * and walk the DirectDraw attachments once, in decreasing size order.
  * The caller publishes the COM object only after the entire chain exists. */
-static HRESULT build_texture(struct dev *d, UINT w, UINT h, UINT levels, DWORD usage, D3DFORMAT fmt,
+static HRESULT build_texture(struct dev *d, UINT faces, UINT w, UINT h, UINT levels, DWORD usage, D3DFORMAT fmt,
                              D3DPOOL pool, struct tex **out)
 {
     const struct fmt_info *f = fmt_find(fmt);
@@ -330,9 +359,7 @@ static HRESULT build_texture(struct dev *d, UINT w, UINT h, UINT levels, DWORD u
     if (target && (!(f->flags & FI_TARGET) || pool != D3DPOOL_DEFAULT))
         return D3DERR_INVALIDCALL;
 
-    UINT full = 1;
-    for (UINT m = w > h ? w : h; m > 1; m >>= 1)
-        full++;
+    UINT full = full_chain(w > h ? w : h);
     if (levels > full)
         return D3DERR_INVALIDCALL;
     if (!levels)
@@ -340,19 +367,23 @@ static HRESULT build_texture(struct dev *d, UINT w, UINT h, UINT levels, DWORD u
 
     HRESULT hr;
     dc_send_textures(&d->dc);
-    be_surf *level = be_surf_create(d->dc.be, w, h, fmt, target ? BE_TEXTURE_RT : BE_TEXTURE, (int)levels, &hr);
-    if (!level)
+    int kind = target ? BE_TEXTURE_RT : BE_TEXTURE;
+    be_surf *root = faces == 6 ? be_cube_create(d->dc.be, w, fmt, kind, (int)levels, &hr)
+                               : be_surf_create(d->dc.be, w, h, fmt, kind, (int)levels, &hr);
+    if (!root)
         return hr == DC_OUTOFMEMORY ? E_OUTOFMEMORY : D3DERR_OUTOFVIDEOMEMORY;
-    struct tex *t = mem_alloc(sizeof *t + levels * sizeof t->levels[0]);
+    struct tex *t = mem_alloc(sizeof *t + faces * levels * sizeof t->levels[0]);
     if (!t) {
-        be_surf_release(level);
+        be_surf_release(root);
         return E_OUTOFMEMORY;
     }
-    t->o.r = (struct dc_res){ .type = RES_TEXTURE, .surf = level, .fmt = fmt, .w = w, .h = h,
+    t->o.r = (struct dc_res){ .type = faces == 6 ? RES_CUBETEXTURE : RES_TEXTURE, .surf = root, .fmt = fmt, .w = w, .h = h,
                               .usage = usage, .pool = pool, .levels = levels };
-    for (UINT i = 0; i < levels; i++) {
-        if (i)
-            level = be_next_mip(level);
+    t->faces = faces;
+    be_surf *level = NULL;
+    for (UINT i = 0; i < faces * levels; i++) {
+        UINT n = i % levels;
+        level = n ? be_next_mip(level) : be_cube_face(root, (int)(i / levels));
         if (!level) {
             be_surf_release(t->o.r.surf);
             mem_free(t);
@@ -362,22 +393,24 @@ static HRESULT build_texture(struct dev *d, UINT w, UINT h, UINT levels, DWORD u
         s->o.c.vtbl = &surf_vt;
         s->o.c.dev = d;
         s->o.r.type = RES_SURFACE;
-        surf_set(s, level, w, h, fmt, usage, pool);
+        surf_set(s, level, w >> n ? w >> n : 1, h >> n ? h >> n : 1, fmt, usage, pool);
         s->container = &t->o;
-        s->level = (int)i;
-        w = w > 1 ? w / 2 : 1;
-        h = h > 1 ? h / 2 : 1;
+        s->level = (int)n;
     }
     *out = t;
     return D3D_OK;
 }
 
-HRESULT tex_create(struct dev *d, UINT w, UINT h, UINT levels, DWORD usage, D3DFORMAT fmt, D3DPOOL pool,
-                   TextureIface **out)
+static HRESULT create(struct dev *d, UINT faces, UINT w, UINT h, UINT levels, DWORD usage, D3DFORMAT fmt, D3DPOOL pool,
+                      const void *vt, void **out)
 {
     if (!out)
         return D3DERR_INVALIDCALL;
+    if (D3D_VER == 8 && !fmt)
+        return D3DERR_INVALIDCALL;
     *out = NULL;
+    if (usage & D3DUSAGE_WRITEONLY)     /* for buffers only */
+        return D3DERR_INVALIDCALL;
     DWORD autogen = 0;
 #if D3D_VER == 9
     if (fmt == D3DFMT_P8 || ((usage & D3DUSAGE_DYNAMIC) && pool == D3DPOOL_MANAGED))
@@ -389,15 +422,295 @@ HRESULT tex_create(struct dev *d, UINT w, UINT h, UINT levels, DWORD usage, D3DF
         levels = 0;     /* allocate the whole chain but expose only level zero */
 #endif
     struct tex *t;
-    HRESULT hr = build_texture(d, w, h, levels, usage & ~autogen, fmt, pool, &t);
+    HRESULT hr = build_texture(d, faces, w, h, levels, usage & ~autogen, fmt, pool, &t);
     if (FAILED(hr))
         return hr;
-    child_init(&t->o.c, &tex_vt, d);
+    child_init(&t->o.c, vt, d);
     t->o.destroy = tex_destroy;
     t->o.r.usage = usage;
     t->shown = autogen ? 1 : t->o.r.levels;
     t->autogen = D3DTEXF_LINEAR;
-    *out = (TextureIface *)t;
+    obj_made(&t->o);
+    *out = t;
+    return D3D_OK;
+}
+
+HRESULT tex_create(struct dev *d, UINT w, UINT h, UINT levels, DWORD usage, D3DFORMAT fmt, D3DPOOL pool,
+                   TextureIface **out)
+{
+    return create(d, 1, w, h, levels, usage, fmt, pool, &tex_vt, (void **)out);
+}
+
+HRESULT tex_update(struct tex *s, struct tex *t, DWORD least)
+{
+    if (s->o.r.type != t->o.r.type || (t->o.r.type != RES_TEXTURE && t->o.r.type != RES_CUBETEXTURE) ||
+        s->o.r.fmt != t->o.r.fmt || s->o.r.pool != D3DPOOL_SYSTEMMEM || t->o.r.pool != D3DPOOL_DEFAULT)
+        return D3DERR_INVALIDCALL;
+    DWORD skip = 0;                     /* the source's levels larger than any of the target */
+    while (skip < s->shown && s->levels[skip].o.r.w > t->o.r.w)
+        skip++;
+    if (s->shown - skip < least)
+        return D3DERR_INVALIDCALL;
+    for (DWORD f = 0; f < t->faces; f++)
+        for (DWORD i = 0; i < t->shown && i + skip < s->shown; i++) {
+            HRESULT hr = be_copy(t->levels[f * t->o.r.levels + i].o.r.surf, NULL,
+                                 s->levels[f * s->o.r.levels + i + skip].o.r.surf, NULL, 0);
+            if (FAILED(hr))
+                return hr;
+        }
+    return D3D_OK;
+}
+
+/* --------------------------------------------------------------- cube maps */
+
+HRESULT cube_create(struct dev *d, UINT edge, UINT levels, DWORD usage, D3DFORMAT fmt, D3DPOOL pool, CubeIface **out)
+{
+    if (pool != D3DPOOL_SCRATCH && !cubes_drawn()) {
+        if (out)
+            *out = NULL;
+        return D3DERR_INVALIDCALL;
+    }
+    return create(d, 6, edge, edge, levels, usage, fmt, pool, &cube_vt, (void **)out);
+}
+
+static HRESULT WINAPI ct_QueryInterface(CubeIface *This, REFIID riid, void **out)
+{
+    return QUERY(&DX(IID_IDirect3DResource), &DX(IID_IDirect3DBaseTexture), &DX(IID_IDirect3DCubeTexture));
+}
+
+static D3DRESOURCETYPE WINAPI ct_GetType(CubeIface *This) { return D3DRTYPE_CUBETEXTURE; }
+
+static SurfaceIface *cube_level(CubeIface *This, D3DCUBEMAP_FACES face, UINT level)
+{
+    struct tex *t = TEX(This);
+    return level < t->shown && (DWORD)face < 6 ? (SurfaceIface *)&t->levels[(DWORD)face * t->o.r.levels + level] : NULL;
+}
+
+static HRESULT WINAPI ct_GetLevelDesc(CubeIface *This, UINT level, D3DSURFACE_DESC *desc)
+{
+    SurfaceIface *s = cube_level(This, 0, level);
+    return s ? s_GetDesc(s, desc) : D3DERR_INVALIDCALL;
+}
+
+static HRESULT WINAPI ct_GetCubeMapSurface(CubeIface *This, D3DCUBEMAP_FACES face, UINT level, SurfaceIface **out)
+{
+    SurfaceIface *s = cube_level(This, face, level);
+    if (!s || !out)
+        return D3DERR_INVALIDCALL;
+    *out = s;
+    s_AddRef(s);
+    return D3D_OK;
+}
+
+static HRESULT WINAPI ct_LockRect(CubeIface *This, D3DCUBEMAP_FACES face, UINT level, D3DLOCKED_RECT *lr, const RECT *r,
+                                  DWORD flags)
+{
+    SurfaceIface *s = cube_level(This, face, level);
+    return s ? s_LockRect(s, lr, r, flags) : D3DERR_INVALIDCALL;
+}
+
+static HRESULT WINAPI ct_UnlockRect(CubeIface *This, D3DCUBEMAP_FACES face, UINT level)
+{
+    SurfaceIface *s = cube_level(This, face, level);
+    return s ? s_UnlockRect(s) : D3DERR_INVALIDCALL;
+}
+
+static HRESULT WINAPI ct_AddDirtyRect(CubeIface *This, D3DCUBEMAP_FACES face, const RECT *r)
+{
+    return (DWORD)face < 6 ? D3D_OK : D3DERR_INVALIDCALL;
+}
+
+/* --------------------------------------------------------- volume textures */
+
+#define VOL(t) ((struct vol *)(t))
+#define VOLTEX(t) ((struct voltex *)(t))
+
+/* A volume can have formats that the device does not draw: the unit that is
+ * stored, in pixels, and its size in bytes; 0: no format for one. */
+struct vol_block { UINT w, h, size; };
+
+static struct vol_block vol_block(DWORD fmt)
+{
+    switch (fmt) {
+    case D3DFMT_DXT1:
+        return (struct vol_block){ 4, 4, 8 };
+    case D3DFMT_DXT2: case D3DFMT_DXT3: case D3DFMT_DXT4: case D3DFMT_DXT5:
+        return (struct vol_block){ 4, 4, 16 };
+    case D3DFMT_YUY2: case D3DFMT_UYVY:
+        return (struct vol_block){ 1, 1, 2 };
+    }
+    const struct fmt_info *f = fmt_find(fmt);
+    return (struct vol_block){ 1, 1, f && (f->flags & FI_TEXTURE) ? f->bpp / 8 : 0 };
+}
+
+static UINT vol_pitch(struct vol_block b, UINT w) { return ((w + b.w - 1) / b.w * b.size + 3) & ~3u; }
+
+/* a side of a box begins and ends between blocks, or at the volume's edge */
+static int vol_side(UINT from, UINT to, UINT size, UINT block)
+{
+    return from < to && to <= size && !(from % block) && (!(to % block) || to == size);
+}
+
+static HRESULT WINAPI v_QueryInterface(VolumeIface *This, REFIID riid, void **out)
+{
+    return QUERY(&DX(IID_IDirect3DVolume));
+}
+
+static ULONG WINAPI v_AddRef(VolumeIface *This) { return child_AddRef(VOL(This)->container); }
+static ULONG WINAPI v_Release(VolumeIface *This) { return obj_Release(VOL(This)->container); }
+
+static HRESULT WINAPI v_GetContainer(VolumeIface *This, REFIID riid, void **out)
+{
+    return out ? IUnknown_QueryInterface((IUnknown *)VOL(This)->container, riid, out) : D3DERR_INVALIDCALL;
+}
+
+static HRESULT WINAPI v_GetDesc(VolumeIface *This, D3DVOLUME_DESC *d)
+{
+    const struct dc_res *r = &OBJ(This)->r;
+    if (!d)
+        return D3DERR_INVALIDCALL;
+    d->Format = (D3DFORMAT)r->fmt;
+    d->Type = D3DRTYPE_VOLUME;
+    d->Usage = r->usage;
+    d->Pool = (D3DPOOL)r->pool;
+#if D3D_VER == 8
+    d->Size = r->size;
+#endif
+    d->Width = r->w;
+    d->Height = r->h;
+    d->Depth = VOL(This)->depth;
+    return D3D_OK;
+}
+
+static HRESULT WINAPI v_LockBox(VolumeIface *This, D3DLOCKED_BOX *lb, const D3DBOX *b, DWORD flags)
+{
+    struct dc_res *r = &OBJ(This)->r;
+    if (!lb)
+        return D3DERR_INVALIDCALL;
+    struct vol_block k = vol_block(r->fmt);
+    if (r->lock_count || (b && (!vol_side(b->Left, b->Right, r->w, k.w) || !vol_side(b->Top, b->Bottom, r->h, k.h) ||
+                                !vol_side(b->Front, b->Back, VOL(This)->depth, 1)))) {
+        *lb = (D3DLOCKED_BOX){ 0 };
+        return D3DERR_INVALIDCALL;
+    }
+    lb->RowPitch = (INT)vol_pitch(k, r->w);
+    lb->SlicePitch = lb->RowPitch * (INT)((r->h + k.h - 1) / k.h);
+    lb->pBits = r->mem;
+    if (b)
+        lb->pBits = r->mem + b->Front * (DWORD)lb->SlicePitch + b->Top / k.h * (DWORD)lb->RowPitch + b->Left / k.w * k.size;
+    r->lock_count = 1;
+    return D3D_OK;
+}
+
+static HRESULT WINAPI v_UnlockBox(VolumeIface *This)
+{
+    struct dc_res *r = &OBJ(This)->r;
+    if (!r->lock_count)
+        return D3DERR_INVALIDCALL;
+    r->lock_count = 0;
+    return D3D_OK;
+}
+
+static HRESULT WINAPI vt_QueryInterface(VolumeTextureIface *This, REFIID riid, void **out)
+{
+    return QUERY(&DX(IID_IDirect3DResource), &DX(IID_IDirect3DBaseTexture), &DX(IID_IDirect3DVolumeTexture));
+}
+
+static D3DRESOURCETYPE WINAPI vt_GetType(VolumeTextureIface *This) { return D3DRTYPE_VOLUMETEXTURE; }
+
+static VolumeIface *volume_level(VolumeTextureIface *This, UINT level)
+{
+    return level < VOLTEX(This)->shown ? (VolumeIface *)&VOLTEX(This)->levels[level] : NULL;
+}
+
+static HRESULT WINAPI vt_GetLevelDesc(VolumeTextureIface *This, UINT level, D3DVOLUME_DESC *desc)
+{
+    VolumeIface *v = volume_level(This, level);
+    return v ? v_GetDesc(v, desc) : D3DERR_INVALIDCALL;
+}
+
+static HRESULT WINAPI vt_GetVolumeLevel(VolumeTextureIface *This, UINT level, VolumeIface **out)
+{
+    VolumeIface *v = volume_level(This, level);
+    if (!v || !out)
+        return D3DERR_INVALIDCALL;
+    *out = v;
+    v_AddRef(v);
+    return D3D_OK;
+}
+
+static HRESULT WINAPI vt_LockBox(VolumeTextureIface *This, UINT level, D3DLOCKED_BOX *lb, const D3DBOX *b, DWORD flags)
+{
+    VolumeIface *v = volume_level(This, level);
+    return v ? v_LockBox(v, lb, b, flags) : D3DERR_INVALIDCALL;
+}
+
+static HRESULT WINAPI vt_UnlockBox(VolumeTextureIface *This, UINT level)
+{
+    VolumeIface *v = volume_level(This, level);
+    return v ? v_UnlockBox(v) : D3DERR_INVALIDCALL;
+}
+
+static HRESULT WINAPI vt_AddDirtyBox(VolumeTextureIface *This, const D3DBOX *b) { return D3D_OK; }
+
+static void voltex_destroy(struct obj *o)
+{
+    for (DWORD i = 0; i < o->r.levels; i++)
+        priv_clear(&VOLTEX(o)->levels[i].o.priv);
+    mem_free(o->r.mem);
+    obj_done(o);
+}
+
+/* The device has no D3DPTEXTURECAPS_VOLUMEMAP: only the pool that no
+ * device is asked about takes them. */
+HRESULT voltex_create(struct dev *d, UINT w, UINT h, UINT depth, UINT levels, DWORD usage, D3DFORMAT fmt, D3DPOOL pool,
+                      VolumeTextureIface **out)
+{
+    struct vol_block b = vol_block(fmt);
+    if (!out || (D3D_VER == 8 && !fmt))
+        return D3DERR_INVALIDCALL;
+    *out = NULL;
+    if (!w || !h || !depth || w > 4096 || h > 4096 || depth > 4096 || !b.size ||
+        pool != D3DPOOL_SCRATCH || (usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL | D3DUSAGE_WRITEONLY)) ||
+        w % b.w || h % b.h)
+        return D3DERR_INVALIDCALL;
+    UINT m = w > h ? w : h, full = full_chain(m > depth ? m : depth);
+    if (levels > full)
+        return D3DERR_INVALIDCALL;
+    if (!levels)
+        levels = full;
+    struct voltex *t = mem_alloc(sizeof *t + levels * sizeof t->levels[0]);
+    if (!t)
+        return E_OUTOFMEMORY;
+    ULONGLONG total = 0;
+    for (UINT i = 0; i < levels; i++) {
+        struct vol *v = &t->levels[i];
+        v->o.c.vtbl = &vol_vt;
+        v->o.c.dev = d;
+        v->container = &t->o;
+        v->depth = depth >> i ? depth >> i : 1;
+        v->o.r = (struct dc_res){ .type = RES_VOLUME, .fmt = fmt, .w = w >> i ? w >> i : 1, .h = h >> i ? h >> i : 1,
+                                  .usage = usage, .pool = pool, .levels = 1 };
+        ULONGLONG size = (ULONGLONG)(vol_pitch(b, v->o.r.w) * ((v->o.r.h + b.h - 1) / b.h)) * v->depth;
+        v->o.r.size = (DWORD)size;
+        total += size;
+    }
+    BYTE *mem = total < 0x40000000 ? mem_alloc((DWORD)total) : NULL;
+    if (!mem) {
+        mem_free(t);
+        return E_OUTOFMEMORY;
+    }
+    t->o.r = (struct dc_res){ .type = RES_VOLUMETEXTURE, .mem = mem, .fmt = fmt, .w = w, .h = h, .usage = usage,
+                              .pool = pool, .levels = levels };
+    for (UINT i = 0; i < levels; i++) {
+        t->levels[i].o.r.mem = mem;
+        mem += t->levels[i].o.r.size;
+    }
+    child_init(&t->o.c, &voltex_vt, d);
+    t->o.destroy = voltex_destroy;
+    t->shown = levels;
+    obj_made(&t->o);
+    *out = (VolumeTextureIface *)t;
     return D3D_OK;
 }
 
@@ -479,7 +792,7 @@ HRESULT buf_create(struct dev *d, int index, UINT len, DWORD usage, DWORD x, D3D
     if (!out)
         return D3DERR_INVALIDCALL;
     *out = NULL;
-    if (!len || pool > D3DPOOL_SYSTEMMEM || (index && x != D3DFMT_INDEX16 && x != D3DFMT_INDEX32))
+    if (!len || pool > D3DPOOL_SYSTEMMEM || (usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) || (index && x != D3DFMT_INDEX16 && x != D3DFMT_INDEX32))
         return D3DERR_INVALIDCALL;
     struct obj *b = mem_alloc(sizeof *b);
     BYTE *mem = mem_alloc(len + 16);
@@ -492,6 +805,7 @@ HRESULT buf_create(struct dev *d, int index, UINT len, DWORD usage, DWORD x, D3D
     b->destroy = buf_destroy;
     b->r = (struct dc_res){ .type = index ? RES_IB : RES_VB, .mem = mem, .size = len, .usage = usage, .pool = pool,
                             .fmt = index ? x : D3DFMT_VERTEXDATA, .fvf = index ? 0 : x };
+    obj_made(b);
     *out = b;
     return D3D_OK;
 }
@@ -531,8 +845,8 @@ HRESULT swap_create(struct dev *d, D3DPRESENT_PARAMETERS *pp, int implicit, stru
         return D3DERR_INVALIDCALL;
     *out = NULL;
     SurfaceIface *back = NULL;
+    D3DPRESENT_PARAMETERS np = *pp;
     if (!implicit) {
-        D3DPRESENT_PARAMETERS np = *pp;
         if (!np.Windowed || !d->pp.Windowed)
             return D3DERR_INVALIDCALL;
         struct be_params p;
@@ -545,7 +859,8 @@ HRESULT swap_create(struct dev *d, D3DPRESENT_PARAMETERS *pp, int implicit, stru
          * and its last Release leaves the surface (Wine's device test) */
         obj_bind(back);
         obj_Release(back);
-        *pp = np;
+        pp_written(pp, &np);
+        pp = &np;
     }
     struct swap *s = mem_alloc(sizeof *s);
     if (!s) {
