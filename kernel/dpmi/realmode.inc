@@ -161,9 +161,14 @@ static void rm_call(struct regs *r, u32 fn)
     if (handed_over() && fn != 0x0301 && (fn == 0x0300 ? vec == 0x10 : cs == peek16(0x42) && ip == peek16(0x40)) &&
         (u16)r->eax == 0x4F09 && !((u8)r->ebx & 0x7F))
         H->ctxs[H->depth - 1].arg = 0x4F09;
+    int key = i16_seg && DOSHOST && fn != 0x0301 && (fn == 0x0300 ? vec == 0x16 : cs == peek16(0x5A) && ip == peek16(0x58));
+    if (key) {                      /* INT 16h the same way (vm_int16) */
+        cs = i16_seg;
+        ip = i16_off;
+    }
     r->cs = cs;
     r->eip = ip;
-    r->eflags = (r->eflags & ~(EFL_IF | EFL_TF)) | (fn == 0x0300 ? 0 : (fl & EFL_IF));
+    r->eflags = (r->eflags & ~(EFL_IF | EFL_TF)) | (key ? EFL_IF : fn == 0x0300 ? 0 : (fl & EFL_IF));
     if (r->ss != H->cl.privseg || nw) {
         /* the caller's own stack gets the frame; on the host's, to_rm's
          * frame goes below the words */
@@ -178,7 +183,7 @@ static void rm_call(struct regs *r, u32 fn)
     }
     /* a VxD's hook of the interrupt sees a simulated one as it sees a
      * program's (v86.c): the V86 client stands behind the INT */
-    if (fn == 0x0300 && !(cs == i10_seg && ip == i10_off)) {
+    if (fn == 0x0300 && !key && !(cs == i10_seg && ip == i10_off)) {
         u32 sp = r->esp;
         r->cs = ret_seg;
         r->eip = ret_off;

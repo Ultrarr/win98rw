@@ -200,6 +200,59 @@ static int gfx_step(int *step)
         gfx_check(4, 3, 0, 50);
         debug_out("DOSPRMPT: mode X in the window\r\n");
         type_text(" ");
+        *step = 70;
+        return 1;
+    case 70:                            /* mode 0Fh: plane 0 grey, plane 2 white */
+        if (!gfx_is(0x0F, 640, 350) || gfx_px(639, 349) != 0x18)
+            return 0;
+        gfx_check(0, 0, 0x08, 70);
+        gfx_check(8, 0, 0x18, 70);
+        gfx_check(16, 0, 0x18, 70);
+        gfx_check(24, 0, 0, 70);
+        debug_out("DOSPRMPT: mode 0Fh in the window\r\n");
+        type_text(" ");
+        *step = 71;
+        return 1;
+    case 71:                            /* rows 60 on, 3 pixels to the left; from line 150 on row 0 */
+        if (!gfx_is(0x0D, 320, 200) || gfx_px(319, 199) != 0x16)
+            return 0;
+        gfx_check(4, 0, 0x17, 71);
+        gfx_check(5, 0, 60 & 7, 71);
+        gfx_check(319, 0, 0x17, 71);    /* the next row's first byte */
+        gfx_check(5, 149, (60 + 149) & 7, 71);
+        gfx_check(7, 150, 0x17, 71);    /* not panned here */
+        gfx_check(8, 150, 0, 71);
+        gfx_check(8, 151, 1, 71);
+        debug_out("DOSPRMPT: a split screen and panning in the window\r\n");
+        type_text(" ");
+        *step = 72;
+        return 1;
+    case 72:                            /* a DPMI client draws planar: the full screen first */
+        if (!(scr[3] & 2))
+            return 0;
+        if (!vm_full(vm, FALSE))
+            test_fail(72, "back into the window from protected mode");
+        *step = 73;
+        return 1;
+    case 73:
+        if ((scr[3] & 2) || !gfx_is(0x13, 320, 200) || gfx_px(0, 199) != 0xA1 || GetForegroundWindow() != main_wnd)
+            return 0;
+        gfx_check(319, 9, 0x41, 73);
+        type_text(" ");
+        *step = 74;
+        return 1;
+    case 74:                            /* and then in the window */
+        if (!gfx_is(0x13, 320, 200) || gfx_px(0, 199) != 0xA2)
+            return 0;
+        gfx_check(0, 9, 0x41, 74);
+        gfx_check(3, 20, 0x45, 74);
+        gfx_check(4, 20, 0x42, 74);
+        gfx_check(319, 29, 0x42, 74);
+        gfx_check(0, 21, 0x46, 74);
+        for (int i = 0; i < 4; i++)
+            gfx_check(2 + 4 * i, 22, 0x50 + i, 74);
+        debug_out("DOSPRMPT: planar graphics from protected mode, full screen and in the window\r\n");
+        type_text(" ");
         *step = 27;
         return 1;
     }
@@ -423,11 +476,12 @@ static void test_step(void)
             test_fail(18, "the pasted command did not run");
         }
         break;
-    case 20: case 21: case 22: case 23: case 24: case 25: case 26:
+    case 20: case 21: case 22: case 23: case 24: case 25:
+    case 70: case 71: case 72: case 73: case 74:
         if (gfx_step(&step))
             ticks = 0;
         else if (ticks > 400)
-            test_fail(30 + step - 20, "graphics in the window (GFXTEST)");
+            test_fail(step < 70 ? 30 + step - 20 : step, "graphics in the window (GFXTEST)");
         break;
     case 27:                            /* GFXTEST is back in text mode */
         if (screen_has("GFXTEST: PASS", 1) && !(scr[3] & 0x20) && !D->f_shown_gfx) {

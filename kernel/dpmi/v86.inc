@@ -65,6 +65,12 @@ int reflect_int(struct regs *r, u8 vec, done_fn done)
 {
     if (vec == 0x10 && i10_seg && (DOSHOST || (vdd_ports_taken() && !(r->eax & 0xFF00))))
         return to_rm(r, done, i10_seg, i10_off, 1);
+    if (vec == 0x16 && i16_seg && DOSHOST) {
+        if (!to_rm(r, done, i16_seg, i16_off, 1))
+            return 0;
+        r->eflags |= EFL_IF;        /* as the BIOS sets it: the key comes by an IRQ */
+        return 1;
+    }
     return to_rm(r, done, peek16(vec * 4u + 2), peek16(vec * 4u), 1);
 }
 

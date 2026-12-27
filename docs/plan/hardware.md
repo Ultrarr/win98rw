@@ -117,6 +117,7 @@ has been done.
 | all | Boot, desktop, two DOS windows, one Windows game, shutdown; the [PC speaker](../testing/sound.md#pc-speaker), [input latency](../testing/input.md), the disk under load. |
 | all | [Battery, standby, lid and the sleep key](../cleanroom/apm.md#7-on-real-hardware). |
 | all | A [DOS program started by a console program](../testing/dos.md#dos-programs-of-console-programs) that runs a while, a DOS compiler or unpacker from a Win32 `make` for example: the desktop goes on, the text stays in the console. |
+| all | [DOS graphics](../DOSGFX.md): Dangerous Dave 2, Flashback and Doom II, in a window and with Alt+Enter both ways: smooth scrolling on the real card, and how slow the window is on the 486. |
 | 20CT | Text and windows through the GD7548. If they are garbled, `SET W98RW_ACCEL=0` and send the log. X-COM against Windows 95. |
 | 20CT, 70CT | A [memory card in the PCMCIA socket](../testing/pccard.md#on-a-laptop): put in, copy, take out. |
 | 20CT, 70CT | The [log by cable](../SERIAL.md); COM1 of the 20CT may be set to infrared in its setup. |

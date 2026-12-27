@@ -6,12 +6,13 @@
  * A windowed VM never touches the real display. When it sets one of the
  * modes below with INT 10h AH=00h, the kernel sets the mode itself, in the
  * VM's own copy of the VGA (struct vvga): registers, DAC and 256 KiB of
- * video memory. Other graphics modes (VESA, mode 0Fh, chip modes) still
+ * video memory. Other graphics modes (VESA, chip modes) still
  * make the VM wait until the GUI puts it full screen (vm_int10).
  *
  *   04h, 05h  320x200, 4 colours (CGA)  B8000h, the VM's text shadow pages
  *   06h       640x200, 2 colours (CGA)  B8000h
  *   0Dh, 0Eh  320x200, 640x200, 16 colours (planar)
+ *   0Fh       640x350, monochrome (planes 0 and 2)
  *   10h       640x350, 16 colours (planar)
  *   11h, 12h  640x480, 2 and 16 colours (planar)
  *   13h       320x200, 256 colours (chain-4); unchained ("mode X") too
@@ -22,8 +23,9 @@
  * through the VGA's write and read logic (map mask, set/reset, logical
  * function, bit mask, latches, read map, colour compare), so their pages
  * are not present: each access faults and vvga_fault decodes and runs the
- * instruction against the planes (MOV, MOVS/STOS/LODS with REP, the ALU
- * group, XCHG, TEST, INC/DEC, NOT/NEG, MOVZX/MOVSX). An instruction it does
+ * instruction against the planes (MOV, the string instructions with REP,
+ * the ALU group, shifts, XCHG, TEST, INC/DEC, NOT/NEG, MOVZX/MOVSX), of a
+ * real-mode program or of a DPMI client. An instruction it does
  * not know makes the VM wait for full screen, as a mode it does not know.
  * Turning chain-4 off or on (sequencer register 4) moves the memory
  * between the two layouts the way the VGA addresses it.
@@ -54,7 +56,7 @@
 
 
 enum { K_LIN = 1, K_X, K_P16, K_CGA2, K_CGA1 };    /* how the memory is laid out */
-enum { D_CGA, D_EGA, D_VGA };
+enum { D_CGA, D_EGA, D_VGA, D_MONO };
 
 struct vmode {
     u8 mode, kind, cols, rows, ch, misc, dac;
@@ -97,6 +99,8 @@ static const u8 att_0d[20] = { 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0
                                0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x01, 0x00, 0x0F, 0x00 };
 static const u8 att_10[20] = { 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x14, 0x07, 0x38, 0x39,
                                0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x01, 0x00, 0x0F, 0x00 };
+static const u8 att_0f[20] = { 0x00, 0x08, 0x00, 0x00, 0x18, 0x18, 0x00, 0x00, 0x00, 0x08,
+                               0x00, 0x00, 0x00, 0x18, 0x00, 0x00, 0x0B, 0x00, 0x05, 0x00 };
 static const u8 att_11[20] = { 0x00, 0x3F, 0x00, 0x3F, 0x00, 0x3F, 0x00, 0x3F, 0x00, 0x3F,
                                0x00, 0x3F, 0x00, 0x3F, 0x00, 0x3F, 0x01, 0x00, 0x0F, 0x00 };
 static const u8 att_13[20] = { 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09,
@@ -104,6 +108,7 @@ static const u8 att_13[20] = { 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0
 static const u8 gc_04[9] = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x30, 0x0F, 0x0F, 0xFF };
 static const u8 gc_06[9] = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0D, 0x0F, 0xFF };
 static const u8 gc_0d[9] = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x0F, 0xFF };
+static const u8 gc_0f[9] = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x05, 0xFF };
 static const u8 gc_13[9] = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x05, 0x0F, 0xFF };
 
 static const struct vmode modes[] = {
@@ -112,6 +117,7 @@ static const struct vmode modes[] = {
     { 0x06, K_CGA1, 80, 25, 8, 0x63, D_CGA, 640, 200, 0x4000, seq_06, crtc_06, att_06, gc_06 },
     { 0x0D, K_P16, 40, 25, 8, 0x63, D_CGA, 320, 200, 0x2000, seq_0d, crtc_0d, att_0d, gc_0d },
     { 0x0E, K_P16, 80, 25, 8, 0x63, D_CGA, 640, 200, 0x4000, seq_0e, crtc_0e, att_0d, gc_0d },
+    { 0x0F, K_P16, 80, 25, 14, 0xA2, D_MONO, 640, 350, 0x8000, seq_0e, crtc_10, att_0f, gc_0f },
     { 0x10, K_P16, 80, 25, 14, 0xA3, D_EGA, 640, 350, 0x8000, seq_0e, crtc_10, att_10, gc_0d },
     { 0x11, K_P16, 80, 30, 16, 0xE3, D_EGA, 640, 480, 0xA000, seq_0e, crtc_12, att_11, gc_0d },
     { 0x12, K_P16, 80, 30, 16, 0xE3, D_EGA, 640, 480, 0xA000, seq_0e, crtc_12, att_10, gc_0d },
@@ -182,7 +188,13 @@ static void dac_default(struct vvga *g, int which)
         return;
     }
     for (u32 i = 0; i < 64 * 3; i++) {
-        u32 n = i / 3, c = i % 3;   /* D_CGA: the 16 CGA colours, bit 4 the intensity */
+        u32 n = i / 3, c = i % 3;
+        if (which == D_MONO) {      /* off, normal, normal, bright */
+            static const u8 grey[4] = { 0, 42, 42, 63 };
+            g->dac[i] = grey[n >> 3 & 3];
+            continue;
+        }
+        /* D_CGA: the 16 CGA colours, bit 4 the intensity */
         g->dac[i] = which == D_EGA ? vvga_text_dac(i) : cga_level(n, c, n & 0x10);
     }
 }
@@ -514,6 +526,8 @@ struct dec {
     u32 len;
     int seg;                        /* -1 or a segment override: 0 ES 1 CS 2 SS 3 DS 4 FS 5 GS */
     int o32, a32, rep;
+    int pm;                         /* a DPMI client's: selectors, and memory it may not have */
+    uptr okr, okw;                  /* pages (+ 1) it may read and write, checked already */
 };
 
 static u8 fetch8(struct dec *d) { return peek8(d->ip + d->len++); }
@@ -529,6 +543,9 @@ static u32 seg_base(struct dec *d, int def)
 {
     int s = d->seg >= 0 ? d->seg : def;
     struct regs *r = d->r;
+    if (d->pm)
+        return dpmi_sel_base((u16)(s == 0 ? r->es : s == 1 ? r->cs : s == 2 ? r->ss :
+                                   s == 4 ? r->fs : s == 5 ? r->gs : r->ds));
     switch (s) {
     case 0: return r->v86_es << 4;
     case 1: return r->cs << 4;
@@ -537,6 +554,24 @@ static u32 seg_base(struct dec *d, int def)
     case 5: return r->v86_gs << 4;
     }
     return r->v86_ds << 4;
+}
+
+/* May the instruction reach n bytes at a? Video memory and all of a V86
+ * program's memory, yes. A DPMI client may have named an address that is
+ * not its own: the emulator must not touch that for it. */
+static int mem_ok(struct dec *d, uptr a, int n, int write)
+{
+    if (!d->pm)
+        return 1;
+    uptr *ok = write ? &d->okw : &d->okr;
+    for (uptr p = a >> 12; p <= (a + (u32)n - 1) >> 12; p++) {
+        if (*ok == p + 1 || (p >= 0xA0 && p < 0xB0))
+            continue;
+        if (p >= KBASE >> 12 || !mm_user_access(p << 12, write))
+            return 0;
+        *ok = p + 1;
+    }
+    return 1;
 }
 
 /* ModR/M: the register field and the memory operand's linear address;
@@ -596,7 +631,7 @@ static int modrm(struct dec *d, u32 *regf, uptr *addr, u32 *rm)
             ea += (u32)(s32)(s8)fetch8(d);
         else if (mod == 2)
             ea += fetchn(d, 4);
-        if (ea > 0xFFFF)
+        if (ea > 0xFFFF && !d->pm)
             return 0;
     }
     *addr = seg_base(d, def) + ea;
@@ -620,7 +655,78 @@ static uptr idx_addr(struct dec *d, int si)
     u32 off = *idx_reg(d->r, si);
     if (!d->a32)
         off &= 0xFFFF;
-    return si ? seg_base(d, 3) + off : (d->r->v86_es << 4) + off;
+    return (si ? seg_base(d, 3) : d->pm ? dpmi_sel_base((u16)d->r->es) : d->r->v86_es << 4) + off;
+}
+
+/* bytes from linear address a to the end of its page, and of its 64 KiB
+ * segment with 16-bit addressing (off: the index register) */
+static u32 room(const struct dec *d, uptr a, u32 off)
+{
+    u32 m = 4096 - (a & 4095), seg = 0x10000 - (off & 0xFFFF);
+    return (d->a32 && d->pm) || seg > m ? m : seg;
+}
+
+/* A stretch of a forward MOVS or STOS inside one page of video memory, a
+ * plane at a time instead of a byte at a time: clearing the screen, a
+ * picture from RAM, a copy within video memory through the latches (write
+ * mode 1) and a read of one plane. A 16 KiB copy byte by byte takes longer
+ * than the timer period of a game that does it in its timer handler.
+ * The elements done, 0 where string_op must do the next one itself. */
+static u32 string_run(struct dec *d, struct vvga *g, u8 kind, uptr si, uptr di, int n, u32 count)
+{
+    struct regs *r = d->r;
+    int stos = kind == 0xAA, from = !stos && is_vga(g, si), to = is_vga(g, di), m1 = (g->gc[5] & 3) == 1;
+    if (count < 8 || (r->eflags & 0x400) || (!stos && kind != 0xA4))
+        return 0;
+    u32 len = room(d, di, r->edi), k = stos ? len : room(d, si, r->esi);
+    if (k < len)
+        len = k;
+    if (len / (u32)n > count)
+        len = count * (u32)n;
+    len -= len % (u32)n;
+    if (!len)
+        return 0;
+    u32 to_off = di & 0xFFFF, from_off = si & 0xFFFF, mm = g->seq[2] & 0xF;
+    if (stos) {                     /* the latches stay, so every element gives the same bytes */
+        if (!to)
+            return 0;
+        wrn(g, di, get_reg(r, 0, n), n);
+        for (u32 p = 0; p < 4; p++) {
+            u8 *b = plane(g, p, to_off);
+            if (!(mm >> p & 1))
+                continue;
+            if (n == 1 || (b[0] == b[1] && (n == 2 || (b[0] == b[2] && b[0] == b[3]))))
+                memset(b, b[0], len);
+            else
+                for (k = (u32)n; k < len; k++)
+                    b[k] = b[k - (u32)n];
+        }
+        return len / (u32)n;
+    }
+    if (from) {
+        if (to ? !m1 || n != 1 || (di > si && di < si + len) : (g->gc[5] & 8) != 0)
+            return 0;
+        if (to) {
+            for (u32 p = 0; p < 4; p++)
+                if (mm >> p & 1)
+                    memcpy(plane(g, p, to_off), plane(g, p, from_off), len);
+        } else {
+            memcpy((void *)di, plane(g, g->gc[4] & 3, from_off), len);
+        }
+        /* the latches: the last byte read, before the copy changed it */
+        for (u32 p = 0; p < 4; p++)
+            g->latch[p] = *plane(g, p, (to && (mm >> p & 1) ? to_off : from_off) + len - 1);
+        g->dirty |= (u8)to;
+        return len / (u32)n;
+    }
+    /* from RAM: write mode 0 with nothing that changes the byte */
+    if (!to || (g->gc[5] & 3) || (g->gc[1] & 0xF) || g->gc[3] || g->gc[8] != 0xFF)
+        return 0;
+    for (u32 p = 0; p < 4; p++)
+        if (mm >> p & 1)
+            memcpy(plane(g, p, to_off), (const void *)si, len);
+    g->dirty = 1;
+    return len / (u32)n;
 }
 
 /* string instructions: 1 handled */
@@ -629,36 +735,90 @@ static int string_op(struct dec *d, struct vvga *g, u8 op)
     struct regs *r = d->r;
     int n = (op & 1) ? (d->o32 ? 4 : 2) : 1;
     u32 count = d->rep ? (d->a32 ? r->ecx : r->ecx & 0xFFFF) : 1;
-    int uses_si = (op & 0xFE) != 0xAA, uses_di = (op & 0xFE) != 0xAC;
-    for (; count; count--) {
+    u8 kind = op & 0xFE;
+    int uses_si = kind != 0xAA && kind != 0xAE, uses_di = kind != 0xAC, writes = kind == 0xA4 || kind == 0xAA;
+    while (count) {
         /* 32-bit addressing stays inside the segment's 64 KiB, as on the CPU */
-        if (d->a32 && ((uses_si && r->esi > 0xFFFF) || (uses_di && r->edi > 0xFFFF))) {
-            if (d->rep)
+        int out = !d->pm && d->a32 && ((uses_si && r->esi > 0xFFFF) || (uses_di && r->edi > 0xFFFF));
+        uptr si = uses_si ? idx_addr(d, 1) : 0, di = uses_di ? idx_addr(d, 0) : 0;
+        if (out || (uses_si && !mem_ok(d, si, n, 0)) || (uses_di && !mem_ok(d, di, n, writes))) {
+            if (d->rep && d->a32)
                 r->ecx = count;
+            else if (d->rep)
+                SET16(r->ecx, count);
             return 0;
         }
-        switch (op & 0xFE) {
+        u32 done = d->rep && !out ? string_run(d, g, kind, si, di, n, count) : 0;
+        if (done) {
+            if (uses_si)
+                idx_step(d, 1, n * (int)done);
+            idx_step(d, 0, n * (int)done);
+            count -= done;
+            continue;
+        }
+        switch (kind) {
         case 0xA4:                  /* MOVS */
-            wrn(g, idx_addr(d, 0), rdn(g, idx_addr(d, 1), n), n);
-            idx_step(d, 1, n);
-            idx_step(d, 0, n);
+            wrn(g, di, rdn(g, si, n), n);
+            break;
+        case 0xA6:                  /* CMPS */
+            alu(7, rdn(g, si, n), rdn(g, di, n), n, &r->eflags);
             break;
         case 0xAA:                  /* STOS */
-            wrn(g, idx_addr(d, 0), get_reg(r, 0, n), n);
-            idx_step(d, 0, n);
+            wrn(g, di, get_reg(r, 0, n), n);
             break;
         case 0xAC:                  /* LODS */
-            set_reg(r, 0, rdn(g, idx_addr(d, 1), n), n);
-            idx_step(d, 1, n);
+            set_reg(r, 0, rdn(g, si, n), n);
             break;
-        default:
-            return 0;
+        default:                    /* SCAS */
+            alu(7, get_reg(r, 0, n), rdn(g, di, n), n, &r->eflags);
         }
+        if (uses_si)
+            idx_step(d, 1, n);
+        if (uses_di)
+            idx_step(d, 0, n);
+        count--;
+        /* REPE and REPNE end at the first difference or match */
+        if (d->rep && (kind == 0xA6 || kind == 0xAE) && !(r->eflags & 0x40) == (d->rep == 0xF3))
+            break;
     }
     if (d->rep) {
-        if (d->a32) r->ecx = 0;
-        else SET16(r->ecx, 0);
+        if (d->a32) r->ecx = count;
+        else SET16(r->ecx, count);
     }
+    return 1;
+}
+
+/* shifts and rotates: SHL and its alias, SHR, SAR, ROL, ROR; RCL and RCR
+ * are not done */
+static int shift(u32 op, u32 *x, u32 by, int n, u32 *fl)
+{
+    u32 bits = 8u * (u32)n, m = n == 4 ? ~0u : (1u << bits) - 1, a = *x & m, r, cf, top = 1u << (bits - 1);
+    by &= 31;
+    if (op == 2 || op == 3)
+        return 0;
+    if (!by)
+        return 1;
+    if (op < 2) {
+        u32 k = by % bits;
+        r = !k ? a : op ? (a >> k | a << (bits - k)) & m : (a << k | a >> (bits - k)) & m;
+        cf = op ? !!(r & top) : r & 1;
+        *fl = (*fl & ~0x801u) | cf | (op ? !!(r & top) ^ !!(r & top >> 1) : cf ^ !!(r & top)) << 11;
+        *x = r;
+        return 1;
+    }
+    u64 w = op == 7 ? (u64)((long long)(s32)(a << (32 - bits)) >> (32 - bits)) : a;
+    if (op == 5 || op == 7) {
+        cf = (u32)(w >> (by - 1)) & 1;
+        r = (u32)(w >> by) & m;
+    } else {
+        w <<= by;
+        cf = (u32)(w >> bits) & 1;
+        r = (u32)w & m;
+    }
+    u32 of = op == 7 ? 0 : op == 5 ? !!(a & top) : !!(r & top) ^ cf;
+    alu(8, r, r, n, fl);            /* SF, ZF, PF */
+    *fl = (*fl & ~0x801u) | cf | of << 11;
+    *x = r;
     return 1;
 }
 
@@ -671,31 +831,27 @@ static int planar_at(const struct vm *v, uptr a)
     return g && g->on && v != vm_focus && is_vga(g, a);
 }
 
-/* The same fault of a DPMI client of a windowed VM. Planar memory drawn
- * from protected mode is not emulated: the VM waits for the full screen,
- * where the instruction runs again on the real VGA (DOS/4GW games that
- * set mode 13h and unchain it, as Doom does). 1 if it was such a fault. */
-int vvga_pm_fault(struct regs *r, uptr cr2)
-{
-    struct vm *v = vm_cur;
-    if (!planar_at(v, cr2))
-        return 0;
-    if (!v->wants_full)
-        kprintf("vvga: VM %u draws planar video memory from protected mode, waits for full screen\n", v->id);
-    return vm_want_full(r);
-}
-
-/* A page fault of a windowed VM in planar video memory: run the
- * instruction against the virtual VGA. 1 handled (or the VM now waits for
- * the full screen), 0 not ours. */
-int vvga_fault(struct regs *r, uptr cr2)
+/* A page fault of a windowed VM in planar video memory, from V86 mode or
+ * (pm) from a DPMI client: run the instruction against the virtual VGA. 1
+ * handled (or the VM now waits for the full screen), 0 not ours. */
+int vvga_fault(struct regs *r, uptr cr2, int pm)
 {
     struct vm *v = vm_cur;
     struct vvga *g = v->vga;
     if (!planar_at(v, cr2))
         return 0;
+    /* Games that draw planar from protected mode (Doom's 320x200) are made
+     * for a fast card, and a fault for each byte is slow: they get the full
+     * screen first. Back in the window the user wants them there. */
+    if (pm && !g->pm_full) {
+        g->pm_full = 1;
+        kprintf("vvga: VM %u draws planar video memory from protected mode, waits for full screen\n", v->id);
+        return vm_want_full(r);
+    }
     kflush(v, g);
-    struct dec d = { r, ((uptr)r->cs << 4) + (r->eip & 0xFFFF), 0, -1, 0, 0, 0 };
+    int big = pm && dpmi_ss_big((u16)r->cs);    /* 32-bit code */
+    struct dec d = { .r = r, .seg = -1, .pm = pm, .o32 = big, .a32 = big };
+    d.ip = pm ? dpmi_sel_base((u16)r->cs) + (big ? r->eip : r->eip & 0xFFFF) : ((uptr)r->cs << 4) + (r->eip & 0xFFFF);
     u8 op;
     for (;;) {
         op = fetch8(&d);
@@ -705,8 +861,8 @@ int vvga_fault(struct regs *r, uptr cr2)
         else if (op == 0x3E) d.seg = 3;
         else if (op == 0x64) d.seg = 4;
         else if (op == 0x65) d.seg = 5;
-        else if (op == 0x66) d.o32 = 1;
-        else if (op == 0x67) d.a32 = 1;
+        else if (op == 0x66) d.o32 = !big;
+        else if (op == 0x67) d.a32 = !big;
         else if (op == 0xF3 || op == 0xF2) d.rep = op;
         else if (op == 0xF0) ;
         else break;
@@ -718,7 +874,7 @@ int vvga_fault(struct regs *r, uptr cr2)
     uptr a;
     u8 op2 = op == 0x0F ? fetch8(&d) : 0;
     if ((op == 0x0F && (op2 & 0xF6) != 0xB6) ||     /* MOVZX, MOVSX */
-        ((op < 0xA0 || op > 0xAF) && !modrm(&d, &reg, &a, &rm)))
+        ((op < 0xA0 || op > 0xAF) && (!modrm(&d, &reg, &a, &rm) || !mem_ok(&d, a, wide, 0))))
         goto unknown;
     if (op < 0x40 && (op & 7) < 4) {            /* ADD .. CMP, r/m and reg */
         int o = op >> 3;
@@ -755,7 +911,7 @@ int vvga_fault(struct regs *r, uptr cr2)
         break;
     case 0xA0: case 0xA1: case 0xA2: case 0xA3:
         x = fetchn(&d, d.a32 ? 4 : 2);
-        if (x > 0xFFFF)
+        if (x > 0xFFFF && !pm)
             goto unknown;
         a = seg_base(&d, 3) + x;
         if (op & 2)
@@ -763,7 +919,8 @@ int vvga_fault(struct regs *r, uptr cr2)
         else
             set_reg(r, 0, rdn(g, a, n), n);
         break;
-    case 0xA4: case 0xA5: case 0xAA: case 0xAB: case 0xAC: case 0xAD:
+    case 0xA4: case 0xA5: case 0xA6: case 0xA7:
+    case 0xAA: case 0xAB: case 0xAC: case 0xAD: case 0xAE: case 0xAF:
         if (!string_op(&d, g, op))
             goto unknown;
         break;
@@ -772,6 +929,14 @@ int vvga_fault(struct regs *r, uptr cr2)
             goto unknown;
         wrn(g, a, fetchn(&d, n), n);
         break;
+    case 0xC0: case 0xC1: case 0xD0: case 0xD1: case 0xD2: case 0xD3: {
+        u32 by = op < 0xD0 ? fetch8(&d) : op < 0xD2 ? 1 : r->ecx & 0xFF;
+        x = rdn(g, a, n);
+        if (!shift(reg, &x, by, n, &r->eflags))
+            goto unknown;
+        wrn(g, a, x, n);
+        break;
+    }
     case 0xF6: case 0xF7:
         if (reg == 0 || reg == 1)
             alu(8, rdn(g, a, n), fetchn(&d, n), n, &r->eflags);
@@ -796,7 +961,10 @@ int vvga_fault(struct regs *r, uptr cr2)
     default:
         goto unknown;
     }
-    SET16(r->eip, r->eip + d.len);
+    if (big)
+        r->eip += d.len;
+    else
+        SET16(r->eip, r->eip + d.len);
     return 1;
 unknown:
     if (unknown_logged < 16) {
@@ -1001,6 +1169,7 @@ COLD int vvga_set_mode(struct vm *v, u8 mode)
         return 0;
     int clear = !(mode & 0x80);
     load_regs(v, g, m);
+    g->pm_full = 0;
     g->kind = m->kind;
     dac_default(g, m->dac);
     if (clear) {
@@ -1021,7 +1190,7 @@ COLD int vvga_set_mode(struct vm *v, u8 mode)
         *vm_inst(v, 0x450 + i) = 0;
     bda16(v, 0x460, 0x0607);
     *vm_inst(v, 0x462) = 0;
-    bda16(v, 0x463, 0x3D4);
+    bda16(v, 0x463, m->misc & 1 ? 0x3D4 : 0x3B4);
     *vm_inst(v, 0x465) = m->kind == K_CGA1 ? 0x1E : m->kind == K_CGA2 ? 0x0E : 0x29;
     *vm_inst(v, 0x466) = m->kind == K_CGA2 ? 0x30 : 0x3F;
     *vm_inst(v, 0x484) = (u8)(m->rows - 1);
@@ -1312,6 +1481,16 @@ static void geometry(struct vm *v, struct vvga *g, u32 *w, u32 *h)
     if (*h > 600) *h = 600;
 }
 
+/* the first line of the picture that comes from the start of the memory:
+ * the one after the line compare, which counts the screen's lines */
+static u32 split_line(struct vm *v)
+{
+    const u8 *c = v->crtc;
+    u32 lc = c[0x18] | (c[7] & 0x10u) << 4 | (c[9] & 0x40u) << 3;
+    u32 rep = ((c[9] & 0x1Fu) + 1u) * ((c[9] & 0x80) ? 2 : 1);
+    return (lc + rep) / rep;
+}
+
 /* changes since the window's last picture: the dirty bits of the pages
  * the program writes itself (linear A0000h, CGA B8000h) */
 int vvga_changed(struct vm *v)
@@ -1367,7 +1546,6 @@ u32 vvga_frame(struct vm *v, u8 *dst, u32 size, int only_changed)
     memcpy(dst + 16, g->dac, 768);
     u8 *o = dst + 16 + 768;
     const u8 *c = v->crtc;
-    u32 start = (u32)c[0x0C] << 8 | c[0x0D];
     u8 map[16], mask = g->dac_mask;
     for (u32 i = 0; i < 16; i++) {
         u8 a = g->att[i & g->att[0x12] & 0xF] & 0x3F;
@@ -1375,38 +1553,55 @@ u32 vvga_frame(struct vm *v, u8 *dst, u32 size, int only_changed)
             a = (u8)((a & 0x0F) | (g->att[0x14] & 3) << 4);
         map[i] = (u8)((a | (g->att[0x14] & 0xC) << 4) & mask);
     }
-    switch (g->kind) {
-    case K_LIN: {
-        u32 row = c[0x13] * 8u;
-        for (u32 y = 0; y < ht; y++)
-            for (u32 x = 0; x < w; x++)
-                *o++ = *lin8(g, start * 4 + y * row + x) & mask;
-        break;
-    }
-    case K_X: {
-        u32 row = c[0x13] * 2u;
-        for (u32 y = 0; y < ht; y++)
-            for (u32 x = 0; x < w; x++)
-                *o++ = *plane(g, x & 3, start + y * row + x / 4) & mask;
-        break;
-    }
-    case K_P16: {
-        u32 row = c[0x13] * 2u;
-        for (u32 y = 0; y < ht; y++)
-            for (u32 xb = 0; xb < w / 8; xb++) {
-                u32 off = start + y * row + xb;
+    /* The display starts at the start address and the byte panning, moved
+     * left by the pixel panning (in 256 colours a pixel takes two steps
+     * of it). At the line compare the memory starts again at 0, a split
+     * screen, and is not panned if the attribute controller says so. */
+    u32 start = ((u32)c[0x0C] << 8 | c[0x0D]) + (c[8] >> 5 & 3), row = c[0x13] * (g->kind == K_LIN ? 8u : 2u);
+    u32 pan = g->att[0x13] & 7, split = split_line(v);
+    if (is_256(g))
+        pan >>= 1;
+    if (g->kind == K_LIN)
+        start *= 4;
+    for (u32 y = 0, at = start; !is_cga(g) && y < ht; y++, at += row) {
+        if (y == split) {
+            at = 0;
+            if (g->att[0x10] & 0x20)
+                pan = 0;
+            else
+                at = (c[8] >> 5 & 3u) * (g->kind == K_LIN ? 4u : 1u);
+        }
+        if (g->kind == K_LIN) {
+            for (u32 x = 0; x < w;) {       /* a page of the memory at a time */
+                u32 a = (at + pan + x) & 0xFFFF, k = 4096 - (a & 0xFFF);
+                const u8 *q = lin8(g, a);
+                if (k > w - x)
+                    k = w - x;
+                x += k;
+                if (mask == 0xFF) {
+                    memcpy(o, q, k);
+                    o += k;
+                } else
+                    while (k--)
+                        *o++ = *q++ & mask;
+            }
+        } else if (g->kind == K_X) {
+            for (u32 x = pan; x < w + pan; x++)
+                *o++ = *plane(g, x & 3, at + x / 4) & mask;
+        } else {
+            u8 *end = o + w;
+            for (u32 xb = 0, skip = pan; o < end; xb++, skip = 0) {
+                u32 off = at + xb;
                 u8 p0 = *plane(g, 0, off), p1 = *plane(g, 1, off), p2 = *plane(g, 2, off), p3 = *plane(g, 3, off);
-                for (int b = 7; b >= 0; b--)
+                for (int b = 7 - (int)skip; b >= 0 && o < end; b--)
                     *o++ = map[(p0 >> b & 1) | (p1 >> b & 1) << 1 | (p2 >> b & 1) << 2 | (p3 >> b & 1) << 3];
             }
-        break;
+        }
     }
-    default:
+    if (is_cga(g))
         for (u32 y = 0; y < ht; y++)
             for (u32 x = 0; x < w; x++)
                 *o++ = map[px_get(v, g, x, y)];
-        break;
-    }
     return 16 + 768 + w * ht;
 }
 
@@ -1421,10 +1616,11 @@ void vvga_frame_size(struct vm *v, u32 *w, u32 *h)
 
 static void seq_w(u8 i, u8 x) { outb(0x3C4, i); outb(0x3C5, x); }
 static void gc_w(u8 i, u8 x) { outb(0x3CE, i); outb(0x3CF, x); }
-static void crtc_w(u8 i, u8 x) { outb(0x3D4, i); outb(0x3D5, x); }
+static void crtc_w(u8 i, u8 x) { u16 p = vm_crtc_port(); outb(p, i); outb((u16)(p + 1), x); }
 static u8 seq_r(u8 i) { outb(0x3C4, i); return inb(0x3C5); }
 static u8 gc_r(u8 i) { outb(0x3CE, i); return inb(0x3CF); }
-static u8 crtc_r(u8 i) { outb(0x3D4, i); return inb(0x3D5); }
+static u8 crtc_r(u8 i) { u16 p = vm_crtc_port(); outb(p, i); return inb((u16)(p + 1)); }
+static void att_reset(void) { (void)inb((u16)(vm_crtc_port() + 6)); }     /* 3DAh or 3BAh: the flip-flop */
 
 /* The VM gets the screen: the GUI has set its mode with the BIOS. Load
  * the memory and the DAC, the registers that hold state, and the timing
@@ -1476,7 +1672,7 @@ void vvga_to_hw(struct vm *v)
         crtc_w(i, v->crtc[i]);
     for (u8 i = 0; i < 9; i++)
         gc_w(i, g->gc[i]);
-    (void)inb(0x3DA);
+    att_reset();
     for (u8 i = 0; i < 21; i++) {
         outb(0x3C0, i);
         outb(0x3C0, g->att[i]);
@@ -1501,6 +1697,7 @@ int vvga_capture(struct vm *v)
     if (!g)
         return 0;
     load_regs(v, g, m);
+    g->pm_full = 1;                 /* it had the full screen */
     g->misc = inb(0x3CC);
     for (u8 i = 0; i < 5; i++)
         g->seq[i] = seq_r(i);
@@ -1508,13 +1705,13 @@ int vvga_capture(struct vm *v)
         g->gc[i] = gc_r(i);
     for (u8 i = 0; i <= 0x18; i++)
         v->crtc[i] = crtc_r(i);
-    (void)inb(0x3DA);
+    att_reset();
     for (u8 i = 0; i < 21; i++) {
         /* the palette answers only while the screen does not use it (bit 5
          * clear): the VGA of a MediaGX gives EFh otherwise */
         outb(0x3C0, (u8)(i < 16 ? i : i | 0x20));
         g->att[i] = inb(0x3C1);
-        (void)inb(0x3DA);
+        att_reset();
     }
     outb(0x3C0, 0x20);
     g->dac_mask = inb(0x3C6);
