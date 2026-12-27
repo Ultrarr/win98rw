@@ -1042,16 +1042,18 @@ int mm_block_move(u32 dst, u32 src, u32 n)
 /* Address spaces of the DPMI client (dpmi.c): page directory entries
  * [first, first + n) are saved to save and loaded from load (either may be
  * NULL: not saved / cleared). A saved set is a page: the n <= PDSET_LIST
- * entries, then how many are set and which (or PDSET_ALL when there are
- * more than fit): a switch touches the few page tables a process has
- * instead of all 700 entries of the client range. */
-#define PDSET_LIST 992u
-#define PDSET_MAX 31u
-#define PDSET_ALL 0xFFFFFFFFu
+ * entries, then as 16-bit numbers how many are set and which (or PDSET_ALL
+ * when there are more than fit): a switch touches the few page tables a
+ * process has instead of all 700 entries of the client range. A program
+ * that has used 128 MiB of addresses has more than 32 already. */
+#define PDSET_LIST 736u
+#define PDSET_MAX ((1024u - PDSET_LIST) * 2 - 1)
+#define PDSET_ALL 0xFFFFu
+static u16 *pdset_list(const u32 *set) { return (u16 *)(set + PDSET_LIST); }
 void mm_swap_pdes(u32 *save, const u32 *load, u32 first, u32 n)
 {
     if (save) {
-        u32 *l = save + PDSET_LIST;
+        u16 *l = pdset_list(save);
         if (l[0] == PDSET_ALL)
             memset(save, 0, n * 4);
         else
@@ -1067,10 +1069,10 @@ void mm_swap_pdes(u32 *save, const u32 *load, u32 first, u32 n)
             continue;
         }
         if (save && pd[i]) {
-            u32 *l = save + PDSET_LIST;
+            u16 *l = pdset_list(save);
             save[i - first] = pd[i];
             if (l[0] < PDSET_MAX)
-                l[++l[0]] = i - first;
+                l[++l[0]] = (u16)(i - first);
             else
                 l[0] = PDSET_ALL;
         }
@@ -1078,7 +1080,7 @@ void mm_swap_pdes(u32 *save, const u32 *load, u32 first, u32 n)
     }
     pd_nlive = kept;
     if (load) {
-        const u32 *l = load + PDSET_LIST;
+        const u16 *l = pdset_list(load);
         u32 all = l[0] == PDSET_ALL, cnt = all ? n : l[0];
         for (u32 k = 0; k < cnt; k++) {
             u32 j = all ? k : l[k + 1];
@@ -1094,7 +1096,7 @@ void mm_swap_pdes(u32 *save, const u32 *load, u32 first, u32 n)
 /* Frees the page tables a set that mm_swap_pdes saved points to. */
 void mm_free_pdes(u32 *pdes, u32 n)
 {
-    u32 *l = pdes + PDSET_LIST;
+    const u16 *l = pdset_list(pdes);
     if (l[0] != PDSET_ALL) {
         for (u32 k = 1; k <= l[0]; k++)
             if (pdes[l[k]] & 1) {
