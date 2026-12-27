@@ -672,7 +672,7 @@ directional light took 199 cycles.
 - `W98RW_D3DSPAN=generic`: only the generic pixel loop (to compare with
   the specialised ones; CI runs D3DTEST twice).
 - `W98RW_D3DCPU=486|pentium|mmx`: pretend to be another processor (`mmx`: no
-  SSE).
+  SSE). `D3D8.DLL` and `D3D9.DLL` run vertex shaders without SSE with any of them.
 
 ## Test
 

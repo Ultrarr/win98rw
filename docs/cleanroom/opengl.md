@@ -162,8 +162,86 @@ and makes a display list with one `glBitmap` of it, moving on by the
 character's width. The bitmap's origin is the character's on the
 baseline. The program's `glPixelStore` values are put back.
 
-`wglUseFontOutlines` is not there: it returns 0 with error 120 and writes
-a line to the log.
+## Outlines
+
+`wglUseFontOutlines` makes a display list of lines or of solid polygons
+from each character of a TrueType font (`outline.c`). SE's rules were
+read from the OpenGL calls that reach the display driver's client driver:
+a logging driver stood before the Rage 128's, the characters were those
+of Liberation Sans, Times New Roman and a font made for this, with known
+corners. The outline is `GetGlyphOutline`'s with `GGO_NATIVE`.
+
+- **Size.** The font is taken with `lfHeight` equal to the size of its em
+  square, 2048 mostly, and `lfWidth` 0. A height above 0 is that of the
+  cell, so 1.0 in the lists is the height of the cell, not of the em
+  square as the SDK says. The size of the program's font does not matter.
+- **The list**: `glNormal3f(0, 0, 1)`, `glFrontFace(GL_CCW)`, the
+  character, `glTranslatef` by its advance. `glGetError` is called before
+  and after.
+- **Curves** are drawn as the control points of 1, 2, 4, 8... equal parts,
+  not as points of the curve. With A, B the ends of a curve and C its
+  control point, the distance is |A - 2C + B| / 4, a quarter of it for
+  twice the parts. The parts are doubled until it is no more than
+  *deviation* (1.0 is the em square, 0 means one unit of the font), and
+  no more than 0.035 whatever the deviation is: SE changes between
+  0.0342 and 0.0352.
+- **Points left out**: one between a curve and a curve or a line where the
+  outline turns by less than half a degree. The next side counts as what
+  begins there. A contour whose first point is left out begins with its
+  last one.
+- **Lines** (`WGL_FONT_LINES`): a `GL_LINE_LOOP` with `glVertex2fv` for
+  each contour, the first point again at the end. With an extrusion each
+  contour then has its loop at the back, without that repetition, and
+  `GL_LINES` from front to back.
+- **Solid characters** (`WGL_FONT_POLYGONS`) without an extrusion are the
+  front face alone. With one there are first the sides, with
+  `glFrontFace(GL_CW)`: lines are `GL_QUADS` with a normal each, curves
+  are `GL_QUAD_STRIP`s with a normal for each point. Within curves it is
+  that of the line between the points before and after. Two curves that
+  meet at 90 degrees or more are two strips. At the end of a curve it is
+  the line's normal if the two meet at less than 45 degrees, else the
+  curve's own. A character whose contours go around the other way
+  altogether (by their area) has the normals and `glFrontFace` the other
+  way. Then come the front and the same polygons at the back.
+- **Faces** are cut by GLU's tessellator with the normal (0, 0, 1) and the
+  nonzero winding rule.
+- **Errors.** Without a context, 0 with error 6. Everything else, a font
+  without outlines or a count of 0 too, is 0 with error 8 after
+  `glDeleteLists` of what was made.
+
+With the same font file all calls are the same as SE's, up to the last
+digits of a few normals.
+
+Different on purpose or by the fonts:
+
+- `wglUseFontOutlinesW` works for the characters of the ANSI code page. On
+  SE it makes empty lists with wrong metrics.
+- A DC with a mapping mode does not change the size. On SE it does.
+- SE makes bold and italic from the regular file where there is no other.
+  Here Liberation's own bold and italic files are used.
+
+## GLU32
+
+`GLU32.DLL` has the 52 functions of Windows 98's GLU 1.2. The code is
+SGI's own GLU, which SGI published and Mesa keeps (`scripts/glu.sh`,
+[THIRD_PARTY.md](../../THIRD_PARTY.md)). It is loaded at 73600000h and
+stands on `MSVCRT.DLL` and `OPENGL32.DLL`. Ours, in `w32/glu32/`:
+`gluErrorUnicodeStringEXT`, which is Windows' own, and `gluGetString`,
+which says `1.2.2.0 win98rw` and `GL_EXT_bgra` as SE's says its version.
+Mipmaps of three dimensions are OpenGL 1.2's and are left out.
+
+Compared with SE by the calls that reach the driver: the matrices,
+`gluProject` and `gluUnProject`, spheres, cylinders and disks in all
+styles, polygons with every winding rule, with edge flags and as
+boundaries are the same, up to the last digits. Not the same:
+
+- `gluBuild2DMipmaps` scales a picture whose sides are not powers of two
+  with other samples, so its texels differ a little, and it gives the
+  driver bytes where SE gives it 16-bit values. Sizes and errors are the
+  same.
+- NURBS surfaces are cut into other triangles.
+- Some texts of `gluErrorString` are worded otherwise;
+  `gluErrorUnicodeStringEXT` gives the text, on SE an empty one.
 
 ## What the drivers need from the rest of the system
 
@@ -191,7 +269,8 @@ a line to the log.
 hand-made display driver `W16DISP.DRV` (`make test-opengl`,
 [BUILD.md](../BUILD.md#focused-builds-and-tests)): how the driver is
 found, formats, contexts in two threads, the table and its change, the
-order of the driver's calls and the errors above. `GLTEST /T /N` checks a
+order of the driver's calls and the errors above, characters as lines
+and polygons, GLU's tessellator, a cylinder and a scaled picture. `GLTEST /T /N` checks a
 display driver without OpenGL.
 
 With the vendors' drivers in 86Box (a Pentium MMX), on SE and here, on
@@ -214,7 +293,6 @@ With the vendors' drivers in 86Box (a Pentium MMX), on SE and here, on
 
 - A software renderer for cards without a driver, and the 24 formats of
   Windows 98's one.
-- `GLU32.DLL` and `wglUseFontOutlines`.
 - `GLPROBE` differs in the text of two drivers, as above.
 - The Banshee shows Quake II as coloured stripes in 86Box, on SE too.
 - Real cards: everything above is from emulators.

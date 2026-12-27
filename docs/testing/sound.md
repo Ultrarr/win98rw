@@ -172,8 +172,8 @@ play as 8-bit mono up to 18643 Hz: other formats are converted down, 22
 and 44 kHz to 16 kHz. The speaker is driven by pulse width
 (`kernel/pcspk.c`): while sound plays, the timer interrupts 18643 times a
 second and each tick sets the speaker's duty cycle to the next sample.
-That costs processor time while something plays (on a 486 DX4/75 we
-expect about a tenth) and nothing otherwise. `SET W98RW_PCSPK=80` lowers
+[That costs processor time](#what-the-pc-speaker-costs) while something
+is heard, and nothing in silence. `SET W98RW_PCSPK=80` lowers
 the carrier to 14915 Hz (fewer interrupts; 40 to 149 PIT counts a tick,
 64 by default), `SET W98RW_PCSPK=0` turns the speaker off as a sound
 device. The kernel log shows `pcspk: 11025 Hz samples on a 18643 Hz
@@ -185,12 +185,60 @@ sound plays. `Beep(hz, ms)` plays its tone; `MessageBeep` plays the
 event's sound from the sound scheme if there is one, else a short beep.
 
 On the speaker SNDTEST plays the same tones as on a card (the volume is
-lower and there is some hiss), then a silent stretch of 7 s in which it
-prints `processor taken by the speaker's samples, percent N` (a rough
-measure: the share of a busy loop lost while the speaker ticks; please
-send us the number from the 20CT or from 86Box) and checks the clock
-against the RTC, then a 1500 Hz Beep (0.3 s), A4, C6 over it and A4
+lower and there is some hiss), then a stretch of 7 s that is all but
+silent, in which it prints `processor taken by the speaker's samples,
+percent N` (a rough measure: the share of a busy loop lost while the
+speaker ticks) and checks the clock against the RTC, then 1.5 s of real
+silence with the same measure and a 1250 Hz tone behind it that has to
+come in time, then a 1500 Hz Beep (0.3 s), A4, C6 over it and A4
 again on the MIDI device, and the MIDI stream and sequencer tunes.
+
+### What the PC speaker costs
+
+27 December 2026. 86Box cbb3f9b with port E9h, no sound card, a loop of
+arithmetic on 16 KiB beside DirectSound playing one 22 kHz stereo buffer.
+Rounds a second:
+
+| | Pentium MMX 200 before | after | Am486 DX4 75 before | after |
+|---|---:|---:|---:|---:|
+| nothing opened | 2,004 | 1,979 | 449 | 441 |
+| one buffer plays | 1,846 | 1,891 | 386 | 393 |
+| the buffer stopped, DirectSound still open | 1,861 | 1,992 | 400 | 464 |
+| `GetTickCount` calls a second, nothing opened | 268,900 | 268,800 | 161,000 | 159,900 |
+| the same while a buffer plays | 75,000 | 1,311,000 | 26,800 | 241,000 |
+
+The same loop differs by up to 4 % between places in one run, so read the
+table for the large steps. Sound that is heard takes about 5 % of the
+Pentium MMX and 13 % of the 486. `W98RW_PCSPK=80` (14.9 kHz) gives 407
+rounds on the 486 and `108` (11 kHz) 420; the lower the carrier, the
+easier it is to hear.
+
+- The Need for Speed II SE [race](../BENCH.md#sound-on-the-race) (QEMU, `-icount`, one run each) is as fast as before: 124.9 unlocks
+  a second with the speaker, 125.0 before, 130.7 with `W98RW_PCSPK=0`. The game plays sound all the time and asks for the time seldom.
+- A tick costs about 2.5 us on the Pentium and 8 us on the 486, most of it
+  the interrupt and the writes to ports 42h and 20h.
+- DirectSound's primary buffer goes on when no sound plays. After 200 ms
+  of silent samples the carrier stops; the position goes on by the clock
+  and the kernel looks 15 ms ahead for sound, every 5 ms.
+- `GetTickCount`, `timeGetTime` and `QueryPerformanceCounter` called the
+  kernel while the carrier ran. Now KERNEL32 finds the time on the hint
+  page (`struct w98rw_clock`), where the ticks are counted.
+- The RTC, read at every timer tick to find lost ticks, is read only when
+  its second can be about to end.
+
+**Frames per second in an emulator.** A run of StarCraft without a sound
+card fell from 135-155 to 7-18 frames per second. That run's cause was not
+traced itself, but the same collapse comes from the clock: lost ticks are
+made good from the RTC, and QEMU's RTC follows the host's time unless it
+is started with `-rtc clock=vm`. When the host is slower than `-icount`'s
+guest time, the clock ran ahead, and everything counted by it looked slow.
+With QEMU held back on purpose the loop above gave 180 rounds "a second"
+instead of 1,413, with the guest's clock 7.9 times too fast. More than
+500 ms lost in one second is no longer taken for lost ticks, and the same
+run gives 1,425. A smaller difference still moves the clock: measure with
+`-rtc clock=vm`.
+
+### The speaker in emulators
 
 QEMU's speaker plays only square waves, so the samples cannot be heard
 there (the automatic tests read them back from the kernel's log, which
