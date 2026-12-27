@@ -14,8 +14,9 @@
  * rate instead, and the interrupt's fast path (isr.asm) comes here only
  * every pcspk.k-th interrupt: the period the rest of the kernel sees
  * (vtd_real_period) is k sample periods, and the count into it is made of
- * the fast interrupts since the last slow one (pcspk.sub) and the PIT's
- * count in the current sample period.
+ * the fast interrupts since the last slow one (clock.sub on the hint page,
+ * where KERNEL32 finds it too) and the PIT's count in the current sample
+ * period.
  *
  * Time-outs of VxDs (vmmev.c, ios.c) are exact to 5 ms, as on Windows 98 SE,
  * whose PIT always runs at 5 ms. Ours keeps the period the VMs want (the
@@ -39,6 +40,7 @@ struct sched_hint sched_hint __attribute__((aligned(4096), section(".bss.pageali
 #define clock_frac sched_hint.clock.frac
 #define clock_last sched_hint.clock.last
 #define clock_counts sched_hint.clock.counts    /* PIT counts since boot */
+#define clock_sub sched_hint.clock.sub  /* fast interrupts since the last slow one */
 static u32 clock_wraps;              /* pcspk.slow at clock_last */
 static u8 clock_early;              /* a read saw the counter start over before that IRQ 0 came */
 static u32 restart_cost;            /* PIT counts that pass while restart() programs it */
@@ -94,13 +96,14 @@ static void restart(u32 p)
     clock_add(restart_cost);
     hw_period = hw;
     pcspk.k = k;
-    pcspk.sub = 0;
+    clock_sub = 0;
     vtd_real_period = hw * k;
     start_at = (u32)clock_counts;
     next_at = start_at + vtd_real_period;
     started = 1;
     clock_last = 0;                 /* the counter starts over */
     sched_hint.clock.period = samples ? 0 : hw;
+    sched_hint.clock.sample = samples ? hw : 0;
     clock_wraps = pcspk.slow;
 }
 
@@ -129,8 +132,8 @@ static void aim(u32 at)
     vtd_ms();
     if (samples) {                  /* only how many samples it takes changes */
         u32 k = (at - start_at + hw_period - 1) / hw_period;
-        if ((int)(at - start_at) <= 0 || k <= pcspk.sub)
-            k = pcspk.sub + 1;
+        if ((int)(at - start_at) <= 0 || k <= clock_sub)
+            k = clock_sub + 1;
         if (k < 2)                  /* 1 is what vtd.c takes for no samples */
             k = 2;
         pcspk.k = k;
@@ -215,7 +218,7 @@ static u32 real_count(void)
         return c;
     if (c > hw_period)
         c = hw_period;
-    return vtd_real_period - pcspk.sub * hw_period - (hw_period - c);
+    return vtd_real_period - clock_sub * hw_period - (hw_period - c);
 }
 
 /* PIT counts since *last, a counter value from the call before, read
@@ -367,6 +370,7 @@ void vtd_recalc(void)
     m = faster(m, mm_period);       /* multimedia timers of Win32 programs (dpmi.c) */
     m = faster(m, vxd_period);      /* VTD_Begin_Min_Int_Period (vxdsys.c) */
     m = faster(m, usb_period);      /* USB input and serial devices (usb.c) */
+    m = faster(m, spk_period);      /* silence on the PC speaker: sound may follow (pcspk.c) */
     if (m < 64)
         m = 64;                     /* about 18.6 kHz, enough for PC speaker sound */
     if (m != want_period)

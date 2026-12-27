@@ -1,5 +1,5 @@
 /* OPENGL32.DLL: the characters of a font as display lists
- * (docs/cleanroom/opengl.md "Fonts").
+ * of bitmaps (docs/cleanroom/opengl.md "Fonts").
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "opengl32.h"
 #include <GL/gl.h>
@@ -112,13 +112,3 @@ static BOOL bitmaps(HDC dc, DWORD first, DWORD n, DWORD base, BOOL wide)
 
 EXPORT BOOL WINAPI wglUseFontBitmapsA(HDC dc, DWORD first, DWORD n, DWORD base) { return bitmaps(dc, first, n, base, FALSE); }
 EXPORT BOOL WINAPI wglUseFontBitmapsW(HDC dc, DWORD first, DWORD n, DWORD base) { return bitmaps(dc, first, n, base, TRUE); }
-
-/* Solid characters need polygons cut into triangles, which nothing here
- * does yet: a program is told so, and the log. */
-static BOOL outlines(void)
-{
-    dbgout("opengl: wglUseFontOutlines is not there yet\n");
-    return fail(ERROR_CALL_NOT_IMPLEMENTED);
-}
-EXPORT BOOL WINAPI wglUseFontOutlinesA(HDC dc, DWORD first, DWORD n, DWORD base, FLOAT dev, FLOAT ext, int f, LPGLYPHMETRICSFLOAT m) { return outlines(); }
-EXPORT BOOL WINAPI wglUseFontOutlinesW(HDC dc, DWORD first, DWORD n, DWORD base, FLOAT dev, FLOAT ext, int f, LPGLYPHMETRICSFLOAT m) { return outlines(); }

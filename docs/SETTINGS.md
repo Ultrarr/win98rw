@@ -68,7 +68,7 @@ The numeric ranges are the limits enforced by the Control Panel.
 | `SOUND` | `auto`, `wdm`, `native`, `sb`, `wss`, `ac97`, `spk`, `none` | WINMM | the sound driver ([WINMM tests](testing/sound.md#sound-in-win32-programs-winmm)) |
 | `MIDI` | `fm`, `mpu` | WINMM | which MIDI port `MIDI_MAPPER` plays on first |
 | `FM` | `3`, `2`, `0` | WINMM | the OPL chip as an OPL3, as an OPL2, or not used |
-| `PCSPK` | 0–149, default 64 | WINMM | 0 disables the PC speaker as a wave device. Values 40–149 set the PIT counts per carrier tick. Values 1–39 leave the default unchanged. |
+| `PCSPK` | 0–149, default 64 | WINMM | 0 disables the PC speaker as a wave device. Values 40–149 set the PIT counts per carrier tick ([what it costs](testing/sound.md#what-the-pc-speaker-costs)). Values 1–39 leave the default unchanged. |
 | `AC97` | `AUTO`, `48` | WINMM | `48`: fixed 48 kHz on an AC'97 codec whose variable rate is broken |
 | `WSS` | text, `A530 I5 D1` | WINMM, kernel | a Windows Sound System codec's resources (also the kernel's WSS device node) |
 | `DMPORT` | `auto`, `synth`, `fm`, `mpu` | DMUSIC | the default DirectMusic port ([directx/dmusic.md](directx/dmusic.md)) |
@@ -92,7 +92,7 @@ The numeric ranges are the limits enforced by the Control Panel.
 | `NOPNPBIOS` | `0`, `1` | DRVINST, CONTROL | finding drivers looks at PCI devices only |
 | `DDCPU` | `auto`, `486`, `pentium`, `mmx` | DDRAW | blitter choice (`mmx`: no SSE) ([directx/ddraw.md](directx/ddraw.md)) |
 | `DSCPU` | `auto`, `486`, `pentium` | DSOUND | the mixer's integer kernels on a CPU with MMX ([directx/dsound.md](directx/dsound.md)) |
-| `D3DCPU` | `auto`, `486`, `pentium` | D3DIM | Direct3D's code for an older processor |
+| `D3DCPU` | `auto`, `486`, `pentium`, `mmx` | D3DIM, D3D8, D3D9 | Direct3D's code for an older processor (`mmx`: no SSE) |
 | `D3DSPAN` | `auto`, `generic` | D3DIM | no specialised pixel loops |
 | `DDOVERLAY` | `auto`, `soft` | DDRAW | overlays drawn by the CPU when the chip has none (tests) |
 | `USBCON` | `ON`, `OFF` | kernel | the kernel log on a USB serial adapter |

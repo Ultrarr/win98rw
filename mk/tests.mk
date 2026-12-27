@@ -328,7 +328,7 @@ $(eval $(call window,DXTEST,tests/dxtest.c,,ddraw uuid))
 $(eval $(call window,HALTEST,tests/dxtest.c,-Wno-unused-function -DDXTEST_HAL,ddraw uuid))
 # OpenGL in software; OPENGL32.DLL with the test display driver's OpenGL driver
 $(eval $(call window,GLSOFT,tests/glsoft.c,,opengl32))
-$(eval $(call window,GLTEST,tests/gltest.c,,opengl32 advapi32))
+$(eval $(call window,GLTEST,tests/gltest.c,,glu32 opengl32 advapi32))
 $(eval $(call dll,GLTICD.DLL,tests/glticd.c,-Wl$(comma)--kill-at))
 # DirectDraw overlays (video.img, with W98RW_DDOVERLAY=soft)
 $(eval $(call window,OVLTEST,tests/ovltest.c,,ddraw uuid))
