@@ -796,12 +796,13 @@ static void store_one(struct gl *c, BYTE *dst, DWORD v, int x, int n, const BYTE
 
 /* -------------------------------------------------------------- a span */
 
-/* Most pixels need little: a depth test with GL_LESS or GL_LEQUAL in 16
- * bits or none, a texture or none, one that takes the texture's colour or
- * multiplies it. z has 32 bits, of which the upper 16 count. */
+/* Most pixels need little: a depth test with GL_LESS or GL_LEQUAL or none, a
+ * texture or none, one that takes the texture's colour or multiplies it,
+ * and for a texture a blending that does not look at alpha. z has 32 bits,
+ * of which the upper 16 or 24 count. */
 struct line {
     BYTE *dst;
-    WORD *zp;                                   /* NULL: no depth test */
+    BYTE *zp;                                   /* NULL: no depth test */
     int n, x, y;
     DWORD z;
     int dz;
@@ -853,6 +854,45 @@ static int depth_words(const struct pipe *p, const struct line *l, DWORD z, WORD
 #endif
 }
 
+/* the same with 24 bits of depth above 8 of stencil */
+static int depth_wide(const struct pipe *p, const struct line *l, DWORD z, DWORD *zp, int n, WORD *fail)
+{
+    DWORD dz = (DWORD)l->dz, less = p->zfunc == GL_LESS;
+    int left = 0, i = 0;
+#ifdef __MMX__
+    const v64 sign = _mm_set1_pi32((int)0x80000000), step = _mm_set1_pi32((int)(dz * 2)), top = _mm_set1_pi32(~255);
+    v64 a = _mm_set_pi32((int)(z + dz), (int)z), any = _mm_setzero_si64();
+    for (; i + 2 <= n; i += 2, a = _mm_add_pi32(a, step)) {
+        v64 *q = (v64 *)(zp + i), all = *q, old = _mm_xor_si64(_mm_and_si64(all, top), sign), v = _mm_xor_si64(_mm_and_si64(a, top), sign);
+        v64 ok = _mm_cmpgt_pi32(old, v);
+        if (!less)
+            ok = _mm_or_si64(ok, _mm_cmpeq_pi32(old, v));
+        any = _mm_or_si64(any, ok);
+        *(int *)(fail + i) = ~_mm_cvtsi64_si32(_mm_packs_pi32(ok, ok));
+        if (p->zwrite) {
+            ok = _mm_and_si64(ok, top);
+            *q = _mm_or_si64(_mm_and_si64(ok, a), _mm_andnot_si64(ok, all));
+        }
+    }
+    left = _mm_cvtsi64_si32(_mm_or_si64(any, _mm_srli_si64(any, 32)));
+    z += dz * (DWORD)i;
+#endif
+    for (; i < n; i++, z += dz) {
+        int ok = (z >> 8) + less <= zp[i] >> 8;
+        fail[i] = (WORD)(ok - 1);
+        left |= ok;
+        if (ok && p->zwrite)
+            zp[i] = (z & ~255u) | (zp[i] & 255);
+    }
+    return left;
+}
+
+static int depth_line(const struct gl *c, const struct line *l, int i, int n, WORD *fail)
+{
+    DWORD z = l->z + (DWORD)(i * l->dz);
+    return c->sw.z.bytes == 2 ? depth_words(&c->p, l, z, (WORD *)l->zp + i, n, fail) : depth_wide(&c->p, l, z, (DWORD *)l->zp + i, n, fail);
+}
+
 /* tex: where its u, v and level are, or NULL */
 static void line_run(struct gl *c, const struct line *l, const struct span *tex)
 {
@@ -863,7 +903,7 @@ static void line_run(struct gl *c, const struct line *l, const struct span *tex)
     int times = tex && p->env == ENV_MODULATE && (steps || l->c.r < 255 << 16 || l->c.g < 255 << 16 || l->c.b < 255 << 16);
     for (int i = 0, k; i < l->n; i += k) {
         k = imin(l->n - i, RUN);
-        if (l->zp && !depth_words(p, l, l->z + (DWORD)(i * l->dz), l->zp + i, k, f))
+        if (l->zp && !depth_line(c, l, i, k, f))
             continue;
         struct shade h = l->c;
         if (steps && i) {
@@ -879,7 +919,7 @@ static void line_run(struct gl *c, const struct line *l, const struct span *tex)
                 texture_run(c, tex, k, o);
             }
         }
-        if (c->d->px == 2) {
+        if (c->d->px == 2 && !p->blend) {
             WORD *q = (WORD *)l->dst + i;
             if (!tex)
                 pack_shade(c, q, &h, l->x + i, k, fail);
@@ -898,6 +938,15 @@ static void line_run(struct gl *c, const struct line *l, const struct span *tex)
         }
         if (times)
             modulate_run(o, steps ? col : NULL, one, k);
+        if (p->blend) {
+            DWORD dst[RUN];
+            unpack_row(c->d, l->dst + i * c->d->px, k, dst);
+            blend_run(c->s.cbuf.sblend, c->s.cbuf.dblend, o, dst, k);
+            if (c->d->px == 2) {
+                pack_plain(c, (WORD *)l->dst + i, o, l->x + i, k, fail);
+                continue;
+            }
+        }
         int j = 0;
 #ifdef __MMX__
         const v64 low = _mm_set1_pi32(0xFFFFFF), v = _mm_set1_pi32((int)one);
@@ -931,7 +980,7 @@ static void line_flat(struct gl *c, const struct line *l)
     for (int i = 0, n; i < l->n; i += n) {
         n = imin(l->n - i, RUN);
         WORD *q = (WORD *)l->dst + i;
-        if (!depth_words(&c->p, l, l->z + (DWORD)(i * l->dz), l->zp + i, n, f))
+        if (!depth_line(c, l, i, n, f))
             continue;
 #ifdef __MMX__
         const v64 v = *(const v64 *)k;
@@ -1036,7 +1085,7 @@ static void whole(const struct gtri *g)
                 l.x = a;
                 l.dst = row + a * size;
                 if (depth) {
-                    l.zp = (WORD *)(row + zoff) + a;
+                    l.zp = row + zoff + a * c->sw.z.bytes;
                     l.z = z + (DWORD)(a * g->xz);
                 }
                 l.c.r = (int)((r + (DWORD)(a * g->xr)) >> 8);
@@ -1245,7 +1294,7 @@ static void span_simple(struct span *s)
     struct gl *c = (struct gl *)s->c;
     find_place(c, s);
     struct line l = {
-        .dst = s->dst, .zp = c->p.depth ? (WORD *)s->zp : NULL, .n = s->n, .x = c->p.x, .y = c->p.y, .z = s->z << 2,
+        .dst = s->dst, .zp = c->p.depth ? s->zp : NULL, .n = s->n, .x = c->p.x, .y = c->p.y, .z = s->z << 2,
         .dz = (int)((DWORD)s->dz << 2), .c = { s->r, s->g, s->b, s->dr, s->dg, s->db },
     };
     if (c->p.env)
@@ -1256,6 +1305,13 @@ static void span_simple(struct span *s)
         line_flat(c, &l);
     else
         fill16((WORD *)s->dst, one_row(c, 0xFF000000 | first_color(s), l.y), l.x, l.n, NULL);
+}
+
+/* a blending without alpha */
+static int plain_blend(const struct gl *c)
+{
+    GLenum s = c->s.cbuf.sblend, d = c->s.cbuf.dblend;
+    return (s == GL_ZERO && (d == GL_SRC_COLOR || d == GL_ONE_MINUS_SRC_COLOR)) || (s == GL_DST_COLOR && d == GL_ZERO) || (s == GL_ONE && d == GL_ONE);
 }
 
 span_fn span_pick(struct swctx *w, int *fast)
@@ -1270,8 +1326,8 @@ span_fn span_pick(struct swctx *w, int *fast)
     *fast = 0;
     w->gtri = NULL;
     int texture = p->env == ENV_MODULATE || (p->env == ENV_SELECT && (p->envmask & 0xFFFFFF) == 0xFFFFFF);
-    if (c->d->ci || (p->env && !texture) || p->blend || p->atest || p->stencil || p->stipple || w->fog || !p->plain || !p->color ||
-        (p->depth && (w->z.bytes != 2 || (p->zfunc != GL_LESS && p->zfunc != GL_LEQUAL))))
+    if (c->d->ci || (p->env && !texture) || (p->blend && !(p->env && plain_blend(c))) || p->atest || p->stencil || p->stipple || w->fog || !p->plain || !p->color ||
+        (p->depth && p->zfunc != GL_LESS && p->zfunc != GL_LEQUAL))
         return span_generic;
     *fast = 1;
     w->gtri = p->env ? NULL : whole;
