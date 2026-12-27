@@ -18,69 +18,39 @@
  * (our choice). A sample's Update is always done when it returns, even
  * with SSUPDATE_ASYNC (it then sets the event as well). There is no
  * filter graph behind the stream (GetFilterGraph and GetFilter say
- * E_NOTIMPL) and no audio media stream to read samples from (our choices;
- * see docs/directx/video.md).
+ * E_NOTIMPL; our choice, see docs/directx/video.md). The primary audio
+ * stream, for a program that takes the sound and plays it itself, is in
+ * audio.c.
  *
  * Written from the DirectX Media SDK documentation of the multimedia
  * streaming interfaces; error codes the documentation leaves open follow
  * Wine's conformance tests (dlls/amstream/tests/amstream.c).
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
-#define COBJMACROS
-#include "../lib/com.h"
+#include "ams.h"
 #include "../lib/dib.h"
-#include <stddef.h>
-#include <ddraw.h>
-#include <mmstream.h>
-#include <amstream.h>
-#include <ddstream.h>
-#include <vfw.h>
 #include <digitalv.h>
 #include <vfwmsgs.h>
 
 extern const GUID IID_IDirectDraw, IID_IDirectDrawSurface;
 
-struct mms;
-
-/* the primary video stream: lives and dies with its multimedia stream */
-struct vstream {
-    IDirectDrawMediaStream i;
-    struct mms *m;
-    int added;
-    IDirectDraw *dd;
-    DDPIXELFORMAT pf;           /* SetFormat's, or 0 bits for the display's */
-};
-
-struct mms {
-    IAMMultiMediaStream i;
-    LONG ref;
-    CRITICAL_SECTION cs;
-    int inited;
-    struct vstream v;
-    int audio;                  /* AMMSF_ADDDEFAULTRENDERER for the sound */
-    /* the file */
-    PAVIFILE file;
-    PAVISTREAM vs;
-    PGETFRAME gf;
-    int bpp, r565;              /* the format asked of it: bits, 5-6-5; 0 its own */
-    int noclock;                /* AMMSF_NOCLOCK: every frame, as soon as it is asked for */
-    LONG frames, next;          /* frames, the next one an Update gives */
-    DWORD rate, scale, length;  /* length in ms */
-    int vw, vh;
-    UINT snd;                   /* MCI device for the sound */
-    /* the clock */
-    STREAM_STATE state;
-    DWORD base_ms, t0;
-    HANDLE eos;
-};
-
 #define MMS(s) ((struct mms *)(s))
 #define VS(s) ((struct vstream *)(s))
 
-static DWORD now_ms(struct mms *m) { return m->state == STREAMSTATE_RUN ? m->base_ms + (GetTickCount() - m->t0) : m->base_ms; }
+DWORD now_ms(struct mms *m)
+{
+    if (m->a.ended && !m->gf)           /* the sound may be through long before its time (audio.c): as in SE the stream is at its end then */
+        return m->length;
+    return m->state == STREAMSTATE_RUN ? m->base_ms + (GetTickCount() - m->t0) : m->base_ms;
+}
 static DWORD frame_ms(struct mms *m, LONG k) { return m->rate ? (DWORD)((u64)k * m->scale * 1000 / m->rate) : 0; }
 static LONG ms_frame(struct mms *m, DWORD ms) { return m->scale ? (LONG)((u64)ms * m->rate / ((u64)m->scale * 1000)) : 0; }
-static STREAM_TIME st(DWORD ms) { return (STREAM_TIME)ms * 10000; }
+
+void check_end(struct mms *m)
+{
+    if ((!m->gf || m->next >= m->frames) && (!m->a.as || m->a.ended))
+        SetEvent(m->eos);
+}
 
 /* --------------------------------------------------------------- sound */
 
@@ -257,7 +227,7 @@ static HRESULT WINAPI sm_update(IDirectDrawStreamSample *s, DWORD f, HANDLE ev, 
         k = late;                       /* frames whose time has gone are left out */
     if (!m->gf || k >= m->frames) {
         m->next = m->frames;
-        SetEvent(m->eos);
+        check_end(m);
         LeaveCriticalSection(&m->cs);
         if (ev)
             SetEvent(ev);
@@ -508,6 +478,7 @@ static void close_file(struct mms *m)
         AVIStreamRelease(m->vs);
     if (m->file)
         AVIFileRelease(m->file);
+    sound_close(&m->a);
     m->gf = NULL, m->vs = NULL, m->file = NULL;
 }
 
@@ -528,7 +499,7 @@ COM_OBJECT(m, IAMMultiMediaStream, struct mms)
 static HRESULT WINAPI m_info(IAMMultiMediaStream *s, DWORD *f, STREAM_TYPE *t)
 {
     if (f)
-        *f = MMSSF_HASCLOCK | MMSSF_SUPPORTSEEK;
+        *f = MMSSF_HASCLOCK | MMSSF_SUPPORTSEEK | MMSSF_ASYNCHRONOUS;
     if (t)
         *t = STREAMTYPE_READ;
     return S_OK;
@@ -539,10 +510,11 @@ static HRESULT WINAPI m_stream(IAMMultiMediaStream *s, REFMSPID id, IMediaStream
     if (!out)
         return E_POINTER;
     *out = NULL;
-    if (!same_guid(id, &MSPID_PrimaryVideo) || !m->v.added)
-        return MS_E_NOSTREAM;
-    *out = com_ref(&m->v.i);
-    return S_OK;
+    if (same_guid(id, &MSPID_PrimaryVideo) && m->v.added)
+        *out = com_ref(&m->v.i);
+    else if (same_guid(id, &MSPID_PrimaryAudio) && m->a.added)
+        *out = com_ref(&m->a.i);
+    return *out ? S_OK : MS_E_NOSTREAM;
 }
 static HRESULT WINAPI m_enum(IAMMultiMediaStream *s, LONG i, IMediaStream **out)
 {
@@ -550,9 +522,9 @@ static HRESULT WINAPI m_enum(IAMMultiMediaStream *s, LONG i, IMediaStream **out)
     if (!out)
         return E_POINTER;
     *out = NULL;
-    if (i != 0 || !m->v.added)
+    if (i < 0 || i >= m->nstreams)
         return S_FALSE;
-    *out = com_ref(&m->v.i);
+    *out = com_ref(m->streams[i]);
     return S_OK;
 }
 COM_GET(m_get_state, IAMMultiMediaStream, STREAM_STATE, MMS(t)->state)
@@ -567,6 +539,8 @@ static HRESULT WINAPI m_set_state(IAMMultiMediaStream *s, STREAM_STATE n)
     if (n != m->state) {
         if (n == STREAMSTATE_STOP)
             m->base_ms = now_ms(m);
+        else if (!m->a.ended)
+            sound_seek(&m->a, m->base_ms);  /* as in SE the samples go on from the time of the stop, not after the last one read */
         m->t0 = GetTickCount();
         m->state = n;
         snd_sync(m);
@@ -597,6 +571,7 @@ static HRESULT WINAPI m_seek(IAMMultiMediaStream *s, STREAM_TIME t)
     m->next = ms_frame(m, m->base_ms);
     if (frame_ms(m, m->next) < m->base_ms)
         m->next++;
+    sound_seek(&m->a, m->base_ms);
     ResetEvent(m->eos);
     snd_sync(m);
     return S_OK;
@@ -636,11 +611,16 @@ static HRESULT WINAPI m_add(IAMMultiMediaStream *s, IUnknown *obj, const MSPID *
     if (!id)
         return E_POINTER;
     if (same_guid(id, &MSPID_PrimaryAudio)) {
-        if (!(f & AMMSF_ADDDEFAULTRENDERER))
-            return E_NOTIMPL;       /* no audio media stream (our choice) */
-        if (m->audio)
+        if (m->audio || m->a.added)
             return MS_E_PURPOSEID;
-        m->audio = 1;
+        if (f & AMMSF_ADDDEFAULTRENDERER) {
+            m->audio = 1;
+            return S_OK;
+        }
+        m->a.added = 1;
+        m->streams[m->nstreams++] = (IMediaStream *)&m->a.i;
+        if (out)
+            *out = com_ref(&m->a.i);
         return S_OK;
     }
     if (!same_guid(id, &MSPID_PrimaryVideo) || f & AMMSF_ADDDEFAULTRENDERER)
@@ -654,6 +634,7 @@ static HRESULT WINAPI m_add(IAMMultiMediaStream *s, IUnknown *obj, const MSPID *
         m->v.dd = dd;
     }
     m->v.added = 1;
+    m->streams[m->nstreams++] = (IMediaStream *)&m->v.i;
     if (out)
         *out = com_ref(&m->v.i);
     return S_OK;
@@ -673,10 +654,8 @@ static HRESULT WINAPI m_open(IAMMultiMediaStream *s, LPCWSTR wname, DWORD f)
         return E_INVALIDARG;
     if (GetFileAttributesA(name) == INVALID_FILE_ATTRIBUTES)
         return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
-    if (AVIFileOpenA(&m->file, name, OF_READ, NULL)) {
-        m->file = NULL;
+    if (open_media(&m->file, name))
         return VFW_E_UNSUPPORTED_STREAM;
-    }
     AVIFILEINFOA fi;
     if (AVIFileInfoA(m->file, &fi, sizeof fi) == 0)
         m->length = fi.dwRate ? (DWORD)((u64)fi.dwLength * fi.dwScale * 1000 / fi.dwRate) : 0;
@@ -694,8 +673,10 @@ static HRESULT WINAPI m_open(IAMMultiMediaStream *s, LPCWSTR wname, DWORD f)
             return VFW_E_UNSUPPORTED_STREAM;
         }
     }
+    if (render && m->a.added)
+        sound_open(m);
     PAVISTREAM as;
-    if (render && (m->audio || (f & AMMSF_RENDERTYPEMASK) == AMMSF_RENDERALLSTREAMS) &&
+    if (render && !m->a.added && (m->audio || (f & AMMSF_RENDERTYPEMASK) == AMMSF_RENDERALLSTREAMS) &&
         AVIFileGetStream(m->file, &as, streamtypeAUDIO, 0) == 0) {
         AVIStreamRelease(as);
         snd_open(m, name);
@@ -724,6 +705,7 @@ static HRESULT mms_create(REFIID iid, void **out)
     m->ref = 1;
     m->v.i.lpVtbl = (IDirectDrawMediaStreamVtbl *)&vstream_vtbl;
     m->v.m = m;
+    sound_init(m);
     InitializeCriticalSection(&m->cs);
     m->eos = CreateEventA(NULL, TRUE, FALSE, NULL);
     m->state = STREAMSTATE_STOP;
@@ -738,8 +720,9 @@ static HRESULT mms_create(REFIID iid, void **out)
 
 const struct com_class com_classes[] = {
     COM_CLASS(&CLSID_AMMultiMediaStream, mms_create, .name = "MMStream Class"),
+    COM_CLASS(&CLSID_AMAudioData, audio_data_create, .name = "AMAudioData Class"),
 };
-const unsigned com_nclasses = 1;
+const unsigned com_nclasses = 2;
 
 EXPORT HRESULT WINAPI DllRegisterServer(void) { return com_register(); }
 EXPORT HRESULT WINAPI DllUnregisterServer(void) { return com_unregister(); }

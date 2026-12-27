@@ -19,7 +19,7 @@ HRESULT WINAPI s_Lock(void *This, RECT *rect, void *desc, DWORD flags, HANDLE ev
     S_METHOD();
     if (!desc_ok(slot_desc2(slot), desc))
         return DDERR_INVALIDPARAMS;
-    if (surf_is_lost(s))
+    if (surf_lost(s))
         return DDERR_SURFACELOST;
     if (rect && !rect_ok(rect, s))
         return DDERR_INVALIDPARAMS;

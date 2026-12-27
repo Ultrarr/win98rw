@@ -6,12 +6,12 @@ their intro and cutscene videos. Sources: `w32/msvfw32/` (MSVFW32.DLL),
 `avivideo` driver) with WINMM's MCI driver support, `w32/quartz/`
 (QUARTZ.DLL, the DirectShow filter graph manager), `w32/amstream/`
 (AMSTREAM.DLL, multimedia streams), `w32/mpgfile/` (MPGFILE.DLL, the
-AVIFile file handler for MPEG-1), the tests
+AVIFile file handler for MPEG-1 and MP3), the tests
 `tests/avitest.c` and `tests/qztest.c` with their videos in `tests/video/`. Written from the Video for Windows SDK and DDK
 documentation (ICM messages, DrawDib, AVIFile, the ACM, MCI commands and
 MCI drivers), the DirectX Media and DirectShow documentation of the filter
 graph interfaces, Microsoft's AVI RIFF
-reference, ISO/IEC 11172-1, -2 and -3 (MPEG-1 systems, video, audio), the IMA ADPCM and Microsoft ADPCM descriptions (IMA's
+reference, ISO/IEC 11172-1, -2 and -3 (MPEG-1 systems, video, audio) and ISO/IEC 13818-3 (audio at the low sample rates), the IMA ADPCM and Microsoft ADPCM descriptions (IMA's
 "Recommended Practices", Microsoft's multimedia data type documents), and public descriptions of the codecs (MultimediaWiki; FFmpeg,
 LGPL-2.1-or-later, as a reference for details). No Microsoft code was
 looked at ([CLEANROOM.md](../CLEANROOM.md)).
@@ -22,8 +22,9 @@ looked at ([CLEANROOM.md](../CLEANROOM.md)).
 |---|---|---|
 | `AVIFileOpen` / `AVIStreamGetFrame` + DrawDib or DirectDraw, `waveOut` or DirectSound for the sound | many DirectX 3-6 games with their own player loop | AVIFIL32 + MSVFW32 (done) |
 | `mciSendString("play intro.avi fullscreen")`, `MCIWndCreate` | simple intros, many 1995-1998 games | MCI `avivideo` driver MCIAVI32, `MCIWnd` in MSVFW32 (done) |
-| DirectShow: `IGraphBuilder::RenderFile` | DirectX 6+ games, MPEG-1 videos | QUARTZ.DLL over the MCI devices (done for AVI, MPEG-1 and MIDI) |
+| DirectShow: `IGraphBuilder::RenderFile` | DirectX 6+ games, MPEG-1 videos | QUARTZ.DLL over the MCI devices (done for AVI, MPEG-1, MP3, WAV and MIDI) |
 | `.MPG` files through any of the above | intros of 1997-2000 games, video CDs | MPGFILE.DLL, an AVIFile file handler: MPEG-1 reads like an AVI file everywhere (done) |
+| MP3 or WAV files through DirectShow, MP3 sound through the ACM, sound samples from AMSTREAM | players, games with music in files | MPGFILE.DLL and AVIFIL32, MSACM32, AMSTREAM (done) |
 | their own codec (Smacker, Bink, Duck TrueMotion) | many games | nothing to do: the game decodes and draws through DirectDraw/GDI itself |
 
 ## Layers
@@ -145,7 +146,11 @@ for it are refused; `CLSID_AVIFile` has a
 class factory for COM, but objects made through it cannot open a file
 (no `IPersistFile`).
 
-Files that are not RIFF AVI go to a file handler, as the AVIFile
+A RIFF `WAVE` file opens as well, as one audio stream in the file's own
+format, a sample being a block (`nBlockAlign`), with the names and numbers of
+Windows 98 SE ("Microsoft Waveform"). Our choice: when compressed sound does
+not end with a whole block, a read right after the last sample gives the rest,
+so that a player loses nothing. Files of other kinds go to a file handler, as the AVIFile
 documentation of handlers describes: the class named by
 `HKCR\AVIFile\Extensions\<extension>` (or the `pclsidHandler` the caller
 passes) is loaded from its `InprocServer32` DLL, its `DllGetClassObject`
@@ -157,7 +162,7 @@ the stream for its own `IGetFrame`.
 
 An AVIFile file handler (a COM server, `{D23571A7-C75B-409A-BDFE-AF85A5C0EE9A}`)
 for MPEG-1 system streams (`.MPG`, `.MPEG`, `.MPE`), video elementary
-streams (`.M1V`) and Layer II audio (`.MPA`, `.MP2`); `DllRegisterServer`
+streams (`.M1V`) and Layer II and III audio (`.MPA`, `.MP2`, `.MP3`); `DllRegisterServer`
 puts it under those extensions, and `w32/directx/DIRECTX.INF` does so in a
 new registry, so a game finds it without a setup. It hands out the video as
 24-bit DIBs, or, where the caller asks for them (`IAVIStream::SetFormat`,
@@ -184,17 +189,30 @@ The video stream also answers `IGetFrame` (16, 24 or 32 bits).
   limits (with MMX, and Chen-Wang's without), rows and blocks that hold
   only a DC value on their own, half-pel motion compensation, eight pixels
   at a time with MMX, four without.
-- `audio.c` (ISO 11172-3): Layer II, all four allocation tables, mono,
-  stereo and joint stereo, grouped samples; float synthesis filter with a
-  fast 32-point cosine transform. A
-  seek decodes the frame before as well, so the filter's state is right.
+- `w32/lib/mpa.c` (ISO 11172-3 and 13818-3), shared with MSACM32: Layer II
+  with all four allocation tables, and Layer III at the nine rates from 8 to
+  48 kHz (those from 8 to 12 kHz are the "MPEG 2.5" extension), any bit rate
+  but the free format; mono, stereo, both kinds of joint stereo, long, short and
+  mixed blocks. Floating point throughout: a 32-point cosine transform for
+  the synthesis filter, transforms of 36 and 12 for Layer III, Huffman codes
+  through tables of 6 and 3 bits. A damaged frame gives silence.
+- `audio.c`: the frames of the stream. In a file of nothing but sound they
+  are looked for as they are read, so that a song of any length opens at once;
+  its length is then the file's size at the bit rate of the first frame, as
+  on SE (wrong for variable bit rates: the play goes on to the real end).
+  An ID3v2 tag at the start is stepped over. A seek decodes the frame before
+  as well, and for Layer III those that hold the start of its data (up to 511
+  bytes back), so the samples are the same as in a play from the start.
 - `handler.c`: IAVIFile, IPersistFile, IAVIStream, IGetFrame, the class
   factory and registration.
 
 Against FFmpeg's decoding of the test files the pictures differ by at
 most a few steps in a pixel (the IDCT rounds differently) and the sound
-by 1 in a 16-bit sample. Not done: Layer I and Layer III (MP3) audio,
-MPEG-2, the second and later streams of a file.
+by 1 in a 16-bit sample, in Layer III too; so does SE's own Layer III decoder
+from ours. Where intensity stereo has a position the standard calls illegal,
+FFmpeg takes another value than the standard at the low rates. Not done:
+Layer I audio, the free format (SE refuses it too), MPEG-2, the second and
+later streams of a file.
 
 ## MSACM32: the audio compression manager
 
@@ -202,19 +220,33 @@ Games hand the sound of their videos (and of their own streamed sound
 files) to the ACM to get PCM for `waveOut` or DirectSound:
 `acmFormatSuggest`, `acmStreamOpen`, `acmStreamSize`,
 `acmStreamPrepareHeader`, `acmStreamConvert` in a loop. Our MSACM32 has
-three drivers built in, enumerated in this order:
+five drivers built in, enumerated in this order:
 
 | Driver | Converts |
 |---|---|
-| Microsoft ADPCM | `WAVE_FORMAT_ADPCM` to 8- or 16-bit PCM, same rate and channels; coefficients from the format |
 | IMA ADPCM | `WAVE_FORMAT_IMA_ADPCM` to 8- or 16-bit PCM, same rate and channels |
+| Microsoft ADPCM | `WAVE_FORMAT_ADPCM` to 8- or 16-bit PCM, same rate and channels; coefficients from the format |
+| CCITT G.711 | `WAVE_FORMAT_ALAW` and `WAVE_FORMAT_MULAW` to 8- or 16-bit PCM, same rate and channels |
+| MPEG Layer-3 | `WAVE_FORMAT_MPEGLAYER3` to 8- or 16-bit PCM, same rate and channels |
 | PCM converter | PCM to PCM: 8/16 bits, mono/stereo, any rate (linear interpolation) |
+
+Windows 98 SE has the first three and the PCM converter under the same names
+and IDs, and decoders for GSM 6.10, TrueSpeech and Lernout & Hauspie's speech
+codecs that we lack. It has **no** MP3 driver: `acmFormatSuggest` for MP3 says
+`MMSYSERR_NODRIVER` there and `acmStreamOpen` `ACMERR_NOTPOSSIBLE`, only its
+DirectShow decodes MP3. Programs of the time brought Fraunhofer's codec
+along. Ours is an addition for those that count on it. It takes the
+`MPEGLAYER3WAVEFORMAT` of `mmreg.h` (12 bytes more than `WAVEFORMATEX`,
+`wID` `MPEGLAYER3_ID_MPEG`, an average rate that is not 0), and treats what it is
+given as a stream of bytes that may be cut anywhere: it takes all of it and
+keeps an incomplete frame for the next call.
 
 A driver ID (`HACMDRIVERID`) is one of them; `acmDriverOpen` gives a
 small object pointing at it. Format tags, standard formats (8000, 11025,
 22050, 44100 Hz; ADPCM blocks of 256, 512, 1024 bytes per channel by
 rate) and their names come from the drivers, so `acmFormatEnum`,
-`acmFormatTagDetails` and `acmFormatDetails` work as programs expect.
+`acmFormatTagDetails` and `acmFormatDetails` work as programs expect; a
+format reads "22,050 Hz, 4 Bit, Mono" as on SE.
 ADPCM is converted in whole blocks; with `ACM_STREAMCONVERTF_END` a short
 last block is converted too. The rate converter keeps its place between
 calls, so a stream can be fed in pieces of any size.
@@ -250,7 +282,7 @@ at once inside `acmStreamConvert`, also on `ACM_STREAMOPENF_ASYNC`
 streams, which then get `MM_ACM_DONE` straight away; no filters; the
 format and filter choosers report a cancel; installable ACM drivers
 (`SYSTEM.INI` `msacm.xxxx`) are not loaded; `acmGetVersion` returns
-04000000h.
+SE's 04030000h.
 
 ## MCI: the avivideo driver
 
@@ -301,6 +333,14 @@ the screen's own mode; a key or a mouse click there stops the play. No
 reverse play, recording, saving, freezing or signals; `set speed` takes
 only the normal speed.
 
+Files with sound only (`.WAV`, `.MP3`) play as on SE's `avivideo`: a digital
+video device without a window, whose frames are the samples. The play goes on
+as long as the file gives sound, whatever length it had said. WINMM
+gives `.mp3` the `mpegvideo` type; on a fresh SE nothing is registered for it.
+The `waveaudio` device plays, besides PCM, what the wave mapper takes, with
+its times counted at the format's average bytes a second as on SE (MP3 in a WAV
+file is refused with error 326, as there).
+
 ### MCIWnd
 
 `MCIWndCreate(parent, inst, style, "intro.avi")` (MSVFW32, `mciwnd.c`)
@@ -334,11 +374,13 @@ QUARTZ.DLL (`w32/quartz/`) gives:
  game: IGraphBuilder IMediaControl IMediaEventEx IMediaSeeking IMediaPosition
        IVideoWindow IBasicVideo IBasicAudio IMediaFilter   (graph.c, window.c)
   |  mciSendCommand on one device, times in ms
- WINMM MCI: avivideo (MCIAVI32) for AVI files, sequencer for MIDI
+ WINMM MCI: avivideo (MCIAVI32) for AVI, MPEG, MP3 and WAV files,
+            sequencer for MIDI
 ```
 
-The graph is one MCI device: RenderFile opens the file by its extension
-(any other extension as `avivideo`), so a DirectShow video plays the same
+The graph is one MCI device: RenderFile opens MIDI files by their extension
+with the sequencer and everything else as `avivideo`, by what is in the file, so
+a DirectShow video plays the same
 way as `play intro.avi`: the sound card's clock, late frames skipped,
 compressed sound through the ACM. Run plays from the current position to
 the stop position with a notification; a thread of the graph's own takes
@@ -346,6 +388,11 @@ MCI's notifications and queues `EC_COMPLETE`, so the event handle is set
 even when the program waits on it without taking messages. As documented,
 the graph stays running after the end, Stop keeps the position, and a
 seek while running carries on playing from the new place.
+
+A file with sound only has no window: `IVideoWindow` and `IBasicVideo` say
+`E_NOINTERFACE`, as on SE. MP3 files of every rate, with a CRC or an ID3 tag, MP2
+files, WAV files with PCM, ADPCM, G.711 or MP3 sound render on both systems. SE
+refuses WAV files of 24 bits and of floating point; ours plays them.
 
 The video window is what a video renderer would make: an overlapped
 window "ActiveMovie Window" (class `VideoRenderer`) sized to the picture,
@@ -411,9 +458,26 @@ level of a DirectDraw object that the program passes in stays as it is. `GetForm
 format unless `SetFormat` set another; a sample made without a surface
 gets a system memory surface of that format.
 
+#### Sound as samples
+
+Without `AMMSF_ADDDEFAULTRENDERER` the audio stream gives its samples to the
+program (`audio.c`), which plays them itself, mostly through DirectSound:
+`IAudioMediaStream` with `GetFormat` and `SetFormat`, `CLSID_AMAudioData`
+(`IAudioData`: a buffer and a PCM format) and `CreateSample`, then
+`IAudioStreamSample::Update` for piece after piece. As observed on SE:
+
+- `SetFormat` before `OpenFile` chooses what the samples are converted to;
+  after it only the same format is taken. `GetFormat` before says
+  `MS_E_NOSTREAM`.
+- An `Update` does not wait for the time of its samples; it gives the next
+  piece at once. At the end it says `MS_S_ENDOFSTREAM` with nothing in the
+  buffer, the end of stream event is set and the time is the duration.
+- After `SetState(STOP)` and `SetState(RUN)` the samples go on from the time of
+  the stop, not after the last piece read.
+
 Our choices: the clock is the tick count from `SetState(RUN)`, the sound
-started with it; reading only (`STREAMTYPE_READ`); no audio media stream
-to read sound samples from (only the default renderer); no filter graph
+started with it; reading only (`STREAMTYPE_READ`); a sample's `Update` with
+`SSUPDATE_CONTINUOUS` fills it once; no filter graph
 behind the stream (`GetFilterGraph`, `GetFilter` and `OpenMoniker` say
 `E_NOTIMPL`); `Update` is done when it returns, also with
 `SSUPDATE_ASYNC` (it then sets the event too), and APC completion is not
@@ -458,6 +522,9 @@ functions as the games' players; videos of 320x240, 60 frames, MPEG-1 of
 | `Run` until the position moves, Cinepak / Video 1 / MPEG-1 | 35 / 86 / 173 ms | 105 / 92 / 207 ms |
 | a seek of a stopped graph, AVI / MPEG-1 | 0.2 / 0.5 ms (done at the next `Run`) | 2.9 / 55 ms |
 | MCI `avivideo`: CPU, opening | 93-97 %, 227 ms | 9 %, 3.3 ms |
+| DirectShow, MP3 44.1 kHz stereo, 128 kbit/s: CPU, `RenderFile`, until it moves | 27.9 %, 208 ms, 83 ms | 17.1 %, 30 ms, 79 ms |
+| DirectShow, MP3 22 kHz mono, 32 kbit/s: the same | 7.3 %, 20 ms, 76 ms | 4.6 %, 2.4 ms, 40 ms |
+| DirectShow, WAV 44.1 kHz stereo: the same | 1.1 %, 24 ms, 67 ms | 1.2 %, 2.0 ms, 41 ms |
 | MCI, MPEG-1 | does not open here | plays |
 | AMSTREAM, Cinepak: CPU, a frame with `AMMSF_NOCLOCK` | 6.3 %, 4.0 ms | 6.8 %, 2.2 ms |
 
@@ -534,9 +601,13 @@ much). Then MPEG-1: it registers MPGFILE.DLL, opens `MPEG1.MPG` with
 decoding as `MPEG1.REF` holds it (8 x 8 block averages; within 3 and 4),
 reads B pictures out of order, asks for 32-bit frames, prints a decoding
 speed, and plays the file through MCI (its 1650 Hz tone is checked in
-the recording too). The host test `mpgtest` (in `make hosttest`) runs the
+the recording too). In the same way it reads, compares (within 1) and plays
+`JOINT.MP3` (44.1 kHz joint stereo with clicks that need short blocks, and an
+ID3 tag) and `LOW.MP3` (11 kHz mono), then takes the MP3 sound of `MP3.WAV`
+through `acmFormatSuggest` and an ACM stream in pieces of several sizes, once
+more with damaged bytes, and checks G.711 by values of the standard. The host test `mpgtest` (in `make hosttest`) runs the
 decoders on `MPEG1.MPG`, `STEREO.MPG` (200x90, three B pictures in a row,
-stereo) and `TONE.MP2` against their `.REF` files, with every frame read
+stereo), `TONE.MP2` and the three MP3 files against their `.REF` files, with every frame read
 out of order as well, in every output format, and with damaged data; it
 checks the IDCT by IEEE 1180. `make check-mpeg` runs it twice, with MMX and
 without.
@@ -558,18 +629,25 @@ of the file and back; the window going away with the graph. Then
 its sound, into a 32-bit surface of the test's, `Update` frame by frame
 to the end of the stream (timed, the end of stream event), the picture
 against `IGetFrame`'s frame drawn by DrawDib, a seek to frame 5, and a
-sample on a surface of the stream's own. It runs on Windows 98 with
+sample on a surface of the stream's own. `MP3.WAV` and `JOINT.MP3` run to
+their end in a graph, and `IAudioMediaStream` gives all of their samples, once
+as they are and once converted to 11 kHz with 8 bits. It runs on Windows 98 with
 DirectX Media too (`QZTEST.LOG`).
 
 ## Not yet
 
-- The wave mapper for waveIn (recording into ADPCM), and MCI `waveaudio`
-  with ADPCM files (it takes PCM only).
-- In AMSTREAM, audio media streams (`IAudioMediaStream`) and write
-  streams; in QUARTZ, filters a program can see and connect, WAV files, and the `IFilterGraph2` and `IVideoFrameStep`
-  interfaces.
-- MPEG audio Layer I and III, MPEG-2. Indeo is out (no free decoder); a
+- The wave mapper for waveIn (recording into ADPCM).
+- In AMSTREAM, write streams; in QUARTZ, filters a program can see and
+  connect, and the `IFilterGraph2` and `IVideoFrameStep` interfaces.
+- The ACM: GSM 6.10, TrueSpeech and the speech codecs of Lernout & Hauspie,
+  which SE has; encoding of any kind.
+- MPEG audio Layer I, MPEG-2. Indeo is out (no free decoder); a
   user's own Indeo codec works through `[drivers32]`.
+- A program that plays through `waveOut` and then only sleeps, without
+  messages or other waits, hears gaps: while another program is the one that
+  idles, nothing refills the card's buffer (seen with MCI `waveaudio` and
+  `Sleep(1000)`: 0.37 s of sound for each second). `avivideo` and DirectShow
+  play from a thread of their own and are not affected.
 - Speed: a picture kept in video memory for DrawDib's repeats and for
   8-bit screens; measurements of videos on real machines and with files
   made by Intel's Indeo 3 encoder.

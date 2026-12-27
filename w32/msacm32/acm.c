@@ -19,6 +19,8 @@ struct adrv {
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r) { return TRUE; }
 
+#define ACM_VERSION 0x04030000u      /* 4.03, as Windows 98 SE */
+
 static const struct acmdrv *drv_of_id(HACMDRIVERID id)
 {
     EACH_DRIVER(d, NULL)
@@ -59,7 +61,7 @@ static MMRESULT give(void *out, DWORD size, void *details, DWORD n)
 /* what the A and W structures have in common: everything before the first string */
 #define HEAD(d, s, a, first) memcpy(d, s, offsetof(a, first))
 
-EXPORT DWORD WINAPI acmGetVersion(void) { return 0x04000000; }   /* 4.00, as Windows 95 and 98 */
+EXPORT DWORD WINAPI acmGetVersion(void) { return ACM_VERSION; }
 
 EXPORT MMRESULT WINAPI acmMetrics(HACMOBJ o, UINT m, LPVOID out)
 {
@@ -70,7 +72,7 @@ EXPORT MMRESULT WINAPI acmMetrics(HACMOBJ o, UINT m, LPVOID out)
     case ACM_METRIC_COUNT_DRIVERS: case ACM_METRIC_COUNT_LOCAL_DRIVERS:
         *d = (DWORD)ndrivers; return 0;
     case ACM_METRIC_COUNT_CODECS: case ACM_METRIC_COUNT_LOCAL_CODECS:
-        *d = 2; return 0;
+        *d = (DWORD)ndrivers - 1; return 0;     /* all but the PCM converter */
     case ACM_METRIC_COUNT_CONVERTERS: case ACM_METRIC_COUNT_LOCAL_CONVERTERS:
         *d = 1; return 0;
     case ACM_METRIC_COUNT_FILTERS: case ACM_METRIC_COUNT_LOCAL_FILTERS:
@@ -131,7 +133,7 @@ static void details(const struct acmdrv *d, ACMDRIVERDETAILSA *a)
     a->fccType = ACMDRIVERDETAILS_FCCTYPE_AUDIOCODEC;
     a->wMid = d->mid;
     a->wPid = d->pid;
-    a->vdwACM = 0x04000000;
+    a->vdwACM = ACM_VERSION;
     a->vdwDriver = 0x04000000;
     a->fdwSupport = d->support;
     a->cFormatTags = (DWORD)d->ntags;
@@ -209,11 +211,6 @@ EXPORT MMRESULT WINAPI acmDriverPriority(HACMDRIVERID id, DWORD prio, DWORD flag
 
 /* --- format tags ---------------------------------------------------- */
 
-static const char *tag_name(WORD t)
-{
-    return t == WAVE_FORMAT_PCM ? "PCM" : t == WAVE_FORMAT_IMA_ADPCM ? "IMA ADPCM" : "Microsoft ADPCM";
-}
-
 static void tag_details(const struct acmdrv *d, int i, ACMFORMATTAGDETAILSA *t)
 {
     WORD tag = d->tags[i];
@@ -225,7 +222,7 @@ static void tag_details(const struct acmdrv *d, int i, ACMFORMATTAGDETAILSA *t)
     t->cbFormatSize = (DWORD)fmt_size(tag);
     t->fdwSupport = d->support;
     t->cStandardFormats = (DWORD)fmt_count(tag);
-    strncpy_(t->szFormatTag, tag_name(tag), sizeof t->szFormatTag);
+    strncpy_(t->szFormatTag, fmt_name(tag), sizeof t->szFormatTag);
 }
 
 EXPORT MMRESULT WINAPI acmFormatTagDetailsA(HACMDRIVER h, LPACMFORMATTAGDETAILSA t, DWORD flags)
@@ -330,8 +327,12 @@ EXPORT MMRESULT WINAPI acmFormatTagEnumW(HACMDRIVER h, LPACMFORMATTAGDETAILSW t,
 
 static void fmt_text(const WAVEFORMATEX *w, char *s, unsigned n)
 {
-    unsigned r = w->nSamplesPerSec;
-    snprintf_(s, n, "%u.%03u kHz, %u Bit, %s", r / 1000, r % 1000, w->wBitsPerSample, w->nChannels == 1 ? "Mono" : "Stereo");
+    unsigned r = w->nSamplesPerSec, k = r / 1000;
+    const char *ch = w->nChannels == 1 ? "Mono" : "Stereo";
+    if (w->wFormatTag == WAVE_FORMAT_MPEGLAYER3)
+        snprintf_(s, n, "%u kBit/s, %u,%03u Hz, %s", w->nAvgBytesPerSec / 125, k, r % 1000, ch);
+    else
+        snprintf_(s, n, "%u,%03u Hz, %u Bit, %s", k, r % 1000, w->wBitsPerSample, ch);
 }
 
 static int tag_of_driver(const struct acmdrv *d, WORD tag)
@@ -483,7 +484,11 @@ EXPORT MMRESULT WINAPI acmFormatSuggest(HACMDRIVER h, LPWAVEFORMATEX src, LPWAVE
             return 0;
         }
     }
-    return ACMERR_NOTPOSSIBLE;
+    /* as SE: no driver for the tag, or one that cannot do it */
+    EACH_DRIVER(d, only)
+        if (tag_of_driver(d, src->wFormatTag))
+            return ACMERR_NOTPOSSIBLE;
+    return MMSYSERR_NODRIVER;
 }
 
 EXPORT MMRESULT WINAPI acmFormatChooseA(LPACMFORMATCHOOSEA c) { return ACMERR_CANCELED; }
@@ -539,7 +544,7 @@ EXPORT MMRESULT WINAPI acmStreamOpen(LPHACMSTREAM out, HACMDRIVER h, LPWAVEFORMA
         return ACMERR_NOTPOSSIBLE;
     if (flags & ACM_STREAMOPENF_QUERY)
         return 0;
-    struct astream *s = mem_alloc(sizeof *s);
+    struct astream *s = mem_alloc(sizeof *s + d->state);
     if (!s)
         return MMSYSERR_NOMEM;
     s->magic = AS_MAGIC;

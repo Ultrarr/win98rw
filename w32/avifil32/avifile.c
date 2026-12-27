@@ -13,9 +13,11 @@
  * only the first video frame counts as a key frame.
  * Our choices: files open for reading only (writing, saving and editing
  * report AVIERR_UNSUPPORTED or AVIERR_READONLY); OpenDML (AVI 2.0)
- * extensions are not read, an "AVIX" continuation is ignored. Files of
- * other kinds go to the file handler registered for their extension
- * (MPGFILE.DLL for MPEG-1).
+ * extensions are not read, an "AVIX" continuation is ignored.
+ *
+ * A RIFF 'WAVE' file opens as well, as one audio stream, with the names
+ * and numbers Windows 98 SE gives for it. Files of other kinds go to the
+ * file handler registered for their extension (MPGFILE.DLL for MPEG).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define INITGUID
 #include "avi.h"
@@ -199,8 +201,20 @@ static HRESULT WINAPI s_read(IAVIStream *i, LONG start, LONG count, LPVOID buf, 
     if (!psamples) psamples = &dummy2;
     *pbytes = *psamples = 0;
     int c = avi_chunk_of(s, start);
-    if (c < 0)
-        return AVIERR_OK;                       /* nothing there */
+    if (c < 0) {
+        /* A WAV file's MPEG audio seldom ends with a whole block: the rest
+         * is one more sample, past the length (our choice), as it is sound
+         * that DirectShow plays. */
+        if (!s->tail || start != (LONG)(s->info.dwStart + s->samples))
+            return AVIERR_OK;                   /* nothing there */
+        if (buf && size < (LONG)s->tail)
+            return AVIERR_BUFFERTOOSMALL;
+        if (buf && !avi_read(s->f, s->ck[0].off + s->samples * s->info.dwSampleSize, buf, s->tail))
+            return AVIERR_FILEREAD;
+        *pbytes = (LONG)s->tail;
+        *psamples = 1;
+        return AVIERR_OK;
+    }
     if (!s->first) {                            /* a chunk is a sample */
         const struct chunk *k = &s->ck[c];
         *pbytes = (LONG)k->size;
@@ -491,6 +505,83 @@ static void walk_movi(struct afile *f, u32 p, u32 end)
     }
 }
 
+/* audio of fixed-size samples: where each chunk's begin */
+static void count_samples(struct astream *s)
+{
+    s->first = mem_alloc_raw(s->n * sizeof *s->first);
+    if (!s->first)
+        return;
+    u32 t = 0;
+    for (u32 c = 0; c < s->n; c++) {
+        s->first[c] = t;
+        t += s->ck[c].size / s->info.dwSampleSize;
+    }
+    s->samples = t;
+}
+
+static const char *base_name(const char *path)
+{
+    const char *b = path;
+    for (; *path; path++)
+        if (*path == '\\' || *path == '/' || *path == ':')
+            b = path + 1;
+    return b;
+}
+
+/* RIFF 'WAVE' up to end: "fmt " and then "data" */
+static HRESULT read_wave(struct afile *f, const char *name, u32 end)
+{
+    struct astream *s = mem_alloc(sizeof *s);
+    if (!s)
+        return AVIERR_MEMORY;
+    s->vt = &stream_vt;
+    s->f = f;
+    f->s[f->ns++] = s;
+    u8 hd[8];
+    for (u32 p = 12, sz; p + 8 <= end && avi_read(f, p, hd, 8); p += 8 + sz + (sz & 1)) {
+        u32 id = rd32(hd);
+        sz = rd32(hd + 4);
+        if (sz > end - p - 8)
+            sz = end - p - 8;
+        if (id == FCC('f', 'm', 't', ' ') && !s->fmt && sz >= sizeof(PCMWAVEFORMAT) && sz < 65536) {
+            s->fmt = mem_alloc(sz);
+            if (!s->fmt)
+                return AVIERR_MEMORY;
+            if (!avi_read(f, p + 8, s->fmt, sz))
+                return AVIERR_FILEREAD;
+            s->fmtsize = (LONG)sz;
+            if (rd16(s->fmt) == WAVE_FORMAT_PCM)
+                s->fmtsize = sizeof(PCMWAVEFORMAT);
+        } else if (id == FCC('d', 'a', 't', 'a') && s->fmt) {
+            const WAVEFORMATEX *w = (const void *)s->fmt;
+            if (!w->nBlockAlign || !w->nAvgBytesPerSec)
+                return AVIERR_BADFORMAT;
+            if (!mem_room(&s->ck, 0, &s->cap, sizeof *s->ck, 1))
+                return AVIERR_MEMORY;
+            s->ck[0] = (struct chunk){ .off = p + 8, .size = sz, .flags = AVIIF_KEYFRAME };
+            s->n = 1;
+            AVISTREAMINFOW *si = &s->info;
+            si->fccType = streamtypeAUDIO;
+            si->dwScale = si->dwSampleSize = w->nBlockAlign;
+            si->dwRate = w->nAvgBytesPerSec;
+            count_samples(s);
+            si->dwLength = s->samples;
+            if (w->wFormatTag != WAVE_FORMAT_PCM)
+                s->tail = sz % w->nBlockAlign;
+            char t[64];
+            snprintf_(t, sizeof t, "Microsoft Waveform: %s", base_name(name));
+            wide_ascii(si->szName, t, sizeof t);
+            f->info.dwStreams = 1;
+            f->info.dwScale = 1;
+            f->info.dwRate = w->nSamplesPerSec;
+            f->info.dwLength = (DWORD)((u64)sz * w->nSamplesPerSec / w->nAvgBytesPerSec);
+            wide_ascii(f->info.szFileType, "Microsoft Waveform", 19);
+            return s->first ? AVIERR_OK : AVIERR_MEMORY;
+        }
+    }
+    return AVIERR_BADFORMAT;
+}
+
 static HRESULT open_file(const char *name, struct afile **out)
 {
     *out = NULL;
@@ -509,13 +600,22 @@ static HRESULT open_file(const char *name, struct afile **out)
     InitializeCriticalSection(&f->cs);
     u8 hd[12];
     u32 fsize = GetFileSize(h, NULL);
-    if (!avi_read(f, 0, hd, 12) || rd32(hd) != FCC('R', 'I', 'F', 'F') || rd32(hd + 8) != FCC('A', 'V', 'I', ' ')) {
+    int riff = avi_read(f, 0, hd, 12) && rd32(hd) == FCC('R', 'I', 'F', 'F'), wave = riff && rd32(hd + 8) == FCC('W', 'A', 'V', 'E');
+    if (!riff || (!wave && rd32(hd + 8) != FCC('A', 'V', 'I', ' '))) {
         f_release((IAVIFile *)f);
         return AVIERR_BADFORMAT;
     }
     u32 end = 8 + rd32(hd + 4), movi = 0, movi_end = 0, idx_off = 0, idx_size = 0;
     if (end > fsize || end < 12)
         end = fsize;
+    if (wave) {
+        HRESULT r = read_wave(f, name, end);
+        if (r != AVIERR_OK)
+            f_release((IAVIFile *)f);
+        else
+            *out = f;
+        return r;
+    }
     for (u32 p = 12; p + 8 <= end;) {
         if (!avi_read(f, p, hd, 12) && !avi_read(f, p, hd, 8))
             break;
@@ -554,17 +654,8 @@ static HRESULT open_file(const char *name, struct afile **out)
     for (int k = 0; k < f->ns; k++) {
         struct astream *s = f->s[k];
         u32 ss = s->info.dwSampleSize;
-        if (ss && s->n) {                       /* fixed-size samples (audio) */
-            s->first = mem_alloc_raw(s->n * sizeof *s->first);
-            if (s->first) {
-                u32 t = 0;
-                for (u32 c = 0; c < s->n; c++) {
-                    s->first[c] = t;
-                    t += s->ck[c].size / ss;
-                }
-                s->samples = t;
-            }
-        }
+        if (ss && s->n)
+            count_samples(s);
         if (!s->first)
             s->samples = s->n;
         if (!s->info.dwLength)

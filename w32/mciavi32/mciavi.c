@@ -10,6 +10,8 @@
  * The file is read with AVIFIL32, frames are decompressed and drawn by
  * DrawDib (MSVFW32), the sound goes to waveOut, through MSACM32 when it is
  * compressed (play.c). The default time format is frames.
+ * A file with sound but no video (WAV, MP3) opens too, as in Windows 98 SE:
+ * its frames are the samples, and it has no window.
  * Our choices: one video and one audio stream (the first of each); reverse
  * play, recording, saving, freezing and signals are not supported; "set
  * speed" takes only the normal speed (1000).
@@ -92,16 +94,22 @@ static void ask_screen_pixels(struct avi *a, LONG size)
 
 static MCIERROR open_file(struct avi *a, const WCHAR *name)
 {
-    if (AVIFileOpenW(&a->f, name, OF_READ | OF_SHARE_DENY_WRITE, NULL)) {
-        a->f = NULL;
-        char n[MAX_PATH];
-        WideCharToMultiByte(CP_ACP, 0, name, -1, n, sizeof n, NULL, NULL);
-        return GetFileAttributesA(n) == INVALID_FILE_ATTRIBUTES ? MCIERR_FILE_NOT_FOUND : MCIERR_INVALID_FILE;
-    }
+    char path[MAX_PATH] = "";
+    WideCharToMultiByte(CP_ACP, 0, name, -1, path, sizeof path, NULL, NULL);
+    if (open_media(&a->f, path))
+        return GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES ? MCIERR_FILE_NOT_FOUND : MCIERR_INVALID_FILE;
     if (AVIFileGetStream(a->f, &a->vs, streamtypeVIDEO, 0))
         a->vs = NULL;
     if (AVIFileGetStream(a->f, &a->as, streamtypeAUDIO, 0))
         a->as = NULL;
+    AVIFILEINFOA fi;
+    if (!a->vs && a->as && AVIFileInfoA(a->f, &fi, sizeof fi) == 0 && fi.dwRate && fi.dwScale && fi.dwLength) {
+        a->rate = fi.dwRate;
+        a->scale = fi.dwScale;
+        a->first = 0;
+        a->frames = (LONG)fi.dwLength;
+        return 0;
+    }
     if (!a->vs) {
         close_file(a);
         return MCIERR_INVALID_FILE;
@@ -151,7 +159,7 @@ static MCIERROR do_open(struct avi *a, DWORD f, MCI_DGV_OPEN_PARMSW *o)
 
 static MCIERROR do_play(struct avi *a, DWORD f, MCI_DGV_PLAY_PARMS *p)
 {
-    if (!a->vs)
+    if (!a->f)
         return MCIERR_UNSUPPORTED_FUNCTION;
     if (f & MCI_DGV_PLAY_REVERSE)
         return MCIERR_UNSUPPORTED_FUNCTION;
@@ -177,7 +185,7 @@ static MCIERROR do_play(struct avi *a, DWORD f, MCI_DGV_PLAY_PARMS *p)
     a->flags = f;
     a->mode = MCI_MODE_PLAY;
     /* with the video off SE leaves its window hidden */
-    if (!(f & MCI_MCIAVI_PLAY_FULLSCREEN) && a->video_on && !a->user && a->stage && !IsWindowVisible(a->stage))
+    if (!(f & MCI_MCIAVI_PLAY_FULLSCREEN) && a->vs && a->video_on && !a->user && a->stage && !IsWindowVisible(a->stage))
         ShowWindow(a->stage, SW_SHOWNA);
     if (f & MCI_NOTIFY)
         a->notify = (HWND)p->dwCallback, a->owed = 1;
@@ -204,11 +212,11 @@ static MCIERROR do_status(struct avi *a, DWORD f, MCI_DGV_STATUS_PARMSW *p)
     if (!(f & MCI_STATUS_ITEM))
         return MCIERR_MISSING_PARAMETER;
     switch (p->dwItem) {
-    case MCI_STATUS_LENGTH: p->dwReturn = to_fmt(a, a->vs ? a->frames : 0); break;
+    case MCI_STATUS_LENGTH: p->dwReturn = to_fmt(a, a->f ? a->frames : 0); break;
     case MCI_STATUS_POSITION: p->dwReturn = f & MCI_STATUS_START ? 0 : to_fmt(a, a->pos); break;
-    case MCI_STATUS_MODE: p->dwReturn = a->vs ? a->mode : MCI_MODE_NOT_READY; break;
+    case MCI_STATUS_MODE: p->dwReturn = a->f ? a->mode : MCI_MODE_NOT_READY; break;
     case MCI_STATUS_READY: p->dwReturn = TRUE; break;
-    case MCI_STATUS_MEDIA_PRESENT: p->dwReturn = a->vs != NULL; break;
+    case MCI_STATUS_MEDIA_PRESENT: p->dwReturn = a->f != NULL; break;
     case MCI_STATUS_TIME_FORMAT: p->dwReturn = a->timefmt; break;
     case MCI_STATUS_NUMBER_OF_TRACKS:
     case MCI_STATUS_CURRENT_TRACK: p->dwReturn = 1; break;
@@ -489,7 +497,7 @@ static MCIERROR command(struct avi *a, UINT m, DWORD f, DWORD_PTR p)
         return 0;
     case MCI_SEEK: {
         MCI_SEEK_PARMS *s = (MCI_SEEK_PARMS *)p;
-        if (!a->vs)
+        if (!a->f)
             return MCIERR_UNSUPPORTED_FUNCTION;
         LONG k = f & MCI_SEEK_TO_START ? 0 : f & MCI_SEEK_TO_END ? a->frames - 1 : s && f & MCI_TO ? from_fmt(a, s->dwTo) : -1;
         if (k == a->frames && f & MCI_TO)

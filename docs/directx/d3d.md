@@ -158,13 +158,19 @@ In the other direction DDRAW exports `W98RW_DDSurfaceLcl` (interface →
 `DDRAWI_DDRAWSURFACE_LCL`), `W98RW_DDSurfaceStamp` (changes when the
 pixels, colour key or palette change), `W98RW_DDSurfacePalette`,
 `W98RW_DDSurfaceLost` and `W98RW_DDSurfaceManaged` (priority and level
-of detail of a managed texture). `W98RW_DDSurfaceChanges` points to three counters
-(`struct w98rw_ddchanges`). `all` moves with any of these for any surface,
-and when surfaces are lost, restored or gone; `textures` leaves out screen,
-back and depth buffers and what Direct3D does to its own copies of textures,
-while `ours` is not 0. While `textures` stands still, a draw call takes the
-driver's handle for a texture from a table and looks at no surface; the same
-goes for the render target and the depth buffer with `all`. `W98RW_DDSoftwareHAL` supplies the
+of detail of a managed texture). `W98RW_DDSurfaceChanges` points to four counters
+(`struct w98rw_ddchanges`):
+
+| Counter | Moves with | What holds while it stands still |
+|---|---|---|
+| `surfaces` | a surface lost, restored, gone or in other memory (a flip), another colour key, palette, mipmap chain, priority or level of detail | what the driver was told of the render target and the depth buffer |
+| `moved` | the same, but not a flip or a new place of a buffer that is no texture | the driver's handle of a texture that it draws from directly |
+| `textures` | `moved`, and new pixels in a texture | our copy of a texture that the driver cannot take |
+
+`ours` is not 0 while Direct3D works on its own copies, which do not count in `textures`.
+New pixels must not cost more than that: Unreal Gold puts about 100 small light maps
+into video memory between the 700 draw calls of a frame.
+`W98RW_DDSoftwareHAL` supplies the
 same software HAL setting used by DirectDraw's `GetCaps`.
 
 The software driver knows surfaces (textures, targets, Z buffers) by the DX7
@@ -210,8 +216,12 @@ primitives become DrawPrimitives2 commands.
   buffer (3DMark99, Unreal Gold) or from the program's memory when none needs
   clipping (Need for Speed III), by indices or in their order. While target and textures are
   ones the driver knows, only the vertices in use and the indices go behind
-  those that wait. Everything else goes through `pipe_draw`. `t_buffers` in D3DTEST
-  draws one scene both ways and compares the pixels.
+  those that wait. When nothing at all is new since the last such call (`same`, cleared by every
+  state, target and flush) the states are not looked at either. A W buffer, which Unreal Gold
+  asks for where the card has one, takes this way too: its range is worked out again only when
+  the projection changes. Everything else goes through `pipe_draw`. `t_buffers` in D3DTEST
+  draws one scene both ways, with new pixels, W buffers and other states in between, and
+  compares the pixels.
 - A flip moves the surfaces' handles together with their memory (`flipped` in
   `w32/lib/w98d3d.h`) while every device is the display driver's: it knows both pages already.
 - `SetTextureStageState` with a value that is already set returns after one

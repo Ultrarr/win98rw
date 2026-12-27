@@ -1,8 +1,8 @@
 /* QUARTZ.DLL for win98rw: the filter graph manager (CLSID_FilterGraph).
  *
  * The graph a program builds with RenderFile is one MCI device: the
- * avivideo driver (MCIAVI32.DLL) for AVI files, the sequencer for MIDI,
- * so a video plays the same way as `play intro.avi` (the sound card's clock,
+ * avivideo driver (MCIAVI32.DLL) for AVI, MPEG and WAV files, the
+ * sequencer for MIDI, so a video plays the same way as `play intro.avi` (the sound card's clock,
  * late frames skipped, ACM for compressed sound). The graph manager is a
  * thin layer over that device: IMediaControl's states, IMediaSeeking's
  * 100 ns units, the event queue of IMediaEventEx with EC_COMPLETE when
@@ -125,11 +125,12 @@ void graph_event(struct graph *g, long code, LONG_PTR p1, LONG_PTR p2)
             PostMessageA(g->notify_wnd, (UINT)g->notify_msg, 0, g->notify_data);
     }
     /* last: a thread that waits for one of these runs at once, and must find
-     * the event and the message */
-    if (queued)
-        SetEvent(g->ev_handle);
+     * the event and the message, and the end when it asks WaitForCompletion
+     * without waiting */
     if (code == EC_COMPLETE || code == EC_USERABORT || code == EC_ERRORABORT)
         SetEvent(g->complete);
+    if (queued)
+        SetEvent(g->ev_handle);
 }
 
 /* a run got to its end */
@@ -260,17 +261,27 @@ static HRESULT set_positions(struct graph *g, DWORD cur, int set_cur, DWORD stop
 
 /* ---------------------------------------------------------- IGraphBuilder */
 
+/* whether MCI plays the file with its sequencer; avivideo opens all else
+ * by what is in it */
+static int is_midi(const char *name)
+{
+    static const char *const exts[] = { "mid", "midi", "rmi", "kar" };
+    const char *x = "";
+    for (; *name; name++)
+        if (*name == '.')
+            x = name + 1;
+    for (unsigned i = 0; i < sizeof exts / sizeof exts[0]; i++)
+        if (!lstrcmpiA(x, exts[i]))
+            return 1;
+    return 0;
+}
+
 static HRESULT open_file(struct graph *g, const char *name)
 {
     MCI_DGV_OPEN_PARMSA o = { 0 };
     o.lpstrElementName = (LPSTR)name;
-    MCIERROR e = mciSendCommandA(0, MCI_OPEN, MCI_OPEN_ELEMENT | MCI_WAIT, (DWORD_PTR)&o);
-    if (e == MCIERR_EXTENSION_NOT_FOUND || e == MCIERR_INVALID_DEVICE_NAME || e == MCIERR_DEVICE_NOT_INSTALLED) {
-        memset(&o, 0, sizeof o);    /* AVI files with another extension */
-        o.lpstrElementName = (LPSTR)name;
-        o.lpstrDeviceType = (LPSTR)"avivideo";
-        e = mciSendCommandA(0, MCI_OPEN, MCI_OPEN_ELEMENT | MCI_OPEN_TYPE | MCI_WAIT, (DWORD_PTR)&o);
-    }
+    o.lpstrDeviceType = (LPSTR)(is_midi(name) ? "sequencer" : "avivideo");
+    MCIERROR e = mciSendCommandA(0, MCI_OPEN, MCI_OPEN_ELEMENT | MCI_OPEN_TYPE | MCI_WAIT, (DWORD_PTR)&o);
     if (e)
         return e == MCIERR_FILE_NOT_FOUND ? HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) : VFW_E_UNSUPPORTED_STREAM;
     g->dev = o.wDeviceID;

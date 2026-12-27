@@ -25,6 +25,7 @@ void pipe_init(struct device *d)
     d->stages_on = ~0u;
     d->tci_ours = -1;
     d->winfo[0] = d->winfo[1] = -1;
+    memset(d->winfo_of, 0xFF, sizeof d->winfo_of);
 }
 
 void pipe_free(struct device *d)
@@ -123,6 +124,7 @@ void pipe_rs(struct device *d, DWORD rs, DWORD v)
     if (rs >= RS_MAX || d->drs[rs] == v)
         return;
     d->drs[rs] = v;
+    d->same = 0;
     if (d->legacy || (d->drv->native && !rs_for_driver(rs)))
         return;
     append_state(d, D3DDP2OP_RENDERSTATE, rs, v);               /* D3DHAL_DP2RENDERSTATE */
@@ -150,6 +152,7 @@ void pipe_tss(struct device *d, DWORD stage, DWORD t, DWORD v)
 {
     if (stage >= STAGES || t >= TSS_MAX)
         return;
+    d->same = 0;
     if (t == D3DTSS_TEXTUREMAP) {
         d->texmap[stage] = v;
         if (d->drv->native)
@@ -174,6 +177,7 @@ HRESULT pipe_flush(struct device *d, const void *verts, DWORD fvf, DWORD nverts)
 {
     int drawn = d->batch_drawn;
     d->batch_drawn = 0;
+    d->same = 0;
     /* an execute-buffer driver has read them when it returns: they can be
      * used again, for the next triangles of the execute buffer */
     if (d->kept.base == d->batch && !d->legacy)

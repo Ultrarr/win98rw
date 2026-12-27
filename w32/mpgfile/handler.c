@@ -7,10 +7,10 @@
 #include "mpg.h"
 #include "../lib/com.h"
 #include "../lib/guidstr.h"
+#include "../lib/openmedia.h"
 #include <stddef.h>
 
-/* {D23571A7-C75B-409A-BDFE-AF85A5C0EE9A}: our class */
-static const GUID CLSID_MPGFile = { 0xd23571a7, 0xc75b, 0x409a, { 0xbd, 0xfe, 0xaf, 0x85, 0xa5, 0xc0, 0xee, 0x9a } };
+static const GUID CLSID_MPGFile = CLSID_MPGFILE_INIT;
 static const GUID IID_IPersistFile_ = { 0x0000010b, 0, 0, { 0xc0, 0, 0, 0, 0, 0, 0, 0x46 } };
 static const GUID IID_IAVIFile_ = { 0x00020020, 0, 0, { 0xc0, 0, 0, 0, 0, 0, 0, 0x46 } };
 static const GUID IID_IAVIStream_ = { 0x00020021, 0, 0, { 0xc0, 0, 0, 0, 0, 0, 0, 0x46 } };
@@ -152,10 +152,10 @@ static HRESULT WINAPI s_info(IAVIStream *i, AVISTREAMINFOW *si, LONG size)
         o.dwScale = align;
         o.dwRate = (DWORD)f->a.rate * align;
         o.dwSampleSize = align;
-        o.dwLength = f->a.frames * 1152;
-        o.dwSuggestedBufferSize = 1152 * align;
+        o.dwLength = f->a.length;
+        o.dwSuggestedBufferSize = (DWORD)f->a.samples * align;
         o.dwQuality = (DWORD)-1;
-        wname(o.szName, "MPEG-1 audio");
+        wname(o.szName, "MPEG audio");
     }
     memcpy(si, &o, (u32)imin(size, (int)sizeof o));
     return AVIERR_OK;
@@ -165,7 +165,7 @@ static LONG WINAPI s_find(IAVIStream *i, LONG pos, LONG flags)
 {
     struct stream *s = (struct stream *)i;
     struct mfile *f = s->h->f;
-    LONG len = s->video ? (LONG)f->v.nframes : (LONG)(f->a.frames * 1152);
+    LONG len = s->video ? (LONG)f->v.nframes : (LONG)f->a.length;
     if (flags & FIND_FORMAT)
         return (flags & FIND_PREV) && pos >= 0 ? 0 : -1;
     if (pos < 0 || pos >= len) {
@@ -250,13 +250,16 @@ static HRESULT WINAPI s_read(IAVIStream *i, LONG start, LONG count, LPVOID buf, 
             *psamples = 1;
         return AVIERR_OK;
     }
-    LONG total = (LONG)(f->a.frames * 1152), align = f->a.channels * 2;
-    if (start < 0 || start >= total)
+    /* the sound goes on past the stream's length if there is more of it
+     * (audio_index) */
+    LONG in_frame = f->a.samples, align = f->a.channels * 2;
+    EnterCriticalSection(&f->cs);
+    int there = start >= 0 && audio_has(f, (u32)(start / in_frame));
+    LeaveCriticalSection(&f->cs);
+    if (!there)
         return AVIERR_ERROR;
     if (count <= 0 || count == AVISTREAMREAD_CONVENIENT)
-        count = 1152 - start % 1152;
-    if (count > total - start)
-        count = total - start;
+        count = in_frame - start % in_frame;
     if (!buf) {
         if (pbytes)
             *pbytes = count * align;
@@ -271,7 +274,7 @@ static HRESULT WINAPI s_read(IAVIStream *i, LONG start, LONG count, LPVOID buf, 
     EnterCriticalSection(&f->cs);
     LONG done = 0;
     while (done < count) {
-        LONG pos = start + done, k = pos / 1152, in = pos % 1152, take = imin(1152 - in, count - done);
+        LONG pos = start + done, k = pos / in_frame, in = pos % in_frame, take = imin(in_frame - in, count - done);
         if (!audio_frame(f, (u32)k))
             break;
         memcpy((u8 *)buf + done * align, (u8 *)f->a.pcm + in * align, (u32)(take * align));
@@ -364,8 +367,8 @@ static HRESULT WINAPI f_info(IAVIFile *i, AVIFILEINFOW *fi, LONG size)
     } else {
         o.dwRate = (DWORD)f->a.rate;
         o.dwScale = 1;
-        o.dwLength = f->a.frames * 1152;
-        o.dwSuggestedBufferSize = 1152 * 4;
+        o.dwLength = f->a.length;
+        o.dwSuggestedBufferSize = (DWORD)(f->a.samples * f->a.channels) * 2;
     }
     wname(o.szFileType, "MPEG-1");
     memcpy(fi, &o, (u32)imin(size, (int)sizeof o));
@@ -508,7 +511,7 @@ const unsigned com_nclasses = 1;
 
 /* ------------------------------------------------------------ registration */
 
-static const char *const exts[] = { "MPG", "MPEG", "MPE", "M1V", "MPA", "MP2" };
+static const char *const exts[] = { "MPG", "MPEG", "MPE", "M1V", "MPA", "MP2", "MP3" };
 
 EXPORT HRESULT WINAPI DllRegisterServer(void)
 {

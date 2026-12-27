@@ -1,5 +1,5 @@
-/* The wave mapper: waveOut for formats the sound card cannot take (IMA
- * ADPCM, Microsoft ADPCM: what our drivers decode to PCM), as the
+/* The wave mapper: waveOut for formats the sound card cannot take (ADPCM,
+ * G.711, MPEG Layer III: what our drivers decode to PCM), as the
  * Windows sound mapper does with the ACM. WINMM hands us a waveOutOpen
  * of such a format on WAVE_MAPPER (or with WAVE_MAPPED, and without
  * WAVE_FORMAT_DIRECT), then every call on the handle it returns, through
@@ -7,8 +7,9 @@
  * puts our instance in *dwUser; WINMM hands it to the program as the
  * handle).
  *
- * Each header the program writes is converted whole (its blocks are
- * independent; a last short block is decoded too) into a PCM buffer of
+ * Each header the program writes is converted whole (ADPCM's
+ * blocks are independent, a last short one is decoded too; the Layer III
+ * driver keeps what it needs for the next header) into a PCM buffer of
  * ours, written to a PCM stream that WINMM plays. When that buffer is
  * done, so is the program's header: WOM_DONE through DriverCallback, in
  * the order written. Pause, restart, reset and loops act on the PCM
@@ -29,6 +30,7 @@ struct wmap {
     DWORD cbflags;
     DWORD_PTR cb, inst;
     LONG queued;                        /* the program's headers not done */
+    int fresh;                          /* the next one starts a new stream */
 };
 
 struct pcmbuf {                         /* a converted header */
@@ -121,8 +123,9 @@ static MMRESULT write_map(struct wmap *m, WAVEHDR *app)
         a.pbDst = out;
         a.cbDstLength = n;
         if (!acmStreamPrepareHeader(m->acm, &a, 0)) {
-            if (acmStreamConvert(m->acm, &a, ACM_STREAMCONVERTF_END))
+            if (acmStreamConvert(m->acm, &a, ACM_STREAMCONVERTF_END | (m->fresh ? ACM_STREAMCONVERTF_START : 0)))
                 a.cbDstLengthUsed = 0;
+            m->fresh = 0;
             acmStreamUnprepareHeader(m->acm, &a, 0);
         }
         n = a.cbDstLengthUsed;
@@ -161,7 +164,7 @@ static MMRESULT position(struct wmap *m, MMTIME *t, UINT size)
         /* in whole blocks when the format says how many samples one holds
          * (wSamplesPerBlock after the WAVEFORMATEX, as in both ADPCMs) */
         const WAVEFORMATEX *w = &m->src.w;
-        u32 spb = w->cbSize >= 2 ? *(const WORD *)(m->src.b + sizeof(WAVEFORMATEX)) : 0;
+        u32 spb = m->src.w.wBitsPerSample == 4 && w->cbSize >= 2 ? *(const WORD *)(m->src.b + sizeof(WAVEFORMATEX)) : 0;
         t->wType = TIME_BYTES;
         t->u.cb = spb ? (n + spb - 1) / spb * w->nBlockAlign : rate ? (u32)((u64)n * w->nAvgBytesPerSec / rate) : 0;
     }
@@ -202,6 +205,7 @@ EXPORT DWORD WINAPI wodMessage(UINT dev, UINT msg, DWORD_PTR user, DWORD_PTR a, 
     case WODM_RESTART:
         return waveOutRestart(m->out);
     case WODM_RESET:
+        m->fresh = 1;
         return waveOutReset(m->out);
     case WODM_BREAKLOOP:
         return waveOutBreakLoop(m->out);

@@ -47,13 +47,16 @@ typedef LPDDRAWI_DDRAWSURFACE_LCL (WINAPI *W98RW_DDSURFACELCL)(void *iface);   /
 /* changes whenever the surface's pixels may have changed (Unlock, Blt to
  * it, ReleaseDC, a new palette or palette entries) */
 typedef DWORD (WINAPI *W98RW_DDSURFACESTAMP)(LPDDRAWI_DDRAWSURFACE_LCL lcl);
-/* Counters that move with every stamp, and when surfaces are lost, restored
- * or gone, a palette is attached, a mipmap chain changes or a texture's
- * priority or level of detail is set: while they stand still, what was read
- * of the surfaces holds. A buffer that is no texture moves only the second.
- * Direct3D raises ours, with DirectDraw locked, while it works on its own
- * copies of textures: they do not count in the first either. */
-struct w98rw_ddchanges { DWORD textures, all, ours; };
+/* Counters. surfaces moves when a surface is lost, restored, gone or moved
+ * to other memory (a flip too), a palette or its entries, a colour key, a
+ * mipmap chain or a texture's priority or level of detail is set: while it
+ * stands still, what was read of the surfaces themselves holds. A flip and a
+ * new place of a buffer that is no texture move only this one; the others
+ * move moved too. textures moves with moved and with the stamps of textures:
+ * while it stands still, what was read of their pixels holds. Direct3D raises
+ * ours, with DirectDraw locked, while it works on its own copies of
+ * textures: they do not count in textures. */
+struct w98rw_ddchanges { DWORD textures, surfaces, moved, ours; };
 typedef struct w98rw_ddchanges *(WINAPI *W98RW_DDSURFACECHANGES)(void);
 /* the entries of the palette attached to a surface, NULL without one */
 typedef const PALETTEENTRY *(WINAPI *W98RW_DDSURFACEPALETTE)(LPDDRAWI_DDRAWSURFACE_LCL lcl);

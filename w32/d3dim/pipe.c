@@ -281,11 +281,20 @@ static HRESULT draw_indexed(struct device *d, D3DPRIMITIVETYPE pt, const WORD *i
 
 /* ----------------------------------------------------- before a draw call */
 
+static inline int bits(float f) { return ((union { float f; int i; }){ f }).i; }
+
 /* the W buffer's range from the projection matrix (as the SDK describes
  * it: w where z/w is 0 and where it is 1), for the driver */
 static void send_winfo(struct device *d)
 {
     const D3DMATRIX *p = &d->proj;
+    if (bits(p->_33) == bits(d->winfo_of[0]) && bits(p->_34) == bits(d->winfo_of[1]) &&
+        bits(p->_43) == bits(d->winfo_of[2]) && bits(p->_44) == bits(d->winfo_of[3]))
+        return;                         /* most draw calls: no division then */
+    d->winfo_of[0] = p->_33;
+    d->winfo_of[1] = p->_34;
+    d->winfo_of[2] = p->_43;
+    d->winfo_of[3] = p->_44;
     float wn = 0, wf = 1;
     if (p->_33 != 0 && p->_33 != p->_34) {
         float zn = -p->_43 / p->_33, zf = (p->_44 - p->_43) / (p->_33 - p->_34);
@@ -376,7 +385,6 @@ static HRESULT draw_whole(struct device *d, D3DPRIMITIVETYPE pt, const WORD *idx
 
 static int near_far(const struct device *d) { return d->drv->display && !d->drv->far_is_far && d->zb; }
 /* a float's bits: two that are not negative compare as whole numbers */
-static inline int bits(float f) { return ((union { float f; int i; }){ f }).i; }
 static inline int at_far(float z) { return bits(z) > 0x3F7FFF00 && bits(z) <= 0x3F800000; }
 
 /* a program's transformed vertices for the batch, those at the far plane
@@ -766,13 +774,13 @@ int pipe_texture_unreadable(struct device *d)
 
 int targets_lost(struct device *d)
 {
-    if (d->sound.rt == d->rt && d->sound.zb == d->zb && d->sound.changes == dd_changes->textures)
+    if (d->sound.rt == d->rt && d->sound.zb == d->zb && d->sound.changes == dd_changes->moved)
         return 0;
     if (dd_lost(d->rt) || (d->zb && dd_lost(d->zb)))
         return 1;
     d->sound.rt = d->rt;
     d->sound.zb = d->zb;
-    d->sound.changes = dd_changes->textures;
+    d->sound.changes = dd_changes->moved;
     return 0;
 }
 
@@ -901,6 +909,35 @@ static int copy_coded(struct device *d, const struct vsrc *s, DWORD nv, const WO
     return 1;
 }
 
+/* While this stands still, and no state or target is new (same), all that
+ * the driver was told and marked for the last short draw call holds. */
+static inline DWORD all_changes(void) { return dd_changes->textures + dd_changes->surfaces + hal_round; }   /* none ever goes down */
+
+/* The states for a short draw call. 0: pipe_draw has to look. */
+static __attribute__((noinline)) int short_states(struct device *d, DWORD fvf)
+{
+    d->same = 0;
+    if ((batching && batching != d) || !d->batch || !d->in_scene)
+        return 0;
+    int by_w = d->rs[D3DRENDERSTATE_ZENABLE] == D3DZB_USEW;     /* Unreal, where the card can */
+    if (by_w && d->legacy)
+        return 0;
+    if (fvf != d->short_fvf) {
+        if ((fvf & D3DFVF_POSITION_MASK) != D3DFVF_XYZRHW || !d->drv->batches || !fvf_for_driver(d, fvf))
+            return 0;
+        d->short_fvf = fvf;
+        d->short_size = fvf_size(fvf);
+    }
+    if (d->legacy)
+        return 1;
+    if (by_w)
+        send_winfo(d);
+    route_tci(d, 0);
+    if (d->stages_on == ~0u)
+        stages_count(d);
+    return hal_same_draw(d);
+}
+
 /* Many small draw calls with a program's transformed vertices, from a
  * vertex buffer or not, by indices or in their order (idx NULL), with little or nothing between them but another texture: the
  * vertices in use and the primitive go behind those that wait. 0: nothing drawn, pipe_draw has to. */
@@ -916,24 +953,14 @@ int pipe_draw_short(struct device *d, D3DPRIMITIVETYPE pt, DWORD fvf, const BYTE
     }
     if (!idx)
         ni = n;
-    if (ni < 3 || ni > 16384 || (batching && batching != d) || !d->batch || !d->in_scene ||
-        d->rs[D3DRENDERSTATE_ZENABLE] == D3DZB_USEW)
+    if (ni < 3 || ni > 16384)
         return 0;
-    if (fvf != d->short_fvf) {
-        if ((fvf & D3DFVF_POSITION_MASK) != D3DFVF_XYZRHW || !d->drv->batches || !fvf_for_driver(d, fvf))
-            return 0;
-        d->short_fvf = fvf;
-        d->short_size = fvf_size(fvf);
-    }
+    if ((!d->same || fvf != d->short_fvf || d->same_changes != all_changes()) && !short_states(d, fvf))
+        return 0;
     DWORD np = ni - 2;
     if (pt == D3DPT_TRIANGLELIST) {
         np = ni / 3;
         ni = np * 3;
-    }
-    if (!d->legacy) {
-        route_tci(d, 0);
-        if (d->stages_on == ~0u)
-            stages_count(d);
     }
     DWORD lo, hi, size = d->short_size;
     if (idx) {
@@ -957,8 +984,6 @@ int pipe_draw_short(struct device *d, D3DPRIMITIVETYPE pt, DWORD fvf, const BYTE
         return SUCCEEDED(legacy_draw(d, pt, idx, np, d->batch, nv, d->vstart - lo)) &&
                SUCCEEDED(draw_done(d, d->batch, fvf, nv));
     }
-    if (!hal_same_draw(d))
-        return 0;
     DWORD len = sizeof(D3DHAL_DP2COMMAND) + sizeof(D3DHAL_DP2STARTVERTEX) + (idx ? ni * sizeof(WORD) : 0);
     if (d->batch_drawn && (d->batch_fvf != fvf || (d->batch_n + nv) * size > BATCH_MAX || d->cmd_len + len > d->cmd_max))
         pipe_flush(d, NULL, 0, 0);
@@ -968,7 +993,11 @@ int pipe_draw_short(struct device *d, D3DPRIMITIVETYPE pt, DWORD fvf, const BYTE
     d->batch_fvf = fvf;
     d->batch_drawn = 1;
     d->stats.dwVerticesProcessed += n;
-    hal_draw_mark(d);
+    if (!d->same) {                     /* (or the flush above cleared it) */
+        hal_draw_mark(d);
+        d->same = 1;
+        d->same_changes = all_changes();
+    }
     struct { D3DHAL_DP2COMMAND c; D3DHAL_DP2STARTVERTEX s; } __attribute__((packed)) *c = (void *)(d->cmd + d->cmd_len);
     c->c.bCommand = op;
     c->c.bReserved = 0;
@@ -992,6 +1021,7 @@ HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, struct vsrc *s, DWORD n
         return DDERR_INVALIDPARAMS;
     if (targets_lost(d))
         return DDERR_SURFACELOST;
+    d->same = 0;
     if (!d->drv->display && pipe_texture_unreadable(d)) {
         d->scene_failed = 1;
         return D3D_OK;

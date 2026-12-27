@@ -92,7 +92,7 @@ static IDirectDrawSurface7 *mk7(IDirectDraw7 *dd, int w, int h, int bpp, DWORD c
     memset(&d, 0, sizeof d);
     d.dwSize = sizeof d;
     d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
-    d.ddsCaps.dwCaps = caps | DDSCAPS_SYSTEMMEMORY;
+    d.ddsCaps.dwCaps = caps & DDSCAPS_VIDEOMEMORY ? caps : caps | DDSCAPS_SYSTEMMEMORY;
     d.dwWidth = (DWORD)w;
     d.dwHeight = (DWORD)h;
     if (bpp == 32)
@@ -2337,9 +2337,17 @@ static void t_buffers(IDirectDraw7 *dd, IDirect3D7 *d3d, IDirect3DDevice7 *dev, 
     static WORD idx[NI + 1], first[512 * 128];
     IDirect3DVertexBuffer7 *vb = NULL;
     IDirectDrawSurface7 *tex[2] = { checker_texture(dd, 0xF800, 0x07E0), checker_texture(dd, 0x001F, 0xFFFF) };
+    /* a texture that gets new pixels between the draws, as Unreal's light maps do */
+    int card = w == 512;
+    IDirectDrawSurface7 *light = mk7(dd, 8, 8, 16, DDSCAPS_TEXTURE | (card ? DDSCAPS_VIDEOMEMORY : DDSCAPS_SYSTEMMEMORY)),
+                        *pixels = mk7(dd, 8, 8, 16, DDSCAPS_TEXTURE | DDSCAPS_SYSTEMMEMORY);
+    D3DDEVICEDESC7 caps;
+    memset(&caps, 0, sizeof caps);
+    HR(IDirect3DDevice7_GetCaps(dev, &caps), D3D_OK);
+    int have_w = (caps.dpcTriCaps.dwRasterCaps & D3DPRASTERCAPS_WBUFFER) != 0;
     D3DVERTEXBUFFERDESC bd = { sizeof bd, D3DVBCAPS_SYSTEMMEMORY, TL_FVF, NV };
     HR(IDirect3D7_CreateVertexBuffer(d3d, &bd, &vb, 0), D3D_OK);
-    if (!vb || !tex[0] || !tex[1] || w * h > 512 * 128)
+    if (!vb || !tex[0] || !tex[1] || !light || !pixels || w * h > 512 * 128)
         goto done;
     rnd_state = 99;
     for (int i = 0; i < NV; i++) {
@@ -2361,6 +2369,7 @@ static void t_buffers(IDirectDraw7 *dd, IDirect3D7 *d3d, IDirect3DDevice7 *dev, 
         tss(dev, 0, D3DTSS_COLOROP, D3DTOP_MODULATE);
         tss(dev, 0, D3DTSS_ADDRESS, D3DTADDRESS_WRAP);
         rs(dev, D3DRENDERSTATE_SHADEMODE, D3DSHADE_GOURAUD);
+        rs(dev, D3DRENDERSTATE_ZENABLE, D3DZB_TRUE);
         HR(IDirect3DDevice7_SetTexture(dev, 0, tex[0]), D3D_OK);
         HR(IDirect3DDevice7_BeginScene(dev), D3D_OK);
         for (int i = 0; i < 300; i++) {
@@ -2394,6 +2403,23 @@ static void t_buffers(IDirectDraw7 *dd, IDirect3D7 *d3d, IDirect3DDevice7 *dev, 
                 struct xyzc t[] = { { -.1f, -.1f, .5f, 0xffffff00 }, { .1f, -.1f, .5f, 0xffff00ff }, { 0, .1f, .5f, 0xff00ffff } };
                 rs(dev, D3DRENDERSTATE_LIGHTING, FALSE);
                 HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLELIST, D3DFVF_XYZ | D3DFVF_DIFFUSE, t, 3, 0), D3D_OK);
+            }
+            if (what == 14) {
+                LONG pitch;
+                BYTE *to = lock7(pixels, &pitch);
+                for (int k = 0; k < 64; k++)
+                    ((WORD *)(to + k / 8 * pitch))[k % 8] = (WORD)(i * 0x1357 + k * 0x0421);
+                HR(IDirectDrawSurface7_Unlock(pixels, NULL), DD_OK);
+                HR(IDirectDrawSurface7_Blt(light, NULL, pixels, NULL, DDBLT_WAIT, NULL), DD_OK);
+                if (i & 1)
+                    HR(IDirect3DDevice7_SetTexture(dev, 0, light), D3D_OK);
+            }
+            if (what == 15) {                   /* the depth by w, up to another one each time */
+                D3DMATRIX m;
+                ident(&m);
+                m._44 = (float)(i % 5) / 4 + 1.5f;
+                HR(IDirect3DDevice7_SetTransform(dev, D3DTRANSFORMSTATE_PROJECTION, &m), D3D_OK);
+                rs(dev, D3DRENDERSTATE_ZENABLE, i % 3 && have_w ? D3DZB_USEW : D3DZB_TRUE);
             }
             struct tl *at = v + (i % 6 == 5 ? low : start);
             D3DDRAWPRIMITIVESTRIDEDDATA sd = { { &at->x, sizeof *at }, { NULL, 0 }, { &at->c, sizeof *at }, { &at->s, sizeof *at },
@@ -2433,7 +2459,10 @@ static void t_buffers(IDirectDraw7 *dd, IDirect3D7 *d3d, IDirect3DDevice7 *dev, 
     }
 done:
     IDirect3DDevice7_SetTexture(dev, 0, NULL);
+    rs(dev, D3DRENDERSTATE_ZENABLE, D3DZB_TRUE);
     if (vb) IDirect3DVertexBuffer7_Release(vb);
+    if (light) IDirectDrawSurface7_Release(light);
+    if (pixels) IDirectDrawSurface7_Release(pixels);
     for (int i = 0; i < 2; i++)
         if (tex[i]) IDirectDrawSurface7_Release(tex[i]);
 }

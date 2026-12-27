@@ -1,5 +1,6 @@
 /* Our MSACM32.DLL: the audio compression manager with built-in drivers
- * (PCM converter, IMA ADPCM, Microsoft ADPCM). A private DLL at 70400000h.
+ * (PCM converter, IMA ADPCM, Microsoft ADPCM, G.711, MPEG audio Layer III).
+ * A private DLL at 70400000h.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #ifndef ACM_H
 #define ACM_H
@@ -28,6 +29,7 @@ struct acmdrv {
     /* the destination format it suggests for src (dst->wFormatTag set to
      * what is wanted, or 0), nonzero if it has one */
     int (*suggest)(const WAVEFORMATEX *src, WAVEFORMATEX *dst, DWORD flags);
+    u32 state;                   /* bytes a stream has for it after struct astream */
 };
 
 struct astream {
@@ -44,7 +46,7 @@ struct astream {
 };
 #define AS_MAGIC 0x31534341u    /* 'ACS1' */
 
-extern const struct acmdrv drv_pcm, drv_ima, drv_msadpcm;
+extern const struct acmdrv drv_pcm, drv_ima, drv_msadpcm, drv_g711, drv_mp3;
 extern const struct acmdrv *const drivers[];
 extern const int ndrivers;
 /* every driver d, or just `only` if that is not NULL */
@@ -58,9 +60,22 @@ void conv_start(struct astream *s);
 void conv_run(struct astream *s, const u8 *src, u32 sn, u8 *dst, u32 dn, DWORD flags, u32 *used, u32 *made);
 u32 conv_size(const struct astream *s, u32 n, int from_dst);
 
-/* standard formats of a tag (formats.c) */
+/* for the drivers that decode to PCM of the source's rate and channels:
+ * the test and the suggestion once the source is known to be good */
+int decodes_to(const WAVEFORMATEX *src, const WAVEFORMATEX *dst);
+int decoder_suggest(const WAVEFORMATEX *src, WAVEFORMATEX *dst, DWORD flags);
+
+/* MPEG audio Layer III (mp3.c) */
+void mp3_start(struct astream *s);
+void mp3_run(struct astream *s, const u8 *src, u32 sn, u8 *dst, u32 dn, u32 *used, u32 *made);
+u32 mp3_size(const struct astream *s, u32 n, int from_dst);
+#define MP3_FORMATS 8
+void mp3_fill(WAVEFORMATEX *w, int i);
+
+/* standard formats of a tag */
 int fmt_count(WORD tag);
 int fmt_make(WORD tag, int index, WAVEFORMATEX *w);
 int fmt_size(WORD tag);
+const char *fmt_name(WORD tag);
 u32 wfx_size(const WAVEFORMATEX *w);
 #endif

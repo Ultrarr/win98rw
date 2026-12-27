@@ -120,6 +120,7 @@ has been done.
 | 20CT | Text and windows through the GD7548. If they are garbled, `SET W98RW_ACCEL=0` and send the log. X-COM against Windows 95. |
 | 20CT, 70CT | A [memory card in the PCMCIA socket](../testing/pccard.md#on-a-laptop): put in, copy, take out. |
 | 20CT, 70CT | The [log by cable](../SERIAL.md); COM1 of the 20CT may be set to infrared in its setup. |
+| all | An MP3 file (44.1 kHz stereo, 128 kbit/s) and a WAV file through `play` in [MCI](../directx/video.md#mci-the-avivideo-driver) and in a DirectShow player: no gaps, and on the 20CT whether its 486 keeps up at all. |
 | 70CT | Sound of the YMF711, display on the F65550, with our drivers and with those of its own Windows 98. |
 | C1X | ES1879 sound, NM2200 display, the battery program of its own Windows 98. |
 | Z505LE | [Transformation with SSE](../directx/d3d.md#transformation-and-lighting) on a Pentium III; Direct3D and OpenGL through the Rage Mobility driver; YMF744. |

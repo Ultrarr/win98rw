@@ -259,13 +259,13 @@ void dev_set_tss(struct device *d, DWORD stage, DWORD t, DWORD v)
         d->recording->tss_mask[stage] |= 1u << t;
         return;
     }
-    /* a stage that goes on or off: shading_from_states counts them */
-    if (t == D3DTSS_COLOROP && (v == D3DTOP_DISABLE) != (d->tss[stage][t] == D3DTOP_DISABLE))
+    /* a stage that goes on or off: shading_from_states and stages_count count them */
+    if (t == D3DTSS_COLOROP && (v == D3DTOP_DISABLE) != (d->tss[stage][t] == D3DTOP_DISABLE)) {
         d->dirty |= DIRTY_SHADE;
+        d->stages_on = ~0u;
+    }
     d->tss[stage][t] = v;
     d->settled[stage][t] = ~0u;
-    if (t == D3DTSS_COLOROP)
-        d->stages_on = ~0u;
     if (t == D3DTSS_TEXCOORDINDEX)
         d->tci_ours = -1;
     if (t == D3DTSS_TEXCOORDINDEX || t == D3DTSS_TEXTURETRANSFORMFLAGS)
@@ -437,6 +437,7 @@ HRESULT WINAPI d_SetTransform(void *This, D3DTRANSFORMSTATETYPE t, D3DMATRIX *m)
     }
     *dst = *m;
     d->dirty |= transform_dirt(t);
+    d->same = 0;                        /* the W range */
     return D3D_OK;
 }
 
@@ -458,6 +459,7 @@ HRESULT WINAPI d_MultiplyTransform(void *This, D3DTRANSFORMSTATETYPE t, D3DMATRI
         return DDERR_INVALIDPARAMS;
     mat_mul(dst, m, dst);
     d->dirty |= transform_dirt(t);
+    d->same = 0;                        /* the W range */
     return D3D_OK;
 }
 

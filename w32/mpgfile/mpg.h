@@ -1,5 +1,6 @@
 /* Our MPGFILE.DLL: an AVIFile file handler for MPEG-1 files (system
- * streams .MPG/.MPEG, video elementary streams .M1V, audio .MP2/.MPA).
+ * streams .MPG/.MPEG, video elementary streams .M1V, audio .MP2/.MPA and
+ * .MP3).
  * It hands out the video as 24-bit DIBs and the sound as 16-bit PCM, so
  * everything that reads AVI files through AVIFIL32 (MCI avivideo, MCIWnd,
  * QUARTZ, AMSTREAM, games' own players) plays MPEG-1 too. A private DLL
@@ -7,7 +8,7 @@
  * HKCR\AVIFile\Extensions.
  *
  * Written from ISO/IEC 11172-1 (systems), 11172-2 (video) and 11172-3
- * (audio Layer II) and the AVIFile documentation of file handlers.
+ * (audio, ../lib/mpa.c) and the AVIFile documentation of file handlers.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #ifndef MPG_H
 #define MPG_H
@@ -23,33 +24,7 @@
 
 #include "../lib/grow.h"
 #include "../lib/yuvrgb.h"
-
-/* ---------------------------------------------------------- bits */
-
-/* a big-endian bit reader over a buffer with at least 8 zero bytes after
- * its end */
-struct bits {
-    const u8 *p;
-    u32 pos, end;                       /* in bits */
-};
-static inline u32 load_be(const u8 *p)
-{
-    u32 v;
-    __builtin_memcpy(&v, p, 4);
-    return __builtin_bswap32(v);
-}
-static inline u32 bits_peek(const struct bits *b, int n)      /* n <= 25 */
-{
-    return (load_be(b->p + (b->pos >> 3)) << (b->pos & 7)) >> (32 - n);
-}
-static inline void bits_skip(struct bits *b, int n) { b->pos += (u32)n; }
-static inline u32 bits_get(struct bits *b, int n)
-{
-    u32 v = bits_peek(b, n);
-    b->pos += (u32)n;
-    return v;
-}
-static inline int bits_left(const struct bits *b) { return b->pos < b->end ? (int)(b->end - b->pos) : 0; }
+#include "../lib/mpa.h"
 
 /* ---------------------------------------------------------- demux */
 
@@ -108,23 +83,32 @@ void video_free(struct video *v);
 
 /* ---------------------------------------------------------- audio */
 
+#define AUDIO_WINDOW 8192                /* bytes of the stream read at a time */
+
 struct audio {
-    int rate, channels;
-    int bitrate;                        /* of the first frame, kbit/s */
-    u32 frames;                         /* Layer II frames of 1152 samples */
-    u32 *at;                            /* offset of each frame in the stream */
-    u32 capat;
+    int layer, rate, channels, samples; /* of the first frame; samples: in a frame, of each channel */
+    int side;                           /* bytes before a frame's main data */
+    u32 length;                         /* samples of each channel in all, as far as it is known (below) */
+    u32 *at;                            /* offset of each frame in the stream, found when it is asked for */
+    u32 frames, capat;
+    u32 scan, lost;                     /* where the next frame is looked for; bytes that were none */
+    int all;                            /* every frame is found */
+    u32 win_at, win_n;                  /* the piece of the stream in win */
+    u8 win[AUDIO_WINDOW + MPA_PAD];
     /* decoding */
     int last;                           /* the frame in pcm, -1 none */
     s16 pcm[1152 * 2];
-    float v[2][2048];                   /* the synthesis filter's state, twice */
-    int voff[2];
-    u8 frame[1792];
+    struct mpa dec;
 };
 
-/* indexes the audio stream; 0 if it is not Layer II */
+/* The format and the length of the audio stream; 0 if it is not MPEG audio.
+ * In a file with nothing else the frames are looked for only as they are
+ * read, so that a long file opens at once, and the length is that of the
+ * whole file at the bit rate of its first frame. */
 int audio_index(struct mfile *f);
-/* 1152 samples (interleaved) of frame k into pcm; 0 on error */
+/* whether there is a frame k */
+int audio_has(struct mfile *f, u32 k);
+/* the samples (interleaved) of frame k into pcm; 0 if there is none */
 int audio_frame(struct mfile *f, u32 k);
 
 /* ---------------------------------------------------------- the file */
@@ -134,6 +118,7 @@ struct mfile {
     CRITICAL_SECTION cs;
     u32 fsize;
     struct es ves, aes;                 /* video and audio, size 0 if none */
+    int system;                         /* they come from a system stream */
     struct video v;
     struct audio a;
     int has_video, has_audio;
