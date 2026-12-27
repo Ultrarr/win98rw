@@ -450,6 +450,15 @@ called [from the right place](cleanroom/opengl.md#contexts). Quake II 3.05 stops
 "connect" with ATI's drivers, on SE too. The Banshee's driver takes 85 MB:
 the machine had 128 MB.
 
+Without a card's driver, [in software](cleanroom/opengl-software.md)
+(27 December 2026, `gl_allow_software 1`): a Pentium MMX in QEMU, counted
+in instructions, the same size and depth. The pictures are the same.
+
+| | win98rw | Windows 98 SE |
+|---|---|---|
+| the first 40 frames of `demo1` | 60.1 s (0.67 a second) | 147.3 s (0.27) |
+| all 689 frames | 1034 s (0.67) | not run |
+
 ### 3DMark on the Rage Pro PCI
 
 26 December 2026 (SE: the 25th), the machine of the section above with 8 MB on the card, BASE,
