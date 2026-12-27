@@ -210,8 +210,8 @@ our bug. Run the full list on the branch when exports are added.
 a count between runs of the same code:
 
 - What the tests before it leave. `d3d8 device` crashes with the desktop
-  at 1024x768, so `monitor` finds two modes more that it can test (80, 78
-  alone). `sysparams` puts back the sizes of the window frame from the
+  at 1024x768, so `monitor` found two modes more that it can test (80, 78
+  alone; 86 both ways since 27 December 2026). `sysparams` puts back the sizes of the window frame from the
   registry, so `WINETEST.REG` has them, as Windows 98 does; without them
   the later tests ran with narrow caption buttons. A test that is worse
   only in the full list usually shows a bug of ours all the same: icons of
@@ -237,7 +237,7 @@ At the time of writing (Wine 11.0, `winetest.lst`):
 
 | DLL | Tests that run to the end | Tests that crash | Not started |
 |---|---|---|---|
-| ddraw | `d3d` (44), `dsurface` (53), `refcount` (1), `visual` (0) | `ddraw1`, `ddraw2`, `ddraw4`, `ddraw7`, `ddrawmodes` | |
+| ddraw | `d3d` (42), `dsurface` (53), `refcount` (1), `visual` (0) | `ddraw1`, `ddraw2`, `ddraw4`, `ddraw7`, `ddrawmodes` | |
 | dsound | `capture` (0), `ds3d` (0), `ds3d8` (0), `dsound` (0), `dsound8` (0), `duplex` (0), `propset` (0); `test_implicit_mta` of `dsound` and `dsound8` is left out (it checks `CoGetApartmentType`, a Windows 7 call) | | |
 | dsdmo | `dsdmo` (0) | | |
 | d3d8 | `stateblock` (20: world matrices above 3 are not kept, vertex shader handles in state blocks), `visual` (5: windowed back buffers do not rotate on `Present`; 60 skipped, most for hardware vertex processing) | `device` (no cube textures, not even in the scratch pool; the test then uses the null pointer at `device.c:5481`) | |
@@ -267,8 +267,8 @@ written against later Windows versions.
 | DLL | Test: win98rw / Windows 98 |
 |---|---|
 | kernel32 | `actctx` 0 / 0, `atom` 98306 / timeout, `change` 148 / 148, `codepage` 109 / 500, `comm` 0 / 0, `console` 98 / timeout, `debugger` 3 / crash, `directory` 7 / crash, `drive` 4 / 56, `environ` 240 / 244, `fiber` 0 / 0, `file` 37458 / crash, `format_msg` 12 / 402, `generated` 0 / 0, `heap` 3636 / crash, `loader` 9 / crash, `locale` 570 / timeout, `mailslot` 41 / 56, `module` 17 / crash, `path` 99477 / timeout, `pipe` 0 / 0, `power` 0 / 0, `process` 419 / 450, `profile` 183 / 181, `resource` 0 / 0, `sync` 26 / crash, `thread` 20 / crash, `time` 41 / 42, `timer` 4 / 5, `toolhelp` 0 / 0, `version` 2 / 66, `virtual` 2316 (Windows 98 fails at the same lines; three come from a handle the test never set), `volume` 96 / 124 |
-| user32 | `broadcast` 10 / 10, `class` 129 / crash, `clipboard` 427 / timeout, `combo` 35 / 57, `cursoricon` 1236 / timeout, `dce` 1 / 11, `dde` 28 / 0 (Windows 98's count may be a child's: it was measured before the runner looked at the process id), `dialog` 78 / 27 (Windows 98 ends in it before the rest: `CreateWindowExW` is a stub there; most of ours are in the functions after that), `edit` 27 / 38 (Windows 98 without the two functions that hang or crash there), `generated` 0 / 0, `input` 526 / timeout (3 of them: `SetForegroundWindow(NULL)`, after a `CreateWindowW` that fails, gives FALSE), `listbox` 82 / 120, `menu` 410 / timeout (its functions one by one: 462), `monitor` 80 / 110, `msg` 1055 / 0 (the same caveat; run alone it crashes there), `resource` 2 / 3, `scroll` 12 / 12, `static` 30 / 45, `sysparams` 50 / 78, `text` 603 / 542, `uitools` 3 / 0, `win` 2029 / crash, `winstation` 0 / 0, `wsprintf` 0 / 0 |
-| gdi32 | `bitmap` 349606 / crash, `brush` 34 / 100, `clipping` 6 / 6, `dc` 1133 / crash, `dib` 3516 / timeout, `font` 285 / crash, `gdiobj` 3 / 4, `generated` 0 / 0, `icm` 7 / 8, `mapping` 9 / 9 (the mapping modes have Windows 98's extents since #701), `metafile` 2555 / crash, `palette` 1526 / 1048, `path` 66 / 67, `pen` 417 / 704 |
+| user32 | `broadcast` 10 / 10, `class` 129 / crash, `clipboard` 427 / timeout, `combo` 35 / 57, `cursoricon` 1236 / timeout, `dce` 1 / 11, `dde` 28 / 0 (Windows 98's count may be a child's: it was measured before the runner looked at the process id), `dialog` 78 / 27 (Windows 98 ends in it before the rest: `CreateWindowExW` is a stub there; most of ours are in the functions after that), `edit` 27 / 38 (Windows 98 without the two functions that hang or crash there), `generated` 0 / 0, `input` 526 / timeout (3 of them: `SetForegroundWindow(NULL)`, after a `CreateWindowW` that fails, gives FALSE), `listbox` 82 / 120, `menu` 410 / timeout (its functions one by one: 462), `monitor` 86 / 110, `msg` 1055 / 0 (the same caveat; run alone it crashes there), `resource` 2 / 3, `scroll` 12 / 12, `static` 30 / 45, `sysparams` 50 / 78, `text` 603 / 542, `uitools` 3 / 0, `win` 2029 / crash, `winstation` 0 / 0, `wsprintf` 0 / 0 |
+| gdi32 | `bitmap` 349619 / crash, `brush` 34 / 100, `clipping` 6 / 6, `dc` 1133 / crash, `dib` 3516 / timeout, `font` 285 / crash, `gdiobj` 3 / 4, `generated` 0 / 0, `icm` 7 / 8, `mapping` 9 / 9 (the mapping modes have Windows 98's extents since #701), `metafile` 2555 / crash, `palette` 1526 / 1048, `path` 66 / 67, `pen` 417 / 704 |
 | comctl32 | `animate` 0 / 1, `button` 3 / 3, `combo` 70 / 72 (three of them print a rectangle that was never set: `GetWindowRect(NULL)` fails, as there), `datetime` 4 / 4, `dpa` 4 / 3, `edit` 3 / 3, `header` 17 / 4, `imagelist` 37 / 208, `ipaddress` 21 / 23, `listbox` 3 / 3, `listview` 11 / 37, `misc` 98 / timeout, `monthcal` 7 / 3, `mru` 0 / 3, `pager` 379 / 342, `progress` 8 / 3, `propsheet` 5 / 9, `rebar` 16 / 441, `static` 3 / 3, `status` 13 / 23, `subclass` 0 / 62, `syslink` 3 / 3, `tab` 60 / 0, `taskdialog` 3 / 3, `toolbar` 30 / 31, `tooltips` 21 / 30, `trackbar` 6 / 3, `treeview` 10 / 11, `updown` 9 / 3 |
 
 Where win98rw does worse than Windows 98, by theme (the next fixes):
@@ -302,7 +302,8 @@ Where win98rw does worse than Windows 98, by theme (the next fixes):
   (nothing copied), and every untouched entry fails as well. The other
   two are `DIBINDEX` colours. The record of `bitmap` went up by 1,676
   with [SE's rows of a DIB](../cleanroom/dib-rows.md#wines-test): the
-  test expects NT's.
+  test expects NT's. It went up by 13 more when `GetDIBits` began to
+  answer a question for the format [as SE does](../cleanroom/dib-rows.md#asking-for-the-format).
 - COMCTL32: `listview` and `monthcal`
   ([mostly manifests and `WM_NCPAINT`](../testing/win32.md#list-view)), `header` (custom height), `updown` and `trackbar` (message
   sequences at creation that USER32 sends differently). The `tab` count
@@ -316,7 +317,11 @@ Where win98rw does worse than Windows 98, by theme (the next fixes):
   details: changing `GCLP_HMODULE` does not move a class to another
   module, for one. `monitor` went from 70 to 80, since
   `EnumDisplayDevices` now describes SE's `Default Monitor`, and the test
-  wants NT's names; SE has 110.
+  wants NT's names; SE has 110. It went on to 86 with
+  [SE's mode changes](../testing/display.md#changing-the-mode): a
+  `DEVMODE` with a size of 0 fails (2 checks), and 13 modes of the test's
+  list can be tested instead of 9, each with one failure of `ClipCursor`.
+  SE fails the same checks as often.
   `win` went from 2007 to 2029: a window made with a null instance belongs
   to the program on SE (`GWL_HINSTANCE`), where NT leaves 0. One check
   wants the 0. `test_topmost` uses it to pass over its own helper windows

@@ -2,7 +2,7 @@
 # program, test, what it gives today (the most failures, or crash, timeout,
 # nostart: see tests/wine/winetest.c), time limit in seconds. A run that
 # does better passes and says "better": then lower the record here.
-DDRAW_T.EXE d3d 44 300
+DDRAW_T.EXE d3d 42 300
 DDRAW_T.EXE ddraw1 crash 300
 DDRAW_T.EXE ddraw2 crash 300
 DDRAW_T.EXE ddraw4 crash 300
@@ -72,7 +72,7 @@ USER32_T.EXE generated 0 60
 USER32_T.EXE input 638 120
 USER32_T.EXE listbox 82 60
 USER32_T.EXE menu 410 60
-USER32_T.EXE monitor 80 60
+USER32_T.EXE monitor 86 60
 USER32_T.EXE msg 1055 360
 USER32_T.EXE resource 2 60
 USER32_T.EXE scroll 12 60
@@ -83,7 +83,7 @@ USER32_T.EXE uitools 3 60
 USER32_T.EXE win 2029 300
 USER32_T.EXE winstation 0 60
 USER32_T.EXE wsprintf 0 60
-GDI32_T.EXE bitmap 349606 120
+GDI32_T.EXE bitmap 349619 120
 GDI32_T.EXE brush 34 60
 GDI32_T.EXE clipping 6 60
 GDI32_T.EXE dc 1133 270

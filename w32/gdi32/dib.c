@@ -798,11 +798,13 @@ EXPORT_TURN int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void
     BITMAPINFOHEADER *hd = &bmi->bmiHeader;
     BITMAPCOREHEADER *core = hd->biSize == sizeof(BITMAPCOREHEADER) ? (BITMAPCOREHEADER *)hd : NULL;
     int bpp = core ? core->bcBitCount : hd->biBitCount;
-    if (!bits && !bpp) {
+    if (!bpp) {
         /* fill in the header only, a new one at that. The screen's masks
          * come with the next call: OpenGL drivers ask for them this way */
-        if (core)
+        if (core || bits) {
+            SetLastError(ERROR_INVALID_PARAMETER);
             return 0;
+        }
         hd->biWidth = b->w;
         hd->biHeight = b->h;
         hd->biPlanes = 1;
@@ -838,8 +840,10 @@ EXPORT_TURN int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void
             for (int i = 0; i < n; i++)
                 memcpy(ct + i * 3, &q[i], 3);
     }
-    if (!lines)
+    if (!lines) {
+        SetLastError(ERROR_INVALID_PARAMETER);
         return 0;
+    }
     if (!bits) {        /* the colours above, and the size the program allocates by */
         int w = !core && hd->biWidth ? iabs(hd->biWidth) : b->w, ht = !core && hd->biHeight ? iabs(hd->biHeight) : b->h;
         if (!core && (hd->biCompression == BI_RGB || hd->biCompression == BI_BITFIELDS))

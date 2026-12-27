@@ -826,9 +826,11 @@ exception's (SE: FFFFFFFFh).
 
 ### IsBadReadPtr and IsBadWritePtr
 
-W32TEST check 86. A length of 0 is never bad; address 0 and a range that wraps are. Otherwise one byte of each page is
+W32TEST check 86. A length of 0 is never bad; address 0 and a range that wraps are, and for writing the whole first 4 KiB. Otherwise one byte of each page is
 touched, a fault answers TRUE, and nothing reaches the program's handlers. The write puts back the byte that is there.
 On SE a reserved page is bad, and one with `PAGE_READONLY` bad for writing; here both are good, as [protection is not kept](#less-common-exports).
+The first 4 KiB are not touched for writing, because the kernel lets a system DLL read there: QEMU makes the read of
+the `OR` a fault of its own, the answer was "good", and `GetWindowText` with a pointer of 10h crashed (Wine's `win`).
 Programs call them in inner loops (ATI's OpenGL driver for each vertex), so there is no call or frame inside
 (`BAD_PTR` in [exc.c](../../w32/kernel32/exc.c)).
 

@@ -104,6 +104,14 @@ header, also with 0 lines, writes the three masks behind it: the bitmap's
 own ones from 16 to 16 bits, else 5-5-5 or 8-8-8. The
 [OpenGL drivers](opengl.md) of S3 and 3dfx learn the screen's format so.
 
+Only the first of these calls answers with the bitmap's height. With 0 lines
+and a `biBitCount` the masks and colours are written, but the answer is 0,
+`biSizeImage` stays as it was, and the last error is 87. A `biBitCount` of 0
+together with memory for the pixels gives 0 and 87 too, with the header as it
+was. NT answers these calls, so Wine's `bitmap` test counts
+[13 failures](../directx/winetest.md) here (GUITEST check 282; seen 27 December 2026
+with DIB sections of 1 to 32 bits and a 16-bit screen).
+
 ## Not copied
 
 - **Parts without a row.** If n is negative (the part begins above the

@@ -110,6 +110,14 @@ jobs:
           path: build/ow
           key: ow-${{ hashFiles('scripts/dos4gw.env', 'scripts/ow.sh') }}
 
+      # GLU's sources for GLU32.DLL: the only server that has them does not
+      # always answer
+      - name: Cache GLU sources
+        uses: actions/cache/restore@v4
+        with:
+          path: build/glu-src
+          key: glu-${{ hashFiles('scripts/glu.env', 'scripts/glu.sh') }}
+
       # VCREDIST and DRIVERPACK are set empty on purpose: those images
       # carry third-party files that must not be published
       - name: Build the system disk

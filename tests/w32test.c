@@ -1332,7 +1332,8 @@ static void installer_test(void)
     char got[16];
     SIZE_T rw = 0;
     if (!IsBadReadPtr(NULL, 4) || IsBadReadPtr(mine, sizeof mine) ||
-        !IsBadWritePtr((void *)0xA0000000, 4) || IsBadWritePtr(mine, sizeof mine))
+        !IsBadWritePtr((void *)0xA0000000, 4) || IsBadWritePtr(mine, sizeof mine) ||
+        !IsBadWritePtr((void *)0x10, 1) || !IsBadWritePtr((void *)0xFFF, 2))
         fail(86, "IsBadReadPtr, IsBadWritePtr");
     /* every page of the range counts, the bytes stay what they were; free
      * addresses follow the block */
