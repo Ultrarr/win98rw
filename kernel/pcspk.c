@@ -57,7 +57,11 @@
  * so; it stays within a slow tick (55 ms) of the RTC. Port 70h of the
  * VMs is trapped for that: the RTC index a VM chose is written back after
  * the kernel's look, in case the VM was between its write to 70h and its
- * read of 71h. (Our choice; the clock of Windows 9x counts timer ticks.) */
+ * read of 71h. When more than 40 % of the ticks are lost in three seconds
+ * of sound running, the machine cannot serve them (QEMU in real time, above
+ * all on a Windows host): then the samples are given up until the next
+ * start, and the sound's position goes by the clock, as in silence. (Our
+ * choice; the clock of Windows 9x counts timer ticks.) */
 #include "kernel.h"
 #include "../common/vendor/drivers.h"
 
@@ -90,10 +94,13 @@ static u8 anchored;
 static u8 *tapbuf;
 static u32 tap_n;                       /* counts asked of the tap, 0: none */
 static u32 anchor_ms, edges;            /* the clock at a second's start, and seconds since */
-static u32 edge_ms;                     /* the clock when the last one ended */
-#define LOOK_FROM 600u                  /* ms after that: up to 40 % of the ticks may be lost */
-#define LAG_MAX 500u                    /* more in a second is not lost ticks: the RTC was set, or it goes by
-                                         * another time than the PIT (QEMU's -icount without -rtc clock=vm) */
+static u32 edge_ms, look_ms;            /* the clock when the last one ended, and at the last look */
+static u8 bad;                          /* seconds of sound running that lost more */
+static u8 hopeless;                     /* the machine cannot serve the carrier: no samples until it restarts */
+#define LOOK_FROM 900u                  /* ms after an edge: every tick looks */
+#define LOOK_STEP 20u                   /* before that, for when most ticks are lost */
+#define LAG_MAX 400u                    /* ms of a second lost: so many ticks out of a thousand */
+#define BAD_MAX 3                       /* such seconds running, and the samples are given up */
 
 static u32 cmos_in(u16 port, int size)
 {
@@ -127,8 +134,9 @@ static int rtc_second(void)             /* -1 while the RTC updates */
 static void rtc_check(void)
 {
     u32 now = vtd_ms();
-    if (anchored && now - edge_ms < LOOK_FROM)
-        return;                         /* six port accesses a look: not before the second can end */
+    if (now - edge_ms < LOOK_FROM && now - look_ms < LOOK_STEP)
+        return;                         /* a look is six port accesses */
+    look_ms = now;
     int s = rtc_second();
     if (s < 0)
         return;
@@ -143,11 +151,16 @@ static void rtc_check(void)
     edge_ms = now;
     edges += ended;
     int lag = (int)(anchor_ms + edges * 1000 - now);
-    if (!anchored || lag > (int)LAG_MAX || lag < -3000) {
+    if (!anchored || ended > 3 || lag < -3000) {    /* or the RTC was set */
         anchored = 1;
         anchor_ms = now;
         edges = 0;
-    } else if (lag > 0) {
+        return;
+    }
+    bad = lag > (int)(LAG_MAX * ended) ? (u8)(bad + 1) : 0;
+    if (bad >= BAD_MAX)
+        hopeless = 1;
+    if (lag > 0) {
         vtd_add_ms((u32)lag);
         edge_ms += (u32)lag;
     }
@@ -281,7 +294,7 @@ static void silence_check(void)
     u32 full = carrier_div / 2 - 1, now;    /* the middle at a count of 1: high all the time */
     if (resting) {
         rest_advance();
-        if (!paused && sound_ahead()) {
+        if (!paused && !hopeless && sound_ahead()) {
             silent = 0;
             lean = full;
             lean_at = vtd_ms();
@@ -346,6 +359,11 @@ void pcspk_timer(void)
 {
     if (pcspk.on)
         rtc_check();
+    if (hopeless && pcspk.on) {
+        kprintf("pcspk: most of the timer's interrupts are lost, no samples from now on\n");
+        carrier_off();
+        timer_period(TIMER_5MS);
+    }
     if (playing())
         silence_check();
     if (tone_on && tone_end && (int)(vtd_ms() - tone_end) >= 0)
@@ -378,8 +396,13 @@ void pcspk_vendor_call(struct regs *r)
         carrier_div = div;
         hz = rate;
         vol = v;
-        carrier_on();
         speaker(1);
+        if (hopeless) {
+            carrier_off();
+            timer_period(TIMER_5MS);
+        } else {
+            carrier_on();
+        }
         kprintf("pcspk: %u Hz samples on a %u Hz carrier\n", rate, carrier);
         r->eax = 0;
         return;

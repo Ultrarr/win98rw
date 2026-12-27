@@ -173,7 +173,10 @@ and 44 kHz to 16 kHz. The speaker is driven by pulse width
 (`kernel/pcspk.c`): while sound plays, the timer interrupts 18643 times a
 second and each tick sets the speaker's duty cycle to the next sample.
 [That costs processor time](#what-the-pc-speaker-costs) while something
-is heard, and nothing in silence. `SET W98RW_PCSPK=80` lowers
+is heard, and nothing in silence. A machine that loses more than 40 % of
+those interrupts in three seconds of sound running gives the samples up
+until it restarts (the log says `pcspk: most of the timer's interrupts are
+lost`): games keep their speed and stay silent. `SET W98RW_PCSPK=80` lowers
 the carrier to 14915 Hz (fewer interrupts; 40 to 149 PIT counts a tick,
 64 by default), `SET W98RW_PCSPK=0` turns the speaker off as a sound
 device. The kernel log shows `pcspk: 11025 Hz samples on a 18643 Hz
@@ -223,20 +226,25 @@ easier it is to hear.
 - `GetTickCount`, `timeGetTime` and `QueryPerformanceCounter` called the
   kernel while the carrier ran. Now KERNEL32 finds the time on the hint
   page (`struct w98rw_clock`), where the ticks are counted.
-- The RTC, read at every timer tick to find lost ticks, is read only when
-  its second can be about to end.
+- The RTC, read at every timer tick to find lost ticks, is read every 20 ms,
+  and at every tick only when its second can be about to end.
 
-**Frames per second in an emulator.** A run of StarCraft without a sound
-card fell from 135-155 to 7-18 frames per second. That run's cause was not
-traced itself, but the same collapse comes from the clock: lost ticks are
-made good from the RTC, and QEMU's RTC follows the host's time unless it
-is started with `-rtc clock=vm`. When the host is slower than `-icount`'s
-guest time, the clock ran ahead, and everything counted by it looked slow.
-With QEMU held back on purpose the loop above gave 180 rounds "a second"
-instead of 1,413, with the guest's clock 7.9 times too fast. More than
-500 ms lost in one second is no longer taken for lost ticks, and the same
-run gives 1,425. A smaller difference still moves the clock: measure with
-`-rtc clock=vm`.
+**Frames per second in an emulator.** QEMU in real time (without
+`-icount`) cannot deliver 18643 interrupts a second: it merges those that
+come too close, and each one that gets through costs the host far more
+than it costs a processor. On QEMU 11.1.93 on a Windows host StarCraft
+drew about 9 frames a second with the speaker and 136 without sound; the
+kernel's clock was right. On a Linux host (QEMU 8.2) the loop above made
+about a third of its rounds. So a speed measured there with the speaker on
+says nothing about a real machine: measure with `-icount` and
+`-rtc clock=vm`, in 86Box, or with a sound card.
+
+The clock makes lost ticks good from the RTC, however many they are. (For
+a day a loss of more than 500 ms in a second was left out as "not lost
+ticks"; under such a QEMU the clock then almost stood still.) With 40 % or
+more lost in three seconds of sound the samples are given up, as described
+above. With `-icount` but without `-rtc clock=vm` the RTC follows the
+host's time and runs ahead of the PIT; the clock goes with it until then.
 
 ### The speaker in emulators
 
