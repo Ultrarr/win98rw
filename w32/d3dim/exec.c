@@ -197,7 +197,7 @@ HRESULT exe_execute(struct device *d, IDirect3DExecuteBuffer *ebi, struct viewpo
         return D3DERR_EXECUTE_LOCKED;
     if (vp->dev != d)
         return D3DERR_VIEWPORTHASNODEVICE;
-    if (dd_lost(d->rt))
+    if (!d->target || dd_lost(d->rt))
         return DDERR_SURFACELOST;
     if (d->cur_vp != vp)
         dev_make_current(d, vp);

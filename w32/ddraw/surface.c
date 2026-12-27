@@ -642,6 +642,27 @@ static HRESULT depth_placement(const DDPIXELFORMAT *pf, DWORD caps, int *prefer)
     return *prefer || bits == 16 || bits == 32 ? DD_OK : DDERR_INVALIDPIXELFORMAT;
 }
 
+/* Cube maps (DDRULES, cubes): IDirectDraw7 only, named by CUBEMAP and at
+ * least one face. */
+static HRESULT cube_allowed(int ver, const DDSURFACEDESC2 *d)
+{
+    DWORD caps = d->ddsCaps.dwCaps, faces = d->ddsCaps.dwCaps2 & DDSCAPS2_CUBEMAP_ALLFACES;
+    if (!(d->ddsCaps.dwCaps2 & DDSCAPS2_CUBEMAP))
+        return faces && ver == 7 ? DDERR_INVALIDCAPS : DD_OK;
+    if (ver != 7 || !faces)
+        return DDERR_INVALIDPARAMS;
+    if (!(caps & DDSCAPS_COMPLEX))
+        return caps & DDSCAPS_TEXTURE ? DDERR_DDSCAPSCOMPLEXREQUIRED : DDERR_INVALIDPARAMS;
+    if (!(caps & DDSCAPS_TEXTURE))
+        return DDERR_INVALIDCAPS;
+    if ((d->dwFlags & DDSD_WIDTH) && (d->dwFlags & DDSD_HEIGHT) &&
+        (d->dwWidth != d->dwHeight || (d->dwWidth & (d->dwWidth - 1))))
+        return DDERR_INVALIDPARAMS;
+    /* no driver of ours or of the video cards is asked for one yet, and
+     * the software renderer has none */
+    return (caps & DDSCAPS_VIDEOMEMORY) || dd_creation == DDCREATE_HARDWAREONLY ? DDERR_UNSUPPORTED : DD_OK;
+}
+
 /* Requests that Windows 98 SE refuses with every driver, before it asks
  * about the width (docs/directx/ddraw.md, "What no driver changes"). */
 static HRESULT kind_allowed(const DDSURFACEDESC2 *d)
@@ -731,6 +752,44 @@ static struct surface *add_part(struct surface *root, struct surface *prev)
     return s;
 }
 
+/* A level of a texture (left is the number of levels from it down) or a
+ * face of a cube map: its size and its memory. */
+enum { ANY_MEMORY, PREFER_VIDEO, WANT_VIDEO, NO_MEMORY };
+static HRESULT level_memory(struct surface *s, DWORD w, DWORD h, int left, int where)
+{
+    if (s->desc.ddsCaps.dwCaps & DDSCAPS_MIPMAP) {
+        s->desc.dwFlags |= DDSD_MIPMAPCOUNT;
+        s->desc.dwMipMapCount = (DWORD)left;
+        s->more.dwMipMapCount = (DWORD)left;
+    }
+    s->fourcc_bits = s->root->fourcc_bits;
+    set_geometry(s, w, h, &s->root->desc.ddpfPixelFormat, 0);
+    if (where == NO_MEMORY)             /* the whole list gets it later */
+        return DD_OK;
+    HRESULT hr = mem_place(s, where == WANT_VIDEO, where == PREFER_VIDEO);
+    if (SUCCEEDED(hr))
+        caps_mem(s);
+    return hr;
+}
+
+/* The mipmap levels under top, each attached to the one above. */
+static HRESULT add_levels(struct surface *top, int nmip, int where)
+{
+    struct surface *root = chain_root(top), *prev = top;
+    for (int i = 1; i < nmip; i++) {
+        DWORD w = top->desc.dwWidth >> i, h = top->desc.dwHeight >> i;
+        struct surface *m = add_part(root, prev);
+        if (!m)
+            return DDERR_OUTOFMEMORY;
+        m->desc.ddsCaps.dwCaps2 = top->desc.ddsCaps.dwCaps2 | DDSCAPS2_MIPMAPSUBLEVEL;
+        HRESULT hr = level_memory(m, w ? w : 1, h ? h : 1, nmip - i, where);
+        if (FAILED(hr))
+            return hr;
+        prev = m;
+    }
+    return DD_OK;
+}
+
 HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct surface **out)
 {
     DDSURFACEDESC2 d = *in;
@@ -758,9 +817,15 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
      * and RGB with DDPF_ALPHAPIXELS are pixel formats of other surfaces. */
     if ((caps & DDSCAPS_ALPHA) || (d.dwFlags & DDSD_ALPHABITDEPTH))
         return DDERR_INVALIDPARAMS;
-    HRESULT role = role_allowed(ver, &d);
+    HRESULT role = cube_allowed(ver, &d);
+    if (SUCCEEDED(role))
+        role = role_allowed(ver, &d);
     if (FAILED(role))
         return role;
+    /* the root of a cube map is its first face */
+    DWORD faces = d.ddsCaps.dwCaps2 & DDSCAPS2_CUBEMAP ? d.ddsCaps.dwCaps2 & DDSCAPS2_CUBEMAP_ALLFACES : 0;
+    faces &= faces - 1;
+    d.ddsCaps.dwCaps2 &= ~faces;
     if (!(caps & DDSCAPS_PRIMARYSURFACE)) {
         HRESULT hr = kind_allowed(&d);
         if (SUCCEEDED(hr) && (caps & DDSCAPS_TEXTURE) && (caps & DDSCAPS_SYSTEMMEMORY) &&
@@ -875,7 +940,7 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
      * system memory. */
     int hosted = !primary && !(caps & DDSCAPS_SYSTEMMEMORY) && native_active();
     int prefer_texture = hosted && (caps & (DDSCAPS_TEXTURE | DDSCAPS_ZBUFFER)) == DDSCAPS_TEXTURE &&
-                         !soft_hal() && !(d.ddsCaps.dwCaps2 & DD_MANAGED) &&
+                         !soft_hal() && !(d.ddsCaps.dwCaps2 & (DD_MANAGED | DDSCAPS2_CUBEMAP)) &&
                          !(caps & (DDSCAPS_TEXTURE | DDSCAPS_MIPMAP) & ~ddrv->caps.ddsCaps.dwCaps) &&
                          (!(pf.dwFlags & DDPF_FOURCC) || driver_fourcc(caps));
     /* plain surfaces, 3D targets and those that name no kind */
@@ -1003,30 +1068,30 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
     if (primary && !(caps & DDSCAPS_SYSTEMMEMORY))
         native_primary(root);
 
-    /* mipmap levels, each attached to the one above */
-    prev = root;
-    for (int i = 1; i < nmip; i++) {
-        DWORD mw = w >> i, mh = h >> i;
-        struct surface *m = add_part(root, prev);
-        if (!m) {
-            surf_destroy(root);
-            return DDERR_OUTOFMEMORY;
-        }
-        m->desc.ddsCaps.dwCaps2 |= DDSCAPS2_MIPMAPSUBLEVEL;
-        m->desc.dwFlags |= DDSD_MIPMAPCOUNT;
-        m->desc.dwMipMapCount = (DWORD)(nmip - i);
-        m->more.dwMipMapCount = (DWORD)(nmip - i);
-        m->fourcc_bits = root->fourcc_bits;
-        set_geometry(m, mw ? mw : 1, mh ? mh : 1, &pf, 0);
-        prev = m;
-        if (listed)
+    /* The other faces of a cube map hang on the root before its own
+     * levels, the last one first (DDRULES, cubes). */
+    int memory = listed ? NO_MEMORY : (caps & DDSCAPS_VIDEOMEMORY) ? WANT_VIDEO :
+                 prefer && !root->sysmem ? PREFER_VIDEO : ANY_MEMORY;
+    hr = DD_OK;
+    for (DWORD face = DDSCAPS2_CUBEMAP_NEGATIVEZ; faces && SUCCEEDED(hr); face >>= 1) {
+        if (!(faces & face))
             continue;
-        hr = mem_place(m, (caps & DDSCAPS_VIDEOMEMORY) != 0, prefer && !root->sysmem);
-        if (FAILED(hr)) {
-            surf_destroy(root);
-            return hr;
+        faces &= ~face;
+        struct surface *f = add_part(root, root);
+        if (!f) {
+            hr = DDERR_OUTOFMEMORY;
+            break;
         }
-        caps_mem(m);
+        f->desc.ddsCaps.dwCaps2 = (f->desc.ddsCaps.dwCaps2 & ~DDSCAPS2_CUBEMAP_ALLFACES) | face;
+        hr = level_memory(f, w, h, nmip, memory);
+        if (SUCCEEDED(hr))
+            hr = add_levels(f, nmip, memory);
+    }
+    if (SUCCEEDED(hr))
+        hr = add_levels(root, nmip, memory);
+    if (FAILED(hr)) {
+        surf_destroy(root);
+        return hr;
     }
     if (listed && FAILED(hr = place_list(root, must))) {
         surf_destroy(root);
@@ -1232,11 +1297,12 @@ static HRESULT WINAPI s_GetAttachedSurface(void *This, void *caps, void **out)
         return DDERR_INVALIDPARAMS;
     *out = NULL;
     ALIVE(s);
-    /* of dwCaps2 only the cube map faces pick a surface, and only through
+    /* of dwCaps2 only the cube map faces and the levels under the first
+     * pick a surface (DDRULES, cubes), and only through
      * the DirectX 7 interface: DirectX 6 programs pass whatever is on
      * their stack there (3DMark99 Max) */
     DWORD c = ((DDSCAPS *)caps)->dwCaps;
-    DWORD c2 = slot == SF7 ? ((DDSCAPS2 *)caps)->dwCaps2 & DDSCAPS2_CUBEMAP_ALLFACES : 0;
+    DWORD c2 = slot == SF7 ? ((DDSCAPS2 *)caps)->dwCaps2 & (DDSCAPS2_CUBEMAP_ALLFACES | DDSCAPS2_MIPMAPSUBLEVEL) : 0;
     for (int i = 0; i < s->natt; i++)
         if (caps_match(s->att[i], c, c2)) {
             *out = surf_give(s->att[i], slot);

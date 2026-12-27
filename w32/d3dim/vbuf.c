@@ -21,7 +21,7 @@ struct vbuf *vb_from(void *iface)
 HRESULT vb_create(struct d3d *d3d, int ver, const D3DVERTEXBUFFERDESC *desc, DWORD flags, void **out)
 {
     DWORD stride = fvf_size(desc->dwFVF);
-    if (!stride || !desc->dwNumVertices || desc->dwNumVertices > 65536)
+    if (!stride || !desc->dwNumVertices || desc->dwNumVertices > 65536 || (desc->dwCaps & D3DVBCAPS_OPTIMIZED))
         return DDERR_INVALIDPARAMS;
     struct vbuf *b = mem_alloc(sizeof *b);
     if (!b)
@@ -37,7 +37,6 @@ HRESULT vb_create(struct d3d *d3d, int ver, const D3DVERTEXBUFFERDESC *desc, DWO
     b->ver = ver;
     b->desc = *desc;
     b->desc.dwSize = sizeof b->desc;
-    b->desc.dwCaps |= D3DVBCAPS_SYSTEMMEMORY;
     b->stride = stride;
     *out = ver == 7 ? (void *)&b->i7 : (void *)&b->i1;
     return D3D_OK;
@@ -187,12 +186,16 @@ static HRESULT WINAPI vb_ProcessVerticesStrided(IDirect3DVertexBuffer7 *This, DW
     return process(vb_from(This), op, di, n, &vs, 0, dev_from(dev), flags);
 }
 
+/* dwSize is neither read nor written here, nor read by CreateVertexBuffer;
+ * the caps are those asked for (DDRULES, buffers) */
 static HRESULT WINAPI vb_GetVertexBufferDesc(void *This, D3DVERTEXBUFFERDESC *d)
 {
     struct vbuf *b = vb_from(This);
-    if (!d || d->dwSize < sizeof *d)
+    if (!d)
         return DDERR_INVALIDPARAMS;
-    *d = b->desc;
+    d->dwCaps = b->desc.dwCaps;
+    d->dwFVF = b->desc.dwFVF;
+    d->dwNumVertices = b->desc.dwNumVertices;
     return D3D_OK;
 }
 

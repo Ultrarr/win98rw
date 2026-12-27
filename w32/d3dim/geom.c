@@ -55,6 +55,9 @@ void mat_mul(D3DMATRIX *d, const D3DMATRIX *a, const D3DMATRIX *b)
 }
 #undef ADD4
 
+/* o = the point p by m */
+void mat_point(const D3DMATRIX *m, const float *p, float *o) { mul_row4(p, (const float (*)[4])m, o); }
+
 static void viewport_fixup(struct device *d, D3DMATRIX *f)
 {
     mat_identity(f);
@@ -62,20 +65,14 @@ static void viewport_fixup(struct device *d, D3DMATRIX *f)
     if (!v || !v->set)
         return;
     float (*m)[4] = (float (*)[4])f;
-    const D3DVIEWPORT2 *p = &v->vp2;
-    if (v->v2) {
-        float cw = p->dvClipWidth ? p->dvClipWidth : 2, ch = p->dvClipHeight ? p->dvClipHeight : 2;
-        m[0][0] = 2 / cw;
-        m[3][0] = -2 * p->dvClipX / cw - 1;
-        m[1][1] = 2 / ch;
-        m[3][1] = 1 - 2 * p->dvClipY / ch;
-    } else {
-        float w = p->dwWidth ? (float)p->dwWidth : 1, h = p->dwHeight ? (float)p->dwHeight : 1;
-        m[0][0] = 2 * v->v1.dvScaleX / w;
-        m[1][1] = 2 * v->v1.dvScaleY / h;
-    }
-    float dz = p->dvMaxZ - p->dvMinZ;
-    if (dz <= 0) dz = 1;
+    const D3DVIEWPORT2 *p = &v->map;
+    if (!vp_maps(p))                    /* none has been set that does */
+        return;
+    float cw = p->dvClipWidth, ch = p->dvClipHeight, dz = p->dvMaxZ - p->dvMinZ;
+    m[0][0] = 2 / cw;
+    m[3][0] = -2 * p->dvClipX / cw - 1;
+    m[1][1] = 2 / ch;
+    m[3][1] = 1 - 2 * p->dvClipY / ch;
     m[2][2] = 1 / dz;
     m[3][2] = -p->dvMinZ / dz;
 }
@@ -191,7 +188,9 @@ void geom_update(struct device *d)
          * does: the last digits differ from those from the centre */
         d->vp_low[0] = d->vp_off[0] - d->vp_scale[0];
         d->vp_low[1] = d->vp_off[1] - d->vp_scale[1];
-        d->vp_scale[2] = d->vp.dvMaxZ - d->vp.dvMinZ;
+        d->vp_scale[2] = (d->vp.dvMaxZ < 1 ? d->vp.dvMaxZ : 1) - d->vp.dvMinZ;   /* see d7_SetViewport */
+        if (d->vp_scale[2] < 0)
+            d->vp_scale[2] = 0;
         d->vp_off[2] = d->vp.dvMinZ;
         /* The software rasterizer clips x and y far outside, a display
          * driver at the guard band that it names (Savage4), else at the
@@ -201,7 +200,13 @@ void geom_update(struct device *d)
         float big = hw > hh ? hw : hh, wide = big > 0 ? clampf(8000.0f / big, 1, 64) : 1;
         d->edge[0] = d->edge[2] = d->drv->display ? -1 : -wide;
         d->edge[1] = d->edge[3] = d->drv->display ? 1 : wide;
-        if (big > 0 && geom_guard(d, &r)) {
+        int bound = geom_guard(d, &r);
+        if (!bound && d->drv->display && viewport_over(d)) {
+            RECT on = viewport_drawn(d);
+            r = (struct rectf){ (float)on.left, (float)on.top, (float)on.right, (float)on.bottom };
+            bound = 1;
+        }
+        if (big > 0 && bound) {
             d->edge[0] = (r.left - d->vp_off[0]) / d->vp_scale[0];
             d->edge[1] = (r.right - d->vp_off[0]) / d->vp_scale[0];
             d->edge[2] = (r.bottom - d->vp_off[1]) / d->vp_scale[1];
