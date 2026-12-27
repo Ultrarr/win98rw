@@ -208,7 +208,7 @@ int vpicd_hw_int(u32 irq, int in_vm)
 {
     struct virq *q = &virqs[irq];
     vpicd_sync_sys();
-    if ((klines >> irq & 1) && (ata_irq(irq, in_vm) || com_irq(irq) || kdrv_irq(irq))) {
+    if ((klines >> irq & 1) && (ata_irq(irq, in_vm) || fdc_irq(irq, in_vm) || com_irq(irq) || kdrv_irq(irq))) {
         phys_eoi(irq);
         return 1;
     }
@@ -463,6 +463,24 @@ void vpicd_kernel_line(u32 irq, int on)
     for (u32 i = 0; i < MAX_VMS; i++)
         vms[i].vmask |= bit;        /* a VM sees it masked */
     set_hw(&virqs[irq]);
+}
+
+/* fdc.c: a line the BIOS left open for the VMs is the kernel's for a
+ * while. A VM sees the mask bit that was there, and gets the line back as
+ * it was. */
+void vpicd_kernel_borrow(u32 irq, int on)
+{
+    u16 bit = (u16)(1u << irq), port = irq < 8 ? 0x21 : 0xA1;
+    u8 b = (u8)(1u << (irq & 7));
+    if (on) {
+        for (u32 i = 0; i < MAX_VMS; i++)
+            vms[i].vmask = inb(port) & b ? vms[i].vmask | bit : vms[i].vmask & ~bit;
+        klines |= bit;
+        outb(port, (u8)(inb(port) & ~b));
+    } else {
+        klines &= (u16)~bit;
+        outb(port, (u8)(vm_cur->vmask & bit ? inb(port) | b : inb(port) & ~b));
+    }
 }
 
 int vpicd_line_busy(u32 irq)

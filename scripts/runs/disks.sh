@@ -164,8 +164,8 @@ group system && for m in $(machines 486:20 pentium3:64); do
         rc=$?
         has 'is the partition of type 7f' 'IFSTEST: mounted on drive' 'ifs: [D-H]: mounted by the FSD' \
             'vcache: FSD 1 registered' 'IFSTEST: PASS' 'IFSDOS: PASS' 'IFSW32: PASS' 'IFSDOS: ALL RELEASED' \
-            'is CD-ROM drive 0' 'isofs: [D-H]: ISO 9660 + Joliet' 'CDDOS: PASS' 'CDW32: PASS' 'LFNDOS: PASS' 'TIMEPROB: PASS' 'ALL TESTS DONE'
-        report "ifs-$id$layout" '^(ifs|isofs|IFSTEST|IFSDOS|IFSW32|CDDOS|CDW32|LFNDOS|TIMEPROB): '
+            'is CD-ROM drive 0' 'isofs: [D-H]: ISO 9660 + Joliet' 'CDDOS: PASS' 'CDW32: PASS' 'LFNDOS: PASS' 'FDDOS: PASS' 'TIMEPROB: PASS' 'ALL TESTS DONE'
+        report "ifs-$id$layout" '^(ifs|isofs|IFSTEST|IFSDOS|IFSW32|CDDOS|CDW32|LFNDOS|FDDOS|TIMEPROB): '
     done
 done
 

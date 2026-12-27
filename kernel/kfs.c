@@ -134,6 +134,10 @@ int share_clash(u32 a, u32 b)
     return ((a & b >> 2) | (b & a >> 2)) & 3;
 }
 
+/* A disk whose write protection is on. A file there can be opened for
+ * writing, and only a write says so, as in Windows 98 SE. */
+int read_only(const struct vol *v) { return disk_is_fd(v->dev) && fdc_protected(v->dev - DISK_FD0); }
+
 /* f is changed; KERNEL32 hears of it when the close will have to write */
 static void wrote(struct fnode *f)
 {
@@ -200,6 +204,8 @@ int node_sync(struct fnode *f)
  * creation time */
 int node_set_time(struct fnode *f, u32 which, u32 datetime, u32 ms)
 {
+    if (read_only(&vols[f->vol]))
+        return 0;                   /* no error, as in Windows 98 SE */
     if (node_hold(f))
         return E_GEN;
     if (which == FT_WRITTEN) {
@@ -250,12 +256,12 @@ int dos_time_ok(u32 which, u32 *datetime, u32 *ms)
 }
 
 /* A program closes the file: it was last used today, as in Windows 98 SE.
- * The entry is written for that once a day, and not on removable disks (our
- * choice). */
+ * The entry is written for that once a day, and on a removable disk only if
+ * the file was changed too (our choice). */
 void node_used(struct fnode *f)
 {
     u16 date, time;
-    if (vols[f->vol].rm)
+    if (vols[f->vol].rm && !(f->flags & F_WROTE))
         return;
     fat_stamp(&date, &time);
     if (f->adate == date || node_hold(f))
@@ -275,6 +281,10 @@ static int rm_sync(u32 vi)
     if (!v->rm || v->dead || v->none)
         return 0;
     int k = fat_flush_info(v);
+    if (disk_is_fd(v->dev)) {
+        bc_fd_finish(v->dev);       /* by itself; the file's data come first */
+        return 0;
+    }
     return bc_write_out(v->dev) || k ? E_GEN : 0;
 }
 
@@ -349,6 +359,8 @@ void kfs_timer(void)
         return;
     kio_timer();
     ata_watch();
+    if (fdc_drives)
+        kfs_fd_wait();
     bc_give_back();
     bc_usb_idle();
     swap_timer();
@@ -371,6 +383,10 @@ void kfs_timer(void)
 }
 
 /* ------------------------------------------------------------ file data */
+
+/* Data that cannot be read: Windows 98 SE has a "read fault" for a bad
+ * sector of a diskette, and 31 when the disk is another one or gone */
+static int unread(const struct vol *v) { return disk_is_fd(v->dev) && !v->none && !kio_probing ? E_READ : E_GEN; }
 
 static u32 cshift(const struct vol *v) { return 9 + v->shift; }
 
@@ -507,7 +523,7 @@ int node_read(struct fnode *f, u32 pos, u8 *buf, u32 n, u32 *done)
             u32 m = 512 - so < avail ? 512 - so : avail;
             struct bcb *b = bc_get(v->dev, lba, (csize - in) / 512);
             if (!b)
-                return E_GEN;
+                return unread(v);
             if (buf)                /* NULL: kio.c's probe */
                 memcpy(buf + *done, b->data + so, m);
             bc_put(b);
@@ -516,7 +532,7 @@ int node_read(struct fnode *f, u32 pos, u8 *buf, u32 n, u32 *done)
         }
         u32 ns = avail / 512;
         if (bc_read(v->dev, lba, ns, buf ? buf + *done : NULL))
-            return E_GEN;
+            return unread(v);
         *done += ns * 512;
     }
     return 0;
@@ -703,6 +719,8 @@ static int node_write_(struct fnode *f, u32 pos, const u8 *buf, u32 n, u32 *done
 int node_write(struct fnode *f, u32 pos, const u8 *buf, u32 n, u32 *done)
 {
     *done = 0;
+    if (n && read_only(&vols[f->vol]))
+        return E_WRPROT;
     if (n && node_hold(f))
         return E_GEN;
     int k = node_write_(f, pos, buf, n, done);
@@ -840,6 +858,8 @@ int node_truncate(struct fnode *f, u32 size)
     struct vol *v = &vols[f->vol];
     if (f->flags & F_IMAGE)
         return E_SHARE;
+    if (read_only(v))
+        return E_WRPROT;
     if (f->flags & F_MAPPED)
         fmap_file_changed(f);
     if (size > f->size) {
@@ -971,7 +991,7 @@ int kfs_fsd_read(void *n, u32 pos, void *buf, u32 len, u32 *done) { return node_
 int kfs_fsd_write(void *n, u32 pos, const void *buf, u32 len, u32 *done)
 {
     int k = node_write(n, pos, buf, len, done);
-    write_paced(*done);
+    write_paced(vols[((struct fnode *)n)->vol].dev, *done);
     return k;
 }
 
@@ -1186,6 +1206,8 @@ int op_open(const char *full, u32 mode, u32 action, u8 attr, const struct lname 
      * name with a case-preserving slot still uses normal open rules. */
     int tail = wants_tail(t.name, ln);
     k = tail ? E_FNF : fat_lookup(t.v, t.dir, t.name, &e, &pos);
+    if (read_only(t.v) && (k ? k == E_FNF && (action & 0xF0) : (action & 0x0F) == 2))
+        return kio_point() ? E_GEN : E_WRPROT;
     if (!k && kio_probing && (action & 0x0F) == 2 && !(e.attr & (A_DIR | A_VOL)))
         entry_ahead(t.v, t.vi, &pos, &e);   /* what cutting it to nothing reads */
     if (kio_point())
@@ -1248,6 +1270,8 @@ int op_setattr(const char *full, u8 attr)
     struct dpos pos;
     if ((k = fat_lookup(t.v, t.dir, t.name, &e, &pos)) != 0)
         return k;
+    if (read_only(t.v))
+        return E_WRPROT;
     if ((attr & A_DIR) && !(e.attr & A_DIR))
         return E_ACC;
     e.attr = (u8)((e.attr & A_DIR) | (attr & (A_RO | A_HID | A_SYS | A_ARC)));
@@ -1282,6 +1306,8 @@ COLD int op_delete(const char *full)
             denied = 1;
             continue;
         }
+        if (read_only(t.v))
+            return E_WRPROT;
         if ((k = fat_unlink(t.v, &pos, 1)) != 0)
             return k;
         n++;
@@ -1305,6 +1331,8 @@ int op_mkdir(const char *full, int make, const struct lname *ln)
         return E_ACC;
     if (is_device(t.name))
         return E_ACC;
+    if (read_only(t.v))
+        return E_WRPROT;
     k = make ? fat_mkdir(t.v, t.dir, t.name, ln, wants_tail(t.name, ln)) : fat_rmdir(t.v, t.dir, t.name);
     return k ? k : rm_sync(t.vi);
 }
@@ -1343,6 +1371,8 @@ COLD int op_rename(const char *from, const char *to, const struct lname *ln, int
     struct dpos pos;
     if ((k = fat_lookup(a.v, a.dir, a.name, &e, &pos)) != 0)
         return k;
+    if (read_only(a.v))
+        return E_WRPROT;
     if (node_find(a.vi, &pos))
         return E_ACC;               /* open: refused, as SHARE refuses it */
     int same = w32 && a.dir == b.dir;
@@ -1684,8 +1714,10 @@ void kfs_kdelete(const char *full)
 /* everything written so far onto the disks */
 void kfs_flush(void)
 {
-    if (kfs_on)
+    if (kfs_on) {
         flush_all();
+        kfs_fd_leave();
+    }
 }
 
 /* ------------------------------------ for the DOS long name API (lfn.c)

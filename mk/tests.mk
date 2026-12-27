@@ -2,7 +2,7 @@
 # dll and crt (Win32), dosbin and dosc (DOS), vxd, ow (Open Watcom).
 
 # DOS test programs: tests/foo.asm -> FOO.COM
-TESTS := v86test xmstest emstest vcpitest arbtest pictest dpmitest nestprob ldtprob vmtest doswtest moustest gfxtest winxtest cliptest vxdtest doshang sbtest hdtest fslock ifsdos cddos cdport lfndos fatdos serdos done
+TESTS := v86test xmstest emstest vcpitest arbtest pictest dpmitest nestprob ldtprob vmtest doswtest moustest gfxtest winxtest cliptest vxdtest doshang sbtest hdtest fslock ifsdos cddos cdport lfndos fddos fatdos serdos done
 TESTCOMS := $(addprefix $(B)/,$(addsuffix .COM,$(shell echo $(TESTS) | tr a-z A-Z)))
 $(foreach p,$(join $(notdir $(TESTCOMS)),$(TESTS:%=:%)),$(eval $(call dosbin,$(word 1,$(subst :, ,$p)),tests/$(word 2,$(subst :, ,$p)).asm)))
 # ldtprob.asm as a Win16 program too
@@ -305,6 +305,8 @@ $(eval $(call console,FATW32,tests/fatw32.c))
 $(eval $(call console,FATVOL,tests/fatvol.c))
 # the disk of a removable drive changed under it (scripts/volswap.sh)
 $(eval $(call console,VOLSWAP,tools/volswap/volswap.c))
+# long names, a full and a write-protected diskette (the same script)
+$(eval $(call console,FLOPPRB,tools/flopprb/flopprb.c))
 # a CD-ROM through the kernel's ATAPI driver and ISO 9660 (kernel/isofs.c)
 $(eval $(call crt,CDW32,tests/cdw32.c,,winmm))
 # a disk and a CD-ROM drive on one IDE channel (scripts/cdshare.sh)

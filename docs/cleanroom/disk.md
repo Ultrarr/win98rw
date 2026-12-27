@@ -3,7 +3,7 @@
 How the kernel serves IDE/ATA hard disks and their FAT file systems
 itself, for DOS programs in every VM and for Win32 programs, instead of
 leaving every file call to DOS and the BIOS in V86 mode. Written for
-`kernel/ata.c`, `kernel/bcache.c`, `kernel/fat.c`, `kernel/kfs.c` with its
+`kernel/ata.c`, `kernel/fdc.c`, `kernel/bcache.c`, `kernel/fat.c`, `kernel/kfs.c` with its
 parts `kfsvol.c`, `kfsdos.c`, `kfslock.c` and `kfsw32.c`, and the file calls of `w32/kernel32/file.c` and `path.c`.
 
 Sources, all public: the ATA/ATAPI standards of the T13 committee
@@ -882,3 +882,74 @@ DLL cannot switch there. The kernel tries again at the next timer tick.
 `SET W98RW_DISKWAIT=OFF` (or the setting `DISKWAIT`) makes every call
 wait inside the kernel again. The kernel's log says once of each kind
 when a page, a file call or a VM first waited this way (`kio:`).
+
+## 11. Diskettes
+
+`kernel/fdc.c` drives the PC's own diskette controller, and `A:` and `B:`
+are volumes of the kernel like a USB disk's: the same cache, FAT code,
+redirector and vendor calls, so their files have long names and all three
+times, for Win32, Win16 and DOS programs. Sources: the data sheets of the
+NEC 765A and the Intel 82077AA (commands, status registers, the change line at 3F7h),
+the 8237 DMA controller's, Ralf Brown's Interrupt List (CMOS 10h, the BIOS
+data area, INT 13h), and Windows 98 SE watched with the probes below.
+
+**The driver.** IRQ 6, DMA channel 2 with a buffer below 16 MiB, formats of 160 KB
+to 2.88 MB found by the drive's type and the boot sector. One request at a
+time moves on by interrupts and the clock, a miss gives the caller up
+(section 10) and nobody waits for the motor. A failed command is tried up to
+six times, with a recalibration, after which a read gives error 30 (as on SE).
+The drives stay with DOS and the BIOS, with names of 8.3 characters, where
+the controller does not answer three resets (log: `the controller does not
+answer`), a boot CD's image is `A:`, a VxD has IRQ 6, or with
+`SET W98RW_FLOPPY=OFF` (setting `FLOPPY`).
+
+**The disk in the drive.** The change line is looked at before every
+command. Once it said "changed" only sector 0 can be read until the kernel
+has compared the boot sector and what the cache knows of the first track:
+the same disk goes on with its open files, another one is mounted anew, and
+nothing meant for the old one reaches it. An empty drive gives error 21.
+
+**Writing.** Changes go out as soon as an operation is complete, in the
+background, a track at a time, the data before the FAT and the directory. A
+close and a commit wait for them while other threads run. When the disk was
+taken out before that, the kernel looks for it every 3 s for a minute and
+then at every use of the drive; when another disk is used first,
+what was left of the old one is dropped (log: `sectors not written`).
+
+**Write protection** as on SE: a file can be opened for writing, only the
+write gives error 19, as do creating, truncating and renaming; setting a
+time succeeds and does nothing. KERNEL32 turns it into 5 for `DeleteFile`,
+`SetFileAttributes` and `CreateDirectory`, and an empty drive's error 21
+into 5 for these, `MoveFile` and `CopyFile`.
+
+**The BIOS and DOS programs.** INT 13h for the drives goes to the BIOS, for
+formatting, copy protection and other formats: changes are written first,
+the controller is lent for the call, and the disk is looked at again after
+a write. INT 25h and 26h go through the cache; INT 26h needs no lock while no file is
+open. Generic IOCTL (AX=440Dh) and AH=32h are answered by DOS. A
+program that programs the controller itself gets it until it has left the ports
+alone for a second.
+
+**Tests.** `scripts/volswap.sh` has two cases for `A:`. `floppy-kfs` is
+[VOLSWAP](../../tools/volswap/volswap.c): disks changed and taken out with
+files closed and open, then `fsck.fat` and every file. `floppy-names` is
+[FLOPPRB](../../tools/flopprb/flopprb.c): files with long names that Linux
+wrote, names, aliases, a full disk, a protected and an empty drive; its 158
+lines must be those of Windows 98 SE (`tools/flopprb/se.txt`), and Linux reads
+the disk back. [FDDOS](../../tests/fddos.asm), in the `ifs` run, uses long names
+from DOS next to INT 13h, 25h and 26h and formats a track.
+
+86Box ran VOLSWAP, FLOPPRB and FDDOS with a controller that takes real
+time, on a 486 and a Pentium board.
+
+**Against Windows 98 SE** (QEMU, 27 December 2026):
+
+| | Windows 98 SE | win98rw |
+|---|---|---|
+| Names, aliases, listings, free space, error codes of FLOPPRB | | the same |
+| A disk changed within seconds after a write | blue screen asks for the old disk until it is back | what was not written yet is dropped, the program goes on |
+| Files open on `A` while `B` is in | writes succeed and may wait for `A`; after Esc on the blue screen `A` had a file longer than its clusters | writes and reads fail with error 31, `A` stays whole |
+| `A` back after `B` was in | its open files go on | they stay closed to the program: error 31 |
+| A root directory changed by INT 13h AH=03h without a lock | DOS shows the old names | DOS shows the new names |
+| FDDOS otherwise | | the same |
+| `FLOPPRB /B`: a file with two sectors that cannot be read (86Box, an ImageDisk file) | the other sectors are read, error 30, 17.8 s | the same, 6.4 s |

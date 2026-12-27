@@ -52,7 +52,7 @@ u32 kfs_dos_dpb(void)
     return LIN(p >> 16, p);
 }
 
-static void cds_flag(u32 d, int ours)
+void cds_flag(u32 d, int ours)
 {
     if (cds_lin && d < ncds)
         vm_inst_mod16(cds_lin + d * 0x58 + 0x43, ours ? 0 : 0x8000, ours ? 0x8000 : 0);
@@ -119,6 +119,13 @@ static void try_remount(void)
         struct vol *v = &vols[i];
         if (!v->remount || dos_files_open(v->drive))
             continue;
+        if (disk_is_fd(v->dev)) {   /* perhaps formatted: looked at anew when it is used */
+            v->remount = 0;
+            remounts--;
+            fdc_back(1);
+            cds_flag(v->drive, 1);
+            continue;
+        }
         dos_buffers_out(v, v->drive);
         bc_flush(-1);
         kio_drop_all();
@@ -138,6 +145,8 @@ static void try_remount(void)
 
 static void vol_lock(struct vol *v)
 {
+    if (disk_is_fd(v->dev))
+        kfs_fd_leave();
     if (v->locked) {
         if (v->locked < 255)
             v->locked++;
@@ -256,6 +265,32 @@ static int space32(struct regs *r)
     return 1;
 }
 
+/* A generic IOCTL call for a diskette drive (its parameters, a track read,
+ * written or formatted), or AH=32h: DOS answers it itself, as of a drive of
+ * its own, through the BIOS. The drive is ours again at the next call.
+ * -1: so it goes; 1: refused, a file is open and the call writes; 0: not a
+ * diskette of ours. */
+static int fd_ioctl(struct regs *r, u32 drive)
+{
+    struct vol *v = kfs_vol_as_is(drive);
+    if (!v || !disk_is_fd(v->dev) || subst_is(drive))
+        return 0;
+    u32 cl = r->ecx & 0xFF;
+    if ((r->eax >> 8 & 0xFF) == 0x44 && (cl == 0x40 || cl == 0x41 || cl == 0x42) && vol_busy(v)) {
+        r->eip = (u16)(r->eip + 2);
+        r->eflags |= EFL_CF;
+        SET16(r->eax, E_ACC);
+        return 1;
+    }
+    if (!v->remount) {
+        vol_lock(v);
+        v->locked = 0;
+        v->remount = 1;
+        remounts++;
+    }
+    return -1;
+}
+
 int kfs_int21(struct regs *r)
 {
     if (((r->eax & 0xFF00) == 0x7100 || (r->eax & 0xFF00) == 0x5700) && boot.sda_seg)
@@ -274,12 +309,12 @@ int kfs_int21(struct regs *r)
     u32 bl = r->ebx & 0xFF;
     u32 drive;
     if (ax == 0x4408 || ax == 0x4409 || ax == 0x440D || ax == 0x6900 || ax == 0x6901) {
-        if (ax == 0x440D && (r->ecx & 0xFFFF) != 0x0866)
-            return 0;
         if (!bl)
             drive = peek8(V(sda() + 0x16));
         else
             drive = bl - 1;
+        if (ax == 0x440D && (r->ecx & 0xFFFF) != 0x0866)
+            return fd_ioctl(r, drive) > 0;
     } else if ((ax == 0x440E || ax == 0x440F) && subst_is(bl ? bl - 1 : peek8(V(sda() + 0x16)))) {
         r->eip = (u16)(r->eip + 2);     /* one letter to the device */
         r->eflags &= ~EFL_CF;
@@ -290,9 +325,11 @@ int kfs_int21(struct regs *r)
         drive = dl ? dl - 1 : peek8(V(sda() + 0x16));
     } else
         return 0;
-    struct vol *v = kfs_vol(drive);
+    struct vol *v = ax == 0x4408 || ax == 0x4409 ? kfs_vol_as_is(drive) : kfs_vol(drive);
     if (!v)
         return 0;
+    if ((ax >> 8) == 0x32 && fd_ioctl(r, drive) < 0)
+        return 0;                   /* DOS's own answer */
     r->eip = (u16)(r->eip + 2);
     r->eflags &= ~EFL_CF;
     if (ax == 0x4408) {
@@ -388,9 +425,57 @@ static void int13_ret(struct regs *r, u32 ah)
     iret_cf(r, ah != 0);
 }
 
+/* INT 13h for a diskette drive of ours goes to the BIOS (formatting, copy
+ * protection, other formats than FAT): what the kernel has to write goes
+ * out first, and the controller is the BIOS's until the call returns, to
+ * fd_ret. One call at a time: a second VM's waits for the first (vm.c lets
+ * one VM into the BIOS's disk code no more than into DOS), so a call inside
+ * another's is one of the BIOS's own. */
+static struct { u16 seg, off, ip, cs; u8 fn, on; struct vm *vm; } fdcall;
+
+/* the BIOS returned: its flags and registers are the program's */
+static void fd_ret(struct regs *r)
+{
+    u32 ah = r->eax >> 8 & 0xFF;
+    r->cs = fdcall.cs;
+    r->eip = fdcall.ip;
+    fdcall.on = 0;
+    /* A disk written to is looked at again, and one that the BIOS found
+     * changed: it may have taken the change line's news */
+    fdc_back(fdcall.fn == 0x03 || (fdcall.fn >= 0x05 && fdcall.fn != 0x08 && fdcall.fn != 0x15) ||
+             (r->eflags & EFL_CF && ah != 0x01));
+}
+
+static void fd_call(struct regs *r, u32 unit, u32 fn)
+{
+    u32 st = LIN(r->ss, r->esp);
+    r->cs = old13.seg;              /* the INT frame stays */
+    r->eip = old13.off;
+    if (!(fdc_drives >> unit & 1) || fn == 0x01 || fn == 0x08 || fn == 0x15 ||
+        (fdcall.on && vm_alive(fdcall.vm) && fdc_lent()))
+        return;
+    kfs_fd_leave();
+    if (fdc_lend(unit) && fn == 0x16) {     /* "changed?", and the kernel saw it first */
+        fdc_back(0);
+        int13_ret(r, 0x06);
+        return;
+    }
+    fdcall.ip = peek16(V(st));
+    fdcall.cs = peek16(V(st + 2));
+    fdcall.fn = (u8)fn;
+    fdcall.vm = vm_cur;
+    fdcall.on = 1;
+    poke16(V(st), fdcall.off);
+    poke16(V(st + 2), fdcall.seg);
+}
+
 static void int13_hook(struct regs *r)
 {
     u32 unit = r->edx & 0xFF, fn = (r->eax >> 8) & 0xFF;
+    if (unit < FDD_MAX && kfs_on) {
+        fd_call(r, unit, fn);
+        return;
+    }
     int dev = kfs_on ? owned_unit(unit) : -1;
     const struct biosdisk *g = bios_geom(unit);
     if (dev < 0 || !g) {
@@ -507,15 +592,25 @@ static void abs_io(struct regs *r, int write)
         n = r->ecx & 0xFFFF;
         buf = LIN(r->v86_ds, r->ebx);
     }
-    if (write) {
-        abs_ret(r, 0x0300, 1);      /* write protected */
-        return;
-    }
+    int floppy = disk_is_fd(v->dev);
     if (v->none == VOL_NOMEDIA) {
         abs_ret(r, 0x8002, 1);      /* not ready */
         return;
     }
-    if (lba >= v->sectors || n > v->sectors - lba || bc_read(v->dev, v->start + lba, n, (void *)V(buf)))
+    u32 size = floppy ? (u32)disk_sectors(v->dev) : v->sectors;     /* any disk that can be read */
+    if (write && (!floppy || fdc_protected(v->dev - DISK_FD0) || vol_busy(v))) {
+        abs_ret(r, 0x0300, 1);      /* write protected */
+        return;
+    }
+    if (write) {                    /* a diskette without open files: a copier, SYS */
+        if (lba >= size || n > size - lba || bc_write(v->dev, lba, n, (void *)V(buf)) || bc_flush((int)v->dev))
+            abs_ret(r, 0x0408, 1);
+        else
+            abs_ret(r, 0, 0);
+        fdc_back(1);                /* what is on it now is looked at again */
+        return;
+    }
+    if (lba >= size || n > size - lba || bc_read(v->dev, v->start + lba, n, (void *)V(buf)))
         abs_ret(r, 0x0408, 1);      /* sector not found */
     else
         abs_ret(r, 0, 0);
@@ -537,6 +632,8 @@ static INIT void hook(u32 n, void (*fn)(struct regs *), struct hook *old)
 INIT void kfs_disk_hooks(void)
 {
     hook(0x13, int13_hook, &old13);
+    if (fdc_drives)
+        v86_callback_alloc(fd_ret, &fdcall.seg, &fdcall.off);
     hook(0x25, int25_hook, &old25);
     hook(0x26, int26_hook, &old26);
 }

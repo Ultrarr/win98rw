@@ -207,6 +207,25 @@ void vdmad_trap(int on)
     }
 }
 
+/* fdc.c: a transfer of the kernel's own on 8-bit channel ch, n bytes at
+ * phys (inside 64 KiB). A VM that is halfway through a register pair goes
+ * on where it was (only known while the ports are watched). */
+void vdmad_kernel(u32 ch, u32 phys, u32 n, int to_device)
+{
+    outb(0x0A, (u8)(4 | ch));
+    outb(0x0C, 0);
+    outb(0x0B, (u8)((to_device ? 0x48 : 0x44) | ch));   /* single transfers */
+    outb((u16)(ch * 2), (u8)phys);
+    outb((u16)(ch * 2), (u8)(phys >> 8));
+    outb(page_port[ch], (u8)(phys >> 16));
+    outb((u16)(ch * 2 + 1), (u8)(n - 1));
+    outb((u16)(ch * 2 + 1), (u8)((n - 1) >> 8));
+    if (trapped && ff[0])
+        inb((u16)(ch * 2));
+    hwmasked &= (u8)~(1u << ch);
+    outb(0x0A, (u8)ch);
+}
+
 INIT void vdmad_init(void)
 {
     for (u32 i = 0; i < NELEM(ports); i++)

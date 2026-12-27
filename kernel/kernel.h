@@ -654,6 +654,7 @@ void pcspk_client_gone(void);
 
 /* vdmad.c */
 void vdmad_init(void);
+void vdmad_kernel(u32 ch, u32 phys, u32 n, int to_device);   /* a transfer of the kernel's own */
 void vdmad_trap(int on);
 int vds_call(struct regs *r, u32 dds, u32 (*sel_base)(u16));   /* INT 4Bh AX=81xxh */
 
@@ -753,8 +754,11 @@ u8 vpicd_mask_read(u32 n, u8 hw);           /* VM reads a PIC mask register */
 u8 vpicd_mask_write(u32 n, u8 v);           /* VM writes it; returns what goes to the PIC */
 void vpicd_vm_created(struct vm *v, const struct vm *parent);
 void vpicd_kernel_line(u32 irq, int on);    /* kdrv.c takes or gives back an IRQ */
+void vpicd_kernel_borrow(u32 irq, int on);  /* fdc.c: one of the BIOS's, for a while */
 int vpicd_line_busy(u32 irq);               /* a VxD or a VM owns it */
 int ata_irq(u32 irq, int in_vm);            /* IRQ 14/15 of the kernel's disks (ata.c) */
+int fdc_irq(u32 irq, int in_vm);            /* IRQ 6 while the kernel uses the diskette controller (fdc.c) */
+int fdc_due(u32 *due);                      /* vtd.c: when fdc.c wants the clock (vtd_ms); 0 not */
 /* console.c: restarts */
 void con_settings(void);                    /* W98RW_PANICREBOOT */
 NORETURN void kernel_restart(const char *why);   /* log out, then reset */
@@ -849,6 +853,8 @@ void kio_drop_all(void);
 void kio_timer(void);
 int kio_silent(u32 dev);                            /* ata.c: a CD-ROM drive that does not answer: do not ask */
 void kio_ended(int read, int result, u32 began);   /* ata.c: a background request ended (began: vtd_ms) */
+void kio_fd_ended(int result);              /* fdc.c: a read into the slot of the diskettes ended */
+int kio_wait_fd(struct regs *r);            /* kfsw32.c: a diskette's write goes: until it ended */
 int kio_off(void);                          /* W98RW_DISKWAIT=OFF */
 int kio_fetch(void);                        /* after a probe: what is missing comes in the background (1), kio_gen changes then */
 int kio_fetched(u32 gen);                   /* it is there, perhaps after a moment's wait */
@@ -858,6 +864,7 @@ void kio_wake(void);                        /* it changes */
 struct regs *client_disarm(struct regs *r);         /* cpu.c: what a kernel fault goes back to: none, or r again */
 int kio_turn(struct regs *r);                      /* kfsw32.c: the others run between two parts of a long write */
 int kio_wait_write(struct regs *r, int spin);      /* kfsw32.c: a commit waits for the write-back's request */
+int kio_fd_holds(void);                     /* fdc.c: likewise */
 int kio_holds_writes(void);                 /* ata.c: hold the write-back's next run */
 u32 dpmi_ct_cur(u32 *prio);                 /* the running thread's number and priority */
 int dpmi_io_block(struct regs *r, u32 gen, u32 rewind, u32 eax);   /* another thread runs */

@@ -1,4 +1,4 @@
-/* VOLSWAP.EXE [/T] [D:] - what Win32 programs see, and what reaches the
+/* VOLSWAP.EXE [/T] [/W] [D:] - what Win32 programs see, and what reaches the
  * disks, when the medium of a drive for removable disks is changed or taken
  * out, on Windows 98 and win98rw (docs/cleanroom/fatfsd.md, "Removable
  * disks").
@@ -9,12 +9,15 @@
  * file behind the drive and compares both disks afterwards: nothing meant
  * for A may be on B. Both hold WHO.TXT and DATA.BIN, with other contents
  * and at other places. Without D: the first removable drive from D: on.
+ * /W waits 5 s before each change: Windows 98 writes a diskette late, and
+ * asks for the first disk again when it is gone before that.
  * No CRT. SPDX-License-Identifier: GPL-2.0-or-later */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include "../../tests/lib/guest.h"
 
 static char drv = 'D';
+static BOOL slow;
 static char buf[65536];
 
 static void __cdecl note(const char *f, ...)
@@ -40,6 +43,8 @@ static char *P(const char *rest)
 
 static void disk(const char *what)
 {
+    if (slow)
+        Sleep(5000);
     note("@DISK %s", what);
     Sleep(1500);                    /* the host does it */
 }
@@ -131,6 +136,8 @@ void __stdcall start(void)
     for (; *c; c++)
         if (*c == ':')
             d = (char)(c[-1] & 0xDF);
+        else if (*c == '/' && (c[1] & 0xDF) == 'W')
+            slow = TRUE;
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
     if (d)
         drv = d;

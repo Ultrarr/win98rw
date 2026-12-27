@@ -1052,7 +1052,7 @@ __attribute__((noinline)) EXPORT BOOL WINAPI CopyFileA(LPCSTR from, LPCSTR to, B
     u32 wait = K32_WAITS();
     HANDLE s = create_file(from, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_EXISTING, 0, wait);
     if (s == INVALID_HANDLE_VALUE) {
-        if (no_floppy_b(from))
+        if (no_floppy_b(from) || GetLastError() == ERROR_NOT_READY)
             SETERR(ERROR_ACCESS_DENIED);
         return FALSE;
     }

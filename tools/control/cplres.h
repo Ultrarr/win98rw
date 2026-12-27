@@ -243,5 +243,6 @@
 #define S_OPT_ISAPNP 1312
 #define S_OPT_FPS 1316
 #define S_OPT_PCCARD 1320
+#define S_OPT_FLOPPY 1324
 
 #endif
