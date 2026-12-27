@@ -520,6 +520,40 @@ An unchanged 86Box shows the fault.
 
 Scripts and the patch: win98helpers `templates/cloud86box/opengl/games`.
 
+### Direct3D against OpenGL in Unreal Gold
+
+27 December 2026, `main` 462a8ca (P-MMX), 86Box (Pentium MMX 200, 64 MiB,
+no sound), the cards' own Windows 98 drivers, 640×480×16, full screen, the
+renderers' settings as the game sets them. The scene is `Vortex2` after its
+opening fall, without a key touched, with `timedemo 1` for 20 seconds. Frames
+a second, the mean of four such runs in two starts:
+
+| Card | Direct3D, win98rw | OpenGL, win98rw | Direct3D against OpenGL | Direct3D, SE | OpenGL, SE | Direct3D against OpenGL |
+|---|---:|---:|---:|---:|---:|---:|
+| Voodoo 3 | 25.5 | 10.1 | 2.5 times as fast | 29.1 | 10.9 | 2.7 times |
+| Rage Pro | 16.2 | 10.6 | 1.5 times | 16.9 | 9.6 | 1.8 times |
+| Rage 128 | 22.0 | 17.0 | 1.3 times | 22.4 | 16.9 | 1.3 times |
+| Savage4 | 26.4 | 27.1 | 3 % slower | 29.2 | 26.9 | 9 % faster |
+
+The runs of one row lie within 1.5 %, on the Rage 128 within 6 %. The view is the
+same everywhere; the picture is darker with OpenGL on all four cards, on SE too.
+
+- Direct3D is 10 % slower than on SE on the Savage4 and 12 % on the Voodoo 3.
+  There the processor sets the pace, and the difference is in the runtime:
+  `D3DIM.DLL` and `DDRAW.DLL` take 1.2 and 1.4 million clocks of a frame,
+  SE's 0.4 and 0.55, out of about 7.7. The game and the drivers cost nearly the same on both.
+- OpenGL on the Voodoo 3 is 7 % slower than on SE. Most of the difference is
+  in 3dfx's own `3DFXOGL.DLL`, 3.8 million clocks against 3.2; why is not known.
+- 86Box draws for the Rage 128 and the Voodoo 3 in threads of the host, so
+  these are speeds of the emulator, not of real cards. Each machine ran alone, the others
+  stopped. With four at once Direct3D on the Rage 128 fell from 22 to 11 to 13.
+  This is probably why the [table above](#half-life-and-unreal-gold-with-opengl)
+  has lower figures for these two cards.
+
+Half-Life has both renderers too, but was not compared: it asks for the CD key of its box.
+
+Scripts: win98helpers `templates/cloud86box/opengl/games/d3d-gl`.
+
 ### 3DMark on the Rage Pro PCI
 
 26 December 2026 (SE: the 25th), the machine of the section above with 8 MB on the card, BASE,

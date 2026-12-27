@@ -183,6 +183,9 @@ OpenGL (26 December 2026):
   [solid characters](../cleanroom/opengl.md#outlines).
 - Done (#864): [OpenGL in software](../cleanroom/opengl-software.md) for cards without
   such a driver, with [Quake II](../GAMES.md#quake-ii-with-opengl).
+- Measured: [Direct3D against OpenGL](../GAMES.md#direct3d-against-opengl-in-unreal-gold) in Unreal Gold on four cards.
+  Open: the same in Half-Life (needs the CD key of its box), and what Direct3D's runtime
+  costs a frame on the Savage4 and Voodoo 3, about 0.8 million clocks more than on SE.
 - Left: more games.
 
 After [laptop validation](hardware.md#j-laptop-preparation), compare
