@@ -280,6 +280,9 @@ $(B)/ttf/LSANS.TTF: scripts/ttfonts.sh
 # a DOS window opened and closed eleven times, with free memory after each
 # close (make test-dosloop: the 486 with 8 MiB)
 $(eval $(call window,DOSCYCLE,tests/doscycle.c))
+# DOS programs a console program starts
+$(eval $(call console,CONDOS,tests/condos.c))
+$(eval $(call dosbin,CONDKID.COM,tests/condkid.asm))
 # the GDI objects of a program that ended without deleting them
 $(eval $(call window,GDIEND,tests/gdiend.c,,comctl32 shell32))
 # paging to the swap file (kernel/swap.c, docs/SWAP.md)

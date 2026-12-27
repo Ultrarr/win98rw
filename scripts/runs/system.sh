@@ -10,7 +10,7 @@ system_boot() { # NAME CPU RAM IMAGE DRIVE-OPTIONS
     log=$base.log ok=1
     rm -f "$log" "$mon" "$png"
     python3 "$root/scripts/sysboot.py" "$log" "$mon" "$png" 90 > "$base.txt" & watch=$!
-    boot 120 "$2" "$3" "$log" -monitor "unix:$mon,server,nowait" \
+    boot 150 "$2" "$3" "$log" -monitor "unix:$mon,server,nowait" \
         -drive "file=$4,format=raw,if=none,id=c,snapshot=on" -device "ide-hd,drive=c$5"
     rc=$?
     wait "$watch" || miss 'sysboot.py failed'

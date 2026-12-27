@@ -33,6 +33,7 @@ static struct sb {
 static int active;                  /* the screen buffer on screen */
 static int text_ok;                 /* the VM is in a text mode */
 static int retake;                  /* the GUI has left the display */
+static int gui_on;                  /* the GUI has the display */
 static u32 vid_base;
 static u16 vid_w, vid_h;
 static u8 vid_page, char_h;
@@ -603,6 +604,7 @@ HANDLE con_std(u32 i)
 void con_display(int gui)
 {
     struct sb *b = &sbs[active];
+    gui_on = gui;
     retake = !gui;
     if (!gui)
         return;
@@ -610,6 +612,53 @@ void con_display(int gui)
     if (b->onscreen) {
         b->mem = NULL;                  /* sb_get makes one when it is needed */
         b->onscreen = 0;
+    }
+}
+
+int con_desktop(void) { return gui_on; }
+
+/* A DOS program goes on in the console, as in Windows 98, where both run
+ * in the console's DOS machine: its own machine (dosstd.c) starts with the
+ * console's text and cursor. */
+int con_lend(u16 *cells, u32 *cx, u32 *cy)
+{
+    struct sb *b = sb_get(active);
+    if (!b || b->onscreen || b->w != 80 || b->h != 25)
+        return 0;
+    memcpy(cells, b->mem, 80 * 25 * 2);
+    *cx = (u32)b->cpos.X;
+    *cy = (u32)b->cpos.Y;
+    return 1;
+}
+
+/* It ended with these cells. They are the console's again; if others
+ * wrote to it meanwhile, what the program left in its rows goes after
+ * that. was: what con_lend gave */
+void con_return(const u16 *was, u32 wx, u32 wy, const u16 *cells, u32 cx, u32 cy)
+{
+    struct sb *b = sb_get(active);
+    if (!b || b->onscreen || b->w != 80 || b->h != 25)
+        return;
+    if (cx > 79) cx = 79;
+    if (cy > 24) cy = 24;
+    if (b->cpos.X == (SHORT)wx && b->cpos.Y == (SHORT)wy && !memcmp(b->mem, was, 80 * 25 * 2)) {
+        memcpy(b->mem, cells, 80 * 25 * 2);
+        b->cpos.X = (SHORT)cx;
+        b->cpos.Y = (SHORT)cy;
+        return;
+    }
+    for (u32 y = wy <= cy ? wy : 0; y <= cy; y++) {
+        u32 n = 80;
+        while (n && (u8)cells[y * 80 + n - 1] == ' ')
+            n--;
+        if (y == cy && !n)
+            break;
+        if (b->cpos.X)
+            newline(b);
+        for (u32 x = 0; x < n; x++) {
+            b->mem[(u32)b->cpos.Y * 80 + x] = cells[y * 80 + x];
+        }
+        newline(b);
     }
 }
 

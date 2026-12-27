@@ -139,6 +139,7 @@ static int xl_part(struct regs *r)
         return 0;
     SET16(r->ecx, n);
     SET16(r->edx, 0);
+    dstd_int21_entry(r);            /* as reflect21 */
     return 1;
 }
 
@@ -343,6 +344,8 @@ int xl_call(struct regs *r, int stub)
         lfn_int21_entry(r);         /* as reflect21 */
     else if (op == X_EXEC)
         winx_int21_entry(r);
+    else
+        dstd_int21_entry(r);
     return 1;
 }
 

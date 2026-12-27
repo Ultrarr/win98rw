@@ -30,6 +30,7 @@
 #include "../common/vendor/files.h"
 #include "../common/vendor/platform.h"
 #include "../common/vendor/msgsrv.h"
+#include "../common/vendor/dosstd.h"
 #include "../common/vendor/process.h"
 #include "../common/vendor/serial.h"
 
@@ -473,6 +474,8 @@ static inline __attribute__((always_inline)) void vendor_dispatch(struct regs *r
         gart_vendor_call(r, (int)H->cur_as);
     else if (r->eax >= W98RW_MSGSRV_REGISTER && r->eax < W98RW_MSGSRV_LIMIT)
         appy_vendor_call(r, H->ct_cur);
+    else if (r->eax >= W98RW_DOSSTD_ATTACH && r->eax < W98RW_DOSSTD_LIMIT)
+        dstd_vendor_call(r);
     else if (r->eax == W98RW_SUBST)
         subst_vendor_call(r);
     else if (r->eax == W98RW_FS_RANGE)
