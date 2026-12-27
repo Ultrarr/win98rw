@@ -342,8 +342,8 @@ on the 486 had become slower again and more memory was in use. This is what
 came back ([#827](https://github.com/Ultrarr/win98rw/pull/827)). Unrounded:
 [`base-20261225-486.json`](bench/base-20261225-486.json),
 [`base-20261225-pmmx.json`](bench/base-20261225-pmmx.json) and
-[`base-20261225-p2.json`](bench/base-20261225-p2.json). Compare later builds
-with these. "Before" is `main` at `194c1f8` (full CI run 51783007515),
+[`base-20261225-p2.json`](bench/base-20261225-p2.json). There is a
+[newer one](#against-the-reference-27-december-2026). "Before" is `main` at `194c1f8` (full CI run 51783007515),
 "now" the same with the change (run 51789720006), both on QEMU 11.1.0 with the
 pinned tools.
 
@@ -439,6 +439,79 @@ page it is on. Write the lists anew when much code of these DLLs is new, with
 the 486 build and what `qprof.sh` needs:
 
     CPU=486 B=build scripts/codeorder.sh
+
+### Against the reference, 27 December 2026
+
+About fifty changes after the [reference of the 25th](#saved-reference-of-25-december-2026).
+In the CI bench of `main` (run 52074305104) no row was more than 5 % worse; W98BENCH, which looks at more, found four
+mistakes, corrected here ([#883](https://github.com/Ultrarr/win98rw/pull/883)). Unrounded:
+[`base-20261227-486.json`](bench/base-20261227-486.json),
+[`base-20261227-pmmx.json`](bench/base-20261227-pmmx.json) and
+[`base-20261227-p2.json`](bench/base-20261227-p2.json). Compare later builds with these.
+"Before" is the reference, "now" full CI run 52080814563 (`dd772d1`).
+
+| Metric, 25 December → now | 486-20m | pentium-32m | pentium3-64m |
+|---|---:|---:|---:|
+| Boot to desktop (power-on to StartUp) | 2,874 → 2,817 ms (-2 %) | 2,240 → 2,223 ms (-1 %) | 2,029 → 2,025 ms (-0 %) |
+| Memory used at the desktop | 5,036 → 4,672 KB (-7 %) | 5,416 → 5,072 KB (-6 %) | 5,712 → 5,448 KB (-5 %) |
+| CPU taken by the idle system | 0.56 → 0.53 % (-0.03 pp) | 0.33 → 0.30 % (-0.03 pp) | 0.28 → 0.27 % (-0.02 pp) |
+| Start and exit of a Win32 program | 5.20 → 4.97 ms (-4 %) | 1.33 → 1.26 ms (-5 %) | 0.33 → 0.31 ms (-5 %) |
+| Start of a program that opens a window | 9.37 → 10.17 ms (+9 %) | 2.65 → 2.59 ms (-2 %) | 0.65 → 0.64 ms (-2 %) |
+| Start of FM.EXE until it is ready for input | 47.8 → 46.7 ms (-2 %) | 12.0 → 11.6 ms (-3 %) | 3.0 → 2.9 ms (-3 %) |
+| Create, paint and close a window | 3.13 → 3.21 ms (+3 %) | 0.80 → 0.81 ms (+2 %) | 0.20 → 0.20 ms (+2 %) |
+| PostMessage + GetMessage round trip | 32.2 → 31.2 µs (-3 %) | 7.9 → 7.7 µs (-3 %) | 1.9 → 1.9 µs (+0 %) |
+| SendMessage to the shell (another process) | 85.6 → 79.7 µs (-7 %) | 21.5 → 19.3 µs (-10 %) | 5.3 → 4.7 µs (-11 %) |
+| Open and close a file by name | 344 → 240 µs (-30 %) | 87 → 61 µs (-30 %) | 22 → 15 µs (-31 %) |
+| List a folder of 32 files (FindFirstFile/FindNextFile) | 2,873 → 2,493 µs (-13 %) | 713 → 619 µs (-13 %) | 174 → 152 µs (-13 %) |
+| Create, write 1 KB, close and delete a file | 903 → 774 µs (-14 %) | 232 → 198 µs (-15 %) | 57 → 48 µs (-15 %) |
+| Write 256 KB to a new file | 9.87 → 8.76 ms (-11 %) | 2.54 → 2.27 ms (-11 %) | 0.62 → 0.56 ms (-10 %) |
+| Read 256 KB from a file | 8.02 → 6.64 ms (-17 %) | 2.10 → 1.76 ms (-16 %) | 0.52 → 0.43 ms (-16 %) |
+| System Win32 DLLs in memory | 1,676 → 1,692 KB (+1 %) | 1,652 → 1,668 KB (+1 %) | 1,648 → 1,664 KB (+1 %) |
+| Kernel image | 773 → 631 KB (-18 %) | 741 → 621 KB (-16 %) | 757 → 622 KB (-18 %) |
+
+W98BENCH ([below](#on-a-real-laptop)) in the bench machines with QEMU 8.2 and GCC 13, `system.img`
+of `1a560ec` (25 December), of `main` at `57d8d77` and with the corrections, next to Windows 98 SE. The rows
+that moved by more than 5 %, and what stays behind SE:
+
+| 25 December → `main` → now, SE | 486, 20 MB | Pentium MMX, 32 MB | Pentium III, 64 MB |
+|---|---:|---:|---:|
+| `mem.heap`: 100 small blocks made and freed, us | 2,130 → 2,976 → 2,273, SE 1,965 | 531 → 741 → 566, SE 489 | 133 → 188 → 143, SE 122 |
+| `msg.send`: SendMessage to the shell, us | 90 → 84 or 394 to 500 → 84, SE 322 | 23.0 → 25.6 → 20.7, SE 79.8 | 5.7 → 6.5 → 5.0, SE 19.9 |
+| `win.form`: a window with controls, ms | 38.9 → 40.8 → 39.5, SE 41.2 | 9.6 → 10.0 → 9.8, SE 10.4 | 2.45 → 2.51 → 2.47, SE 2.29 |
+| `file.open`, us | 410 → 313 → 312, SE 514 | 105 → 79 → 79, SE 128 | 25.5 → 19.4 → 19.4, SE 31.9 |
+| `file.list`, ms | 2.95 → 2.52 → 2.52, SE 4.30 | 0.73 → 0.63 → 0.63, SE 1.07 | 0.18 → 0.15 → 0.15, SE 0.26 |
+| `thr.switch`: another thread woken and back, us | 135 → 131 → 132, SE 117 | 34.6 → 33.3 → 33.3, SE 29.2 | 8.5 → 8.3 → 8.3, SE 7.3 |
+| `gdi.bitmap`, ms | 0.75 → 0.75 → 0.75, SE 0.59 | 0.18 → 0.18 → 0.18, SE 0.14 | 0.04 → 0.04 → 0.04, SE 0.03 |
+
+What was wrong, and what it cost:
+
+- **Small blocks** (`mem.heap`, [#858](https://github.com/Ultrarr/win98rw/pull/858)). The
+  [tables of large heaps](#many-blocks-in-a-heap) made every HeapAlloc and HeapFree dearer. HeapFree looked up its arena
+  twice, and after a block was cut from a free one, the next search began at the block now in use. 7 % remain: the
+  price of the tables, with which 3000 blocks in use take a third of the time (100 pairs: 17.7 → 5.7 ms on the 486).
+- **Messages to another process** (`msg.send`, [#838](https://github.com/Ultrarr/win98rw/pull/838)). In about half of the
+  boots a SendMessage took 400 to 500 us on the 486 instead of 84. A switch between processes carries the page tables in use
+  from a list; the list had room for 31 (128 MiB of addresses), and a process with more made each switch search all 700. Now it has room
+  for 575. A program that freed blocks in another order than it took them also moved up in its addresses with every round
+  and left an empty page table each 4 MiB; now it takes them again. Four boots of four: 83 to 85 us.
+- **The clock** (`cpu.system` of 100 %, `disk.left` of 0 %, [#846](https://github.com/Ultrarr/win98rw/pull/846)). While two
+  threads want the processor the timer gets a new period every few ms. A program that read the clock in the microseconds
+  between the end of such a period and its interrupt got a time up to 5 ms old, once: QueryPerformanceCounter did not
+  move between two readings 0.4 ms apart. KERNEL32 now lets the interrupt in and looks again. Seen with a program that compares the counter with
+  the time stamp counter every 0.4 ms, next to one that reads a file: 1 to 5 such readings in 12 s, now none in three runs.
+- **Program starts** (#846). Each 5 ms step that found a program in the loader searched 1.5 KB of its
+  stack for a place to stop it (`ret_arm`), 6100 instructions, now 3100. The median of 24 starts on the 486: 5.36 ms on the 25th,
+  5.54 on `main`, 5.29 now. The rows above are the best of 3 starts and jump by up to 10 % since the timer
+  has these steps: judge a change of a start by many. So the 10.17 ms of the program with a window is chance: `main` had 8.65 in its
+  run, and the median of 24 is 10.70 ms on the 25th and 9.6 now.
+- **Rows that only look worse.** The drive's rows go by the host's disk and vary by half from run to run; the Pentium builds read
+  up to 15 % slower in them. A program that does nothing but write, read and seek in 36 MB, six rounds on the P-MMX build: writing 1.28 → 1.05 s, reading 0.67 → 0.65 s,
+  seeking 19.8 → 18.8 ms. Next to a busy program (`disk.with`) both builds read 31 MB/s once the file before is written
+  back, and leave it 48 % of the processor. On the 486 the busy program keeps 47 % instead of 65 (`disk.left`), and the other one reads twice as much. `cpu.system` on the Pentium MMX (0.20 → 0.35 %) moved by one count of the timer in a piece of 0.4 ms.
+- **Memory**: 28 KB of the memory in use came with StartUp ([#876](https://github.com/Ultrarr/win98rw/pull/876)); there is still less in use than on the 25th.
+
+Behind SE and open: waking a thread (12 to 14 %), the sorted list (up to 7 %), a bitmap copied to the
+screen (27 %), small blocks (16 %). DirectDraw is level with SE or ahead.
 
 ### A smaller and faster kernel
 
@@ -6096,7 +6169,7 @@ Game 2 still varies by a few percent with what ran before it: started first, its
 - **Cost.** An arena's header takes 6 bytes more for each part, 800 bytes in the usual 1 MiB. With few blocks,
   [WNDGAP](testing/win32.md#pauses-in-window-operations) (486 with 20 MiB, `-icount shift=5`) takes 0.5% longer in the sum of its
   43 operations, 7787 ms (7752). Those that do little else than allocate take a few ms more: 1000 strings into a list 363 ms (357),
-  100 controls 78 (74), `kids-loop-200` 75 (69).
+  100 controls 78 (74), `kids-loop-200` 75 (69). Small blocks alone took 40 % longer, [now 7 %](#against-the-reference-27-december-2026).
 - **Tests.** `test-kernel32` on the 486 and the Pentium MMX build, and with `K32_HEAPCHECK`. W32TEST 156 also checks the order.
 
 ### DrawText black text
