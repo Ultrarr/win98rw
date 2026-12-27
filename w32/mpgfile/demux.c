@@ -1,7 +1,8 @@
 /* MPEG-1 system streams (ISO/IEC 11172-1): packs and packets, split into
  * the first video and the first audio stream. A file that starts with a
- * video sequence header is a video elementary stream; one that starts
- * with a Layer II frame header, an audio elementary stream. The streams
+ * video sequence header is a video elementary stream; one with two audio
+ * frames in a row near its start, after an ID3v2 tag if it has one, an
+ * audio elementary stream. The streams
  * are kept as lists of the runs of their bytes in the file, so nothing
  * but the index is held in memory.
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -155,6 +156,25 @@ static int system_stream(struct mfile *f, struct rd *r)
     return f->ves.size || f->aes.size;
 }
 
+/* where the audio frames of an elementary stream start; the end of the
+ * file if it is none */
+static u32 audio_start(struct rd *r)
+{
+    u32 at = 0;
+    if ((be32_at(r, 0) >> 8) == ('I' << 16 | 'D' << 8 | '3')) {  /* the tag: 10 bytes, a size of 7 bits a byte, a footer */
+        u32 n = be32_at(r, 6);
+        at = 10 + ((n & 0x7F) | (n >> 1 & 0x3F80) | (n >> 2 & 0x1FC000) | (n >> 3 & 0xFE00000));
+        if (byte_at(r, 5) & 0x10)
+            at += 10;
+    }
+    for (u32 end = at + 65536; at < end && at + 4 <= r->f->fsize; at++) {
+        struct mpa_hdr a, b;
+        if (mpa_header(be32_at(r, at), &a) && a.size && mpa_header(be32_at(r, at + (u32)a.size), &b) && mpa_alike(&a, &b))
+            return at;
+    }
+    return r->f->fsize;
+}
+
 int demux_open(struct mfile *f)
 {
     struct rd *r = mem_alloc(sizeof *r);
@@ -164,11 +184,12 @@ int demux_open(struct mfile *f)
     int ok = 0;
     u32 c = be32_at(r, 0);
     if (c == 0x000001BA) {
-        ok = system_stream(f, r);
+        ok = f->system = system_stream(f, r);
     } else if (c == 0x000001B3) {
         ok = add_piece(&f->ves, 0, f->fsize);
-    } else if ((c >> 21) == 0x7FF && ((c >> 17) & 3) == 2) {     /* sync, Layer II */
-        ok = add_piece(&f->aes, 0, f->fsize);
+    } else {
+        u32 at = audio_start(r);
+        ok = at < f->fsize && add_piece(&f->aes, at, f->fsize - at);
     }
     mem_free(r);
     return ok;

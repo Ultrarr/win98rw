@@ -64,6 +64,7 @@ struct astream {
     u32 n, cap;
     u32 *first;                 /* fixed-size samples: first sample of each chunk */
     u32 samples;                /* samples in all chunks */
+    u32 tail;                   /* a WAV file: bytes after the last whole one */
     struct palchange *pc;
     u32 npc, cappc;
 };

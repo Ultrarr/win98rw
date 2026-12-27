@@ -171,14 +171,16 @@ cp "$b/TTTEST.EXE" "$b/W98TTF.DLL" "$b/ttf/LSANS.TTF" "$b/ttf/LSANSB.TTF" "$b/tt
 mkdir -p "$set/FS"
 cp "$b/FSTEST.EXE" "$b/FSLOCK.COM" "$set/FS/"
 # C:\VIDEO: Video for Windows (MSVFW32, AVIFIL32, MSACM32, MCIAVI32, MPGFILE,
-# AVITEST and its AVI and MPEG files) and DirectShow (QUARTZ, AMSTREAM,
+# AVITEST and its AVI, MPEG and MP3 files) and DirectShow (QUARTZ, AMSTREAM,
 # QZTEST): AVITEST works in its own directory, and WINMM finds MCIAVI32.DLL
 # in the program's directory
 mkdir -p "$set/VIDEO"
 cp "$b/MSVFW32.DLL" "$b/AVIFIL32.DLL" "$b/MSACM32.DLL" "$b/MCIAVI32.DLL" "$b/AVITEST.EXE" \
     "$b/QUARTZ.DLL" "$b/AMSTREAM.DLL" "$b/QZTEST.EXE" "$b/MPGFILE.DLL" \
     "$root/tests/video/CVID.AVI" "$root/tests/video/MSVC.AVI" "$root/tests/video/RLE.AVI" "$root/tests/video/IV32.AVI" \
-    "$root/tests/video/MPEG1.MPG" "$root/tests/video/MPEG1.REF" "$set/VIDEO/"
+    "$root/tests/video/MPEG1.MPG" "$root/tests/video/MPEG1.REF" \
+    "$root/tests/video/JOINT.MP3" "$root/tests/video/JOINT.REF" "$root/tests/video/LOW.MP3" "$root/tests/video/LOW.REF" \
+    "$root/tests/video/MP3.WAV" "$root/tests/video/MP3.REF" "$set/VIDEO/"
 stage_pack
 # C:\W4G: a DOS/4GW program (Open Watcom's WMAKE.EXE with DOS4GW.EXE,
 # scripts/dos4gw.sh) for DOSPRMPT /T: W4GTEST.BAT runs a makefile in a DOS

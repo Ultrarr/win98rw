@@ -178,12 +178,14 @@ static void decode(struct avi *a, LONG k, int draw_it)
 /* make frame k the current one */
 void show_frame(struct avi *a, LONG k, int draw_it)
 {
-    if (!a->vs)
-        return;
     if (k >= a->frames)
         k = a->frames - 1;
     if (k < 0)
         k = 0;
+    if (!a->vs) {
+        a->pos = k;
+        return;
+    }
     EnterCriticalSection(&a->cs);
     if (k != a->decoded) {
         LONG key = AVIStreamFindSample(a->vs, a->first + k, FIND_KEY | FIND_PREV) - a->first, i;
@@ -212,6 +214,7 @@ struct snd {
     WAVEFORMATEX *fmt;
     LONG at, end;                       /* stream samples: the next to read, the end */
     LONG chunk;                         /* samples a buffer */
+    DWORD unit;                         /* bytes a sample, 0: they differ */
     u32 base_ms;                        /* the time of the first sample played */
     u8 *src;
     LONG src_size;
@@ -281,10 +284,13 @@ static int snd_open(struct avi *a, struct snd *s, u32 from_ms, u32 to_ms)
     LONG stop = AVIStreamTimeToSample(a->as, (LONG)to_ms) + 1;    /* the sound of the frames played */
     if (stop > s->at && stop < s->end)
         s->end = stop;
+    if (!a->vs && a->to == a->frames - 1)
+        s->end = 0x7FFFFFFF;            /* a file of sound: all there is, its length may be a guess (MPGFILE) */
     s->base_ms = (u32)AVIStreamSampleToTime(a->as, s->at);
     s->chunk = (LONG)(si.dwRate / si.dwScale / 4);         /* a quarter of a second */
     if (s->chunk < 1)
         s->chunk = 1;
+    s->unit = si.dwSampleSize;
     LONG bytes;
     AVIStreamRead(a->as, s->at, s->chunk, NULL, 0, &bytes, NULL);
     s->src_size = bytes > 0 ? bytes : s->chunk * (LONG)(si.dwSampleSize ? si.dwSampleSize : 1);
@@ -344,6 +350,9 @@ static int snd_feed(struct snd *s, PAVISTREAM as)
             if (acmStreamConvert(s->acm, &s->ah[i], ACM_STREAMCONVERTF_BLOCKALIGN | (s->at >= s->end ? ACM_STREAMCONVERTF_END : 0)))
                 continue;
             len = s->ah[i].cbDstLengthUsed;
+            /* what there was no room for is read again */
+            if (s->ah[i].cbSrcLengthUsed && s->ah[i].cbSrcLengthUsed < (DWORD)bytes && s->unit)
+                s->at -= (LONG)(((DWORD)bytes - s->ah[i].cbSrcLengthUsed) / s->unit);
         }
         if (!len)
             continue;
@@ -413,7 +422,7 @@ DWORD play_run(struct avi *a)
         full_open(a);
     a->skipped = 0;
 again:
-    if (a->video_on)
+    if (a->vs && a->video_on)
         show_frame(a, a->from, 1);
     else
         a->pos = a->from, a->decoded = -1;  /* sound only: no frames decoded */
@@ -462,8 +471,10 @@ again:
             now = sound ? last_ms + (GetTickCount() - last_tick) : start_ms + (GetTickCount() - t0);
         }
         LONG k = ms_to_frame(a, now);
+        if (!a->vs && sound)            /* the end of a file of sound is that of its sound */
+            k = !playing ? a->to + 1 : k < a->to ? k : a->to;
         if (k > a->to) {
-            if (a->pos < a->to && a->video_on)
+            if (a->pos < a->to && a->vs && a->video_on)
                 show_frame(a, a->to, 1);
             else if (a->pos < a->to)
                 a->pos = a->to;
@@ -480,7 +491,10 @@ again:
             }
             break;
         }
-        if (k > a->pos && !a->video_on) {
+        if (!a->vs) {
+            a->pos = k;
+            rest(a, 15);                /* for whoever asks for the position */
+        } else if (k > a->pos && !a->video_on) {
             a->pos = k;
         } else if (k > a->pos) {
             EnterCriticalSection(&a->cs);

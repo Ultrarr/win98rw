@@ -14,6 +14,11 @@
 #             30 frames at 29.97 fps, three B pictures in a row, Layer II
 #             44100 Hz stereo, 440 Hz
 #   TONE.MP2  a Layer II elementary stream, 48000 Hz stereo, 1000 Hz
+#   JOINT.MP3 Layer III, 44100 Hz joint stereo at 96 kbit/s: a tone that
+#             goes up on one side, a click ten times a second (short
+#             blocks) on both; an ID3v2 tag before it
+#   LOW.MP3   Layer III, 11025 Hz mono at 16 kbit/s (MPEG 2.5), the same
+#   MP3.WAV   Layer III in a WAV file, 22050 Hz mono at 32 kbit/s
 #   IV32.AVI  Intel Indeo 3, made by scripts/mkiv32.py (FFmpeg has no
 #             encoder for it), with its checksums in iv32.h
 # FFmpeg's own decoders give the expected frames: Cinepak as 24-bit BGR,
@@ -24,7 +29,7 @@
 # ADPCM and 8-bit PCM; for IMA ADPCM the decoder below, which follows the
 # IMA / Microsoft description (the step added up from its bits; FFmpeg
 # multiplies, (2d+1)*step/8, and differs by a few steps).
-# For the MPEG-1 files, <name>.REF holds what FFmpeg decodes, cut down:
+# For the MPEG files, <name>.REF holds what FFmpeg decodes, cut down:
 # the average R, G, B of every 8 x 8 block of every frame (BT.601 YCbCr to
 # RGB as MPGFILE converts) and every 16th 16-bit sample of the sound. The
 # decoders may round differently (the IDCT, the synthesis filter), so the
@@ -45,6 +50,12 @@ ff -f lavfi -i testsrc=size=160x120:rate=25:duration=1 -f lavfi -i "sine=frequen
 ff -f lavfi -i testsrc=size=200x90:rate=30000/1001:duration=1 -f lavfi -i "sine=frequency=440:sample_rate=44100:duration=1" \
     -c:v mpeg1video -b:v 2M -g 12 -bf 3 -c:a mp2 -b:a 192k -ac 2 -f mpeg "$out/STEREO.MPG"
 ff -f lavfi -i "sine=frequency=1000:sample_rate=48000:duration=0.3" -c:a mp2 -b:a 128k -ac 2 "$out/TONE.MP2"
+sweep='0.3*sin(2*PI*(300+2000*t)*t)'
+click='if(lt(mod(t,0.1),0.004),0.5*sin(2*PI*3000*t),0)'
+mp3() { ff -f lavfi -i "aevalsrc='$1':s=$2:d=1" -c:a libmp3lame -b:a "$3" -write_xing 0 -metadata title=win98rw "${@:4}"; }
+mp3 "$sweep+$click|0.2*sin(2*PI*700*t)+$click" 44100 96k -joint_stereo 1 "$out/JOINT.MP3"
+mp3 "$sweep+$click" 11025 16k "$out/LOW.MP3"
+mp3 "$sweep+$click" 22050 32k "$out/MP3.WAV"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 ff -i "$out/CVID.AVI" -map 0:v -fps_mode passthrough -vf vflip -f rawvideo -pix_fmt bgr24 "$tmp/cvid.raw"
@@ -109,11 +120,11 @@ for name, raw, w, h, bpp in (('CVID.AVI', 'cvid', 160, 120, 24), ('MSVC.AVI', 'm
 lines.append('};')
 open(f'{out}/frames.h', 'w').write('\n'.join(lines) + '\n')
 PY
-for v in MPEG1.MPG STEREO.MPG TONE.MP2; do
-    if [[ $v != *.MP2 ]]; then
+for v in MPEG1.MPG STEREO.MPG TONE.MP2 JOINT.MP3 LOW.MP3 MP3.WAV; do
+    if [[ $v == *.MPG ]]; then
         ff -i "$out/$v" -map 0:v -fps_mode passthrough -f rawvideo -pix_fmt yuv420p "$tmp/$v.yuv"
     fi
-    ff -i "$out/$v" -map 0:a -f s16le -c:a pcm_s16le "$tmp/$v.pcm"
+    ff -flags2 +skip_manual -i "$out/$v" -map 0:a -f s16le -c:a pcm_s16le "$tmp/$v.pcm"
 done
 python3 - "$out" "$tmp" <<'PY'
 # <name>.REF: "MREF", then u32 width, height, frames, channels, samples (per
@@ -123,10 +134,10 @@ python3 - "$out" "$tmp" <<'PY'
 import struct, subprocess, sys
 out, tmp = sys.argv[1], sys.argv[2]
 def clip(v): return 0 if v < 0 else 255 if v > 255 else v
-for name in ('MPEG1.MPG', 'STEREO.MPG', 'TONE.MP2'):
+for name in ('MPEG1.MPG', 'STEREO.MPG', 'TONE.MP2', 'JOINT.MP3', 'LOW.MP3', 'MP3.WAV'):
     w = h = n = 0
     blocks = b''
-    if not name.endswith('.MP2'):
+    if name.endswith('.MPG'):
         w, h = map(int, subprocess.check_output(['ffprobe', '-v', 'error', '-select_streams', 'v', '-show_entries', 'stream=width,height',
                                                  '-of', 'csv=p=0', f'{out}/{name}']).decode().split(',')[:2])
         yuv = open(f'{tmp}/{name}.yuv', 'rb').read()

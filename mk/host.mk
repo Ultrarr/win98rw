@@ -60,8 +60,8 @@ $(eval $(call hosttest_bin,dxttest,tests/host/dxttest.c w32/ddraw/dxt.c,,w32/ddr
 $(eval $(call hosttest_bin,frtest,tests/host/frtest.c w32/lib/framerate.c,,w32/lib/framerate.h))
 # MPGFILE's MPEG-1 decoders against FFmpeg's decoding of the test files
 # (with the MMX code of the P-MMX and P2 builds, and without as on the 486)
-MPGTEST := tests/host/mpgtest.c $(addprefix w32/mpgfile/,video.c audio.c demux.c)
-MPGTESTH := $(wildcard w32/mpgfile/*.h) w32/lib/yuvrgb.h tests/host/mpghost.h
+MPGTEST := tests/host/mpgtest.c $(addprefix w32/mpgfile/,video.c audio.c demux.c) w32/lib/mpa.c
+MPGTESTH := $(wildcard w32/mpgfile/*.h w32/lib/mpa*.h) w32/lib/yuvrgb.h tests/host/mpghost.h
 $(eval $(call hosttest_bin,mpgtest,$(MPGTEST),-DMPG_HOST,$(MPGTESTH),-lm))
 $(eval $(call hosttest_bin,mpgtest486,$(MPGTEST),-DMPG_HOST -U__MMX__,$(MPGTESTH),-lm))
 $(foreach t,walktest pix16test pix24test,$(eval $(call hosttest32,$t)))
