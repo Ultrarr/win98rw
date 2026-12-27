@@ -80,6 +80,7 @@ static int target_ok(LPDDRAWI_DDRAWSURFACE_LCL l, int ver)
 static void find_zbuffer(struct device *d)
 {
     d->zb = NULL;
+    d->same = 0;
     d->zbuf = NULL;
     IDirectDrawSurface7 *s7, *z = NULL;
     if (FAILED(IUnknown_QueryInterface(d->target, &IID_IDirectDrawSurface7, (void **)&s7)))
@@ -452,7 +453,7 @@ static HRESULT WINAPI d_EndScene(void *This)
     struct device *d = DEV(This);
     if (!d->in_scene)
         return D3DERR_SCENE_NOT_IN_SCENE;
-    d->in_scene = 0;
+    d->in_scene = d->same = 0;
     /* a DirectX 7 driver gets the end of the scene with the last draws */
     HRESULT hr = d->drv->native ? D3D_OK : pipe_flush(d, NULL, 0, 0);
     if (d->drv->display) {

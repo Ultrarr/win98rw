@@ -356,12 +356,27 @@ struct mirror {
 static struct mirror *mirrors;
 static DWORD tick;                      /* counts the draw calls */
 static int orphans;                     /* hal_ddraw_gone left some for sweep */
-static DWORD round;                     /* counts what makes a struct found out of date, but for dd_changes */
+DWORD hal_round;                        /* counts what makes a struct found out of date, but for dd_changes */
 
 /* what a draw call gets for a program's texture, by its handle, while
- * no texture changes: a scene draws the same ones again and again */
+ * found_changes and round stand still: a scene draws the same ones again
+ * and again */
 static struct found { DWORD changes, round, h; struct mirror *copy; } *found;
 static DWORD nfound;
+
+/* New pixels matter only to a copy. The driver draws from the program's
+ * own texture in video memory whatever is in it: games put new light maps
+ * there between two draw calls, a hundred times a frame (Unreal). */
+static inline DWORD found_changes(const struct mirror *copy)
+{
+    return copy ? dd_changes->textures : dd_changes->moved;
+}
+
+static inline int still(const struct found *f)
+{
+    return f->h && f->changes == found_changes(f->copy) && f->round == hal_round;
+}
+
 static void forget(DWORD h)
 {
     if (h && h <= nfound)
@@ -578,9 +593,9 @@ static int same_key(LPDDRAWI_DDRAWSURFACE_LCL a, LPDDRAWI_DDRAWSURFACE_LCL b)
 }
 
 /* a handle means another surface from now on */
-void hal_handles_moved(void) { round++; }
+void hal_handles_moved(void) { hal_round++; }
 
-DWORD hal_textures_now(void) { return dd_changes->textures + round; }      /* neither ever goes down */
+DWORD hal_textures_now(void) { return dd_changes->textures + hal_round; }      /* neither ever goes down */
 
 void hal_next_draw(void)
 {
@@ -902,7 +917,7 @@ HRESULT hal_context(struct device *d)
 HRESULT hal_target_now(struct device *d)
 {
     int news = 0;
-    if (d->told.rt == d->rt && d->told.zb == d->zb && d->told.changes == dd_changes->all + round)
+    if (d->told.rt == d->rt && d->told.zb == d->zb && d->told.changes == dd_changes->surfaces + hal_round)
         return DD_OK;
     DWORD t = announce(d->rt, &news), z = d->zb ? announce(d->zb, &news) : 0;
     if (!t || (d->zb && !z))
@@ -915,7 +930,7 @@ HRESULT hal_target_now(struct device *d)
     }
     d->told.rt = d->rt;
     d->told.zb = d->zb;
-    d->told.changes = dd_changes->all + round;      /* neither ever goes down */
+    d->told.changes = dd_changes->surfaces + hal_round;      /* neither ever goes down */
     return DD_OK;
 }
 
@@ -931,21 +946,21 @@ static void keep(DWORD map, DWORD h, struct mirror *copy)
         found = t;
         nfound = n;
     }
-    found[map - 1] = (struct found){ dd_changes->textures, round, h, copy };
+    found[map - 1] = (struct found){ found_changes(copy), hal_round, h, copy };
 }
 
 /* The same for most draw calls of a scene: the target is what it was,
  * and the textures were drawn before. 0: hal_before_draw must look. */
 int hal_same_draw(struct device *d)
 {
-    if (d->told.rt != d->rt || d->told.zb != d->zb || d->told.changes != dd_changes->all + round || orphans)
+    if (d->told.rt != d->rt || d->told.zb != d->zb || d->told.changes != dd_changes->surfaces + hal_round || orphans)
         return 0;
     tick++;
     for (DWORD i = 0; i < d->stages_on; i++) {
         DWORD map = d->texmap[i], h = 0;
         if (map) {
             struct found *f = found + map - 1;
-            if (map > nfound || !f->h || f->changes != dd_changes->textures || f->round != round)
+            if (map > nfound || !still(f))
                 return 0;
             h = f->h;
             if (f->copy)
@@ -986,7 +1001,7 @@ HRESULT hal_before_draw(struct device *d)
         DWORD map = on ? d->texmap[i] : 0, h = 0;
         struct found *f = map && map <= nfound ? found + map - 1 : NULL;
         LPDDRAWI_DDRAWSURFACE_LCL l;
-        if (f && f->h && f->changes == dd_changes->textures && f->round == round) {
+        if (f && still(f)) {
             h = f->h;
             if (f->copy)
                 f->copy->used = tick;

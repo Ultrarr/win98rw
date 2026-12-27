@@ -538,10 +538,11 @@ a second, the mean of four such runs in two starts:
 The runs of one row lie within 1.5 %, on the Rage 128 within 6 %. The view is the
 same everywhere; the picture is darker with OpenGL on all four cards, on SE too.
 
-- Direct3D is 10 % slower than on SE on the Savage4 and 12 % on the Voodoo 3.
-  There the processor sets the pace, and the difference is in the runtime:
-  `D3DIM.DLL` and `DDRAW.DLL` take 1.2 and 1.4 million clocks of a frame,
+- Direct3D was 10 % slower than on SE on the Savage4 and 12 % on the Voodoo 3.
+  There the processor sets the pace, and the difference was in the runtime:
+  `D3DIM.DLL` and `DDRAW.DLL` took 1.2 and 1.4 million clocks of a frame,
   SE's 0.4 and 0.55, out of about 7.7. The game and the drivers cost nearly the same on both.
+  The [next table](#direct3d-after-the-short-draws) has it after the change.
 - OpenGL on the Voodoo 3 is 7 % slower than on SE. Most of the difference is
   in 3dfx's own `3DFXOGL.DLL`, 3.8 million clocks against 3.2; why is not known.
 - 86Box draws for the Rage 128 and the Voodoo 3 in threads of the host, so
@@ -551,6 +552,30 @@ same everywhere; the picture is darker with OpenGL on all four cards, on SE too.
   has lower figures for these two cards.
 
 Half-Life has both renderers too, but was not compared: it asks for the CD key of its box.
+
+#### Direct3D after the short draws
+
+The same day, the same machines and scene, one machine at a time, the mean of two runs of `timedemo`:
+
+| Card | Before | After | SE |
+|---|---:|---:|---:|
+| Voodoo 3 | 25.5 | 27.8 | 29.1 |
+| Rage Pro | 16.2 | 16.7 | 16.9 |
+| Rage 128 | 28.3 | 29.3 | 30.4 |
+| Savage4 | 26.4 | 28.8 | 29.3 |
+
+A frame has about 700 `DrawPrimitiveVB` calls of three to nine vertices. Between them the game
+locks a small texture in system memory about 100 times, copies it with `Blt` to one in video memory and
+sets that. Two things kept these draws off the [short way](directx/d3d.md) of `D3DIM.DLL`:
+
+- The game asks for a W buffer where the card has one, and the short way refused it.
+- Every new light map made the runtime look again at every texture and at the render
+  target before the next draws, though their memory, key and palette were the same.
+
+`D3DIM.DLL` and `DDRAW.DLL` now take 0.6 million clocks of a frame on the Savage4 and 0.8 on the Voodoo 3.
+What is left against SE is spread over many small functions.
+The pictures are the same as before and as on SE. All of the Rage 128's row was measured again, since
+its rate moves with the load of the host; SE's rates on the other cards were those of the first table.
 
 Scripts: win98helpers `templates/cloud86box/opengl/games/d3d-gl`.
 

@@ -300,6 +300,7 @@ HRESULT exe_execute(struct device *d, IDirect3DExecuteBuffer *ebi, struct viewpo
                 default: break;
                 }
             }
+            d->same = 0;                /* the W range */
             d->dirty |= DIRTY_XFORM | DIRTY_LIGHTS;
             break;
         case D3DOP_STATELIGHT:

@@ -32,12 +32,14 @@ static inline void pointer_release(struct surface *s)
 }
 
 /* surf_from and surf_is_lost for the calls that a game makes for every
- * sprite: the first interface, which most ask for, without a search */
+ * sprite or texture: the interfaces that most ask for, without a search */
 extern const void *const *const surf_vts[SF_NIF];
 static inline struct surface *surf_quick(void *iface)
 {
     if (iface && *(const void **)iface == surf_vts[SF1])
         return (struct surface *)((BYTE *)iface - offsetof(struct surface, i1));
+    if (iface && *(const void **)iface == surf_vts[SF7])
+        return (struct surface *)((BYTE *)iface - offsetof(struct surface, i7));
     return surf_from(iface, NULL);
 }
 
