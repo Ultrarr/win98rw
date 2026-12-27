@@ -207,7 +207,8 @@ HRESULT pipe_flush(struct device *d, const void *verts, DWORD fvf, DWORD nverts)
     dp.lpVertices = (void *)verts;
     dp.dwVertexLength = nverts;
     dp.lpdwRStates = d->drs;
-    dp.dwVertexSize = fvf ? fvf_size(fvf) : 0;
+    const DWORD size = fvf ? fvf_size(fvf) : 0;
+    dp.dwVertexSize = size;
     d->cmd_len = 0;
     d->last_cmd = ~0u;
     d->drv->DrawPrimitives2(&dp);
@@ -221,7 +222,7 @@ HRESULT pipe_flush(struct device *d, const void *verts, DWORD fvf, DWORD nverts)
                     break;
                 Sleep(0);
             }
-            dp.ddrval = DD_OK;
+            dp.dwVertexSize = size;     /* ddrval has its place */
             d->drv->DrawPrimitives2(&dp);
         } while (dp.ddrval == DDERR_WASSTILLDRAWING);
     }
