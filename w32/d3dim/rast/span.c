@@ -12,7 +12,9 @@
  * point-sampled and a bilinear version; with MMX (the Pentium MMX and
  * Pentium II builds) the bilinear filter works on all four channels of a
  * texel at once, with the same arithmetic and results as the C version.
- * Specular colour, fog and the rarer states go to mix.c.
+ * Specular colour, fog and the rarer states go to mix.c, several texture
+ * stages, stencil and the rest to pass.c; span_generic draws what they do
+ * with W98RW_D3DSPAN=generic, to compare.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "filter.h"
@@ -789,15 +791,20 @@ span_fn span_pick(struct swctx *c, int *fast)
     c->mixes = NULL;
     c->span_white = NULL;
     c->gtri = NULL;
+    c->one_colour = 0;
     if (stage_sources(c, &col, &alpha)) {
         c->mixes = mix_pick(c, col, alpha) ? mix_span : NULL;
         fn = span_short(c, col, alpha);
+    }
+    if (!c->mixes) {
+        pass_pick(c);
+        c->mixes = pass_span;
     }
     *fast = fn != NULL;
 #ifdef __MMX__
     /* on a 565 target with depth the MMX loop is the quicker one for a texture
      * times the colour, with the same pixels (span_white: only such states) */
-    if (fn && c->span_white && c->mixes && mix_hot(c))
+    if (fn && c->span_white && c->mixes == mix_span && mix_hot(c))
         return mix_span(c, 0, 0);
 #endif
     return fn ? fn : span_generic;

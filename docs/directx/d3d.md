@@ -357,12 +357,12 @@ there):
   depth loops need no change. The core sends wnear and wfar
   (`D3DDP2OP_WINFO`) from the projection matrix: w where z/w is 0 and
   where it is 1.
-- Stencil: only the generic loop. With the stencil on, the order is the
+- Stencil: with it on, the order is the
   one the SDK describes: texture stages, alpha test, stencil test, depth
   test, then the operation for the outcome (`STENCILFAIL`, `ZFAIL` or
   `PASS`) through `STENCILWRITEMASK`; without it the depth test comes
   first (cheaper).
-- Pixel loops, three kinds. The choice is made when the state changes, and
+- Pixel loops, four kinds. The choice is made when the state changes, and
   once more for each triangle:
   - 198 short loops from one macro (`span.c`) for the common cases:
     565/555/32-bit or 8-bit palettized target; no Z, or 16-bit Z
@@ -383,9 +383,21 @@ there):
     bilinear one, specular colour and fog. The others test the flags for
     each pixel. With MMX the copies also draw a plain "texture × colour"
     on such a target, where they are quicker than the short loop.
-  - `span_generic` for the rest: several texture stages, other texture
-    operations, stencil, 32-bit depth, border colours, textures whose
-    sizes are not powers of two, 24-bit targets.
+  - `pass_span` (`pass.c`) for several texture stages, all texture
+    operations, stencil, 32-bit depth, border colours, textures whose sizes
+    are not powers of two and 24-bit targets. It takes up to 32 pixels at a time and
+    makes one pass over them for each part of the work: depth and stencil,
+    fetching texels, each stage, alpha test, fog, blending, the write.
+    `pass_pick` chooses the passes once a triangle and leaves out what
+    nobody reads: the alpha of a stage nothing uses, vertex colours that do
+    not take part, all colour work of a face that changes only the stencil
+    (`ZERO` + `ONE`, shadow volumes). Pixels that failed the tests are
+    dropped before the texels are fetched. The arithmetic is MMX, or two
+    pairs of 16 bits in the 486 build (`filter.h`).
+  - `span_generic`, the plain C version of all of it, as the reference
+    (`W98RW_D3DSPAN=generic`). `pass_span` gives the same pixels, depth and
+    stencil bit for bit. That was checked on 200,000 random spans with every
+    operation, target and depth format, in both builds.
 - `mix_run` rounds once per channel and operation, `span_generic` keeps
   8.16 longer. On 100,000 random spans the depth buffers were the same and
   no channel of a 16-bit target was more than two steps off (9 % of the
@@ -526,6 +538,10 @@ seen to behave otherwise:
   RGB device.
 - Its texture modulation rounds down (white times a full-red texel is
   `F70000` on a 565 target); ours gives `FF0000`.
+- A second stage with `MODULATE` of the current colour and the texture
+  factor gives the vertex colour there, and `ADDSMOOTH` a colour that fits
+  no formula of the SDK. Its DX6 device draws nothing for `SUBTRACT` and
+  `ADDSMOOTH`. Ours follow the SDK.
 - Its DX7 RGB device keeps whole frames of commands and draws them
   later (a lock of the target or the end of the buffer flushes them);
   ours draws during the call.
@@ -536,12 +552,11 @@ pixels there, apart from that rounding.
 
 ## What is not there yet
 
-- MMX or packed code for several texture stages and for stencil
-  (`span_generic`: 300 to 900 cycles a pixel on a Pentium MMX).
 - Gouraud triangles of 8x8 pixels with specular colour are a quarter
   slower than on Windows 98 (see
-  [below](#pixels-by-state-against-windows-98-se)): the set-up of the
-  triangle, not its pixels.
+  [below](#pixels-by-state-against-windows-98-se)), those with stencil and
+  no texture a sixth to a quarter: the set-up of the triangle, not its
+  pixels.
 - The explicit software option can also present the software
   rasterizer to programs as a "Direct3D HAL"
   (`W98RW_D3DHAL=1` or `HKLM\Software\win98rw\Direct3D`,
@@ -683,6 +698,50 @@ specular colour. 86Box does not charge for the switch from MMX to floating
 point (`EMMS`), which happens once for 16 pixels with perspective, so a
 real Pentium MMX gains a little less.
 
+#### Several textures and stencil
+
+The same machine and squares, 27 December 2026. Until then all of this took
+`span_generic`. The second texture has coordinates of its own, as a light
+map has.
+
+| State | Windows 98 SE, 256 / 8 | before, 256 / 8 | now, 256 / 8 |
+|---|---:|---:|---:|
+| texture × light map | 498 / 841 | 1145 / 1547 | 180 / 649 |
+| the same without perspective | 391 / 600 | 1094 / 1342 | 119 / 439 |
+| texture × colour × light map | 499 / 841 | 1222 / 1624 | 206 / 708 |
+| bilinear light map | 631 / 973 | 1496 / 1898 | 224 / 694 |
+| both bilinear | 772 / 1114 | 1847 / 2250 | 269 / 739 |
+| light map, nearest mipmap level | 904 / 1310 | 1863 / 2297 | 284 / 786 |
+| light map, linear mipmap filter | 1208 / 1614 | 2223 / 2622 | 345 / 849 |
+| light map, `MODULATE2X` | 502 / 843 | 1220 / 1623 | 207 / 708 |
+| light map, `ADD` | 499 / 841 | 1134 / 1537 | 204 / 705 |
+| light map, `BLENDTEXTUREALPHA` | 506 / 847 | 1302 / 1705 | 214 / 716 |
+| light map, specular and fog | 519 / 880 | 1336 / 1752 | 241 / 766 |
+| light map, alpha blending | 551 / 892 | 1525 / 1927 | 275 / 804 |
+| light map, alpha test | 517 / 859 | 1218 / 1621 | 256 / 772 |
+| one texture, `MODULATE2X` | 320 / 581 | 768 / 1095 | 154 / 545 |
+| one texture, `DECALALPHA` | 320 / 582 | 850 / 1177 | 161 / 554 |
+| 24-bit depth, Gouraud | 83 / 194 | 305 / 478 | 33 / 193 |
+| 24-bit depth, texture | 322 / 583 | 761 / 1088 | 147 / 538 |
+| stencil `REPLACE`, texture | 365 / 627 | 795 / 1122 | 181 / 572 |
+| stencil `EQUAL`, texture | 360 / 622 | 801 / 1129 | 171 / 562 |
+| the same, no pixel passes | 179 / 441 | 736 / 1063 | 82 / 414 |
+| stencil `EQUAL`, light map | 542 / 884 | 1254 / 1656 | 224 / 725 |
+| stencil, Gouraud | 127 / 238 | 339 / 512 | 95 / 296 |
+| shadow volume | 173 / 274 | 534 / 686 | 73 / 237 |
+| the same, behind the scene | 98 / 199 | 281 / 432 | 77 / 231 |
+| the shadow itself, blended | 173 / 284 | 646 / 819 | 132 / 343 |
+
+46 states were measured on the DX7 and the DX6 device, which are alike.
+Slower than SE are only the 8-pixel squares of the stencil states without a
+texture. The 486 build on the same Pentium takes up to 2.7 times the MMX
+one: 263 cycles for texture × light map, 266 for stencil `EQUAL`, 78 for a
+shadow volume. There a blended light map (624), one with fog (532) and the
+blended shadow (326) are slower than on SE.
+The note on `EMMS` above holds here too.
+
+The tools are in win98helpers, `templates/cloud86box/d3dgames/speed/pixels`.
+
 ### Calls against Windows 98 SE through a display driver
 
 What a call costs a program, in processor cycles with what waits for the
@@ -800,7 +859,8 @@ corners by the fill rule, two triangles with a shared edge under
 additive blending, Gouraud and flat shading, Z test, a
 texture with point and bilinear sampling, wrapping, modulation, colour
 key, alpha blending and alpha test, fog, specular, both together with blend
-factors, texture addresses and depth comparisons, projection and
+factors, texture addresses and depth comparisons, two textures with 15
+operations of the second stage next to the SDK's formulas, projection and
 near-plane clipping, indexed primitives (including draws with 32,772
 indices on win98rw), lighting and ambient light, face
 culling, a 32-bit target. Then the newer rasterizer features (each
@@ -811,7 +871,8 @@ with no, nearest and linear mipmap filter, the LOD bias and
 a smaller level at the far end of a receding quad,
 `WRAP0` across the seam, a W buffer (w decides, not z, and the stored
 value), and on a 24+8 depth buffer: the stencil clear, `REPLACE`,
-`EQUAL`, `INCRSAT`, `ZFAIL` and the write mask. The geometry checks
+`EQUAL`, `INCRSAT`, `ZFAIL` and the write mask, and a shadow volume counted
+down and up through 0. The geometry checks
 draw a quad of untransformed vertices: one and two user clip planes, a
 texture matrix that mirrors u, a projected coordinate, the camera-space
 position, normal and reflection vector as coordinates, vertex blending
@@ -839,4 +900,4 @@ Windows 98 D3DTEST logs a failed check and goes on (on win98rw the first
 failure ends the run), and the checks of what we chose to do differently
 become notes: the Ramp device, the 8-bit target checks, drawing with
 managed textures, vertex blending when the caps report no blend
-matrices.
+matrices, two of the operations of the second stage.
