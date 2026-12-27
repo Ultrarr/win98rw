@@ -296,17 +296,19 @@ static int shape_driver(struct dc *d, int kind, const RECT *q, const struct pen 
     return 1;
 }
 
-/* a shape in q and its outline, which may be a wide one */
-static void shape_over(struct dc *d, const RECT *q)
+/* a shape in q and its outline, which may be a wide one. lines: a narrow
+ * outline counts as lines do; a rectangle's on the screen does not */
+static void shape_over(struct dc *d, const RECT *q, int lines)
 {
     if (!gdi_told(d))
         return;
     struct pen *p = cur_pen(d);
     int w = p && p->style != PS_NULL ? pen_width(d, p) : 0;
     if (d->bounds & BOUNDS_ON) {
-        RECT b = { q->left - w / 2, q->top - w / 2, q->right - 1 + (w + 1) / 2, q->bottom - 1 + (w + 1) / 2 };
+        int o = w && p->style == PS_INSIDEFRAME ? 1 : w;
+        RECT b = { q->left - o / 2, q->top - o / 2, q->right - 1 + (o + 1) / 2, q->bottom - 1 + (o + 1) / 2 };
         bounds_add(d, &b);
-        if (w == 1)
+        if (w == 1 && lines)
             bounds_add(d, NULL);
     }
     RECT r = { q->left - w, q->top - w, q->right + w, q->bottom + w };
@@ -324,7 +326,9 @@ EXPORT_TURN BOOL WINAPI Rectangle(HDC h, int l, int t, int r, int b)
         return FALSE;                   /* no part of a path on Windows 98 */
     RECT q;
     lrect(d, &q, l, t, r, b);
-    shape_over(d, &q);
+    if (q.left == q.right || q.top == q.bottom)
+        return TRUE;                    /* nothing, not even its outline */
+    shape_over(d, &q, !d->s->is_screen);
     int L = q.left, T = q.top, R = q.right, B = q.bottom;
     struct brush_fill f;
     prepare_shape(d, d->brush, &f);
@@ -374,7 +378,12 @@ EXPORT_TURN BOOL WINAPI Rectangle(HDC h, int l, int t, int r, int b)
     }
     /* one pixel: a polyline round the box, the style running on */
     POINT o[4] = { { L, T }, { R - 1, T }, { R - 1, B - 1 }, { L, B - 1 } };
+    int told = d->bounds & BOUNDS_ON && d->s->is_screen;    /* shape_over has told it */
+    if (told)
+        d->bounds &= ~BOUNDS_ON;
     stroke_poly(d, o, 4, 1, NULL);
+    if (told)
+        d->bounds |= BOUNDS_ON;
     return TRUE;
 }
 
@@ -580,7 +589,7 @@ void gdi_ring(struct dc *d, int l, int t, int r, int b, int cw, int ch, const st
         ink.solid = dc_color(d, p->color);
         int vx0, vy0, vx1, vy1;
         gdi_vis_box(d, &vx0, &vy0, &vx1, &vy1);
-        shape_over(d, &q);
+        shape_over(d, &q, 1);
         begin(d);
         for (int y = imax(vy0, out.t); y < imin(vy1, out.b); y++) {
             int x0, x1, i0, i1;
@@ -665,7 +674,7 @@ BOOL gdi_rounded(struct turns *go, int l, int t, int r, int b, int cw, int ch, i
     struct dc *d = go->d;
     RECT q;
     lrect(d, &q, l, t, r, b);
-    shape_over(d, &q);
+    shape_over(d, &q, 1);
     int vx0, vy0, vx1, vy1;
     gdi_vis_box(d, &vx0, &vy0, &vx1, &vy1);
     int top = imax(q.top, vy0), bottom = imin(q.bottom, vy1);
@@ -842,6 +851,8 @@ EXPORT_TURN BOOL WINAPI Ellipse(HDC h, int l, int t, int r, int b)
         return FALSE;
     struct pen *p = cur_pen(d);
     int w = p && p->style != PS_NULL ? pen_width(d, p) : 1;
+    if (l == r || t == b)
+        return TRUE;
     struct turns go;
     turns_init(&go, h, d, turn_);
     if (w <= 1 && p && p->style >= PS_DASH && p->style <= PS_DASHDOTDOT) {
@@ -928,6 +939,8 @@ again:;
     if (!d)
         return FALSE;
     MF(d, mf_blt(d, x, y, w, hh, NULL, 0, 0, 0, 0, rop, MF_PATBLT));
+    if (uses_src(rop >> 16 & 0xFF))         /* there is none: nothing is drawn, as on Windows 98 */
+        return TRUE;
     if (w < 0) { x += w; w = -w; }
     if (hh < 0) { y += hh; hh = -hh; }
     RECT r;

@@ -515,7 +515,13 @@ void fill98(struct dc *d, const POINT *p, const INT *counts, int npoly, int mode
         int n = 0;
         for (int i = 0; i < npoly; i++)
             n += counts[i];
-        gdi_over_points(d, p, n);
+        if (n > 0) {                    /* the box itself; an outline adds its own */
+            RECT box = { p->x, p->y, p->x, p->y };
+            for (int i = 1; i < n; i++)
+                rc_set(&box, imin(box.left, p[i].x), imin(box.top, p[i].y),
+                       imax(box.right, p[i].x), imax(box.bottom, p[i].y));
+            gdi_over(d, &box);
+        }
     }
     fill_rows(d, p, counts, npoly, mode, f, s, t, NULL);
 }
@@ -1639,7 +1645,8 @@ static void wide_end(struct stroke *s)
         rc_set(&box, imin(box.left, s->pts[i].x), imin(box.top, s->pts[i].y),
                imax(box.right, s->pts[i].x), imax(box.bottom, s->pts[i].y));
     if (gdi_told(s->d)) {
-        RECT all = { box.left + left, box.top + top, box.right + right + 1, box.bottom + bottom + 1 };
+        int one = s->w != 3 && s->w != 5;       /* as Windows 98 tells these two */
+        RECT all = { box.left + left, box.top + top, box.right + right + one, box.bottom + bottom + one };
         gdi_over(s->d, &all);
     }
     int ox = s->t ? s->t->ox : 0, oy = s->t ? s->t->oy : 0;

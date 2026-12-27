@@ -648,6 +648,8 @@ EXPORT_TURN BOOL WINAPI RoundRect(HDC h, int l, int t, int r, int b, int w, int 
     if (!d || d->path_open)
         return FALSE;
     MF_AGAIN(d, mf_op(d, MFO_ROUNDRECT, l, t, r, b, w, hh, 0, 0), RoundRect(h, l, t, r, b, w, hh));
+    if (l == r || t == b)
+        return TRUE;
     if (r < l) { int z = l; l = r; r = z; }
     if (b < t) { int z = t; t = b; b = z; }
     w = iabs(w);

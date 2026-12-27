@@ -158,7 +158,8 @@ EXPORT_TURN int WINAPI FillRect(HDC dc, const RECT *r, HBRUSH b)
 FRAME_CODE EXPORT_TURN int WINAPI FrameRect(HDC dc, const RECT *r, HBRUSH b)
 {
     USER_TURN;
-    if (rc_empty(r) || GetObjectType(b) != OBJ_BRUSH)
+    /* one 0 wide has its sides, as on Windows 98 SE */
+    if (r->right < r->left || r->bottom <= r->top || GetObjectType(b) != OBJ_BRUSH)
         return 0;
     RECT e[4];
     rc_set(&e[0], r->left, r->top, r->right, r->top + 1);

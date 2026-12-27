@@ -642,6 +642,7 @@ static inline struct pen *cur_pen(struct dc *d)
     return o ? &o->u.pen : NULL;
 }
 u32 px_color(struct surf *s, COLORREF c);
+COLORREF dc_rgb(const struct dc *d, COLORREF c);        /* c without a PALETTEINDEX, for a surface that is not the 8-bit screen's */
 u32 dc_color(struct dc *d, COLORREF c);       /* c as a pixel of d: the palette screen's matching */
 int static_index(COLORREF c);
 u32 bmp_color(struct surf *dst, COLORREF c, int table);   /* a bitmap's colour c (table: from a colour table) on dst */   /* the static colour Windows 98 takes for an RGB colour */

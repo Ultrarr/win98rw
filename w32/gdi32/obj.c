@@ -224,7 +224,7 @@ EXPORT HPEN WINAPI CreatePenIndirect(const LOGPEN *l) { return new_pen((int)l->l
 EXPORT HPEN WINAPI ExtCreatePen(DWORD style, DWORD width, const LOGBRUSH *lb, DWORD n, const DWORD *st)
 {
     DWORD s = style & PS_STYLE_MASK;
-    if (!lb || s == PS_USERSTYLE || s > PS_USERSTYLE || lb->lbStyle == BS_HATCHED)
+    if (!lb || s >= PS_USERSTYLE || lb->lbStyle != BS_SOLID)    /* Windows 98 takes no other brush */
         return NULL;
     int w = (style & PS_GEOMETRIC) ? (int)width : 0;
     return new_pen((int)s, w, lb->lbColor, w, style & ~PS_STYLE_MASK);

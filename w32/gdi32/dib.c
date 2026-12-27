@@ -145,10 +145,24 @@ int surf_from_bmi(struct surf *s, const BITMAPINFO *bmi, const void *bits, UINT 
     } else {
         SET_MASKS(s, s->bpp == 16 ? 15 : s->bpp);
         if (s->bpp == 16 && h->biCompression == BI_BITFIELDS) {
-            s->rmask = ((const u32 *)ct)[0]; s->gmask = ((const u32 *)ct)[1]; s->bmask = ((const u32 *)ct)[2];
+            const u32 *m = (const u32 *)(h + 1);        /* in a larger header too */
+            s->rmask = m[0]; s->gmask = m[1]; s->bmask = m[2];
         }
     }
     return 1;
+}
+
+/* The pixels Windows 98 SE knows by masks: 5:5:5 and 5:6:5 of 16 bits, 8:8:8
+ * of 32. Any other DIB is refused, by what draws one too. */
+static int dib_known(const BITMAPINFO *bmi)
+{
+    const BITMAPINFOHEADER *h = &bmi->bmiHeader;
+    if (h->biSize < sizeof *h || h->biCompression != BI_BITFIELDS)
+        return 1;
+    const u32 *m = (const u32 *)(h + 1);
+    if (h->biBitCount == 32)
+        return m[0] == 0xFF0000 && m[1] == 0xFF00 && m[2] == 0xFF;
+    return h->biBitCount == 16 && m[2] == 0x1F && ((m[0] == 0x7C00 && m[1] == 0x3E0) || (m[0] == 0xF800 && m[1] == 0x7E0));
 }
 
 static HBITMAP bmp_handle(struct surf *s)
@@ -261,7 +275,7 @@ EXPORT_TURN HBITMAP WINAPI CreateDIBSection(HDC h, const BITMAPINFO *bmi, UINT u
     u8 dummy[4];
     if (bits)
         *bits = NULL;
-    if (!bmi || !surf_from_bmi(&t, bmi, dummy, usage, dc_get(h)))
+    if (!bmi || !dib_known(bmi) || !surf_from_bmi(&t, bmi, dummy, usage, dc_get(h)))
         return NULL;
     bits_room(turn_, t.w, t.h, t.bpp);
     struct surf *s = surf_make(t.w, t.h, t.bpp, t.bpp <= 8 ? t.pal : NULL, t.npal, BITS_SECTION);
@@ -335,7 +349,7 @@ EXPORT_TURN int WINAPI StretchDIBits(HDC h, int x, int y, int w, int ht, int sx,
     do {
         struct dc *d = dc_get(h);
         struct surf s;
-        if (!d || !bits || !bmi || !surf_from_bmi(&s, bmi, bits, usage, d))
+        if (!d || !bits || !bmi || !dib_known(bmi) || !surf_from_bmi(&s, bmi, bits, usage, d))
             return 0;
         int X = lx(d, x), Y = ly(d, y);
         stretch_blit(d, X, Y, lx(d, x + w) - X, ly(d, y + ht) - Y, &s, NULL, sx, sy, sw, sh, rop, turn_ ? &part : NULL);
@@ -448,7 +462,7 @@ EXPORT_TURN int WINAPI SetDIBitsToDevice(HDC h, int x, int y, DWORD w, DWORD ht,
     do {
         struct dc *d = dc_get(h);
         struct surf s;
-        if (!d || !bits || !bmi || !surf_from_bmi(&s, bmi, bits, usage, d))
+        if (!d || !bits || !bmi || !dib_known(bmi) || !surf_from_bmi(&s, bmi, bits, usage, d))
             return 0;
         struct dib_part p = dib_part(s.h, sy, ht, start, lines);
         if (p.n <= 0)
@@ -598,7 +612,7 @@ static int set_dibits(HDC h, HBITMAP hb, UINT start, UINT lines, const void *bit
         return n;
     }
     struct surf *b = bmp(hb), s;
-    if (!b || !bits || !surf_from_bmi(&s, bmi, bits, usage, dc_get(h)))
+    if (!b || !bits || !dib_known(bmi) || !surf_from_bmi(&s, bmi, bits, usage, dc_get(h)))
         return 0;
     int full = s.h;
     /* only the DIB's own rows: the answer is how many there were */
@@ -943,7 +957,12 @@ EXPORT_TURN HBITMAP WINAPI CreateDIBitmap(HDC h, const BITMAPINFOHEADER *hd, DWO
     int init_bits = (init & CBM_INIT) && bits && bmi;
     struct surf t;
     /* bits that fill all of it: no need to clear it before */
-    int fills = init_bits && !rle_is(bmi) && surf_from_bmi(&t, bmi, bits, usage, d) && t.w >= w && t.h == ht;
+    int fills = 0;
+    if (init_bits && !rle_is(bmi)) {
+        if (!dib_known(bmi) || !surf_from_bmi(&t, bmi, bits, usage, d))
+            return NULL;
+        fills = t.w >= w && t.h == ht;
+    }
     if (hd->biBitCount == 1 && (!d || (d->def_bitmap && d->s->bpp == 1)))
         b = CreateBitmap(w, ht, 1, 1, NULL);
     else {
