@@ -1172,6 +1172,18 @@ void test_dib_words(HDC screen)
             fail(282, "GetDIBits with a core header");
         if (GetDIBits(dc, b, 0, SIDE, got, (BITMAPINFO *)&to, 2))
             fail(282, "GetDIBits with a usage there is not");
+        /* the screen's format as OpenGL drivers ask for it: the header,
+         * and with a second call its masks */
+        struct { BITMAPINFOHEADER h; DWORD mask[256]; } own_format = { .h = { .biSize = sizeof own_format.h } };
+        int deep = bpp == 16 || bpp == 32;
+        if (GetDIBits(dc, b, 0, 1, NULL, (BITMAPINFO *)&own_format, DIB_RGB_COLORS) != SIDE || own_format.h.biBitCount != bpp ||
+            own_format.h.biCompression != (DWORD)(deep ? BI_BITFIELDS : BI_RGB))
+            fail(282, "GetDIBits: the header of a bitmap");
+        own_format.h.biHeight = 1;
+        if (GetDIBits(dc, b, 0, 0, NULL, (BITMAPINFO *)&own_format, DIB_RGB_COLORS) ||
+            (deep && (own_format.mask[0] | own_format.mask[1] | own_format.mask[2]) != (bpp == 32 ? 0xFFFFFFu : 0x7FFFu) &&
+             (own_format.mask[0] | own_format.mask[1] | own_format.mask[2]) != 0xFFFF))
+            fail(282, "GetDIBits: the masks of a bitmap");
         DeleteObject(b);
     }
 #undef NEXT

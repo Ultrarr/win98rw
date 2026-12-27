@@ -265,6 +265,10 @@ and stretches between indexed 8-bit, RGB555, RGB565 and conventional
 with a top-down header and the current colour table. A screen palette
 or a nonstandard pitch still uses a wrapped bitmap and `StretchBlt`.
 The HEL's memory-to-memory copies still require matching formats.
+A copy from video memory in the screen's format and without a stretch is
+the exception on a display driver's HAL: the chip copies it piece by
+piece through the visible region. [OpenGL drivers](../cleanroom/opengl.md)
+show every frame this way.
 
 The HEL result of `GetCaps` describes [palette creation](../cleanroom/ati-base.md#hel-palette-formats).
 It includes the 1, 2, 4 and 8-bit palette sizes. A smaller palette
@@ -524,6 +528,19 @@ Refused with any driver and in any location, before the width:
   `TEXTURE`; `TEXTURE` with `COMPLEX` alone (no `MIPMAP`, `FLIP` or cube map).
 - `DDERR_INVALIDPARAMS`: `MIPMAP` with a side that is not a power of two; `TEXTURE` with `ZBUFFER` in a
   format that is not a depth format; a DXTn texture whose sides are not multiples of 4.
+
+So are caps that name a place in a flipping chain, all `DDERR_INVALIDCAPS` (`role_allowed` in `surface.c`;
+seen on SE with the Rage 128's driver, 26 December 2026):
+
+- `COMPLEX` without `FLIP`, `MIPMAP` or a cube map, for a primary too; `VISIBLE`; `PRIMARYSURFACE` with
+  `OFFSCREENPLAIN`; `FRONTBUFFER` with `BACKBUFFER`.
+- `FRONTBUFFER` or `BACKBUFFER` through `IDirectDraw2`, 4 and 7. The first `IDirectDraw` makes such a surface
+  alone, without a chain: ATI's [OpenGL driver](../cleanroom/opengl.md) draws a full-screen window's frames there.
+- `BACKBUFFER` with `PRIMARYSURFACE`, `OFFSCREENPLAIN`, `OVERLAY`, `PALETTE`, `ZBUFFER` or `FLIP`.
+
+Two things differ from SE. In exclusive mode SE's `AddAttachedSurface` lets a plain surface in video memory join
+the primary's chain, and `Flip` works with it; ours is `DDERR_CANNOTATTACHSURFACE`, as SE's is for system memory.
+`BACKBUFFER` with `TEXTURE` and without a location goes to system memory on SE.
 
 A mip chain without `DDSD_MIPMAPCOUNT` stops at the first level that has a side of 1: 32×16 gives 5 levels,
 64×1 only one. It goes down to 1×1 only when `IDirectDraw7` makes it on a driver with DirectX 7's callbacks

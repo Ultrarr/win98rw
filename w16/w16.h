@@ -49,6 +49,13 @@ struct w16mod {
 struct w16regs {
     u32 eax, ebx, ecx, edx, esi, edi;
     u16 ds, es;
+    u32 ebp;                    /* only on the way in */
+};
+
+/* a QT_Thunk call: the caller's registers, the bytes the routine popped */
+struct w16qt {
+    u32 edi, esi, ebx, ebp;
+    u32 popped;
 };
 
 /* thunk.S */

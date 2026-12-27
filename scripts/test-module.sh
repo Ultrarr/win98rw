@@ -104,6 +104,9 @@ case $suite in
              'W32RUN D3DTEST /T' 'W32RUN D3D8TEST /T' 'W32RUN D3D9TEST /T')
         expect=('D3DTEST: PASS' 'D3D8TEST: PASS' 'D3D9TEST: PASS' 'RMTEST: PASS' 'D3D8TEST: full screen, 32 bits: [1-9]' 'D3D9TEST: full screen, 32 bits: [1-9]'
                 'D3D8TEST: full screen, 32 bits: 0 modes' 'D3D9TEST: full screen, 32 bits: 0 modes') ;;
+    opengl)
+        run=('W32RUN GLTEST /T /N' 'SET W98RW_DISPLAY=W16DISP.DRV' 'W32RUN GLTEST /T')
+        expect=('GLTEST: a display driver without OpenGL: PASS' 'GLTEST: [0-9]* checks: PASS') ;;
     input)
         run=('W32RUN DITEST /T')
         expect=('DITEST: PASS') ;;

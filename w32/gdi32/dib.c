@@ -799,22 +799,26 @@ EXPORT_TURN int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void
     BITMAPCOREHEADER *core = hd->biSize == sizeof(BITMAPCOREHEADER) ? (BITMAPCOREHEADER *)hd : NULL;
     int bpp = core ? core->bcBitCount : hd->biBitCount;
     if (!bits && !bpp) {
-        /* fill in the header only */
-        if (core) {
-            core->bcWidth = (WORD)b->w;
-            core->bcHeight = (WORD)b->h;
-            core->bcPlanes = 1;
-            core->bcBitCount = (WORD)b->bpp;
-            return b->h;
-        }
+        /* fill in the header only, a new one at that. The screen's masks
+         * come with the next call: OpenGL drivers ask for them this way */
+        if (core)
+            return 0;
         hd->biWidth = b->w;
         hd->biHeight = b->h;
         hd->biPlanes = 1;
         hd->biBitCount = (WORD)b->bpp;
-        hd->biCompression = BI_RGB;
+        hd->biCompression = b->bpp == 16 || b->bpp == 32 ? BI_BITFIELDS : BI_RGB;
         hd->biSizeImage = (DWORD)(dib_pitch(b->w, b->bpp) * b->h);
         hd->biClrUsed = 0;
         return b->h;
+    }
+    if (!core && hd->biCompression == BI_BITFIELDS && (bpp == 16 || bpp == 32)) {
+        /* the masks are GDI's to say: a bitmap's own ones, or the usual */
+        u32 *mask = (u32 *)((u8 *)hd + hd->biSize);
+        int own16 = bpp == 16 && b->bpp == 16;
+        mask[0] = own16 ? b->rmask : bpp == 16 ? 0x7C00 : 0xFF0000;
+        mask[1] = own16 ? b->gmask : bpp == 16 ? 0x3E0 : 0xFF00;
+        mask[2] = own16 ? b->bmask : bpp == 16 ? 0x1F : 0xFF;
     }
     RGBQUAD q[256], own[256];
     int how = AS_THEY_ARE, colors = 0;
@@ -834,6 +838,8 @@ EXPORT_TURN int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void
             for (int i = 0; i < n; i++)
                 memcpy(ct + i * 3, &q[i], 3);
     }
+    if (!lines)
+        return 0;
     if (!bits) {        /* the colours above, and the size the program allocates by */
         int w = !core && hd->biWidth ? iabs(hd->biWidth) : b->w, ht = !core && hd->biHeight ? iabs(hd->biHeight) : b->h;
         if (!core && (hd->biCompression == BI_RGB || hd->biCompression == BI_BITFIELDS))

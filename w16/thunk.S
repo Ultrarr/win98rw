@@ -58,7 +58,7 @@ _w16_spare_top:
         .text
 /* u32 w16_call16_asm(u32 off, u16 sel, u16 ss, u16 sp, struct w16regs *r)
  * Returns the 16-bit SP just after RETF.
- * r: eax 0, ebx 4, ecx 8, edx 12, esi 16, edi 20, ds 24, es 26 */
+ * r: eax 0, ebx 4, ecx 8, edx 12, esi 16, edi 20, ds 24, es 26, ebp 28 */
         .globl  _w16_call16_asm
 _w16_call16_asm:
         pushl   %ebp
@@ -91,10 +91,10 @@ _w16_call16_asm:
         movl    16(%ebx), %esi
         movl    20(%ebx), %edi
         movw    26(%ebx), %es
-        movl    4(%ebx), %ebp
+        movl    28(%ebx), %ebp
+        pushl   4(%ebx)
         movw    24(%ebx), %ds
-        movl    %ebp, %ebx
-        xorl    %ebp, %ebp
+        popl    %ebx
         ljmp    *%cs:_w16_target
 
 /* reached from the return stub with the 16-bit stack still loaded */

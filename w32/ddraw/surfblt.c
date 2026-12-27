@@ -109,7 +109,16 @@ static int dib_rgb(const DDPIXELFORMAT *f)
 }
 
 /* a windowed program blits to the primary through its window's clipper:
- * GDI draws, so the parts of the window that others cover stay covered */
+ * GDI draws, so the parts of the window that others cover stay covered.
+ * A picture in video memory that the chip can copy as it is goes piece by
+ * piece instead (OpenGL drivers show every frame so). */
+static int chip_copies(const struct surface *d, const RECT *dr, const struct surface *s, const RECT *sr)
+{
+    return ddrv != &hel && s->in_vram && (d->lcl.ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY) &&
+           same_format(&d->desc.ddpfPixelFormat, &s->desc.ddpfPixelFormat) &&
+           dr->right - dr->left == sr->right - sr->left && dr->bottom - dr->top == sr->bottom - sr->top;
+}
+
 static int gdi_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT *sr)
 {
     HWND hwnd = d->clip->hwnd;
@@ -205,7 +214,7 @@ HRESULT WINAPI s_Blt(void *This, RECT *drect, void *src_iface, RECT *srect, DWOR
     }
     flags &= BLT_KNOWN;
     if (!fill && dd_creation != DDCREATE_HARDWAREONLY && d->clip && d->is_primary &&
-        !disp_owned && d->clip->hwnd && !d->clip->list &&
+        !disp_owned && d->clip->hwnd && !d->clip->list && !chip_copies(d, &dr, s, &sr) &&
         !(flags & ~(DDBLT_WAIT | DDBLT_DONOTWAIT | DDBLT_ASYNC | DDBLT_ROP | DDBLT_DDFX)) &&
         (!(flags & DDBLT_ROP) || fx->dwROP == SRCCOPY) && (!(flags & DDBLT_DDFX) || !fx->dwDDFX) &&
         dib_rgb(&s->desc.ddpfPixelFormat) && dib_rgb(&d->desc.ddpfPixelFormat)) {
