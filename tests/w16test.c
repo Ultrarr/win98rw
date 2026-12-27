@@ -144,7 +144,7 @@ typedef u32 (WINAPI *call_fn)(u32, const u16 *, int, void *);
 typedef void *(WINAPI *mapsl_fn)(u32);
 typedef u32 (WINAPI *mapls_fn)(const void *, u32);
 typedef const char *(WINAPI *getlog_fn)(u32 *);
-struct w16regs { u32 eax, ebx, ecx, edx, esi, edi; u16 ds, es; };
+struct w16regs { u32 eax, ebx, ecx, edx, esi, edi; u16 ds, es; u32 ebp; };
 
 static char logpath[128];
 
@@ -542,6 +542,34 @@ __asm__(".globl _qt_saved\n"
         "    call *_qt_stub\n"
         "    movl (%esp), %eax\n"
         "    leave\n"
+        "    ret\n");
+
+/* The caller's registers in its frame and its flat DS, for t_frame: ESI
+ * xor EDI, less the DWORD that t_frame puts on our stack */
+u32 qt_frame(void);
+__asm__(".globl _qt_frame\n"
+        "_qt_frame:\n"
+        "    pushl %ebp\n"
+        "    movl %esp, %ebp\n"
+        "    pushl %ebx\n"
+        "    pushl %esi\n"
+        "    pushl %edi\n"
+        "    pushl $0\n"
+        "    movl %esp, %ebx\n"
+        "    pushl %ebp\n"
+        "    movl %esp, %ebp\n"
+        "    subl $0x40, %esp\n"
+        "    movl $0x11112222, %esi\n"
+        "    movl $0x33334444, %edi\n"
+        "    movl _qt_target, %edx\n"
+        "    call *_qt_direct\n"
+        "    leave\n"
+        "    subl (%esp), %eax\n"
+        "    addl $4, %esp\n"
+        "    popl %edi\n"
+        "    popl %esi\n"
+        "    popl %ebx\n"
+        "    popl %ebp\n"
         "    ret\n");
 
 /* Repeat the call with a Win16 data selector in ES. Return the selector
@@ -1501,6 +1529,10 @@ void __stdcall start(void)
     r = qt_low_ebp();
     if (r != 42)
         fail(127, "QT_Thunk with EBP below the stack", r);
+    qt_target = td32.table[2];
+    r = qt_frame();
+    if (r != (0x11112222u ^ 0x33334444u) - 0x12345678u)
+        fail(155, "QT_Thunk: the caller's registers and flat DS", r);
     r = qt_sub_es(hiw(pq));
     if ((u16)r != 43 || hiw(r) != hiw(pq))
         fail(106, "QT_Thunk with a Win16 selector in ES", r);

@@ -35,7 +35,7 @@ setup program where it has one.
 | Worms Armageddon 3.6 | menus, a quick match to its end, exit and restart in QEMU and on the [86Box Rage Pro PCI](#worms-armageddon-on-rage-pro-pci) | #197, #206, the dialog template font, the taskbar after a full-screen exit (#479), colours through the driver's SetPalette (#481), BltFast(WAIT) on a busy BASE blitter (#484) | the intro stage stays black (QEMU) |
 | Jazz Jackrabbit 2 | [level change, exit and restart](#level-transition-and-restart) in QEMU and on the 86Box Rage Pro PCI with ATIR3 (HAL enabled or disabled) | keep activation after the splash closes, share the Win16 log and handle an unreadable FOURCC list on restart | |
 | Fallout (`FALLOUTW.EXE`) | setup, the movies with sound, menu, a new game; menu and play again on the 86Box S3 Trio64V2/DX and GD5429 with their Windows 98 drivers after the [surface changes](testing/s3.md#kinds-and-formats-of-surfaces-overlays) | #201 | |
-| Quake II 3.24 | InstallShield 5 setup from the CD, the software renderer at 640x480 in 8 bpp, DirectSound, the time demo; menu and play again on the 86Box S3 Trio64V2/DX and GD5429 with their Windows 98 drivers after the [surface changes](testing/s3.md#kinds-and-formats-of-surfaces-overlays) | #203, #205 | |
+| Quake II 3.24 | InstallShield 5 setup from the CD, the software renderer at 640x480 in 8 bpp, DirectSound, the time demo; menu and play again on the 86Box S3 Trio64V2/DX and GD5429 with their Windows 98 drivers after the [surface changes](testing/s3.md#kinds-and-formats-of-surfaces-overlays); [OpenGL on five cards](#quake-ii-with-opengl) | #203, #205 | |
 | Dungeon Keeper (`KEEPER95.EXE`) | InstallShield 3 setup, intro, menu, [the map, level 1 and exit](#installed-games-on-qemu) | #211 | |
 | MechWarrior 2: Mercenaries | setup, Smacker intro, menu and Instant Action in the earlier run. [#438 recheck](directx/ddraw-games.md#next-tasks) reached the sim without a sound card | #214 | [SB16 menu stop](plan/directx.md#f05a-mercenaries) under investigation. Setup rates the CD-ROM drive below 2X but Next works. |
 | Age of Wonders | InstallShield 5 setup, the launcher, the intro video (Indeo 3), menu, a campaign scenario | #215, #218 | |
@@ -429,6 +429,26 @@ wait, and from [the short way](directx/d3d.md) for draws from the program's memo
 Direct3D's and DirectDraw's own work for each draw and texture copy. Half-Life and Tomb Raider II were not compared.
 
 Scripts and the machine: win98helpers `templates/cloud86box/d3dgames`.
+
+### Quake II with OpenGL
+
+26 December 2026, 86Box (a Pentium MMX), the cards' own Windows 98
+drivers through [OPENGL32.DLL](cleanroom/opengl.md). Version 3.24, the
+retail demo `demo1` with `timedemo 1`, 640×480×16, full screen, without
+sound, frames a second:
+
+| Card | win98rw | Windows 98 SE |
+|---|---|---|
+| Savage4 | 44.1 | 44.6 |
+| Rage Pro | 25.7 | 14.2: SE takes a format of its software renderer |
+| Voodoo 3 | 23.0 | 24.1 |
+| Rage 128 | 15.6 | 15.4 |
+| Banshee | plays, the picture is coloured stripes | the same |
+
+The figures are single runs. The Rage 128 was at 12 until `glFinish` was
+called [from the right place](cleanroom/opengl.md#contexts). Quake II 3.05 stops at
+"connect" with ATI's drivers, on SE too. The Banshee's driver takes 85 MB:
+the machine had 128 MB.
 
 ### 3DMark on the Rage Pro PCI
 

@@ -163,6 +163,13 @@ Done (#835): ten cards and drivers [compared with SE](../cleanroom/d3dhal.md#car
 Mystique draw the same scenes, except for the
 [differences left on purpose](../cleanroom/d3dhal.md#what-still-differs).
 
+OpenGL (26 December 2026):
+
+- Done: [OPENGL32.DLL through the card's OpenGL driver](../cleanroom/opengl.md), with
+  [Quake II](../GAMES.md#quake-ii-with-opengl) on five cards in 86Box.
+- Left: `GLU32.DLL` and `wglUseFontOutlines`;
+  a software renderer for cards without a driver; more games.
+
 After [laptop validation](hardware.md#j-laptop-preparation), compare
 [advertised Direct3D callbacks](../directx/plan.md#dx-7-hardware-3d)
 with software rendering and SE on the same scenes. Start with Rage/M1,

@@ -12,12 +12,13 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
 
-struct w16regs { u32 eax, ebx, ecx, edx, esi, edi; u16 ds, es; };
+struct w16regs { u32 eax, ebx, ecx, edx, esi, edi; u16 ds, es; u32 ebp; };
+struct w16qt { u32 edi, esi, ebx, ebp, popped; };
 
 static int (WINAPI *w16_init)(int);
 static u16 (WINAPI *w16_load)(const char *);
 static u32 (WINAPI *w16_proc)(u16, const char *);
-static u32 (WINAPI *w16_callqt)(u32, u8 *, u32, u32 *);
+static u32 (WINAPI *w16_callqt)(u32, u8 *, u32, struct w16qt *);
 static u32 (WINAPI *w16_callft)(u32, u8 *, u32, u32, struct w16regs *);
 static int w16_state;           /* 0 not tried, 1 ready, -1 none */
 
@@ -121,21 +122,21 @@ EXPORT VOID WINAPI UTUnRegister(HMODULE m) { (void)m; }
  * display driver's DLL calls with EBP as a general register), so the
  * copy is only bounded by the stack's top. */
 #define QT_MAXARGS 0x200
-u64 qt_call(u32 ra, u32 target);
-u64 qt_call(u32 ra, u32 target)
+u64 qt_call(u32 ra, struct w16qt qt, u32 target);
+u64 qt_call(u32 ra, struct w16qt qt, u32 target)
 {
     if (!w16() || !w16_callqt) {
         dbg("k32: QT_Thunk to %x without W16HOST\n", target);
         return 0;
     }
-    u32 from = ra + 4, top, low, n = QT_MAXARGS, popped = 0;
+    u32 from = ra + 4, top, low, n = QT_MAXARGS;
     __asm__("movl %%fs:4, %0\n\tmovl %%fs:8, %1" : "=r"(top), "=r"(low));
     if (from < low || from > top)                   /* a stack of its own */
         top = (from + 0xFFF) & ~0xFFFu;
     if (n > top - from)
         n = top - from;
-    u32 value = w16_callqt(target, (u8 *)from, n, &popped);
-    return ((u64)popped << 32) | value;
+    u32 value = w16_callqt(target, (u8 *)from, n, &qt);
+    return ((u64)qt.popped << 32) | value;
 }
 
 /* EDX = the 16:16 routine. Return DX:AX in EAX and DX in EDX.
@@ -147,11 +148,16 @@ __asm__(".globl _QT_Thunk\n"
         "    push %es\n"
         "    push %ds\n"
         "    pop %es\n"
+        "    leal 4(%esp), %eax\n"
         "    pushl %edx\n"
-        "    leal 8(%esp), %eax\n"
+        "    pushl $0\n"                /* struct w16qt */
+        "    pushl %ebp\n"
+        "    pushl %ebx\n"
+        "    pushl %esi\n"
+        "    pushl %edi\n"
         "    pushl %eax\n"
         "    call _qt_call\n"
-        "    addl $8, %esp\n"
+        "    addl $28, %esp\n"
         "    pop %es\n"
         "    popl %ecx\n"
         "    leal (%esp,%edx), %esp\n"   /* RETF's byte count from qt_call */

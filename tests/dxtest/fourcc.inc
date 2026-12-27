@@ -224,5 +224,30 @@ static void t_fourcc_textures(IDirectDraw *dd1, int narrow)
         d.ddsCaps.dwCaps = bad[i].caps | DDSCAPS_SYSTEMMEMORY;
         HR(IDirectDraw7_CreateSurface(dd, &d, &s, NULL), bad[i].hr);
     }
+    /* a place in a flipping chain without a chain: IDirectDraw's
+     * CreateSurface makes some, as ATI's OpenGL driver asks for its back
+     * buffer; IDirectDraw7's makes none */
+    static const struct { DWORD caps; int old; } role[] = {
+        { DDSCAPS_BACKBUFFER, 1 }, { DDSCAPS_FRONTBUFFER, 1 }, { DDSCAPS_BACKBUFFER | DDSCAPS_3DDEVICE, 1 },
+        { DDSCAPS_FRONTBUFFER | DDSCAPS_OFFSCREENPLAIN, 1 }, { DDSCAPS_BACKBUFFER | DDSCAPS_OFFSCREENPLAIN, 0 },
+        { DDSCAPS_FRONTBUFFER | DDSCAPS_BACKBUFFER, 0 }, { DDSCAPS_VISIBLE, 0 }, { DDSCAPS_COMPLEX, 0 },
+        { DDSCAPS_COMPLEX | DDSCAPS_OFFSCREENPLAIN, 0 }, { DDSCAPS_COMPLEX | DDSCAPS_BACKBUFFER, 0 } };
+    IDirectDraw *old_dd;
+    IDirectDrawSurface *s1;
+    HR(IDirectDraw7_QueryInterface(dd, &IID_IDirectDraw, (void **)&old_dd), S_OK);
+    for (int i = 0; i < 10; i++) {
+        DDSURFACEDESC d = { .dwSize = sizeof d, .dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT, .dwWidth = 32, .dwHeight = 16,
+                            .ddsCaps = { role[i].caps | DDSCAPS_SYSTEMMEMORY } };
+        DDSURFACEDESC2 d2 = { .dwSize = sizeof d2, .dwFlags = d.dwFlags, .dwWidth = 32, .dwHeight = 16, .ddsCaps = { .dwCaps = d.ddsCaps.dwCaps } };
+        HR(IDirectDraw7_CreateSurface(dd, &d2, &s, NULL), DDERR_INVALIDCAPS);
+        HR(IDirectDraw_CreateSurface(old_dd, &d, &s1, NULL), role[i].old ? DD_OK : DDERR_INVALIDCAPS);
+        if (role[i].old) {
+            DDSCAPS c;
+            HR(IDirectDrawSurface_GetCaps(s1, &c), DD_OK);
+            CHECK(c.dwCaps == d.ddsCaps.dwCaps, "caps %lx, want %lx", c.dwCaps, d.ddsCaps.dwCaps);
+            IDirectDrawSurface_Release(s1);
+        }
+    }
+    IDirectDraw_Release(old_dd);
     IDirectDraw7_Release(dd);
 }

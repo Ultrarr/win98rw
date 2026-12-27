@@ -947,12 +947,32 @@ EXPORT void WINAPI W16_ScreenSwitch(int on)
     W16_CallProc(SEGPTR(thunk_sel, mux_stub), NULL, 0, &r);
 }
 
+/* QT_Thunk's frame (docs/cleanroom/win16-thunks.md, section 2): the
+ * caller's frame in the copy of its stack holds EBX, ESI and EDI below
+ * EBP, which points to the same place in the copy. The 16-bit code of
+ * ATI's OpenGL driver goes from there to flat code on the stack ESI
+ * points to, the caller's: below what is in use here, that is. */
+#define QT_FRAMES 0x400         /* more than W16_CallQT's callees push */
+#define QT_MAXBYTES 0x200
+static __attribute__((noinline)) void qt_frame(const struct w16qt *qt, u8 *copy, const u8 *bytes, u32 n, u32 sp, struct w16regs *r)
+{
+    u32 at = qt->ebp - (u32)bytes, here = (u32)__builtin_frame_address(0);
+    if (at < 12 || at > n)
+        return;
+    u32 *save = (u32 *)(copy + at);
+    save[-1] = qt->ebx;
+    save[-2] = qt->esi > here && qt->esi <= (u32)bytes ? (here - QT_FRAMES) & ~15u : qt->esi;
+    save[-3] = qt->edi;
+    r->ebp = sp + at;
+}
+
 /* FT_Thunk's call: n bytes of arguments as they are on the 32-bit stack
  * (the first argument lowest); bit i of map marks the dword at bytes + 4i
  * as a flat pointer into the bytes, which becomes a 16:16 pointer to the
- * same place in the copy on the 16-bit stack. The copy, as the routine
- * left it, goes back to bytes. Returns DX:AX. */
-static u32 call_bytes(segptr fn, u8 *bytes, u32 n, u32 map, struct w16regs *r, u32 *popped)
+ * same place in the copy on the 16-bit stack. The copy, as the
+ * routine left it, goes back to bytes. Returns DX:AX. */
+static u32 call_bytes(segptr fn, u8 *bytes, u32 n, u32 map, struct w16regs *r,
+                      struct w16qt *qt, u8 *was)
 {
     if (init())
         return 0;
@@ -973,26 +993,44 @@ static u32 call_bytes(segptr fn, u8 *bytes, u32 n, u32 map, struct w16regs *r, u
             if (p >= (u32)bytes && p < (u32)bytes + n)
                 *(u32 *)(st + 4 + 4 * i) = SEGPTR(cur_ss, sp + 4 + (p - (u32)bytes));
         }
+    if (qt) {
+        memcpy(was, bytes, n);
+        qt_frame(qt, st + 4, bytes, n, sp + 4, r);
+    }
     u32 end = run16(fn, sp, r);
-    if (popped && end - (sp + 4) <= n)
-        *popped = end - (sp + 4);
-    memcpy(bytes, st + 4, n);
+    if (qt && end - (sp + 4) <= n)
+        qt->popped = end - (sp + 4);
+    if (!qt)
+        memcpy(bytes, st + 4, n);
+    else                        /* flat code may have written to bytes itself */
+        for (u32 i = 0; i < n; i++)
+            if (st[4 + i] != was[i])
+                bytes[i] = st[4 + i];
     w16_unlock();
     return ((r->edx & 0xFFFF) << 16) | (r->eax & 0xFFFF);
 }
 
 EXPORT u32 WINAPI W16_CallBytes(segptr fn, u8 *bytes, u32 n, u32 map, struct w16regs *r)
 {
-    return call_bytes(fn, bytes, n, map, r, NULL);
+    return call_bytes(fn, bytes, n, map, r, NULL, NULL);
 }
 
 /* QT_Thunk: the copied area may include saved values above the arguments.
- * Only the 16-bit callee knows how many bytes to remove from the stack. */
-EXPORT u32 WINAPI W16_CallQT(segptr fn, u8 *bytes, u32 n, u32 *popped)
+ * Only the 16-bit callee knows how many bytes to remove from the stack.
+ * It gets the caller's data segments. */
+EXPORT u32 WINAPI W16_CallQT(segptr fn, u8 *bytes, u32 n, struct w16qt *qt)
 {
     struct w16regs r = {0};
-    *popped = 0;
-    return call_bytes(fn, bytes, n, 0, &r, popped);
+    u8 was[QT_MAXBYTES];
+    if (n > sizeof was)
+        n = sizeof was;
+    __asm__("movw %%ds, %w0" : "=r"(r.ds));
+    r.es = r.ds;
+    r.ebx = qt->ebx;
+    r.esi = qt->esi;
+    r.edi = qt->edi;
+    qt->popped = 0;
+    return call_bytes(fn, bytes, n, 0, &r, qt, was);
 }
 
 /* the automatic data segment of a module, for calls that need it in DS */

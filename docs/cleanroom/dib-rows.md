@@ -94,6 +94,16 @@ answers 0, we draw it and answer 8, as before. SE crashed in the next call.
 One line of the test differs from SE before and after: with a window extent
 of -1, -1 the 4 pixels that Wine expects are not all there on SE.
 
+## Asking for the format
+
+`GetDIBits` with `biBitCount` 0 fills in the header alone, on SE and here
+(seen 26 December 2026): size, planes, bits and `biCompression`, which is
+`BI_BITFIELDS` for bitmaps of 16 and 32 bits a pixel. No masks come with
+it, and with a `BITMAPCOREHEADER` the answer is 0. The next call with this
+header, also with 0 lines, writes the three masks behind it: the bitmap's
+own ones from 16 to 16 bits, else 5-5-5 or 8-8-8. The
+[OpenGL drivers](opengl.md) of S3 and 3dfx learn the screen's format so.
+
 ## Not copied
 
 - **Parts without a row.** If n is negative (the part begins above the

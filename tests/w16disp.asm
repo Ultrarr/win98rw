@@ -906,10 +906,22 @@ control:
         les     bx, [bp + 10]
         xor     ax, ax
         cmp     word [es:bx], 3075
+        je      .yes
+        cmp     word [es:bx], 4353
         jne     .out
+.yes:   mov     ax, 1
+        jmp     .out
+.dci:   cmp     ax, 4353                ; OPENGL_GETINFO: GLTEST's driver
+        jne     .dci2
+        les     di, [bp + 6]
+        mov     dword [es:di], 2        ; of the structure
+        mov     dword [es:di + 4], 7    ; for DrvValidateVersion
+        add     di, 8
+        mov     si, s_opengl
+        call    copystr
         mov     ax, 1
         jmp     .out
-.dci:   cmp     ax, 3075
+.dci2:  cmp     ax, 3075
         jne     .zero
         les     bx, [bp + 10]
         cmp     word [es:bx + 12], 200h
@@ -1184,6 +1196,7 @@ pdev:   dd      0
 setinfo: dd     0
 shared: times 12 dd 0
 s_hal:  db      'W16THAL.DLL', 0
+s_opengl: db    'W98RWGL', 0
 %ifdef RECT_HEAP
 s_entry: db     'InitZero', 0
 %else

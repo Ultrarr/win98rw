@@ -131,3 +131,7 @@ $(eval $(call pe_objects,D3DRM,$(RMSRC),$(RMFLAGS)))
 $(B)/D3DRM.DLL: $(D3DRM_OBJS) w32/d3drm/d3drm.def $(B)/obj/ver-D3DRM.o
 	$(MINGW) $(RMFLAGS) $(RMLINK) -Wl,--image-base,0x72000000 -o $@ $(D3DRM_OBJS) $(B)/obj/ver-D3DRM.o w32/d3drm/d3drm.def \
 		-ld3dxof -lddraw -lgdi32 -luser32 -lkernel32 -ldxguid -luuid -lgcc
+
+# OPENGL32.DLL (docs/cleanroom/opengl.md): OpenGL through the display
+# driver's own OpenGL driver, a private DLL at 73400000h
+$(eval $(call system_dll,OPENGL32.DLL,0x73400000,$(addprefix w32/opengl32/,glstubs.c icd.c format.c wgl.c font.c) w32/lib/advreg.c w32/lib/mini.c,user32 gdi32,w32/opengl32/opengl32.def))

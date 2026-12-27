@@ -37,6 +37,8 @@ $(eval $(call probe,DEVPROBE,devprobe/devprobe,,advapi32))
 $(eval $(call probe,VMPROBE,vmprobe/vmprobe,,ddraw))
 # Direct3D through the display driver's HAL (docs/directx/d3d.md).
 $(eval $(call probe,D3DPROBE,d3dprobe/d3dprobe,,ddraw))
+# OpenGL through the display driver's client driver (docs/cleanroom/opengl.md).
+$(eval $(call probe,GLPROBE,glprobe/glprobe,,opengl32))
 # Focus and device windows of DirectDraw (docs/directx/ddraw.md).
 $(eval $(call probe,COOPWIN,coopwin/coopwin,,ddraw))
 # DirectDraw's answers with a display driver that has no HAL.
@@ -324,6 +326,9 @@ $(eval $(call window,QZTEST,tests/qztest.c,,ole32 advapi32 ddraw avifil32 msvfw3
 $(eval $(call window,DXTEST,tests/dxtest.c,,ddraw uuid))
 # DXTEST's checks of a display driver's own HAL (test.img only)
 $(eval $(call window,HALTEST,tests/dxtest.c,-Wno-unused-function -DDXTEST_HAL,ddraw uuid))
+# OPENGL32.DLL with the test display driver's OpenGL driver
+$(eval $(call window,GLTEST,tests/gltest.c,,opengl32 advapi32))
+$(eval $(call dll,GLTICD.DLL,tests/glticd.c,-Wl$(comma)--kill-at))
 # DirectDraw overlays (video.img, with W98RW_DDOVERLAY=soft)
 $(eval $(call window,OVLTEST,tests/ovltest.c,,ddraw uuid))
 # our chip drivers' 2D accelerator (w32/gdi32/accel.c)

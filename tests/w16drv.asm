@@ -162,6 +162,8 @@ libmain:
         mov     [ttable + 2], cs
         mov     word [ttable + 4], t_strlen
         mov     [ttable + 6], cs
+        mov     word [ttable + 8], t_frame
+        mov     [ttable + 10], cs
         mov     word [thksl + 28h], sl_api  ; the API database, as the
         mov     [thksl + 2Ah], ds               ; thunk compiler's fixup would
         mov     word [inited], 1234h
@@ -178,6 +180,18 @@ t_sub:  push    bp
         xor     dx, dx
         pop     bp
         retf    4
+
+; DWORD t_frame(): for a call through QT_Thunk. EBP leads to the caller's
+; frame, which holds its EBX, ESI and EDI, and DS is flat: a DWORD to the
+; caller's memory at EBX, and ESI xor EDI back
+t_frame:
+        mov     eax, [bp - 4]
+        mov     dword [eax], 12345678h
+        mov     eax, [bp - 8]
+        xor     eax, [bp - 12]
+        mov     edx, eax
+        shr     edx, 16
+        retf
 
 ; flat thunk target 1: WORD FAR PASCAL StrLen(LPCSTR s), 1000h + length,
 ; and the string's first character made upper case
@@ -680,7 +694,7 @@ s_entry: db     'DriverInit', 0
 thk16:  db      'LS01'                  ; ThunkDataLS16: magic, checksum,
         dd      13572468h               ; target table, first-time flag
         dd      0, 0
-ttable: dd      0, 0
+ttable: dd      0, 0, 0
 thksl:  db      'SL01'                  ; ThunkDataSL16: magic, checksum,
         dd      2468ACE0h               ; flags1, reserved, connection (10h),
         dd      0, 0, 0, 0, 0           ; 16:16 of it, reserved,
