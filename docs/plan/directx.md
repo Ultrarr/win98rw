@@ -167,7 +167,7 @@ OpenGL (26 December 2026):
 
 - Done: [OPENGL32.DLL through the card's OpenGL driver](../cleanroom/opengl.md), with
   [Quake II](../GAMES.md#quake-ii-with-opengl) on five cards in 86Box.
-- Left: why the Rage 128 is a third slower than on SE; `GLU32.DLL` and `wglUseFontOutlines`;
+- Left: `GLU32.DLL` and `wglUseFontOutlines`;
   a software renderer for cards without a driver; more games.
 
 After [laptop validation](hardware.md#j-laptop-preparation), compare

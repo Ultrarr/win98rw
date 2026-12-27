@@ -249,7 +249,7 @@ EXPORT PROC WINAPI wglGetDefaultProcAddress(LPCSTR name)
 /* ---- buffers */
 
 /* what a swap needs; NULL: there is nothing to do, *r is the answer */
-static const struct icd *swap_driver(HDC dc, BOOL *r)
+static __attribute__((noinline)) const struct icd *swap_driver(HDC dc, BOOL *r)
 {
     if (GetObjectType(dc) == OBJ_MEMDC) {
         *r = TRUE;
@@ -260,17 +260,28 @@ static const struct icd *swap_driver(HDC dc, BOOL *r)
         *r = fail(ERROR_INVALID_HANDLE);
         return NULL;
     }
-    struct context *c = current();
-    if (c)                              /* what the thread has drawn is in the picture */
-        c->table[GL_Finish]();
     return icd;
+}
+
+/* What the thread has drawn is to be in the picture. Inline: ATI's
+ * glFinish only sends what is left when its caller is within 256 bytes of
+ * wglSwapBuffers or wglSwapLayerBuffers, and waits for the chip for others
+ * (docs/cleanroom/opengl.md "Contexts"). */
+static inline __attribute__((always_inline)) void finish(void)
+{
+    struct context *c = current();
+    if (c)
+        c->table[GL_Finish]();
 }
 
 EXPORT BOOL WINAPI wglSwapBuffers(HDC dc)
 {
     BOOL r;
     const struct icd *icd = swap_driver(dc, &r);
-    return icd ? icd->SwapBuffers(dc) : r;
+    if (!icd)
+        return r;
+    finish();
+    return icd->SwapBuffers(dc);
 }
 
 EXPORT BOOL WINAPI wglSwapLayerBuffers(HDC dc, UINT planes)
@@ -279,6 +290,7 @@ EXPORT BOOL WINAPI wglSwapLayerBuffers(HDC dc, UINT planes)
     const struct icd *icd = swap_driver(dc, &r);
     if (!icd)
         return r;
+    finish();
     if (icd->SwapLayerBuffers)
         return icd->SwapLayerBuffers(dc, planes);
     return (planes & WGL_SWAP_MAIN_PLANE) ? icd->SwapBuffers(dc) : fail(ERROR_INVALID_PARAMETER);

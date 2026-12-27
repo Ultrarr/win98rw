@@ -53,7 +53,14 @@ static void WINAPI ClearColor(FLOAT r, FLOAT g, FLOAT b, FLOAT a)
 static void WINAPI Clear(UINT mask) { back = clear; log_call("glClear(%x) ", mask); }
 static UINT WINAPI GetError(void) { return 0x500; }
 static const char *WINAPI GetString(UINT name) { return name == 0x1F00 ? "win98rw" : NULL; }
-static void WINAPI Finish(void) { log_call("glFinish "); }
+/* ATI's driver looks where it was called from too */
+static void WINAPI Finish(void)
+{
+    HMODULE gl = GetModuleHandleA("OPENGL32.DLL");
+    int at = (int)(INT_PTR)__builtin_return_address(0);
+    int a = at - (int)(INT_PTR)GetProcAddress(gl, "wglSwapBuffers"), b = at - (int)(INT_PTR)GetProcAddress(gl, "wglSwapLayerBuffers");
+    log_call((a > 0 && a < 256) || (b > 0 && b < 256) ? "glFinish " : "glFinish(from elsewhere) ");
+}
 static void WINAPI Flush(void) { log_call("glFlush "); }
 static void WINAPI NewClear(UINT mask) { log_call("NewClear(%x) ", mask); }
 /* 32 bytes of arguments */

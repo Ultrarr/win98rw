@@ -442,12 +442,11 @@ sound, frames a second:
 | Savage4 | 44.1 | 44.6 |
 | Rage Pro | 25.7 | 14.2: SE takes a format of its software renderer |
 | Voodoo 3 | 23.0 | 24.1 |
-| Rage 128 | 10.0 | 15.7 |
+| Rage 128 | 15.6 | 15.4 |
 | Banshee | plays, the picture is coloured stripes | the same |
 
-The figures are single runs. The Rage 128's first minutes had other
-machines running beside both. Why it is slower than on SE is
-[not known](cleanroom/opengl.md#what-is-not-there). Quake II 3.05 stops at
+The figures are single runs. The Rage 128 was at 12 until `glFinish` was
+called [from the right place](cleanroom/opengl.md#contexts). Quake II 3.05 stops at
 "connect" with ATI's drivers, on SE too. The Banshee's driver takes 85 MB:
 the machine had 128 MB.
 

@@ -120,6 +120,13 @@ context, the same one too, and then `DrvSetContext`. `SwapBuffers` and
 `wglSwapLayerBuffers` call the driver's `glFinish` first when the thread
 has a context, then `DrvSwapBuffers` or `DrvSwapLayerBuffers`.
 
+Where that `glFinish` is called from matters. ATI's driver compares the
+return address with the entries of `wglSwapBuffers` and
+`wglSwapLayerBuffers`: nearer than 256 bytes to one of them it only sends
+what is left, otherwise it waits until the chip has drawn everything. So
+the call stands in these two functions themselves. From a helper farther
+away `GLPROBE /S` made 1250 frames instead of 1550, SE's number.
+
 A handle is a place in a list with a count above it, so that the handle of
 a deleted context does not come back soon (our choice).
 
@@ -188,7 +195,7 @@ order of the driver's calls and the errors above. `GLTEST /T /N` checks a
 display driver without OpenGL.
 
 With the vendors' drivers in 86Box (a Pentium MMX), on SE and here, on
-26 December 2026:
+26 and 27 December 2026:
 
 - `GLPROBE /D` draws the same on all five cards. On the Savage4 textures
   differ in the last bits; the text of `wglUseFontBitmaps` differs on the
@@ -197,8 +204,8 @@ With the vendors' drivers in 86Box (a Pentium MMX), on SE and here, on
 
   | | Rage Pro | Voodoo 3 | Savage4 | Banshee | Rage 128 |
   |---|---|---|---|---|---|
-  | SE | 1235 | 1922 | 2240 | 1739 | 1554 |
-  | win98rw | 1241 | 1819 | 2337 | 1845 | 1040 |
+  | SE | 1235 | 1922 | 2240 | 1739 | 1558 |
+  | win98rw | 1241 | 1819 | 2337 | 1845 | 1538 |
 
 - Quake II 3.24, the time demo `demo1` in 640×480×16, is in
   [GAMES.md](../GAMES.md#quake-ii-with-opengl).
@@ -208,9 +215,6 @@ With the vendors' drivers in 86Box (a Pentium MMX), on SE and here, on
 - A software renderer for cards without a driver, and the 24 formats of
   Windows 98's one.
 - `GLU32.DLL` and `wglUseFontOutlines`.
-- The Rage 128 is a third slower than on SE. In a window its driver waits
-  for the engine during the copy to the window, which was not seen on SE.
-  The cause is not known.
 - `GLPROBE` differs in the text of two drivers, as above.
 - The Banshee shows Quake II as coloured stripes in 86Box, on SE too.
 - Real cards: everything above is from emulators.
