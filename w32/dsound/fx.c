@@ -185,6 +185,8 @@ HRESULT fx_acquire(struct dsbuf *b, DWORD flags, DWORD n, LPDWORD res)
         return DSERR_INVALIDCALL;
     if (n && (!res || n != b->nfx))
         return DSERR_INVALIDPARAM;
+    if (!b->acquired)
+        hw_acquire(b);
     b->acquired = 1;
     for (u32 i = 0; i < n; i++)
         res[i] = DSFXR_LOCSOFTWARE;

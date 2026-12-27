@@ -456,6 +456,9 @@ LRESULT WINAPI tooltip_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         SetWindowLongA(h, GWL_STYLE, (LONG)(st | WS_POPUP));
         return DefWindowProcA(h, m, wp, lp);
     }
+    case WM_CREATE:
+        cc_created(h, ((CREATESTRUCTA *)lp)->hwndParent);
+        return 0;
     case WM_NCDESTROY:
         for (int i = 0; i < t->n; i++)
             mem_free(t->t[i].text);

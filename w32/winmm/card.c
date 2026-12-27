@@ -489,6 +489,21 @@ int card_open(const struct pcm *f, int directsound)
     return MMSYSERR_NOERROR;
 }
 
+/* The open card in another format, without closing it, for a DirectSound
+ * driver whose own sound buffers must live on */
+int card_reformat(const struct pcm *f)
+{
+    int r = drv16_reformat(f);
+    if (r < 0)
+        return r;
+    if (r)
+        playing.hw = *f;
+    u32 frame = pcm_frame(&playing.hw);
+    card.guard = (256 + frame - 1) / frame * frame;
+    playing.done = card.written = playing.last_off = 0;
+    return r;
+}
+
 void card_close(void)
 {
     if (!playing.open)

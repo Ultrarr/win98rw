@@ -10,7 +10,10 @@ static const BYTE rs_pixel[] = {
     RS_TEXTUREFACTOR, RS_WRAP0, RS_WRAP0 + 1, RS_WRAP0 + 2, RS_WRAP0 + 3, RS_WRAP0 + 4, RS_WRAP0 + 5,
     RS_WRAP0 + 6, RS_WRAP0 + 7, RS_COLORWRITEENABLE, RS_BLENDOP, RS_SCISSORTESTENABLE, RS_COLORWRITEENABLE1,
     RS_COLORWRITEENABLE2, RS_COLORWRITEENABLE3, RS_BLENDFACTOR, RS_SRGBWRITEENABLE, RS_DEPTHBIAS,
-    RS_SEPARATEALPHABLENDENABLE, RS_SRCBLENDALPHA, RS_DESTBLENDALPHA, RS_BLENDOPALPHA,
+    RS_SEPARATEALPHABLENDENABLE, RS_SRCBLENDALPHA, RS_DESTBLENDALPHA, RS_BLENDOPALPHA, RS_SLOPESCALEDEPTHBIAS,
+    RS_ANTIALIASEDLINEENABLE, RS_TWOSIDEDSTENCILMODE, RS_CCW_STENCILFAIL, RS_CCW_STENCILZFAIL, RS_CCW_STENCILPASS,
+    RS_CCW_STENCILFUNC, RS_WRAP8, RS_WRAP8 + 1, RS_WRAP8 + 2, RS_WRAP8 + 3, RS_WRAP8 + 4, RS_WRAP8 + 5, RS_WRAP8 + 6,
+    RS_WRAP8 + 7,
 };
 static const BYTE rs_vertex[] = {
     RS_SHADEMODE, RS_SPECULARENABLE, RS_CULLMODE, RS_FOGENABLE, RS_FOGCOLOR, RS_FOGTABLEMODE, RS_FOGSTART,
@@ -21,6 +24,7 @@ static const BYTE rs_vertex[] = {
     RS_POINTSCALE_A, RS_POINTSCALE_B, RS_POINTSCALE_C, RS_MULTISAMPLEANTIALIAS, RS_MULTISAMPLEMASK,
     RS_PATCHEDGESTYLE, RS_PATCHSEGMENTS, RS_POINTSIZE_MAX, RS_INDEXEDVERTEXBLENDENABLE, RS_TWEENFACTOR,
     RS_POSITIONDEGREE, RS_NORMALDEGREE, RS_MINTESSELLATIONLEVEL, RS_MAXTESSELLATIONLEVEL,
+    RS_ADAPTIVETESS_X, RS_ADAPTIVETESS_Y, RS_ADAPTIVETESS_Z, RS_ADAPTIVETESS_W, RS_ENABLEADAPTIVETESSELLATION,
 };
 
 /* what D3DSBT_PIXELSTATE and D3DSBT_VERTEXSTATE hold is in the SDK */
@@ -28,6 +32,13 @@ static void mark_rs(struct dc_mask *m, const BYTE *l, int n)
 {
     for (int i = 0; i < n; i++)
         m->rs[l[i] / 32] |= 1u << (l[i] % 32);
+}
+
+static void all_constants(struct dc_mask *m)
+{
+    memset(m->vsc_f, 0xFF, sizeof m->vsc_f);
+    m->vsc_i = m->vsc_b = 0xFFFF;
+    m->vsc = 1;
 }
 
 struct dc_block *dc_block_new(struct dc_dev *d, int type)
@@ -42,8 +53,11 @@ struct dc_block *dc_block_new(struct dc_dev *d, int type)
             m->tss[i] = m->samp[i] = 0xFFFFFFFE;
         m->tex = 0xFF;
         m->transform = 0xFF3F;
-        m->viewport = m->material = m->lights = m->streams = m->indices = m->fvf = m->decl = m->vs = 1;
-        m->vsc_f = m->vsc_ib = m->scissor = m->palette = 1;
+        memset(m->worlds, 0xFF, sizeof m->worlds);
+        m->viewport = m->material = m->lights = m->indices = m->fvf = m->decl = m->vs = m->vs_handle = 1;
+        m->scissor = m->palette = 1;
+        m->streams = 0xFFFF;
+        all_constants(m);
         m->clip = 0x3F;
     } else if (type == 2) {
         mark_rs(m, rs_pixel, sizeof rs_pixel);
@@ -55,10 +69,12 @@ struct dc_block *dc_block_new(struct dc_dev *d, int type)
         mark_rs(m, rs_vertex, sizeof rs_vertex);
         for (int i = 0; i < DC_STAGES; i++)
             m->tss[i] = 1u << TSS_TEXCOORDINDEX | 1u << TSS_TEXTURETRANSFORMFLAGS;
-        m->lights = m->vs = m->vsc_f = m->vsc_ib = m->fvf = m->decl = 1;
+        m->lights = m->vs = m->vs_handle = m->fvf = m->decl = 1;
+        all_constants(m);
     }
     if (type)
         dc_block_capture(d, b);
+    b->filled = type != 0;
     return b;
 }
 
@@ -73,11 +89,44 @@ static void copy_lights(struct dc_state *dst, const struct dc_state *src)
     }
 }
 
+/* the matrices from the fourth on; where neither state has any there is nothing to copy */
+static void copy_worlds(struct dc_state *dst, const struct dc_state *src, const DWORD mask[8])
+{
+    if (!src->worlds && !dst->worlds)
+        return;
+    float (*to)[16] = all_worlds(dst);
+    if (!to)
+        return;
+    for (DWORD i = 4; i < 256; i++) {
+        if (!(mask[i / 32] & (1u << (i % 32))))
+            continue;
+        memset(to[i], 0, 64);
+        to[i][0] = to[i][5] = to[i][10] = to[i][15] = 1;
+        if (src->worlds)
+            memcpy(to[i], src->worlds[i], 64);
+    }
+}
+
 /* the numbers of the bits of a mask, one after the other */
 #define EACH_BIT(i, mask) (DWORD m_ = (mask), i; m_ && (i = (DWORD)__builtin_ctz(m_), 1); m_ &= m_ - 1)
 #define SAMP_BITS ((1u << DC_SAMP) - 2)
 
 static DWORD tss_of_bit(DWORD bit) { return bit ? bit : 32; }       /* TSS_BIT */
+
+static void copy_constants(struct vs_consts *to, const struct vs_consts *from, const struct dc_mask *m)
+{
+    for (DWORD w = 0; w < VS_CONSTS / 32; w++) {
+        if (m->vsc_f[w] == 0xFFFFFFFF)
+            memcpy(to->f[w * 32], from->f[w * 32], 32 * sizeof to->f[0]);
+        else
+            for EACH_BIT(i, m->vsc_f[w])
+                memcpy(to->f[w * 32 + i], from->f[w * 32 + i], sizeof to->f[0]);
+    }
+    for EACH_BIT(i, m->vsc_i)
+        memcpy(to->i[i], from->i[i], sizeof to->i[0]);
+    for EACH_BIT(i, m->vsc_b)
+        to->b[i] = from->b[i];
+}
 
 void dc_block_capture(struct dc_dev *d, struct dc_block *b)
 {
@@ -97,6 +146,7 @@ void dc_block_capture(struct dc_dev *d, struct dc_block *b)
         hold(d, &o->tex[st], s->tex[st]);
     for EACH_BIT(w, m->transform)
         memcpy(transform_ptr(o, w), transform_ptr((struct dc_state *)s, w), 64);
+    copy_worlds(o, s, m->worlds);
     if (m->viewport)
         memcpy(o->viewport, s->viewport, sizeof o->viewport);
     if (m->material)
@@ -105,13 +155,13 @@ void dc_block_capture(struct dc_dev *d, struct dc_block *b)
         memcpy(o->clip[i], s->clip[i], 16);
     if (m->lights)
         copy_lights(o, s);
-    if (m->streams)
-        for (int i = 0; i < DC_STREAMS; i++) {
-            hold(d, &o->vb[i], s->vb[i]);
-            o->stride[i] = s->stride[i];
+    for EACH_BIT(i, m->streams) {
+        hold(d, &o->vb[i], s->vb[i]);
+        o->stride[i] = s->stride[i];
+        if (!b->filled)             /* later captures leave the offset, as in Windows */
             o->soffset[i] = s->soffset[i];
-            o->sfreq[i] = s->sfreq[i];
-        }
+        o->sfreq[i] = s->sfreq[i];
+    }
     if (m->indices) {
         hold(d, &o->ib, s->ib);
         o->base_vertex = s->base_vertex;
@@ -122,12 +172,10 @@ void dc_block_capture(struct dc_dev *d, struct dc_block *b)
         set_decl(&o->decl, s->decl);
     if (m->vs)
         set_vs(&o->vs, s->vs);
-    if (m->vsc_f)
-        memcpy(o->vsc.f, s->vsc.f, sizeof o->vsc.f);
-    if (m->vsc_ib) {
-        memcpy(o->vsc.i, s->vsc.i, sizeof o->vsc.i);
-        memcpy(o->vsc.b, s->vsc.b, sizeof o->vsc.b);
-    }
+    if (m->vs_handle)
+        o->vs_handle = s->vs_handle;
+    if (m->vsc)
+        copy_constants(&o->vsc, &s->vsc, m);
     if (m->scissor)
         memcpy(o->scissor, s->scissor, sizeof o->scissor);
     if (m->palette)
@@ -151,6 +199,7 @@ void dc_block_apply(struct dc_dev *d, struct dc_block *b)
         dc_set_texture(d, st, s->tex[st]);
     for EACH_BIT(w, m->transform)
         dc_set_transform(d, w, transform_ptr((struct dc_state *)s, w));
+    copy_worlds(&d->st, s, m->worlds);
     if (m->viewport)
         dc_set_viewport(d, s->viewport);
     if (m->material)
@@ -164,11 +213,10 @@ void dc_block_apply(struct dc_dev *d, struct dc_block *b)
                 dc_light_enable(d, (DWORD)i, s->lights[i].on);
             }
     }
-    if (m->streams)
-        for (DWORD i = 0; i < DC_STREAMS; i++) {
-            dc_set_stream(d, i, s->vb[i], s->soffset[i], s->stride[i]);
-            target(d)->sfreq[i] = s->sfreq[i];
-        }
+    for EACH_BIT(i, m->streams) {
+        dc_set_stream(d, i, s->vb[i], s->soffset[i], s->stride[i]);
+        target(d)->sfreq[i] = s->sfreq[i];
+    }
     if (m->indices)
         dc_set_indices(d, s->ib, s->base_vertex);
     if (m->fvf && (s->fvf || !m->decl))
@@ -177,12 +225,10 @@ void dc_block_apply(struct dc_dev *d, struct dc_block *b)
         dc_set_decl(d, s->decl);
     if (m->vs)
         dc_set_vs(d, s->vs);
-    if (m->vsc_f)
-        dc_set_vsc(d, 0, 0, s->vsc.f, VS_CONSTS);
-    if (m->vsc_ib) {
-        dc_set_vsc(d, 1, 0, s->vsc.i, 16);
-        dc_set_vsc(d, 2, 0, s->vsc.b, 16);
-    }
+    if (m->vs_handle)
+        dc_set_vs_handle(d, s->vs_handle);
+    if (m->vsc)
+        copy_constants(&d->st.vsc, &s->vsc, m);
     if (m->scissor)
         memcpy(target(d)->scissor, s->scissor, sizeof s->scissor);
     if (m->palette)

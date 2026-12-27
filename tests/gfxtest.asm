@@ -1,7 +1,7 @@
 ; GFXTEST.COM - graphics in a DOS window (kernel/vvga.c).
 ; DOSPRMPT /T types GFXTEST /T in its window and plays the user. This
-; program selects text page 1 and back, then draws in four modes, one after the other; after each it puts a
-; marker pixel and waits for a key. Meanwhile DOSPRMPT reads the picture
+; program selects text page 1 and back, polls the keyboard, then draws in
+; seven steps, one after the other; after each it puts a marker pixel and waits for a key. Meanwhile DOSPRMPT reads the picture
 ; the window shows (W98RW_DosVmGraphics) and checks it:
 ;   mode 4    CGA memory written directly and with the BIOS
 ;   mode 13h  linear memory, the DAC through the ports and the BIOS, BIOS
@@ -13,7 +13,12 @@
 ;             from a CD too when the drive has cd.iso), the BIOS; DOSPRMPT takes
 ;             it full screen and back (Alt+Enter) and checks the picture
 ;             survived, then copies a block of it
-;   mode X    chain-4 turned off: planar 256 colours
+;   mode X    chain-4 turned off: planar 256 colours; the string
+;             instructions with REP, page crossings and overlaps, shifts
+;   mode 0Fh  planes 0 and 2, the CRTC at 3B4h
+;   mode 0Dh  a split screen (line compare) and pixel panning
+;   mode X    drawn from protected mode (DPMI): full screen first, and
+;             after DOSPRMPT's Alt+Enter in the window
 ; Then text mode 3 again: the vertical retrace bit of 3DAh follows the
 ; clock, MOV EAX,CR0 works in V86 mode, the VBE window function keeps
 ; interrupts on, the VGA registers read back, and GFXTEST: PASS.
@@ -53,6 +58,16 @@ start:
         cmp     word [es:4Eh], 0
         mov     al, 20
         jne     gfail
+
+        ; a program that empties the key buffer hears "no key" in the end,
+        ; though the desktop always has work (Flashback does this first)
+.flush: mov     ah, 1
+        int     16h
+        jz      .flushed
+        xor     ax, ax
+        int     16h
+        jmp     .flush
+.flushed:
 
         ; ------------------------------------------------ mode 4
         mov     ax, 0004h
@@ -396,15 +411,13 @@ start:
         out     dx, ax
         mov     ax, 0E317h              ; byte mode
         out     dx, ax
-        mov     dx, 3C4h
-        mov     ax, 0F02h               ; clear all four planes
-        out     dx, ax
         push    0A000h
         pop     es
-        xor     di, di
-        xor     ax, ax
-        mov     cx, 8000h
-        rep     stosw
+        call    clear_x
+        call    strings
+        jne     gfail
+        call    clear_x
+        mov     dx, 3C4h
         mov     ax, 0202h               ; plane 1: pixel (5, 3)
         out     dx, ax
         mov     byte [es:3 * 80 + 1], 2Ch
@@ -417,6 +430,83 @@ start:
         mov     si, msg_readyx
         call    e9
         call    getkey
+
+        ; ------------------------------------------------ mode 0Fh
+        mov     ax, 000Fh
+        int     10h
+        push    40h
+        pop     es
+        cmp     word [es:63h], 3B4h
+        mov     al, 23
+        jne     gfail
+        push    0A000h
+        pop     es
+        mov     dx, 3C4h
+        mov     ax, 0102h               ; plane 0 alone, plane 2, both
+        out     dx, ax
+        mov     byte [es:0], 0FFh
+        mov     ax, 0402h
+        out     dx, ax
+        mov     byte [es:1], 0FFh
+        mov     ax, 0502h
+        out     dx, ax
+        mov     byte [es:2], 0FFh
+        mov     byte [es:349 * 80 + 79], 0FFh   ; marker (639, 349)
+        mov     si, msg_ready0f
+        call    e9
+        call    getkey
+
+        ; ------------------------------------------------ split and panning
+        mov     ax, 000Dh
+        int     10h
+        mov     dx, 3CEh
+        mov     ax, 0205h               ; write mode 2
+        out     dx, ax
+        xor     di, di                  ; row n: 8 pixels of colour 15, then n & 7
+        xor     bl, bl
+.srow:  mov     byte [es:di], 15
+        inc     di
+        mov     al, bl
+        and     al, 7
+        mov     cx, 39
+        rep     stosb
+        inc     bl
+        cmp     bl, 220
+        jb      .srow
+        mov     dx, 3D4h
+        mov     ax, ((60 * 40) & 0FF00h) | 0Ch  ; the picture starts at row 60
+        out     dx, ax
+        mov     ax, (((60 * 40) & 0FFh) << 8) | 0Dh
+        out     dx, ax
+        mov     al, 7                   ; line compare 299: row 0 from line 150 on
+        mov     ah, 0EFh                ; (each line is shown twice; bit 8 set)
+        mov     bh, 10h
+        call    rmw
+        mov     al, 9
+        mov     ah, 0BFh
+        mov     bh, 0
+        call    rmw
+        mov     ax, ((299 & 0FFh) << 8) | 18h
+        out     dx, ax
+        mov     dx, 3DAh
+        in      al, dx
+        mov     dx, 3C0h
+        mov     al, 30h                 ; no panning below the split
+        out     dx, al
+        mov     al, 21h
+        out     dx, al
+        mov     al, 33h                 ; 3 pixels to the left
+        out     dx, al
+        mov     al, 3
+        out     dx, al
+        mov     byte [es:49 * 40 + 39], 14      ; marker (319, 199)
+        mov     si, msg_readysp
+        call    e9
+        call    getkey
+
+        ; ------------------------------------------------ protected mode
+        call    pmdraw
+        jne     gfail
 
         mov     ax, 0003h
         int     10h
@@ -524,6 +614,266 @@ gfail:
         mov     si, [fails + si]
         jmp     fail
 
+; CRTC register AL of the CRTC at DX: AND AH, OR BH
+rmw:    out     dx, al
+        inc     dx
+        in      al, dx
+        and     al, ah
+        or      al, bh
+        out     dx, al
+        dec     dx
+        ret
+
+; the first 64 KiB of all four planes empty (ES = A000h)
+clear_x:
+        mov     dx, 3C4h
+        mov     ax, 0F02h
+        out     dx, ax
+        xor     di, di
+        xor     ax, ax
+        mov     cx, 8000h
+        rep     stosw
+        ret
+
+; String instructions with REP and shifts on planar memory (ES = A000h, mode
+; X, all planes on): what the kernel does a page at a time (string_run) must
+; look like the CPU's work on the card. ZF or the test's number in AL.
+strings:
+        mov     eax, 44332211h
+        mov     di, 0FF3h               ; REP STOSD over a page's end, unaligned
+        mov     cx, 300
+        rep     stosd
+        push    es
+        push    ds
+        pop     es
+        mov     di, fbuf
+        mov     cx, 300
+        rep     stosd
+        pop     es
+        mov     ax, 0304h               ; the same bytes in plane 3
+        call    gc
+        mov     si, fbuf
+        mov     di, 0FF3h
+        mov     cx, 1200
+        repe    cmpsb
+        jne     .f24
+        mov     al, 0                   ; and none after them
+        scasb
+        jne     .f24
+        mov     ax, 0004h
+        call    gc
+        mov     di, 0FF3h               ; REPNE SCASB finds the third
+        mov     al, 33h
+        mov     cx, 100
+        repne   scasb
+        jne     .f24
+        cmp     di, 0FF3h + 3
+        jne     .f24
+        mov     si, start               ; RAM to one plane, words, and back
+        mov     di, 1FF1h
+        mov     cx, 700
+        mov     ax, 0202h
+        call    sq
+        rep     movsw
+        mov     ax, 0104h
+        call    gc
+        push    ds
+        push    es
+        pop     ds
+        pop     es
+        mov     si, 1FF1h
+        mov     di, fbuf
+        mov     cx, 1400
+        rep     movsb
+        push    ds
+        push    es
+        pop     ds
+        pop     es
+        mov     ax, 0F02h               ; the last read left its bytes in the latches
+        call    sq
+        mov     ax, 0105h
+        call    gc
+        mov     byte [es:3000h], 0
+        mov     ax, 0005h
+        call    gc
+        mov     al, [es:3000h]
+        cmp     al, [start + 1399]
+        jne     .f24
+        mov     si, start
+        mov     di, fbuf
+        push    es
+        push    ds
+        pop     es
+        mov     cx, 1400
+        repe    cmpsb
+        pop     es
+        jne     .f24
+        mov     ax, 0004h
+        call    gc
+        cmp     byte [es:1FF1h], 0      ; plane 0 was not written
+        jne     .f24
+        mov     byte [es:4FF0h], 5Ah    ; a latch copy one byte up fills
+        mov     ax, 0105h
+        call    gc
+        push    ds
+        push    es
+        pop     ds
+        mov     si, 4FF0h
+        mov     di, 4FF1h
+        mov     cx, 64
+        rep     movsb
+        mov     si, 1100h               ; copies down and, backwards, up
+        mov     di, 10F0h
+        mov     cx, 64
+        rep     movsb
+        std
+        mov     si, 113Fh
+        mov     di, 1144h
+        mov     cx, 64
+        rep     movsb
+        cld
+        pop     ds
+        mov     ax, 0005h
+        call    gc
+        mov     di, 4FF0h
+        mov     al, 5Ah
+        mov     cx, 65
+        repe    scasb
+        jne     .f24
+        cmp     byte [es:di], 0
+        jne     .f24
+        cmp     dword [es:10F0h], 11443322h     ; 1100h is the 10Dh-th byte of the pattern
+        jne     .f24
+        cmp     dword [es:1105h], 11443322h     ; what moved up came from 1100h
+        jne     .f24
+        mov     byte [es:6000h], 0C1h   ; shifts
+        shl     byte [es:6000h], 1
+        jnc     .f25
+        cmp     byte [es:6000h], 82h
+        jne     .f25
+        ror     word [es:6000h], 4
+        cmp     word [es:6000h], 2008h
+        jne     .f25
+        sar     byte [es:6000h], 3
+        cmp     byte [es:6000h], 1
+        jne     .f25
+        xor     ax, ax
+        ret
+.f24:   mov     al, 24
+        ret
+.f25:   mov     al, 25
+        test    al, al
+        ret
+
+gc:     mov     dx, 3CEh
+        out     dx, ax
+        ret
+sq:     mov     dx, 3C4h
+        out     dx, ax
+        ret
+
+; Mode X drawn by a 16-bit DPMI client. Its first access takes the VM full
+; screen; the second half is drawn after the way back into the window, by
+; the kernel's emulator. ZF or the test's number in AL.
+pmdraw:
+        mov     ax, 0013h
+        int     10h
+        mov     ax, 0604h
+        call    sq
+        mov     dx, 3D4h
+        mov     ax, 0014h
+        out     dx, ax
+        mov     ax, 0E317h
+        out     dx, ax
+        push    0A000h
+        pop     es
+        call    clear_x
+        push    es
+        mov     ax, 1687h
+        int     2Fh
+        mov     [entry], di
+        mov     [entry + 2], es
+        pop     es
+        test    ax, ax
+        jnz     .none
+        cmp     si, 800h
+        ja      .none
+        mov     [real_cs], cs
+        mov     ax, cs                  ; the host's data: above this 64 KiB
+        add     ax, 1000h
+        mov     es, ax
+        xor     ax, ax                  ; a 16-bit client
+        call    far [entry]
+        jnc     .pm
+.none:  mov     al, 26
+        test    al, al
+        ret
+.pm:    mov     ax, 0002h               ; a selector for A000h
+        mov     bx, 0A000h
+        int     31h
+        jc      .pmfail
+        mov     es, ax
+        mov     ax, 0F02h
+        call    sq
+        xor     di, di                  ; rows 0-9: the full screen
+        mov     al, 41h
+        mov     cx, 10 * 80
+        rep     stosb
+        mov     byte [es:199 * 80], 0A1h        ; marker (0-3, 199)
+        mov     si, msg_readyp1
+        call    e9
+        xor     ax, ax
+        int     16h
+        mov     di, 20 * 80             ; rows 20-29: the window
+        mov     al, 42h
+        mov     cx, 10 * 80
+        rep     stosb
+        add     byte [es:20 * 80], 3    ; (0-3, 20) = 45h
+        mov     ebx, 21 * 80 - 8        ; 32-bit addressing: (0-3, 21) = 46h
+        mov     byte [es:ebx + 8], 46h
+        mov     ax, 0402h
+        call    sq
+        mov     si, .bytes              ; plane 2: pixels 2, 6, 10, 14 of row 22
+        mov     di, 22 * 80
+        movsd
+        mov     bp, 27
+        mov     si, .bytes
+        mov     di, 22 * 80
+        mov     ax, 0204h
+        call    gc
+        mov     cx, 4
+        repe    cmpsb
+        jne     .back
+        cmp     byte [es:0], 41h        ; drawn full screen, came along
+        jne     .back
+        xor     bp, bp
+        mov     ax, 0102h
+        call    sq
+        mov     byte [es:199 * 80], 0A2h        ; marker (0, 199)
+        mov     si, msg_readyp2
+        call    e9
+        xor     ax, ax
+        int     16h
+.back:  mov     ax, 0306h               ; and back to real mode
+        int     31h
+        jc      .pmfail
+        mov     [raw], di
+        mov     [raw + 2], si
+        mov     ax, [real_cs]
+        mov     cx, ax
+        mov     dx, ax
+        mov     bx, sp
+        mov     si, ax
+        mov     di, .rm
+        jmp     far [raw]
+.rm:    mov     ax, bp
+        test    ax, ax
+        ret
+.pmfail:
+        mov     ax, 4C1Ah
+        int     21h
+.bytes  db      50h, 51h, 52h, 53h
+
 ; CX bytes read by BP to ES:BX with all planes on, where plane 0 already
 ; holds them (they are in fbuf) and plane 1 FFh: every byte must still
 ; reach plane 1. ZF: they did. The rows are empty again.
@@ -553,7 +903,7 @@ planes4:
         mov     di, 410 * 80
         mov     cx, [count]
         jcxz    .same
-.cmp:   mov     al, [es:di]             ; (CMPSB there takes the VM full screen)
+.cmp:   mov     al, [es:di]
         cmp     al, [si]
         jne     .diff
         inc     si
@@ -619,7 +969,7 @@ e9:     push    ax
 
 %include "common.inc"
 
-fails   dw      0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20, f21, f22
+fails   dw      0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20, f21, f22, f23, f24, f25, f26, f27
 f1      db      "GFXTEST: FAIL 1: mode 4 not set", 13, 10, 0
 f2      db      "GFXTEST: FAIL 2: mode 4 pixel read", 13, 10, 0
 f3      db      "GFXTEST: FAIL 3: no mouse in mode 13h", 13, 10, 0
@@ -642,7 +992,15 @@ f19     db      "GFXTEST: FAIL 19: file read into four planes", 13, 10, 0
 f20     db      "GFXTEST: FAIL 20: text display page 1", 13, 10, 0
 f21     db      "GFXTEST: FAIL 21: file on a CD read into four planes", 13, 10, 0
 f22     db      "GFXTEST: FAIL 22: CD sector read into four planes", 13, 10, 0
+f23     db      "GFXTEST: FAIL 23: the CRTC of mode 0Fh is not at 3B4h", 13, 10, 0
+f24     db      "GFXTEST: FAIL 24: string instructions on planar video memory", 13, 10, 0
+f25     db      "GFXTEST: FAIL 25: shifts on planar video memory", 13, 10, 0
+f26     db      "GFXTEST: FAIL 26: no DPMI", 13, 10, 0
+f27     db      "GFXTEST: FAIL 27: planar video memory read from protected mode", 13, 10, 0
 winfunc     dd  0
+entry       dd  0
+raw         dd  0
+real_cs     dw  0
 vbuf        times 256 db 0
 hd_name     db  "C:\HDTEST.TXT", 0
 own_name    db  "GFXTEST.COM", 0
@@ -657,6 +1015,10 @@ msg_ready4  db  "GFXTEST: mode 4 READY", 13, 10, 0
 msg_ready13 db  "GFXTEST: mode 13h READY", 13, 10, 0
 msg_ready12 db  "GFXTEST: mode 12h READY", 13, 10, 0
 msg_readyx  db  "GFXTEST: mode X READY", 13, 10, 0
+msg_ready0f db  "GFXTEST: mode 0Fh READY", 13, 10, 0
+msg_readysp db  "GFXTEST: split screen READY", 13, 10, 0
+msg_readyp1 db  "GFXTEST: protected mode, full screen READY", 13, 10, 0
+msg_readyp2 db  "GFXTEST: protected mode, window READY", 13, 10, 0
 msg_pass    db  "GFXTEST: PASS", 13, 10, 0
 
         section .bss

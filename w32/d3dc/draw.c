@@ -252,7 +252,11 @@ static HRESULT draw_idx(struct dc_dev *d, DWORD pt, int base, DWORD minv, DWORD 
 
 HRESULT dc_draw_indexed(struct dc_dev *d, DWORD pt, int base, DWORD minv, DWORD nv, DWORD start, DWORD count)
 {
-    if (!d->in_scene || !d->st.ib)
+    if (!d->in_scene)
+        return DC_INVALIDCALL;
+    if (d->ver == 8 && (!d->st.ib || !d->st.vb[0]))
+        return DC_OK;                   /* as on Windows: nothing to draw, and no error */
+    if (!d->st.ib)
         return DC_INVALIDCALL;
     struct dc_res *r = d->ops->res_of(d->st.ib);
     if (!r || !r->mem)
@@ -267,6 +271,8 @@ HRESULT dc_draw_indexed(struct dc_dev *d, DWORD pt, int base, DWORD minv, DWORD 
 HRESULT dc_draw_indexed_up(struct dc_dev *d, DWORD pt, DWORD minv, DWORD nv, DWORD count, const void *idx,
                            int idx32, const void *v, DWORD stride)
 {
+    if (d->in_scene && !count)
+        return DC_OK;
     if (!d->in_scene || !idx || !v || !stride)
         return DC_INVALIDCALL;
     return draw_idx(d, pt, 0, minv, nv, count, idx, idx32, v, stride);

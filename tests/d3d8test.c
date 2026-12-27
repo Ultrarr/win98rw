@@ -2,7 +2,7 @@
  * the adapter, formats and caps; a full screen device with a depth
  * buffer; clears, fixed function drawing (transformed vertices, the
  * world/view/projection pipeline from vertex and index buffers, lighting,
- * textures, the depth test), vertex shaders 1.1 (transform, arithmetic,
+ * textures, the depth test), cube maps, vertex shaders 1.1 (transform, arithmetic,
  * swizzles and negation, relative addressing, clipping at the near plane,
  * strips and fans), state blocks, Reset, reference counts; then speed
  * numbers for the fixed function and the shader paths.
@@ -134,7 +134,7 @@ static void t_adapter(IDirect3D8 *d3d)
     HR(IDirect3D8_CheckDeviceMultiSampleType(d3d, 0, D3DDEVTYPE_HAL, D3DFMT_R5G6B5, FALSE, D3DMULTISAMPLE_NONE), D3D_OK);
     if (on_w98rw)
         HR(IDirect3D8_CheckDeviceFormat(d3d, 0, D3DDEVTYPE_HAL, D3DFMT_R5G6B5, 0, D3DRTYPE_CUBETEXTURE,
-                                        D3DFMT_R5G6B5), D3DERR_NOTAVAILABLE);
+                                        D3DFMT_R5G6B5), D3D_OK);
     if (dm.Format == D3DFMT_P8 || dm.Format == D3DFMT_UNKNOWN) {
         /* an 8-bit desktop: no windowed device, as on Windows 98 */
         D3DPRESENT_PARAMETERS pp;
@@ -475,6 +475,8 @@ static void vs_tri(const struct cv *v, int n, D3DPRIMITIVETYPE pt, int prims)
     HR(IDirect3DDevice8_DrawPrimitiveUP(dev, pt, (UINT)prims, v, sizeof v[0]), D3D_OK);
     scene(0);
 }
+
+#include "lib/cube.h"
 
 static void t_shaders(void)
 {
@@ -839,13 +841,14 @@ void __stdcall start(void)
     if (on_w98rw) {
         HR(IDirect3DDevice8_SetCursorProperties(dev, 0, 0, NULL), D3DERR_INVALIDCALL);
         CHECK(!IDirect3DDevice8_ShowCursor(dev, TRUE), "cursor initially visible");
-        CHECK(IDirect3DDevice8_ShowCursor(dev, FALSE), "cursor was not visible");
+        CHECK(!IDirect3DDevice8_ShowCursor(dev, FALSE), "a cursor without an image is visible");
     }
     t_clear_tl();
     t_buffers();
     t_light();
     t_texture();
     t_shaders();
+    t_cube();
     t_states(d3d, &pp);
     t_formats(&pp);
     t_speed();

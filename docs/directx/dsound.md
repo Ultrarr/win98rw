@@ -13,8 +13,9 @@ With a native driver, WINMM first asks the [registered DirectSound
 VxD](../cleanroom/vxd-services.md#20-the-directsound-devices-services-for-sound-vxds) for the primary on
 the wave device's node. On success `W98RW_SndRing` gives the mixer
 the VxD's mapped buffer, `W98RW_SndDriver` reports `dsound`, and
-`GetCaps` reports `DSBCAPS_LOCHARDWARE` on the primary. The mixer
-still handles the secondaries. Without a suitable primary the native
+`GetCaps` reports `DSBCAPS_LOCHARDWARE` on the primary. A driver that
+mixes itself also gets the [secondary buffers](#hardware-buffers); the
+mixer handles the rest. Without a suitable primary the native
 driver gets wave headers and `GetCaps` on the device reports
 `DSCAPS_EMULDRIVER`. A format change reopens the card and tries the
 new format on the VxD again.
@@ -26,6 +27,7 @@ new format on the VxD again.
 | `ds3d.c` | the 3D buffer and the listener, and the gains that a place in space gives |
 | `dsfmt.c` | the formats of buffers, the nearest one the card has |
 | `capture.c` | capture: `IDirectSoundCapture`/`8`, capture buffers with notifications, `IDirectSoundFullDuplex`, on WINMM's `waveIn` |
+| `hw.c` | secondary buffers that the card's driver plays |
 | `mix.c` | the mixer around the kernels: gains, positions, the lead ahead of the card, the foreground, notifications, its thread; kernel choice; `W98RW_DsMixBench` |
 | `mixk.h`, `mixk.c` | the integer kernels: one buffer into the accumulator, the sum at half the rate into it, the accumulator into the ring |
 | `mixmmx.c` | the MMX kernels, the same results |
@@ -78,9 +80,57 @@ it. If the owner ends, a program that is left goes on with the card.
 
 The primary buffer's volume and play status are one for all programs.
 
+## Hardware buffers
+
+Some drivers mix in the chip: SBPCI128 has 32 voices, DS-XG 22, Vortex 2
+96. Such a driver gets a secondary buffer of its own for each of ours, so a
+sound starts at `Play` and not behind what the mixer wrote ahead. The rules
+are [those measured on Windows 98 SE](../testing/sound.md#hardware-buffers-against-windows-98-se):
+
+| Buffer made with | Where it plays |
+|---|---|
+| nothing about the place | hardware while there is a voice, else software |
+| `DSBCAPS_LOCHARDWARE` | hardware, or `DSERR_ALLOCATED` when no voice is free |
+| `DSBCAPS_LOCSOFTWARE` | software |
+| both | `DSERR_INVALIDPARAM` |
+| `DSBCAPS_LOCDEFER` | no place until `Play` or `AcquireResources` |
+| `DSBCAPS_CTRLPOSITIONNOTIFY` | software; with `LOCHARDWARE` `DSERR_CONTROLUNAVAIL` |
+| `DSBCAPS_CTRLFX` | software |
+| a rate the driver does not play | software |
+
+`hw.c` holds what the driver's buffer needs from DirectSound. It calls
+`W98RW_SndBuf` of WINMM, which calls the
+[kernel](../cleanroom/vxd-services.md#secondary-buffers), which calls the
+driver.
+
+- **Memory.** The program writes straight into the memory that the driver
+  plays: its own (SBPCI128) or some the kernel gave it (DS-XG).
+- **Volume and pan** are the buffer's own, the primary's, the focus and the
+  3D gains added up, in hundredths of a decibel. We do 3D for these buffers,
+  as left and right volume, at [levels](../testing/sound.md#3d-levels) near
+  those of SBPCI128's driver on SE; a driver's own 3D is not used.
+- **Focus.** A buffer that must not be heard goes on at the lowest volume.
+- **Primary format.** With a new format the primary buffer is released and
+  made again while the driver stays open, so the secondary buffers keep
+  playing.
+- **`LOCDEFER`** buffers live in our memory until they are placed; then the
+  data is copied. They stay where they were put.
+- **Several programs.** The table of driver buffers is the kernel's, each
+  entry with its program. When a program ends, its buffers are released
+  first, then the card.
+
+Three choices differ from SE:
+
+- `GetCaps` leaves out `DSCAPS_CERTIFIED`, which SE sets for these drivers:
+  it says that Microsoft tested the driver on that system.
+- `GetCurrentPosition` of a stopped sound gives 0 for the write cursor too.
+  SE leaves the last value of the driver there on SBPCI128.
+- On DS-XG `Play` without `DSBPLAY_LOOPING` works on a buffer that loops:
+  it plays to its end. On SE this driver answers `DSERR_GENERIC`.
+
 ## The mixer
 
-Every playing secondary buffer is mixed into a 32-bit stereo accumulator
+Every playing secondary buffer that the driver does not play is mixed into a 32-bit stereo accumulator
 of up to 256 frames, 16 at a time: its samples (8, 16, 24 or 32 bits or 32-bit float, 1 to 8
 channels; see "Buffer formats") are resampled
 to the card's rate, scaled by the buffer's volume and pan (hundredths of
@@ -128,6 +178,19 @@ DirectSound 8 objects refuse 3D buffers that are stereo or have
 `DSBCAPS_CTRLPAN`; the older interfaces take both. `IKsPropertySet`
 comes from secondary buffers and from a 3D primary buffer (and its
 listener), as on Windows 98.
+
+### 3D levels
+
+`gains_3d` (`ds3d.c`) follows [what is heard from SE](../testing/sound.md#3d-levels):
+
+    distance  1 / (1 + rolloff * (d / min - 1)), d up to the maximum distance
+    s         how far the sound is to one side, 0 to 1
+    far side  (1 - s) ^ 1.5 in the mixer, 1 - s in a driver's buffer
+    both      0.57 in the mixer
+
+`DS3DMODE_DISABLE` plays at the level of a plain buffer. An object without a
+primary buffer has the default listener. There are no cones, no Doppler effect
+and no filtering behind the listener yet.
 
 ### Deferred 3D settings and focus
 
@@ -218,7 +281,8 @@ the ring for it.
 
 ### Playback start latency
 
-`Play` schedules a secondary buffer after the audio already mixed into
+This is about buffers of the mixer; [a driver's buffer](#hardware-buffers)
+starts at once. `Play` schedules a secondary buffer after the audio already mixed into
 the primary ring. This includes any silence queued while the mixer was
 idle. We keep the same adaptive lead for the first sound and for ongoing
 playback. This gives the mixer time to recover from scheduling delays,
@@ -445,6 +509,7 @@ Check 101 starts DSTEST a second time (`/C`): its sound must be in the
 ring, its window in front silences a sticky buffer, its
 `DSSCL_WRITEPRIMARY` takes the buffers away, and after it is terminated
 they play again ([several programs](#several-programs)).
+Check 103 compares [3D levels](#3d-levels) with a plain buffer's in the ring.
 Check 98 suspends the main thread from a 5 ms timer callback and calls
 `GetCurrentPosition` there while the main thread keeps calling WINMM
 ([the mixer's thread](#the-mixers-thread)).
@@ -453,6 +518,14 @@ DSTEST check 58 plays a 100 ms mono 3D buffer once. It checks that the
 play cursor moves from zero by whole samples while the buffer is playing,
 then stops it and checks the status. A one-second deadline catches a
 stalled cursor. Check 42 separately measures the end of a one-shot.
+
+`DSHWTEST` (`tests/dsdrv/`) checks [hardware buffers](#hardware-buffers) in
+CI, where QEMU has no card that mixes: `DSDRV.VXD` registers a DirectSound
+driver that plays by the clock and keeps what it was told, once with memory
+of its own and once with ours. DSTEST makes its buffers with
+`DSBCAPS_LOCSOFTWARE`, so it tests the mixer on every card. `DSHWPROB`
+(`tools/dshwprob/`) shows the rules, times and costs of a card's driver and
+runs on Windows 98 SE too.
 
 `RECTEST` (`tests/rectest.c`) checks recording. On `test.img` and
 `sound.img` it checks the devices and buffers without recording (SB16,

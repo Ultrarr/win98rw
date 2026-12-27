@@ -96,6 +96,10 @@ extern struct drv drv16_drv;            /* drv16.c: a native 16-bit Windows 98 d
 extern struct sndshare share;           /* sndapi.c: the processes with DirectSound open; .open: they have the ring */
 extern u8 *drv16_primary;               /* VxD's ring while DirectSound owns it */
 int drv16_open_primary(const struct pcm *f);
+int drv16_reformat(const struct pcm *f);    /* 1: done, 0: it stays as it was, -1: close it and open it again */
+int card_reformat(const struct pcm *f);     /* the same */
+/* an operation (W98RW_DS_*) on the VxD's own sound buffers; out: EBX, ECX, EDX */
+u32 drv16_buf(u32 op, u32 name, u32 d, u32 s, u32 out[3]);
 int drv16_lock_primary(u32 off, u32 nb);
 void drv16_unlock_primary(void);
 void drv16_unload(void);

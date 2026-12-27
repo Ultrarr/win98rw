@@ -770,7 +770,7 @@ static span_fn span_short(struct swctx *c, int col, int alpha)
     }
     /* an opaque texture alone on a 16-bit target: copied in its format */
     span_fn s16 = NULL;
-    if ((tg == TG_565 || tg == TG_555) && bl == BL_NONE && (tx == TX_SEL || tx == TX_MOD) && !c->tex[0]->keyed &&
+    if ((tg == TG_565 || tg == TG_555) && bl == BL_NONE && (tx == TX_SEL || tx == TX_MOD) && !c->tex[0]->keyed && !c->cube[0] &&
         (c->tex16 = tex_get16(c->tex[0], tg == TG_555)) != NULL)
         s16 = s16_table[tg == TG_555][zm];
     if (tx == TX_MOD)

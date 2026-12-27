@@ -41,7 +41,8 @@ done
     boot 90 "$cpu" "$ram" "$log" -drive "$snap,file=$b/native.img"
     rc=$?
     has 'winmm: W16SND test wave (native)' 'SNDTEST: device W16SND test wave' 'SNDTEST: native MIDI device and mixer' \
-        'SNDTEST: PASS' 'MIDITEST: PASS' 'DSTEST: PASS' 'SNDGAP: PASS' 'SNDTEST: MIDI-only card: PASS' 'ALL TESTS DONE'
+        'SNDTEST: PASS' 'MIDITEST: PASS' 'DSTEST: PASS' 'SNDGAP: PASS' 'SNDTEST: MIDI-only card: PASS' \
+        'DSHWTEST: memory of the driver.s: PASS' 'DSHWTEST: PASS' 'ALL TESTS DONE'
     report "native-$id"
 done
 

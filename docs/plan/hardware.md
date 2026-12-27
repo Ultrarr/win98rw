@@ -117,15 +117,18 @@ has been done.
 | all | Boot, desktop, two DOS windows, one Windows game, shutdown; the [PC speaker](../testing/sound.md#pc-speaker), [input latency](../testing/input.md), the disk under load. |
 | all | [Battery, standby, lid and the sleep key](../cleanroom/apm.md#7-on-real-hardware). |
 | all | A [DOS program started by a console program](../testing/dos.md#dos-programs-of-console-programs) that runs a while, a DOS compiler or unpacker from a Win32 `make` for example: the desktop goes on, the text stays in the console. |
+| all | [DOS graphics](../DOSGFX.md): Dangerous Dave 2, Flashback and Doom II, in a window and with Alt+Enter both ways: smooth scrolling on the real card, and how slow the window is on the 486. |
 | 20CT | Text and windows through the GD7548. If they are garbled, `SET W98RW_ACCEL=0` and send the log. X-COM against Windows 95. |
 | 20CT, 70CT | A [memory card in the PCMCIA socket](../testing/pccard.md#on-a-laptop): put in, copy, take out. |
 | 20CT, 70CT | The [log by cable](../SERIAL.md); COM1 of the 20CT may be set to infrared in its setup. |
 | all | An MP3 file (44.1 kHz stereo, 128 kbit/s) and a WAV file through `play` in [MCI](../directx/video.md#mci-the-avivideo-driver) and in a DirectShow player: no gaps, and on the 20CT whether its 486 keeps up at all. |
 | all | [Sound while the program sleeps](../testing/sound.md#sound-while-the-program-sleeps): `W32RUN SNDGAP` with a card of each kind (ESS on the C1X, YMF711 on the 70CT, YMF744 on the Z505LE and C1VP, the PC speaker on the 20CT). Expect `SNDGAP: PASS` and no break in the tones. |
 | all | A video in its own size, `play` in [MCI](../directx/video.md#mci-the-avivideo-driver) of a Cinepak file for example, with the [picture in video memory](../directx/video.md#a-picture-in-video-memory), on the desktop at 8 and 16 bits: right colours, no flicker or tearing worse than on its own Windows, right again after another window was over it. `W32RUN C:\TESTS\AVITEST /S` ends with `PASS`. |
+| Z505LE, C1VP | [Hardware buffers](../testing/sound.md#hardware-buffers-against-windows-98-se) of the YMF744 with its Windows 98 driver: `DSHWPROB` on both systems and compare the two logs, `DSTEST /H`, then StarCraft and Unreal Gold: sound at once, no clicks, both sides right. On any PC with a PCI card (SBPCI128, Vortex 2) the same. |
 | 70CT | Sound of the YMF711, display on the F65550, with our drivers and with those of its own Windows 98. |
 | C1X | ES1879 sound, NM2200 display, the battery program of its own Windows 98. |
 | Z505LE | [Transformation with SSE](../directx/d3d.md#transformation-and-lighting) on a Pentium III; Direct3D and OpenGL through the Rage Mobility driver; YMF744. |
 | C1VP, C1MW, Flybook | The P2 build on a Crusoe, then Direct3D and OpenGL on Rage Mobility and Radeon M6. |
 | any with a disk and a CD-ROM drive on one cable, a desktop PC too | [Both at once](../testing/win32.md#a-disk-and-a-cd-rom-drive-on-one-channel): the log has `ata: CD-ROM 0` and `ata0` on the same channel, copy a large folder from the CD and compare it, `CDSHARE` with a disc that has its `DATA.BIN`, an audio CD while files are copied, take the disc out during a copy. |
+| C1MW, Flybook, a GeForce4 Go laptop | [Cube maps](../directx/d3d8.md#cube-and-volume-textures) with the laptop's own driver on its own Windows: `D3D8TEST` without win98rw writes `D3D8TEST.LOG`; ours offers none through a driver yet, so a game with reflections (2000 to 2002) has to run without them. |
 | any with the port | A joystick, a USB stick, an audio CD in a real drive. |

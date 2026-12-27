@@ -76,14 +76,13 @@ static HRESULT WINAPI d_CheckDeviceFormat(IDirect3D9 *This, UINT a, D3DDEVTYPE t
 {
     if (a)
         return D3DERR_INVALIDCALL;
+    if (disp == D3DFMT_UNKNOWN || rt == D3DRTYPE_VERTEXBUFFER || rt == D3DRTYPE_INDEXBUFFER)
+        return D3DERR_INVALIDCALL;
     if (t != D3DDEVTYPE_HAL || !adapter_fmt(disp))
         return D3DERR_NOTAVAILABLE;
     if (usage & (D3DUSAGE_QUERY_SRGBREAD | D3DUSAGE_QUERY_SRGBWRITE | D3DUSAGE_QUERY_VERTEXTEXTURE |
                  D3DUSAGE_QUERY_LEGACYBUMPMAP | D3DUSAGE_DMAP))
         return D3DERR_NOTAVAILABLE;
-    if (rt == D3DRTYPE_VERTEXBUFFER || rt == D3DRTYPE_INDEXBUFFER)
-        return fmt == D3DFMT_VERTEXDATA || fmt == D3DFMT_INDEX16 || fmt == D3DFMT_INDEX32 ? D3D_OK
-                                                                                      : D3DERR_NOTAVAILABLE;
     return check_format(usage, rt, fmt);
 }
 
@@ -132,5 +131,38 @@ EXPORT WINBOOL WINAPI D3DPERF_QueryRepeatFrame(void) { return FALSE; }
 EXPORT void WINAPI D3DPERF_SetMarker(D3DCOLOR c, const WCHAR *name) { }
 EXPORT void WINAPI D3DPERF_SetOptions(DWORD o) { perf_options = o; }
 EXPORT void WINAPI D3DPERF_SetRegion(D3DCOLOR c, const WCHAR *name) { }
+/* D3DX9 gives a shader it assembles to this object, instruction by
+ * instruction. There is no debug runtime here to find fault with one. */
+struct validator {
+    const struct validator_vt *vt;
+};
+struct validator_vt {
+    HRESULT (WINAPI *QueryInterface)(struct validator *This, REFIID riid, void **out);
+    ULONG (WINAPI *AddRef)(struct validator *This);
+    ULONG (WINAPI *Release)(struct validator *This);
+    HRESULT (WINAPI *Begin)(struct validator *This, void *callback, void *context, DWORD_PTR arg);
+    HRESULT (WINAPI *Instruction)(struct validator *This, const char *file, int line, const DWORD *tokens, UINT n);
+    HRESULT (WINAPI *End)(struct validator *This);
+};
+static HRESULT WINAPI val_QueryInterface(struct validator *This, REFIID riid, void **out)
+{
+    if (out)
+        *out = NULL;
+    return E_NOINTERFACE;
+}
+static ULONG WINAPI val_ref(struct validator *This) { return 1; }       /* one for all, never freed */
+static HRESULT WINAPI val_Begin(struct validator *This, void *callback, void *context, DWORD_PTR arg) { return S_OK; }
+static HRESULT WINAPI val_Instruction(struct validator *This, const char *file, int line, const DWORD *tokens, UINT n)
+{
+    return S_OK;
+}
+static HRESULT WINAPI val_End(struct validator *This) { return S_OK; }
+EXPORT void *WINAPI Direct3DShaderValidatorCreate9(void)
+{
+    static const struct validator_vt vt = { val_QueryInterface, val_ref, val_ref, val_Begin, val_Instruction, val_End };
+    static struct validator v = { &vt };
+    return &v;
+}
+
 EXPORT void WINAPI DebugSetMute(void) { }
 EXPORT int WINAPI DebugSetLevel(void) { return 0; }
