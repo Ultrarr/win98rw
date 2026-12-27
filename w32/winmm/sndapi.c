@@ -4,6 +4,7 @@
  * processes as like to ("Several programs").
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
+#include "../../common/vendor/drivers.h"
 #include "../lib/ahead.h"
 
 static int pcm(const WAVEFORMATEX *f, struct pcm *p)
@@ -95,11 +96,9 @@ static u32 first_free(void)
     return (playing.done + card.guard + f - 1) / f * f;
 }
 
-static MMRESULT ring_open(const struct pcm *f)
+/* the card's ring starts anew */
+static void ring_starts(void)
 {
-    MMRESULT r = card_open(f, 1);
-    if (r)
-        return r;
     share.open = 1;
     share.epoch++;
     share.wants = share.foreign = 0;
@@ -108,7 +107,14 @@ static MMRESULT ring_open(const struct pcm *f)
     share.written = first_free();
     share.silenced = playing.done + playing.ring_size;
     ring_write(0, NULL, playing.ring_size, 0);
-    return MMSYSERR_NOERROR;
+}
+
+static MMRESULT ring_open(const struct pcm *f)
+{
+    MMRESULT r = card_open(f, 1);
+    if (!r)
+        ring_starts();
+    return r;
 }
 
 static void ring_close(void)
@@ -159,6 +165,19 @@ static int ring_written(void)
     return 0;
 }
 
+/* As W98RW_SndReopen while a DirectSound driver's own sound buffers live, of
+ * any process: closing the card would take them. The driver may refuse;
+ * then the format stays, as with a driver that has only one. 0: there are none */
+static int ring_reformat(const struct pcm *f)
+{
+    if (card_reformat(f) < 0)
+        return 0;
+    ring_starts();
+    return 1;
+}
+
+static struct pcm wanted;               /* the format share.wants waits for */
+
 /* The card in format f, for all. MMSYSERR_ALLOCATED: to be asked again,
  * its owner must close it first (W98RW_SndGive), or a program may still
  * write a VxD's ring. If the format fails, it opens in the old one again. */
@@ -172,8 +191,11 @@ EXPORT MMRESULT WINAPI W98RW_SndReopen(const WAVEFORMATEX *f)
         return MMSYSERR_ALLOCATED;
     if (was && owners() && playing.owner != me()) {
         share.wants = me();
+        wanted = p;
         return MMSYSERR_ALLOCATED;
     }
+    if (was && ring_reformat(&p))
+        return MMSYSERR_NOERROR;
     if (was)
         ring_close();
     MMRESULT r = ring_open(&p);
@@ -185,7 +207,7 @@ EXPORT MMRESULT WINAPI W98RW_SndReopen(const WAVEFORMATEX *f)
 /* the owner closes the card for the process that wants it */
 EXPORT VOID WINAPI W98RW_SndGive(void)
 {
-    if (share.open && share.wants && playing.owner == me())
+    if (share.open && share.wants && playing.owner == me() && !ring_reformat(&wanted))
         ring_close();
 }
 
@@ -273,6 +295,7 @@ static void user_gone(DWORD pid)
     if (i == share.users)
         return;
     share.pids[i] = share.pids[--share.users];
+    drv16_buf(W98RW_DS_BUF_FREE, 0, pid, 0, (u32[3]){0});
     for (u32 k = 0; k < share.nobjs; k++)
         if (share.objs[k].pid == pid)
             memset(&share.objs[k], 0, sizeof share.objs[k]);
@@ -349,6 +372,21 @@ EXPORT LPBYTE WINAPI W98RW_SndRing(LPDWORD size, LPDWORD guard)
  * locked. TRUE: SndUnlock is due after the write. */
 EXPORT BOOL WINAPI W98RW_SndLock(DWORD off, DWORD n) { return drv16_lock_primary(off, n); }
 EXPORT VOID WINAPI W98RW_SndUnlock(void) { drv16_unlock_primary(); }
+
+/* The sound buffers that a DirectSound driver mixes itself (W98RW_DS_CAPS and
+ * W98RW_DS_BUF_*, kernel/dsound.c). A new one is the caller's. Returns 0, or
+ * the driver's HRESULT or a Win32 error */
+EXPORT DWORD WINAPI W98RW_SndBuf(DWORD op, DWORD name, DWORD d, DWORD s, DWORD out[3])
+{
+    if (op < W98RW_DS_CAPS || (op == W98RW_DS_BUF_FREE && !name) || !share.open)
+        return ERROR_INVALID_PARAMETER;
+    u32 r = drv16_buf(op, name, op == W98RW_DS_BUF_DUP ? me() : d, s, (u32 *)out);
+    if (!r && op == W98RW_DS_BUF_NEW) {
+        u32 o[3];
+        drv16_buf(W98RW_DS_BUF_OWNER, out[0], me(), 0, o);
+    }
+    return r;
+}
 
 EXPORT VOID WINAPI W98RW_SndPause(BOOL on) { card_pause(on ? 1 : 0); }
 

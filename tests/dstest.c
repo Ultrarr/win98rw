@@ -65,7 +65,7 @@ static LPDIRECTSOUNDBUFFER make(int n, DWORD flags, unsigned rate, int bits, DWO
     fmt(&f, rate, bits, 1);
     memset(&d, 0, sizeof d);
     d.dwSize = sizeof d;
-    d.dwFlags = flags;
+    d.dwFlags = flags | DSBCAPS_LOCSOFTWARE;     /* the mixer: a driver's own buffers are DSHWTEST's */
     d.dwBufferBytes = bytes;
     d.lpwfxFormat = &f;
     OK(n, IDirectSound_CreateSoundBuffer(ds, &d, &b, NULL), "CreateSoundBuffer");

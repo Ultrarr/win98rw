@@ -16,7 +16,7 @@ static float fsqrt(float x)
  * 1 / (1 + rolloff * (distance / min - 1)), up to the maximum distance;
  * the side the sound is on (along the listener's right axis) takes the
  * other channel down. No Doppler, cones or HRTF yet. */
-void buf_3d(struct dsbuf *b)
+static void gains_3d(struct dsbuf *b)
 {
     const DS3DBUFFER *s = &b->p3d;
     const DS3DLISTENER *l = &b->dev->lis;
@@ -49,6 +49,12 @@ void buf_3d(struct dsbuf *b)
     float gl = side > 0 ? 1 - side : 1, gr = side < 0 ? 1 + side : 1;
     b->g3l = (s32)(g * gl * 32768);
     b->g3r = (s32)(g * gr * 32768);
+}
+void buf_3d(struct dsbuf *b)
+{
+    gains_3d(b);
+    if (b->hw && b->playing)
+        hw_volume(b);
 }
 
 /* ------------------------------------------------- IDirectSound3DBuffer */

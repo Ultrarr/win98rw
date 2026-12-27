@@ -44,6 +44,7 @@ int snd_load(void)
     snd.format = (void *)GetProcAddress(m, "W98RW_SndFormat");
     snd.unlock = (void *)GetProcAddress(m, "W98RW_SndUnlock");
     snd.lock = snd.unlock ? (void *)GetProcAddress(m, "W98RW_SndLock") : NULL;
+    snd.buf = (void *)GetProcAddress(m, "W98RW_SndBuf");
     snd.ahead = (void *)GetProcAddress(m, "W98RW_SndAhead");
     if (!snd.supports || !snd.name || !snd.close || !snd.played || !snd.ring || !snd.pause)
         snd.open = NULL;
@@ -95,6 +96,7 @@ static void close_card(struct dsdev *d)
         return;
     mix_run(0);
     snd.close();
+    hw_forget();
     card.ring = NULL;
 }
 
@@ -148,8 +150,11 @@ static ULONG dev_drop(struct dsdev *d, LONG *count)
     if (InterlockedDecrement(&d->all) > 0)
         return (ULONG)r;
     /* the buffers the program still holds stop working (DSERR_BUFFERLOST) */
-    for (struct dsbuf *b = d->bufs; b; b = b->next)
+    for (struct dsbuf *b = d->bufs; b; b = b->next) {
+        if (b->hw)
+            hw_stop(b);
         b->playing = 0;
+    }
     close_card(d);
     if (d->primary && d->primary->ref <= 0)
         free_buf(d->primary);           /* which frees d when no buffer is left */
@@ -220,8 +225,8 @@ static HRESULT WINAPI d_create(void *self, LPCDSBUFFERDESC desc, LPLPDIRECTSOUND
      * interfaces take both (the pan then adds to the 3D position) */
     if ((fl & DSBCAPS_CTRL3D) && d->is8 && ((fl & DSBCAPS_CTRLPAN) || f->nChannels != 1))
         return DSERR_INVALIDPARAM;
-    if (fl & DSBCAPS_LOCHARDWARE)
-        return DSERR_INVALIDCALL;       /* no hardware secondary buffers */
+    if ((fl & DSBCAPS_LOCHARDWARE) && (fl & DSBCAPS_LOCSOFTWARE))
+        return DSERR_INVALIDPARAM;
     if (desc->dwSize == sizeof(DSBUFFERDESC1) && d->is8)
         return DSERR_INVALIDPARAM;
     /* effects: a format they take (our choice: PCM of 8 or 16 bits or
@@ -232,21 +237,17 @@ static HRESULT WINAPI d_create(void *self, LPCDSBUFFERDESC desc, LPLPDIRECTSOUND
         if ((u64)desc->dwBufferBytes * 1000 < (u64)f->nAvgBytesPerSec * DSBSIZE_FX_MIN)
             return DSERR_BUFFERTOOSMALL;
     }
-    struct dsbuf *b = new_buf(d, fl);
+    struct dsbuf *b = new_buf(d, fl & ~(DWORD)DSBCAPS_LOCHARDWARE);
     if (!b)
         return DSERR_OUTOFMEMORY;
     b->data = mem_alloc(sizeof *b->data);
     u32 frame = f->nBlockAlign, size = (desc->dwBufferBytes + frame - 1) / frame * frame;    /* rounded up, as DirectSound does */
     if (!size)
         size = frame;
-    if (b->data)
-        b->data->mem = mem_alloc(size);
-    if (!b->data || !b->data->mem) {
+    if (!b->data) {
         count_drop(b, &b->ref);
         return DSERR_OUTOFMEMORY;
     }
-    if (f->wBitsPerSample == 8)
-        memset(b->data->mem, 0x80, size);
     b->data->ref = 1;
     b->data->size = size;
     memcpy(&b->fmt, f, 16);
@@ -259,6 +260,18 @@ static HRESULT WINAPI d_create(void *self, LPCDSBUFFERDESC desc, LPLPDIRECTSOUND
     b->frames = size / frame;
     b->freq = f->nSamplesPerSec;
     /* guid3DAlgorithm: any algorithm is ours */
+    if ((fl & DSBCAPS_LOCDEFER) || !hw_new(b, size)) {
+        if (fl & DSBCAPS_LOCHARDWARE)
+            e = (fl & DSBCAPS_CTRLPOSITIONNOTIFY) && hw_card() ? DSERR_CONTROLUNAVAIL : DSERR_INVALIDCALL;
+        else if (!(b->data->mem = mem_alloc(size)))
+            e = DSERR_OUTOFMEMORY;
+        if (e != DS_OK) {
+            count_drop(b, &b->ref);
+            return e;
+        }
+        if (f->wBitsPerSample == 8)
+            memset(b->data->mem, 0x80, size);
+    }
     *out = (LPDIRECTSOUNDBUFFER)b;
     return DS_OK;
 }
@@ -294,6 +307,7 @@ static HRESULT WINAPI d_getcaps(void *self, LPDSCAPS c)
     c->dwMinSecondarySampleRate = DSBFREQUENCY_MIN;
     c->dwMaxSecondarySampleRate = DSBFREQUENCY_MAX;
     c->dwPrimaryBuffers = 1;
+    hw_caps(c);
     return DS_OK;
 }
 
@@ -322,6 +336,8 @@ static HRESULT WINAPI d_duplicate(void *self, LPDIRECTSOUNDBUFFER src, LPLPDIREC
     b->vol = s->vol;
     b->pan = s->pan;
     b->p3d = s->p3d;
+    if (s->hw)
+        hw_dup(b);
     *out = (LPDIRECTSOUNDBUFFER)b;
     return DS_OK;
 }
