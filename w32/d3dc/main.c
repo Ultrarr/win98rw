@@ -1,6 +1,7 @@
 /* D3D8/D3D9 core: the DLL, results for the program, and the life of a device.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "core.h"
+#include "vs.h"
 
 int dc_trace;
 
@@ -10,6 +11,10 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
         char v[8];
         if (GetEnvironmentVariableA("W98RW_D3DTRACE", v, sizeof v) && v[0] == '1')
             dc_trace = 1;
+        /* the system says so if it keeps the registers; W98RW_D3DCPU names an older processor (D3DIM) */
+        if (IsProcessorFeaturePresent(PF_XMMI_INSTRUCTIONS_AVAILABLE) &&
+            (!GetEnvironmentVariableA("W98RW_D3DCPU", v, sizeof v) || v[0] == 'a'))
+            vs_loops = &vs_sse;
     }
     return TRUE;
 }
