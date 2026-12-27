@@ -231,3 +231,40 @@ system disk does not come up.
    prints `SBTEST: SKIP`. Then come `SNDTEST`, `DSTEST` and the shell.
    If something hangs or a red `win98rw PANIC` line appears, send a
    photo.
+
+## A boot that stops in QEMU
+
+When the desktop does not come up in the `system` and `setup` groups,
+`scripts/sysboot.py` asks QEMU where the machine stands and puts it in
+the run's log: the registers five times, 0.2 s apart, both interrupt
+controllers and the text on the screen, with a screenshot next to the log.
+
+- The last `screen:` line shows how far DOS, the loader or the kernel
+  came. The system disk's log has no line before the desktop's `gdi:`
+  ones, so an empty log only says that the boot stopped before those.
+- `EIP` from C0000000 up is the kernel's: look it up in `kernel.map`.
+  With VM in EFL (bit 17) it is DOS code at `CS:EIP`.
+- `HLT=1` each time with IRQ 0 masked in pic0's `imr` (bit 0) or left in
+  its `isr` means that nothing wakes the CPU any more. A changing `EIP`
+  is a loop. No answer at all means that QEMU itself is stuck.
+
+**486 boots, 27 December 2026.** One boot of `system-486-20m` had
+stopped before its first log line for 90 s during #876, on a busy cloud
+host. That log told no more, and the cause is not known. On `e18d046` it did not come back in
+3145 boots of the 486 build's `system.img` (QEMU 8.2.2 with TCG,
+`-cpu 486`, 20 MiB, four host CPUs), each until the desktop loaded its fonts:
+
+| Machines at once, host | Boots | Stopped | Slowest |
+|---|---:|---:|---:|
+| 1 | 46 | 0 | 2.7 s |
+| 4 | 631 | 0 | 3.0 s |
+| 8 | 777 | 0 | 6.3 s |
+| 20 | 176 | 0 | 40.2 s |
+| 8, each QEMU stopped at random for 30 ms on average, 50 ms apart | 430 | 0 | 5.9 s |
+| 12, for 150 ms, 200 ms apart | 480 | 0 | 9.6 s |
+| 8, for 10 ms, 10 ms apart | 398 | 0 | 5.8 s |
+| 5 by `system_boot` itself, next to the `main` group and a host that writes and flushes 300 MiB again and again | 207 | 0 | |
+
+So under these loads it is rarer than about 1 in 1000 (95%). That does
+not tell a fault of ours from one of QEMU's: the next one has to be read
+from what `sysboot.py` prints.
