@@ -302,3 +302,21 @@ DRIVERPROC builtin_proc(const struct vcodec *c)
 {
     return c == &codec_cvid ? cvid_proc : c == &codec_msvc ? msvc_proc : c == &codec_iv32 ? iv32_proc : mrle_proc;
 }
+
+/* Where the rows of the output are, other than its header says: the top or
+ * the bottom one first, pitch bytes from one to the next. 0: h is not one of
+ * our decompressors, which only write their output. */
+int codec_rows(HIC h, int topdown, int pitch)
+{
+    struct ic *i = ic_get(h);
+    if (!i || !i->id || i->mod)
+        return 0;
+    for (int k = 0; k < n_builtin_codecs; k++)
+        if (i->proc == builtin_proc(builtin_codecs[k])) {
+            struct vout *o = &((struct cinst *)i->id)->o;
+            o->topdown = topdown;
+            o->pitch = pitch;
+            return 1;
+        }
+    return 0;
+}

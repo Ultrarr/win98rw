@@ -42,7 +42,8 @@ looked at ([CLEANROOM.md](../CLEANROOM.md)).
     DLL from SYSTEM.INI [drivers32] ("vidc.iv41=ir41_32.dll")
  DrawDib (drawdib.c): DrawDibBegin picks a decompressor and an output
     format for the screen (5-6-5 on a 5-6-5 screen), DrawDibDraw decompresses
-    into its buffer and draws with SetDIBitsToDevice / StretchDIBits
+    into its buffer and draws with SetDIBitsToDevice / StretchDIBits, or
+    into video memory for the chip to copy (vidmem.c)
 ```
 
 The DLLs are private (a copy per process): MSVFW32 at 70000000h,
@@ -112,6 +113,36 @@ static colours left in place; `ICM_DECOMPRESS_GET_PALETTE` returns it and
 DrawDib realizes it. For Cinepak the dither is done once per codebook
 entry, not per pixel. Our choice: a palette set with
 `ICM_DECOMPRESS_SET_PALETTE` is refused.
+
+DrawDib's own palette for such a video marks its entries 10-245
+`PC_NOCOLLAPSE`, as SE's does, so every colour is at the same place on the
+screen and the pixels need no translation. A video with a palette of its
+own gets no flags, also as on SE.
+
+### A picture in video memory
+
+A game's intro is mostly drawn in its own size. `DrawDibBegin` (or the
+first `DrawDibDraw`) then asks DirectDraw for an off-screen surface in
+video memory (`w32/msvfw32/vidmem.c`), the decompressor writes into it,
+and the chip copies it to the window. It is used when all of this holds:
+
+- one of our decompressors makes pixels like the screen's; on 8 bits the
+  palette also has to be realized at the same places;
+- the drawing is 1:1 onto a screen DC, the picture has at least 64x64 pixels;
+- the driver copies inside video memory (`DDCAPS_BLT`) without banks, there
+  is room for the picture, and no program has the screen to itself.
+
+The copy goes through a clipper with the window's visible region and the
+program's clip region. In all other cases, and from the first drawing that
+does not fit any more (stretched, another palette, `DrawDibGetBuffer`), the
+picture is in memory and drawn by GDI as before; it is copied back, so
+nothing is decompressed twice.
+
+A change of the display mode loses the surface. `DrawDibDraw` then returns
+`FALSE` once for a frame that builds on the lost one, or for `DDF_UPDATE`,
+and goes on from memory; the next key frame is right again. MCIAVI32
+decompresses from the last key frame at that answer, so its window stays
+right without waiting for one.
 
 ## AVIFIL32
 
@@ -321,7 +352,9 @@ the frame shown is the one at the position `waveOutGetPosition` reports;
 frames it is late for are decompressed but not drawn, or left out up to a
 key frame that is due already. Between frames
 the thread sleeps until the next one's time, a message or a command.
-Without sound the tick count is the clock. The default time format is frames; after a play
+Without sound the tick count is the clock. The position is that of the frame
+shown; QUARTZ asks for the time between frames too (`w32/lib/mciclock.h`,
+a status item of our own). The default time format is frames; after a play
 to the end the position is the last frame, as in Wine.
 
 With `set video off` a play decodes no frames: only the sound plays,
@@ -387,7 +420,8 @@ the stop position with a notification; a thread of the graph's own takes
 MCI's notifications and queues `EC_COMPLETE`, so the event handle is set
 even when the program waits on it without taking messages. As documented,
 the graph stays running after the end, Stop keeps the position, and a
-seek while running carries on playing from the new place.
+seek while running carries on playing from the new place. While it runs the
+position goes on every millisecond, as on SE, not from frame to frame.
 
 A file with sound only has no window: `IVideoWindow` and `IBasicVideo` say
 `E_NOINTERFACE`, as on SE. MP3 files of every rate, with a CRC or an ID3 tag, MP2
@@ -491,27 +525,30 @@ system with its own driver for it) on 26 December 2026. That counts
 instructions, not what a cache or a bus costs. The probe calls the same
 functions as the games' players; videos of 320x240, 60 frames, MPEG-1 of
 352x240. Times in microseconds a frame, "before" is win98rw the day before.
+Win98rw's numbers were taken again on 27 December 2026, with the picture in
+video memory and a faster Cinepak.
 
 | Decompressing (`ICDecompress`) | Windows 98 SE | before | win98rw |
 |---|---|---|---|
-| Cinepak to 8 bits | 2486 | 19000 | 2283 |
-| Cinepak to 16 bits | 1526 | 19000 | 1687 |
-| Cinepak to 24 / 32 bits | 1859 / 1770 | 24000 | 2422 / 1876 |
+| Cinepak to 8 bits | 2486 | 19000 | 1918 |
+| Cinepak to 16 bits | 1526 | 19000 | 1414 |
+| Cinepak to 24 / 32 bits | 1859 / 1770 | 24000 | 2232 / 1697 |
 | Video 1 of 8 bits to 8 bits | 1797 | 12416 | 1628 |
 | Video 1 of 16 bits to 5-5-5 / 5-6-5 / 24 bits | 1712 / 2083 / 5212 | 10526 | 1586 / 2105 / 3508 |
 | RLE8 to 8 bits | 2895 | 7996 | 2089 |
 
 | `DrawDibDraw` | Windows 98 SE | before | win98rw |
 |---|---|---|---|
-| 16-bit screen, Cinepak | 1550 | 22552 | 2075 |
+| 16-bit screen, Cinepak | 1550 | 22552 | 1441 |
+| the same again (`DDF_UPDATE`) | 13 | | 26 |
 | twice the size | 8965 | | 5236 |
 | 400x300 | 9328 | | 3012 |
-| 16-bit screen, Video 1 of 8 bits | 4485 | | 2057 |
-| 16-bit screen, Video 1 of 16 bits | 1734 | | 2489 |
-| 8-bit screen, Video 1 of 8 bits | 4022 | 9200 | 3709 |
-| the same again (`DDF_UPDATE`) | 2226 | 7656 | 2090 |
+| 16-bit screen, Video 1 of 8 bits | 4485 | | 1703 |
+| 16-bit screen, Video 1 of 16 bits | 1734 | | 2138 |
+| 8-bit screen, Video 1 of 8 bits | 4022 | 9200 | 3532 |
+| the same again (`DDF_UPDATE`) | 2226 | 7656 | 1901 |
 | twice the size | 11771 | | 6957 |
-| 8-bit screen, Cinepak | 2394 | | 4364 |
+| 8-bit screen, Cinepak | 2394 | | 2009 |
 
 | Playing, both with a Sound Blaster 16 | Windows 98 SE | win98rw |
 |---|---|---|
@@ -519,14 +556,14 @@ functions as the games' players; videos of 320x240, 60 frames, MPEG-1 of
 | DirectShow, Video 1: CPU, and twice the size | 8.4 %, 22.5 % | 4.8 %, 8.7 % |
 | DirectShow, MPEG-1: CPU, and twice the size | 61.0 %, 67.7 % | 57.3 %, 60.9 % |
 | `RenderFile` of an AVI / an MPEG file | 61 / 65 ms | 3.5 / 35 ms |
-| `Run` until the position moves, Cinepak / Video 1 / MPEG-1 | 35 / 86 / 173 ms | 105 / 92 / 207 ms |
+| `Run` until the position moves, Cinepak / Video 1 / MPEG-1 | 35 / 86 / 173 ms | 20 / 29 / 118 ms |
 | a seek of a stopped graph, AVI / MPEG-1 | 0.2 / 0.5 ms (done at the next `Run`) | 2.9 / 55 ms |
 | MCI `avivideo`: CPU, opening | 93-97 %, 227 ms | 9 %, 3.3 ms |
 | DirectShow, MP3 44.1 kHz stereo, 128 kbit/s: CPU, `RenderFile`, until it moves | 27.9 %, 208 ms, 83 ms | 17.1 %, 30 ms, 79 ms |
 | DirectShow, MP3 22 kHz mono, 32 kbit/s: the same | 7.3 %, 20 ms, 76 ms | 4.6 %, 2.4 ms, 40 ms |
 | DirectShow, WAV 44.1 kHz stereo: the same | 1.1 %, 24 ms, 67 ms | 1.2 %, 2.0 ms, 41 ms |
 | MCI, MPEG-1 | does not open here | plays |
-| AMSTREAM, Cinepak: CPU, a frame with `AMMSF_NOCLOCK` | 6.3 %, 4.0 ms | 6.8 %, 2.2 ms |
+| AMSTREAM, Cinepak: CPU, a frame with `AMMSF_NOCLOCK` | 6.3 %, 4.0 ms | 3.7 %, 1.9 ms |
 
 Before, a play of the Cinepak file through AMSTREAM took 47.7 % of the CPU,
 and an MPEG file 87 %, more than its time: 8.8 s for 4 s of video.
@@ -536,18 +573,21 @@ milliseconds a frame, 16-bit screen:
 
 | | Windows 98 SE | win98rw |
 |---|---|---|
-| Cinepak to 8 / 16 / 24 / 32 bits | 10.5 / 6.5 / 7.5 / 7.1 | 8.7 / 8.2 / 12.1 / 9.5 |
+| Cinepak to 8 / 16 / 24 / 32 bits | 10.5 / 6.5 / 7.5 / 7.1 | 8.3 / 6.3 / 11.9 / 8.9 |
 | Video 1 of 8 bits | 7.2 | 6.4 |
-| `DrawDibDraw`, Cinepak: 1:1, twice, 400x300 | 6.2 / 36.0 / 37.7 | 9.8 / 22.7 / 13.6 |
-| `DrawDibDraw`, Video 1: 1:1, twice, 400x300 | 18.0 / 54.6 / 52.1 | 10.2 / 23.1 / 14.0 |
+| `DrawDibDraw`, Cinepak: 1:1, twice, 400x300 | 6.8 / 36.0 / 37.5 | 6.4 / 20.7 / 11.6 |
+| the same on an 8-bit screen, 1:1 | 9.6 | 8.7 |
+| `DrawDibDraw`, Video 1: 1:1, twice, 400x300 | 18.0 / 54.6 / 52.1 | 9.0 / 23.2 / 14.2 |
 
 Where SE is still ahead:
 
-- Frames drawn at their own size: SE keeps the decompressed picture in
-  video memory, its chip copies it (a repeat costs 13 µs, ours 382 µs from
-  memory), and on an 8-bit screen its palette for true-colour video matches
-  the screen's places, where ours looks every pixel up (2.1 ms).
-- Cinepak without MMX to 16 bits and more, and 24-bit output.
+- Video 1 of 16 bits on a 16-bit screen: the decompressor turns 5-5-5
+  into 5-6-5.
+- Cinepak to 24 bits, and without MMX to 32 bits.
+- Cinepak on an 8-bit screen in twice its size, on the 486: 29.3 ms
+  against 11.8.
+- The first `DrawDibBegin` of a program loads DirectDraw: 7 to 8 ms, on the
+  486 20 ms, where SE takes 3.5 and 18.5.
 - `AVIStreamGetFrame` of uncompressed video: 5.8 ms against 3.6 for a frame
   of 230 KB, the file's reading.
 - Seeks decode the frame at once, SE leaves that to the next `Run`.
@@ -578,7 +618,13 @@ dithered) against the native one within what they can hold, the frames of
 pieces across chunks against the stored bytes, the compression manager
 (`ICInfo`, `ICOpen`, `ICGetInfo`, `ICLocate`, `ICGetDisplayFormat`,
 `ICImageDecompress`) and DrawDib into a 32-bit DIB section and stretched
-onto the screen. Then the wave mapper: `CVID.AVI`'s IMA ADPCM and
+onto the screen. At 8, 16, 24 and 32 bits it draws `CVID.AVI` in its own
+size onto the screen and into a bitmap and compares all pixels, then a part
+of the picture, a frame under another window and with a clip region, and
+one after a stretched drawing; an MCI video must show the same after a
+change of the display mode as without one (`AVITEST /T /S` is this alone, it runs on
+QEMU's Cirrus card too, where the picture is in video memory; it passes on SE,
+which refuses to draw a part). Then the wave mapper: `CVID.AVI`'s IMA ADPCM and
 `MSVC.AVI`'s MS ADPCM sound played with `waveOutOpen(WAVE_MAPPER)` in three
 headers (queries, `WAVE_FORMAT_DIRECT` and device 0 refusing ADPCM, the
 order of `WOM_DONE`, the time it takes, the position in samples and bytes,
@@ -643,6 +689,5 @@ DirectX Media too (`QZTEST.LOG`).
   which SE has; encoding of any kind.
 - MPEG audio Layer I, MPEG-2. Indeo is out (no free decoder); a
   user's own Indeo codec works through `[drivers32]`.
-- Speed: a picture kept in video memory for DrawDib's repeats and for
-  8-bit screens; measurements of videos on real machines and with files
+- Speed: measurements of videos on real machines and with files
   made by Intel's Indeo 3 encoder.

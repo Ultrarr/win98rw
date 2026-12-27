@@ -15,6 +15,33 @@
 LONG ms_to_frame(struct avi *a, u32 ms) { return (LONG)((u64)ms * a->rate / ((u64)a->scale * 1000)); }
 u32 frame_to_ms(struct avi *a, LONG k) { return (u32)((u64)k * a->scale * 1000 / a->rate); }
 
+/* The play loop's time is now ms; it goes on by itself (runs) until the
+ * loop looks again. */
+void clock_set(struct avi *a, u32 ms, int runs)
+{
+    EnterCriticalSection(&a->clock_cs);
+    a->clock_ms = ms;
+    a->clock_tick = GetTickCount();
+    a->clock_runs = runs;
+    LeaveCriticalSection(&a->clock_cs);
+}
+
+/* the time of the play, or the position when there is none */
+u32 play_clock(struct avi *a)
+{
+    if (a->mode == MCI_MODE_STOP)
+        return frame_to_ms(a, a->pos);
+    EnterCriticalSection(&a->clock_cs);
+    u32 ms = a->clock_ms + (a->clock_runs ? GetTickCount() - a->clock_tick : 0), end = frame_to_ms(a, a->to + 1);
+    if (ms > end)
+        ms = end;
+    if (ms < a->clock_told)
+        ms = a->clock_told;
+    a->clock_told = ms;
+    LeaveCriticalSection(&a->clock_cs);
+    return ms;
+}
+
 /* ends the play loop's rest: there is a command */
 void play_wake(struct avi *a) { SetEvent(a->wake); }
 
@@ -115,12 +142,31 @@ static void draw_rect(struct avi *a, RECT *d)
         *d = a->dst;
 }
 
-static void draw(struct avi *a, HDC dc, UINT flags)
+static BOOL draw(struct avi *a, HDC dc, const RECT *at, UINT flags)
 {
     RECT d;
-    draw_rect(a, &d);
-    DrawDibDraw(a->dd, dc, d.left, d.top, d.right, d.bottom, a->vfmt, flags & DDF_UPDATE ? NULL : a->fbuf,
+    if (at)
+        d = *at;
+    else
+        draw_rect(a, &d);
+    return DrawDibDraw(a->dd, dc, d.left, d.top, d.right, d.bottom, a->vfmt, flags & DDF_UPDATE ? NULL : a->fbuf,
                 a->src.left, a->src.top, a->src.right, a->src.bottom, flags);
+}
+
+static void decode_from_key(struct avi *a, LONG k, int draw_it);
+
+/* The picture again, at a rectangle or its usual place. DrawDib may keep it in video memory, where a change of
+ * the display mode loses it: then it is made anew, once (the drawing may
+ * fail for good). */
+void redraw(struct avi *a, HDC dc, const RECT *at)
+{
+    BOOL ok = draw(a, dc, at, DDF_UPDATE);
+    if (!ok && a->kept) {
+        a->kept = 0;
+        decode_from_key(a, a->decoded, 0);
+        ok = draw(a, dc, at, DDF_UPDATE);
+    }
+    a->kept = ok;
 }
 
 /* the window's picture again, black around it */
@@ -140,13 +186,13 @@ void paint(struct avi *a, HWND w, HDC dc)
             FillRect(dc, &parts[i], black);
     EnterCriticalSection(&a->cs);
     if (a->decoded >= 0 && a->video_on)
-        draw(a, dc, DDF_UPDATE);
+        redraw(a, dc, NULL);
     else
         FillRect(dc, &(RECT){ d.left, d.top, d.left + d.right, d.top + d.bottom }, black);
     LeaveCriticalSection(&a->cs);
 }
 
-/* decompress frame k into DrawDib (draw: also onto the window) */
+/* decompress frame k into DrawDib (draw_it: also onto the window) */
 static void decode(struct avi *a, LONG k, int draw_it)
 {
     LONG bytes = 0, samples;
@@ -164,15 +210,29 @@ static void decode(struct avi *a, LONG k, int draw_it)
     HDC dc = GetDC(w);
     if (bytes && AVIStreamRead(a->vs, a->first + k, 1, a->fbuf, a->fbuf_size, &bytes, &samples) == 0 && bytes) {
         a->vfmt->biSizeImage = (DWORD)bytes;
-        draw(a, dc, (AVIStreamIsKeyFrame(a->vs, a->first + k) ? 0 : DDF_NOTKEYFRAME) |
-                    (draw_it && a->video_on ? 0 : DDF_HURRYUP));
+        BOOL ok = draw(a, dc, NULL, (AVIStreamIsKeyFrame(a->vs, a->first + k) ? 0 : DDF_NOTKEYFRAME) |
+                                    (draw_it && a->video_on ? 0 : DDF_HURRYUP));
         a->decoded = k;
+        if (!ok && a->kept) {           /* lost, see redraw */
+            a->kept = 0;
+            decode_from_key(a, k, draw_it);
+        } else
+            a->kept = ok;
     } else if (draw_it && a->video_on && a->decoded >= 0) {
-        draw(a, dc, DDF_UPDATE);        /* an empty chunk: the picture stays */
+        redraw(a, dc, NULL);            /* an empty chunk: the picture stays */
     }
     if (bytes == 0 && a->decoded >= 0)
         a->decoded = k;
     ReleaseDC(w, dc);
+}
+
+/* frame k with nothing before it kept */
+static void decode_from_key(struct avi *a, LONG k, int draw_it)
+{
+    LONG key = AVIStreamFindSample(a->vs, a->first + k, FIND_KEY | FIND_PREV) - a->first;
+    for (LONG i = key < 0 ? 0 : key; i < k; i++)
+        decode(a, i, 0);
+    decode(a, k, draw_it);
 }
 
 /* make frame k the current one */
@@ -188,17 +248,17 @@ void show_frame(struct avi *a, LONG k, int draw_it)
     }
     EnterCriticalSection(&a->cs);
     if (k != a->decoded) {
-        LONG key = AVIStreamFindSample(a->vs, a->first + k, FIND_KEY | FIND_PREV) - a->first, i;
-        if (key < 0)
-            key = 0;
-        i = a->decoded >= key && a->decoded < k ? a->decoded + 1 : key;
-        for (; i < k; i++)
-            decode(a, i, 0);
-        decode(a, k, draw_it);
+        LONG key = AVIStreamFindSample(a->vs, a->first + k, FIND_KEY | FIND_PREV) - a->first;
+        if (a->decoded >= key && a->decoded >= 0 && a->decoded < k) {
+            for (LONG i = a->decoded + 1; i < k; i++)
+                decode(a, i, 0);
+            decode(a, k, draw_it);
+        } else
+            decode_from_key(a, k, draw_it);
     } else if (draw_it && a->video_on) {
         HWND w = out_window(a);
         HDC dc = GetDC(w);
-        draw(a, dc, DDF_UPDATE);
+        redraw(a, dc, NULL);
         ReleaseDC(w, dc);
     }
     a->pos = k;
@@ -442,6 +502,7 @@ again:
                 paused_at = GetTickCount();
                 if (sound)
                     waveOutPause(s.wo);
+                clock_set(a, play_clock(a), 0);
             }
             rest(a, 100);
             continue;
@@ -470,6 +531,8 @@ again:
         } else {
             now = sound ? last_ms + (GetTickCount() - last_tick) : start_ms + (GetTickCount() - t0);
         }
+        if (a->mode == MCI_MODE_PLAY)
+            clock_set(a, now, 1);
         LONG k = ms_to_frame(a, now);
         if (!a->vs && sound)            /* the end of a file of sound is that of its sound */
             k = !playing ? a->to + 1 : k < a->to ? k : a->to;
@@ -487,6 +550,8 @@ again:
                     snd_close(&s);
                 sound = 0;
                 a->from = 0;
+                a->clock_told = 0;
+                clock_set(a, 0, 0);
                 goto again;
             }
             break;

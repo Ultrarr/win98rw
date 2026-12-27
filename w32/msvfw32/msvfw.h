@@ -66,6 +66,7 @@ extern const struct vcodec codec_cvid, codec_msvc, codec_mrle, codec_iv32;
 extern const struct vcodec *const builtin_codecs[];
 extern const int n_builtin_codecs;
 DRIVERPROC builtin_proc(const struct vcodec *c);
+int codec_rows(HIC h, int topdown, int pitch);
 
 /* address of picture row y (0 = top) */
 static inline u8 *vrow(const struct vout *o, u8 *bits, int y)
@@ -118,6 +119,13 @@ struct ic {
 };
 #define IC_MAGIC 0x31434956u    /* 'VIC1' */
 struct ic *ic_get(HIC h);
+/* --- DrawDib's picture in video memory (vidmem.c) ---------------------- */
+struct vid;
+struct vid *vid_open(int w, int h, int bpp);
+void vid_close(struct vid *v);
+u8 *vid_lock(struct vid *v, int *pitch);
+void vid_unlock(struct vid *v);
+int vid_show(struct vid *v, HDC dc, int x, int y, int xs, int ys, int w, int h);
 int screen_bpp(HDC dc);          /* bits per pixel of dc, or of the screen (NULL) */
 
 #endif

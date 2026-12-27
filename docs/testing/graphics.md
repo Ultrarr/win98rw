@@ -114,7 +114,9 @@ through AVIFile and plays it through MCI (1650 Hz). Expect
 with Windows 98, put `AVITEST.EXE`, `CVID.AVI`, `MSVC.AVI`, `RLE.AVI`
 and `IV32.AVI` in a writable directory and run `AVITEST /AVI`. This
 requires an Indeo 3 decoder and writes `AVITEST.LOG`. It skips MPEG-1
-and leaves the registered MPEG handler alone.
+and leaves the registered MPEG handler alone. `AVITEST /S` only draws videos
+in their own size onto the screen, at 8, 16, 24 and 32 bits, and needs only
+`CVID.AVI`.
 
 For the full test on Windows 98, also supply `MPEG1.MPG`, `MPEG1.REF`
 and `MPGFILE.DLL` alongside the program. Use a disposable copy of the
