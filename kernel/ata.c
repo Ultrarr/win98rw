@@ -7,9 +7,9 @@
  * and a channel for each PC Card socket, with the ports and the interrupt
  * its card got there ("cards" below).
  * A device is found by IDENTIFY DEVICE; ATAPI devices (CD-ROM drives)
- * answer with their signature. A channel with a disk and an ATAPI device
- * is left alone: a DOS CD-ROM driver programs that channel itself, and
- * two drivers must not take turns on one channel's registers. A request
+ * answer with their signature. A disk and a CD-ROM drive on one channel are
+ * both ours, and take turns: one request goes at a time. The channel is
+ * left alone where someone else would program it too (ata_init). A request
  * is moved on by the drive's interrupt (IRQ 14/15, the kernel's own line):
  * the kernel waits for it with interrupts on, and writes the cache back
  * in the background ("requests" below). LBA28, LBA48 for disks beyond
@@ -18,6 +18,7 @@
  * reset only when a drive does not answer, and then gets that geometry
  * back (reset_channel). */
 #include "kernel.h"
+#include "bootinfo.h"
 #include "kfs.h"
 #include "vmmint.h"
 #include "pccard.h"
@@ -369,11 +370,56 @@ static COLD int describe(struct ata_dev *d, const u16 *id)
     return d->sectors && (d->lba || (d->heads && d->spt && d->heads <= 16 && d->spt <= 63));
 }
 
+/* channel ch has a disk of ours and an ATAPI device */
+int ata_shared(u32 ch)
+{
+    for (u32 i = 0; i < ata_count && (ata_atapi >> ch & 1); i++)
+        if (ata[i].io == io_of(ch) && ata[i].sectors)
+            return 1;
+    return 0;
+}
+
+/* Channel ch stays with the BIOS and DOS after all (kfsvol.c) */
+INIT void ata_leave(u32 ch)
+{
+    for (u32 i = 0; i < ata_count; i++)
+        if (ata[i].io == io_of(ch))
+            ata[i].sectors = 0, ata[i].bios = 0;
+    for (u32 i = 0; i < atapi_count; i++)
+        if (atapi[i].io == io_of(ch))
+            atapi[i].taken = 1;
+}
+
+/* The CD-ROM drives of channel ch become ours. 1: it has another ATAPI
+ * device too (a ZIP drive, say), which we have no driver for. */
+static INIT int cds_init(u32 ch, u16 *id)
+{
+    int other = 0;
+    for (u32 sl = 0; sl < 2; sl++) {
+        if (identify(ch, sl, id) != 2)
+            continue;
+        if (atapi_count >= ATAPI_MAX || !identify_packet(ch, sl, id)) {
+            other = 1;
+            continue;
+        }
+        struct atapi_dev *c = &atapi[atapi_count++];
+        memset(c, 0, sizeof *c);
+        c->io = io_of(ch);
+        c->ctl = ctl_of(ch);
+        c->slave = (u8)sl;
+        c->changed = 1;
+        model(c->model, id);
+        memcpy(c->id, id, sizeof c->id);
+        kprintf("ata: CD-ROM %u: %x %s, \"%s\"\n", atapi_count - 1, c->io, sl ? "slave" : "master", c->model);
+    }
+    return other;
+}
+
 INIT void ata_init(void)
 {
     static u16 id[256];
     for (u32 ch = 0; ch < 2; ch++) {
-        u32 first = ata_count, has_atapi = 0;
+        u32 first = ata_count, cds = atapi_count, has_atapi = 0;
         for (u32 sl = 0; sl < 2; sl++) {
             int k = identify(ch, sl, id);
             if (k == 2) {
@@ -390,28 +436,19 @@ INIT void ata_init(void)
             if (describe(d, id))
                 ata_count++;
         }
-        if (has_atapi && ata_count > first) {
-            kprintf("ata: channel %x has an ATAPI device: its disks stay with the BIOS\n", io_of(ch));
+        if (has_atapi && ata_count > first && boot.dos_cds) {
+            /* its DOS driver would program the channel in the middle of a disk's command */
+            kprintf("ata: channel %x has a CD-ROM drive and DOS a CD-ROM driver: its disks stay with the BIOS\n",
+                    io_of(ch));
             ata_count = first;
-        } else if (has_atapi) {
-            /* a channel of CD-ROM drives only: ours (ATAPI below) */
-            for (u32 sl = 0; sl < 2 && atapi_count < ATAPI_MAX; sl++)
-                if (identify(ch, sl, id) == 2 && identify_packet(ch, sl, id)) {
-                    struct atapi_dev *c = &atapi[atapi_count++];
-                    memset(c, 0, sizeof *c);
-                    c->io = io_of(ch);
-                    c->ctl = ctl_of(ch);
-                    c->slave = (u8)sl;
-                    c->changed = 1;
-                    model(c->model, id);
-                    memcpy(c->id, id, sizeof c->id);
-                    kprintf("ata: CD-ROM %u: %x %s, \"%s\"\n", atapi_count - 1, c->io,
-                            sl ? "slave" : "master", c->model);
-                }
-            if (atapi_count)
-                continue;           /* nIEN stays until ata_irq_start */
+        } else if (has_atapi && cds_init(ch, id) && ata_count > first) {
+            kprintf("ata: channel %x has an ATAPI device that is no CD-ROM drive: its disks stay with the BIOS\n",
+                    io_of(ch));
+            ata_count = first;
+            atapi_count = cds;
         }
-        if (ata_count == first && inb(io_of(ch) + 7) != 0xFF)
+        /* nIEN stays on a channel of ours until ata_irq_start */
+        if (ata_count == first && atapi_count == cds && inb(io_of(ch) + 7) != 0xFF)
             outb(ctl_of(ch), 0x00); /* not ours: interrupts on, as the BIOS left them */
     }
     if (ata_count && !setting_is_off(vmm_getenv("W98RW_IDE32")) && !io32_unsafe())
@@ -540,6 +577,7 @@ static int prd_fill(u8 *buf, u32 bytes, int write)
 #define LOST_MS 20                  /* done by its status but no interrupt this long: lost */
 #define SPIN_MS 2                   /* our choice: a wait this short spins (interrupts on), then HLT */
 #define RESET_MS 5000               /* our choice: a drive busy this long after a reset has failed */
+#define CDRESET_MS 1000             /* our choice: a CD-ROM drive after a DEVICE RESET: then the channel is reset */
 
 static struct req {
     volatile u8 phase;              /* PH_*: what the next interrupt means */
@@ -803,7 +841,7 @@ static void tell(void)
 {
     if (rq.async && !rq.told && rq.result != 1) {
         rq.told = 1;
-        if (!rq.d && rq.result)     /* a CD: the sense is lost, it may be a new disc */
+        if (!rq.d && rq.result == -1)   /* a CD: the sense is lost, it may be a new disc */
             rq.c->changed = 1, rq.c->blocks = 0;
         kio_ended(rq.rd, rq.result, rq.began);
     }
@@ -865,6 +903,31 @@ static int reset_channel(u32 ch)
     return 0;
 }
 
+/* DEVICE RESET (08h, the one command an ATAPI device takes while it is
+ * busy): the CD-ROM drive drops what it was at, and a disk on the same
+ * channel notices nothing. 0, or -1 if the drive stays busy. */
+static COLD int atapi_reset(const struct atapi_dev *c)
+{
+    u32 ch = ch_of(c->io), t0 = vtd_ms();
+    nien(ch, 0);
+    select_at(c->io, c->ctl, c->slave, 0);
+    outb(c->io + 7, 0x08);
+    delay400(c->ctl);
+    while (inb(c->ctl) & ST_BSY)
+        if (vtd_ms() - t0 > CDRESET_MS)
+            return -1;
+    inb(c->io + 7);
+    return 0;
+}
+
+/* A drive was left in the middle of a command: the next request, perhaps
+ * the other drive's, must find the channel free */
+static COLD void clear_channel(u32 ch, const struct atapi_dev *c)
+{
+    if ((!c || atapi_reset(c)) && reset_channel(ch))
+        kprintf("ata: channel %x stays busy after a reset\n", io_of(ch));
+}
+
 /* The drive did not answer. The command may still be going in it: left
  * alone, it would end later and the next request would get its data. So
  * the channel is reset. A read or write is then sent once more, from the
@@ -877,6 +940,11 @@ static COLD void no_answer(void)
         return;
     }
     kprintf("ata: channel %x does not answer (phase %u)\n", io_of(rq.ch), phase);
+    if (phase == PH_PACKET) {
+        clear_channel(rq.ch, rq.c);
+        finish(-2);
+        return;
+    }
     if (phase == PH_DMA)
         outb(rq.d->bm, 0);
     int dead = reset_channel(rq.ch);
@@ -1000,7 +1068,7 @@ int ata_flushing(u32 dev)
  * from the kernel's own wait where no other program can run. */
 void ata_watch(void)
 {
-    if (!rq.async || !rq.d || rq.result != 1 || vtd_ms_seen() - rq.since < 5 * LOST_MS)
+    if (!rq.async || rq.result != 1 || vtd_ms_seen() - rq.since < 5 * LOST_MS)
         return;
     if (would_interrupt()) {
         ata_quiesce();
@@ -1173,6 +1241,16 @@ int ata_irq(u32 irq, int in_vm)
     return 1;
 }
 
+/* The registers of a channel with a disk and a CD-ROM drive, for programs:
+ * nothing is there. A DOS CD-ROM driver loaded later than us would else
+ * write its command into the middle of a disk's. */
+static u32 port_none(u16 port, int size)
+{
+    (void)port;
+    return size == 1 ? 0xFF : size == 2 ? 0xFFFF : ~0u;
+}
+static void port_drop(u16 port, u32 v, int size) { (void)port, (void)size, (void)v; }
+
 /* The disks' IRQs become the kernel's (vpicd.c: VMs see them masked) on
  * the channels the kernel drives: once kfs knows which disks are its own,
  * and as long as no VxD or VM owns the line. A channel left to the BIOS
@@ -1191,6 +1269,11 @@ INIT void ata_irq_start(void)
             if (inb(io_of(ch) + 7) != 0xFF)
                 nien(ch, 1);
             continue;
+        }
+        if (ata_shared(ch) && !v86_port_hooked(io_of(ch))) {
+            for (u32 p = 0; p < 8; p++)
+                v86_port_hook((u16)(io_of(ch) + p), port_none, port_drop);
+            v86_port_hook(ctl_of(ch), port_none, port_drop);
         }
         if (chans[ch].on)
             continue;
@@ -1375,7 +1458,7 @@ const struct pccard_driver ata_card_driver = {
  * registers the drive leaves come back in r, with the error register in
  * r[0] and the status in r[6]. 0, 1 if the drive reported an error, -1
  * if it did not answer. */
-static int pass(u16 io, u16 ctl, int slave, u8 *r, u32 n, void *buf, int write)
+static int pass(u16 io, u16 ctl, int slave, u8 *r, u32 n, void *buf, int write, const struct atapi_dev *c)
 {
     u8 *p = buf, s;
     ata_quiesce();
@@ -1400,20 +1483,24 @@ static int pass(u16 io, u16 ctl, int slave, u8 *r, u32 n, void *buf, int write)
     }
     for (u32 i = 0; i < 7; i++)
         r[i] = inb(io + 1 + i);     /* the status is read last: no interrupt stays pending */
-    return s == 0xFF ? -1 : (s & (ST_ERR | ST_DF)) != 0;
+    if (s == 0xFF) {
+        clear_channel(ch_of(io), c);
+        return -1;
+    }
+    return (s & (ST_ERR | ST_DF)) != 0;
 }
 
 int ata_pass(u32 dev, u8 *r, u32 n, void *buf, int write)
 {
     const struct ata_dev *d = &ata[dev];
-    return dev < ata_count ? pass(d->io, d->ctl, d->slave, r, n, buf, write) : -1;
+    return dev < ata_count ? pass(d->io, d->ctl, d->slave, r, n, buf, write, NULL) : -1;
 }
 
 /* the same to CD-ROM drive i: IDENTIFY PACKET DEVICE, say */
 int atapi_pass(u32 i, u8 *r, u32 n, void *buf, int write)
 {
     const struct atapi_dev *c = &atapi[i];
-    return i < atapi_count ? pass(c->io, c->ctl, c->slave, r, n, buf, write) : -1;
+    return i < atapi_count ? pass(c->io, c->ctl, c->slave, r, n, buf, write, c) : -1;
 }
 
 /* ------------------------------------------------------------------ ATAPI
@@ -1438,6 +1525,8 @@ static u32 start_packet(struct atapi_dev *c, const u8 *cmd, void *buf, u32 len, 
     u8 s = wait_drq(c->io);
     if (s == 0xFF || (s & ST_ERR) || !(s & ST_DRQ)) {
         rq.told = rq.reported = 1;  /* it never went: nothing to tell */
+        if (s == 0xFF)
+            clear_channel(rq.ch, c);
         return (s & ST_ERR) ? ~0u : 0x20000;
     }
     rq.result = 1;
@@ -1558,6 +1647,10 @@ u32 atapi_read(u32 i, u32 lba, u32 n, void *buf)
         k = n > READ10_MAX ? READ10_MAX : n;
         if (kio_take(KIO_CD + i, lba, k, p))
             continue;               /* read in the background for this call (kio.c) */
+        if (kio_silent(KIO_CD + i)) {
+            c->changed = 1, c->blocks = 0;
+            return 0x20000;
+        }
         u8 cmd[12] = READ10(lba, k);
         u32 e = command(c, cmd, p, k * 2048);
         if (e)                      /* a changed disc too: its blocks are not the ones asked for */
