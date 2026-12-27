@@ -50,7 +50,7 @@ better, write that down and close it.
 | Order | Lane | Task | What it gives | What to verify | Code |
 |---|---|---|---|---|---|
 | 1 | Measure | Speed of `main` against the [reference of 25 December](BENCH.md#saved-reference-of-25-december-2026) | About fifty changes have gone in since, most of them in DirectX and OpenGL: finds what became slower or larger. | `make bench` on the pinned QEMU, W98BENCH and W98BNCHX on both systems. Every row more than 5 % worse gets its cause. | `docs/bench`; a fix goes to the lane that owns the code |
-| 2 | Kernel | [DOS programs started by a console program](testing/dos.md#dos-programs-of-console-programs) | Done (#PRN): they have a DOS machine of their own, the desktop goes on, and output, exit code and redirection are as on SE. They ran in VM 1 and the desktop waited until they ended. Batch files, compilers and unpackers do this. | A console program starts a long DOS program: the desktop stays alive, output, exit code and redirection as on SE. | `w32/kernel32/start.c`, `kernel/vm.c`, DOSPRMPT |
+| 2 | Kernel | [DOS programs started by a console program](testing/dos.md#dos-programs-of-console-programs) | Done (#880): they have a DOS machine of their own, the desktop goes on, and output, exit code and redirection are as on SE. They ran in VM 1 and the desktop waited until they ended. Batch files, compilers and unpackers do this. | A console program starts a long DOS program: the desktop stays alive, output, exit code and redirection as on SE. | `w32/kernel32/start.c`, `kernel/vm.c`, DOSPRMPT |
 | 3 | Direct3D | [Wine's DirectDraw tests](directx/winetest.md#what-they-find-today) | `ddrawmodes` crashes here and passes on SE, `d3d` has 42 failures against 1, `dsurface` 53 against 4, `refcount` 1 against 0. Games make the same calls. | Counts not above SE's, `DXTEST`, `D3DTEST`, the DirectDraw games of [GAMES.md](GAMES.md) used as controls. | `w32/ddraw`, `w32/d3dim` |
 | 4 | Sound | [MPEG audio Layer III](directx/video.md#not-yet), WAV files and audio media streams in DirectShow | Players and games that leave MP3 to the system get an error or silence. | First which formats SE's own ACM and DirectShow take. Then `acmFormatSuggest`, `RenderFile` of MP3 and WAV, `IAudioMediaStream`, sound compared with a reference decoder, CPU time against SE. | `w32/msacm32`, `w32/quartz`, `w32/amstream`, `w32/mpgfile` |
 | 5 | Kernel | [CD-ROM drive on the disk's channel](cleanroom/disk.md) | Such a disk stays with the BIOS, and all programs stop while it works. Many PCs have the disk and the CD on one cable. | Disk and CD together on one channel in QEMU and 86Box: `FSTEST`, `CDPAGE`, CD audio, pauses with `loadgap.sh`, SE's CDFS and `ESDI_506.PDR` as before. | `kernel/ata.c`, `kernel/mscdex.c`, `kernel/isofs.c` |
@@ -290,7 +290,7 @@ Left:
     modes are not shown in a window: the program waits for the full
     screen or goes there by itself;
   - a DOS program started by a console Win32 program ran in VM 1 and
-    the desktop waited until it ended. Done (#PRN), queue item 2.
+    the desktop waited until it ended. Done (#880), queue item 2.
 
 ## Decisions
 
