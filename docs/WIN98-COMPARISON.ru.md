@@ -412,7 +412,8 @@ Sound Blaster 16 на обеих системах 126,0 против 130,2, на
   BASE и ATIR3 дают [те же ответы и картинки, что в SE](cleanroom/d3dhal.md), кроме
   [известных отличий](cleanroom/d3dhal.md#what-still-differs). На Rage Pro PCI через BASE проверены
   [шесть игр и 3DMark2000](GAMES.md#direct3d-games-on-the-rage-pro-pci). С драйверами
-  других видеокарт и на ноутбуках проверок ещё не было.
+  [десяти видеокарт](cleanroom/d3dhal.md#cards-compared) картинки в 86Box сверены с SE,
+  на ноутбуках проверок ещё не было.
 - OpenGL работает через [драйвер OpenGL видеокарты](cleanroom/opengl.md), как в Windows 98.
   На Rage Pro, Rage 128, Savage4, Banshee и Voodoo 3 в 86Box проверены
   [Quake II](GAMES.md#quake-ii-with-opengl) и своя проба, на первых трёх и Voodoo 3 ещё

@@ -40,6 +40,40 @@ bus and profile tested.
 A reproducible kernel panic, hang or data loss takes priority. For heap
 damage, preserve the [H01 test order](testing/win32.md#wine-sequence-through-d3d9-stateblock).
 
+Everything in this queue (27 December 2026 to 3 January 2027) is done
+in QEMU, 86Box or Bochs. Tasks of different lanes touch different code
+and can run side by side; tasks of one lane go one after another, in the
+order of the numbers. One task is one pull request, compared with
+Windows 98 SE on the same profile. When a task shows that SE does no
+better, write that down and close it.
+
+| Order | Lane | Task | What it gives | What to verify | Code |
+|---|---|---|---|---|---|
+| 1 | Measure | Speed of `main` against the [reference of 25 December](BENCH.md#saved-reference-of-25-december-2026) | About fifty changes have gone in since, most of them in DirectX and OpenGL: finds what became slower or larger. | `make bench` on the pinned QEMU, W98BENCH and W98BNCHX on both systems. Every row more than 5 % worse gets its cause. | `docs/bench`; a fix goes to the lane that owns the code |
+| 2 | Kernel | [DOS programs started by a console program](testing/dos.md) | They run in VM 1 and the desktop waits until they end. On SE they have a DOS machine of their own. Batch files, compilers and unpackers do this. | A console program starts a long DOS program: the desktop stays alive, output, exit code and redirection as on SE. | `w32/kernel32/start.c`, `kernel/vm.c`, DOSPRMPT |
+| 3 | Direct3D | [Wine's DirectDraw tests](directx/winetest.md#what-they-find-today) | `ddrawmodes` crashes here and passes on SE, `d3d` has 42 failures against 1, `dsurface` 53 against 4, `refcount` 1 against 0. Games make the same calls. | Counts not above SE's, `DXTEST`, `D3DTEST`, the DirectDraw games of [GAMES.md](GAMES.md) used as controls. | `w32/ddraw`, `w32/d3dim` |
+| 4 | Sound | [MPEG audio Layer III](directx/video.md#not-yet), WAV files and audio media streams in DirectShow | Players and games that leave MP3 to the system get an error or silence. | First which formats SE's own ACM and DirectShow take. Then `acmFormatSuggest`, `RenderFile` of MP3 and WAV, `IAudioMediaStream`, sound compared with a reference decoder, CPU time against SE. | `w32/msacm32`, `w32/quartz`, `w32/amstream`, `w32/mpgfile` |
+| 5 | Kernel | [CD-ROM drive on the disk's channel](cleanroom/disk.md) | Such a disk stays with the BIOS, and all programs stop while it works. Many PCs have the disk and the CD on one cable. | Disk and CD together on one channel in QEMU and 86Box: `FSTEST`, `CDPAGE`, CD audio, pauses with `loadgap.sh`, SE's CDFS and `ESDI_506.PDR` as before. | `kernel/ata.c`, `kernel/mscdex.c`, `kernel/isofs.c` |
+| 6 | Direct3D | [Wine's Direct3D 8 tests](directx/winetest.md#what-they-find-today), with cube and volume textures | `device` crashes without cube textures (SE 12 failures), `stateblock` has 20 failures against 0, `visual` 5 against 0. Games of 2000 to 2002 use cube textures for reflections. | Counts not above SE's, Direct3D 9's records fall as well, `D3D8TEST`, `D3D9TEST`, the speed table of [d3d8.md](directx/d3d8.md). | `w32/d3dc`, `w32/d3d8`, `w32/d3d9` |
+| 7 | Windows | [Controls and DDE worse than SE](directx/winetest.md#the-system-dlls) | `dde` 28 failures against 0, `uitools` 3 / 0, `header` 17 / 4, `progress` 8 / 3, `updown` 9 / 3, `trackbar` 6 / 3. Mostly messages at creation. | Counts not above SE's, `test-user32`, `test-shell`. Run `dde` on SE again first: its count there is doubtful. | `w32/user32`, `w32/comctl32` |
+| 8 | Sound | [Hardware buffers of DirectSound](testing/sound.md#three-more-cards-against-windows-98-se) | On SE an SBPCI128 starts a sound at once, here it starts 45 to 65 ms later. | `DSCURS` on SBPCI128 in 86Box on both systems, `GetCaps`, StarCraft and Unreal Gold with this card. | `w32/dsound`, `kernel/dsound.c` |
+| 9 | Kernel | [DOS graphics in a window](DOSGFX.md#left) | VESA modes, mode 0Fh and drawing from protected mode need the full screen; Dangerous Dave 2 and Flashback are black or wrong in a window (panning, split screen). | `GFXTEST`, `DOSWTEST`, both games in a window and after Alt+Enter, against SE. | `kernel/vvga.c`, DOSPRMPT |
+| 10 | Direct3D | [Several textures and stencil](directx/d3d.md) in software | These pixels still take 300 to 900 clocks, plain ones about 120. Light maps in one pass and shadows use them. | The pixel table against SE, `D3DTEST` and `GLSOFT`, since `tri.c` is shared. Start after the OpenGL and Direct3D comparison ends. | `w32/d3dim`, `w32/w98gl` |
+| 11 | Windows | Tests without a count on SE | `cursoricon` 1236, `clipboard` 427, `dc` 1133, `dib` 3516, `metafile` 2555: SE crashes or runs out of time, so nobody knows which failures are ours. | Run function by function on SE, put its own failures aside, fix the rest. | `w32/user32`, `w32/gdi32` |
+| 12 | Sound | [Video at its own size](directx/video.md#speed-against-windows-98-se) | A Cinepak frame on an 8-bit screen takes 4.4 ms against 2.4, on a 486 at 16 bits 9.8 against 6.2, and playing starts after 105 ms against 35. Intros of games. | The same tables on both systems, `AVITEST`, pictures equal. | `w32/msvfw32`, `w32/quartz`, `w32/avifil32` |
+| 13 | Kernel | [Long names on floppies](cleanroom/lfn.md) | DOS serves floppies: names are cut to 8.3. SE keeps them long. | Files written on one system and read on the other, changing the disk, write protection, a damaged disk, DOS programs that use INT 13h. | `kernel/kfs*.c`, `kernel/lfn.c`, `kernel/subst.c` |
+| 14 | Direct3D | [Blits of our own chip driver](directx/ddraw-games.md#cost-of-the-calls-games-make) | A copy inside video memory takes 33.6 µs against 25.6 on a 486, a frame of Worms 8.97 ms against 6.84. Used where no Windows 98 driver is installed. Stretches on a 486 are up to 5.7 times slower than SE's. | `DDCOST` and `ACCTEST` on both systems, pictures equal. | `w32/ddraw`, chip code of the kernel |
+| 15 | Windows | [Drawing through the Cirrus driver](testing/gd5429.md) | At 16 bits hatches take 48 to 58 % longer than on SE, `PATINVERT` 40 %, `Rectangle` 30 %; DIBs of 4 and 16 bits [up to twice](BENCH.md#whole-dibs-of-4-and-16-bits). Paint programs, charts, selections. | The probes of these tables, `DRAWSUM` unchanged. | `w32/gdi32` |
+| 16 | Sound | [Joystick in 86Box](directx/dinput.md) (DX-4) | The game port has never been seen working outside of our own tests. | An analog stick with 2 and 4 axes on both systems: calibration, `joyGetPosEx`, DirectInput, one DOS and one Windows game. | `kernel/input.c`, `w32/winmm/joy.c`, `w32/dinput` |
+| 17 | Kernel | [KERNEL32 loaded in parts](plan/hardware.md#i-performance) | W32RUN loads all of it. 80 to 90 KB of memory could be saved, which counts with 8 to 20 MB. | Memory and start times of the bench, `test-w32`, page faults inside KERNEL32 under low memory. | `w32/w32run.asm`, `kernel/dpmi` |
+| 18 | Sound | [DirectMusic bands, styles and wave tracks](directx/dmusic.md) | Games that compose their music from styles are silent. | Segments made for the test, `DMTEST`, notes and instruments against SE. | `w32/dm` |
+| 19 | Measure | Documentation against the code | Several pages still describe work that is done; the last review was on 24 December. | Each open item checked in the code. | `docs` |
+| 20 | Measure | [Disks for the laptops](testing/boot.md) (on 2 January) | Egor gets a build that has passed a rehearsal. | A fresh build on the 86Box machines like the 20CT, 70CT and C1X: boot, W98BENCH, sound, `PCCARD`, shutdown, the log. Then the [laptop checks](plan/hardware.md#checks-waiting-for-a-laptop). | None |
+
+The first four to run: 1, 2, 3 and 4. Lane Windows starts when 1 ends.
+
+The queue of 25 December is done:
+
 | Order | Task | What to verify |
 |---|---|---|
 | 1 | [DOS windows](plan/shell.md#h-desktop-tools) (H39) | Done ([#826](https://github.com/Ultrarr/win98rw/pull/826)). A DOS window [ended from outside](testing/dos.md#a-dos-window-ended-from-outside) takes its DOS machine, memory and open files along. |
@@ -248,7 +282,8 @@ Left:
   found by some sound drivers, and a CD image has one data track, so
   games that check their audio tracks or play music from them need
   86Box with a cue sheet or a real drive ([GAMES.md](GAMES.md)).
-- The pages of the Control Panel do not follow Tab and the arrow keys.
+- The pages of the Control Panel did not follow Tab and the arrow keys.
+  Done ([#830](https://github.com/Ultrarr/win98rw/pull/830)).
 - DOS windows, left as they are for now:
   - planar VGA graphics drawn from protected mode, mode 0Fh and VESA
     modes are not shown in a window: the program waits for the full
