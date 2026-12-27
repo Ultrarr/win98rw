@@ -539,6 +539,8 @@ static int eligible(struct vm *v)
     }
     if ((v->wx_state == 1 || v->wx_state == 2) && !v->close_req)
         return 0;                   /* starting a Windows program (winexec.c) */
+    if (v->std_wait && !v->close_req)
+        return 0;                   /* the process that runs its program has something to do (dosstd.c) */
     switch (v->state) {
     case VM_READY:
         return 1;
@@ -1456,6 +1458,20 @@ static COLD void text_reset(struct vm *v, int clear)
     v->tregs_ok = 0;                        /* the mode's VGA registers again (tregs) */
 }
 
+/* A DOS window's VM starts with these 80 x 25 cells and the cursor at cx, cy */
+void vm_text_start(struct vm *v, const u16 *cells, u32 cx, u32 cy)
+{
+    if (v == vm_cur || v == vm_focus || cx >= 80 || cy >= 25)
+        return;
+    memcpy(P2V(v->shadow[0]), cells, 80 * 25 * 2);  /* within its first page */
+    *inst_ptr(v, 0x450) = (u8)cx;
+    *inst_ptr(v, 0x451) = (u8)cy;
+    u32 at = cy * 80 + cx;
+    v->crtc[0x0E] = (u8)(at >> 8);
+    v->crtc[0x0F] = (u8)at;
+    vm_text_dirty(v, 0);
+}
+
 /* the card's cursor shape, start address and cursor position (0Ah-0Fh) */
 static void crtc_read(u8 *crtc)
 {
@@ -2031,6 +2047,7 @@ static COLD void vm_exit(struct regs *r)
     v->wants_vcpi = 0;
     v->vcpi_psp = 0;
     winx_reset(v);
+    dstd_vm_gone(v);
     vmclip_vm_gone(v);
     vm_count--;
     if (owner && v->dosbox)
@@ -2575,6 +2592,8 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
     }
     case 0x10: case 0x11: case 0x12: case 0x13:     /* Windows programs from DOS VMs */
         return winx_api(t, r->eax & 0xFF, r, es_base, ds_base, pm);
+    case 0x19: case 0x1A: case 0x1B:    /* a Win32 process runs its program */
+        return pm ? 9 : dstd_api(r->eax & 0xFF, r);
     case 0x15: case 0x16:           /* the DOS programs' clipboard and the desktop's */
         return vmclip_api(r->eax & 0xFF, r, es_base, ds_base, pm);
     case 0x14: {                    /* the titles its programs set (INT 2Fh AX=168Eh) */
@@ -2942,6 +2961,8 @@ int vm_win_version(struct regs *r)
  *   AL=17h protected mode, foreground system VM: ECX=8 or 16 for
  *         VDD's DISPLAYINFO, 0 to use the boot setting again. A driver
  *         may map its frame buffer above the range accepted by AL=09.
+ *   AL=19h-1Bh the first program of a VM that a Win32 process runs a DOS
+ *         program in (dosstd.c, dstd_api)
  * The screen header's byte 3 has flag 80h while the VM waits for its
  * window to start a Windows program (AL=10h).
  * The screen header's byte 11 (AL=06h) is the VM's mouse: 1 a program

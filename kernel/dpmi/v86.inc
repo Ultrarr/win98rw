@@ -77,8 +77,10 @@ static int reflect21(struct regs *r, done_fn done)
         return 0;
     if ((r->eax & 0xFF00) == 0x7100 || (r->eax & 0xFF00) == 0x5700)
         lfn_int21_entry(r);
-    else
+    else {
         winx_int21_entry(r);        /* a Windows program from a DOS VM */
+        dstd_int21_entry(r);        /* a standard handle of a Win32 process */
+    }
     return 1;
 }
 

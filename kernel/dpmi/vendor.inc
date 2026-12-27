@@ -230,7 +230,10 @@ static void as_vendor_call(struct regs *r)
         t->wake_msgsrv = (r->ecx >> 4) & 1;
         if (t->wake_msgsrv)
             t->msgsrv_seen = r->edx;
-        t->wake_rare = t->wake_cad | t->wake_power | t->wake_msgsrv;
+        t->wake_dosstd = (r->ecx & DOSSTD_WAIT) != 0;
+        if (t->wake_dosstd)
+            t->dosstd_seen = r->edx;
+        t->wake_rare = t->wake_cad | t->wake_power | t->wake_msgsrv | t->wake_dosstd;
         t->state = CT_WAIT;
         if (ct_ready(t, &now)) {
             r->eax = t->woke;
@@ -261,6 +264,7 @@ static void as_vendor_call(struct regs *r)
         t->wake_cad = 0;
         t->wake_power = 0;
         t->wake_msgsrv = 0;
+        t->wake_dosstd = 0;
         t->wake_rare = 0;
         t->state = CT_WAIT;
         if (a < H->ct_cap && a != H->ct_cur) {

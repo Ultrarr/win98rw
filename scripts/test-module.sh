@@ -69,8 +69,8 @@ case $suite in
         run=('W32RUN DLLPROB /T')
         expect=('DLLPROB: PASS') ;;
     start)
-        run=('W32RUN STRTPROB /T')
-        expect=('STRTPROB: PASS') ;;
+        run=('W32RUN STRTPROB /T' 'W32RUN CONDOS /T')
+        expect=('STRTPROB: PASS' 'CONDOS: PASS') ;;
     user32-edit)
         run=('W32RUN GUITEST /T /C:edit')
         expect=('GUITEST: EDIT: PASS') ;;

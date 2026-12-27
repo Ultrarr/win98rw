@@ -25,6 +25,11 @@
  * 200-line modes at double size. Other modes go full screen. Marking
  * works in graphics too and copies a bitmap (CF_DIB).
  *
+ * A program that starts a DOS program gets the handle of DOSPRMPT.EXE's
+ * process (KERNEL32, start.c), which therefore ends with the DOS program's
+ * exit code (serve). For a console program's child, which goes on in its
+ * console, the window comes only when the program runs a while (SHOW_MS).
+ *
  * Uses KERNEL32's W98RW_DosVm* functions (looked up with GetProcAddress,
  * so on another Windows it just says it needs win98rw). No C runtime:
  * imports only KERNEL32, USER32 and GDI32. The strings are resources in
@@ -65,6 +70,9 @@ static BOOL (WINAPI *vm_windone)(DWORD, DWORD, DWORD);
 static DWORD (WINAPI *vm_titles)(DWORD, LPVOID, DWORD);
 static DWORD (WINAPI *clip_get)(LPVOID, DWORD);
 static BOOL (WINAPI *clip_put)(LPCVOID, DWORD);
+static DWORD (WINAPI *vm_run)(LPCSTR, LPCSTR);
+static DWORD (WINAPI *vm_serve)(DWORD);
+static DWORD (WINAPI *vm_console)(void);
 
 static const struct { void *fn; const char *name; } vm_fns[] = {
     { &vm_create, "W98RW_DosVmCreate" }, { &vm_screen, "W98RW_DosVmScreen" }, { &vm_keys, "W98RW_DosVmKeys" },
@@ -72,6 +80,7 @@ static const struct { void *fn; const char *name; } vm_fns[] = {
     { &vm_mouse, "W98RW_DosVmMouse" }, { &vm_paste, "W98RW_DosVmPaste" }, { &vm_gfx, "W98RW_DosVmGraphics" },
     { &vm_vcpi, "W98RW_DosVmVcpi" }, { &vm_winreq, "W98RW_DosVmWinRequest" }, { &vm_windone, "W98RW_DosVmWinDone" },
     { &vm_titles, "W98RW_DosVmTitles" }, { &clip_get, "W98RW_DosClipGet" }, { &clip_put, "W98RW_DosClipPut" },
+    { &vm_run, "W98RW_DosVmRun" }, { &vm_serve, "W98RW_DosVmServe" }, { &vm_console, "W98RW_DosVmConsole" },
 };
 
 #define MAXCOLS 132
@@ -133,10 +142,16 @@ static int test_mode;                   /* DOSPRMPT /T (selftest.h) */
 static int test_keys;                   /* /T /K: QEMU supplies the keystrokes for MOUSTEST */
 static int standalone;                  /* DOSPRMPT.EXE: quit with the last window */
 static int windows;                     /* open DOS windows */
+static int serving;                     /* the process ends with its DOS program (serve) */
+static DWORD from_console;              /* a console program started it: CON_* (vm_console) */
+#define CON_CHILD 1
+#define CON_HIDE 4                      /* its console is not seen: no window */
+#define SHOW_MS 250                     /* our choice: compilers and unpackers run many short programs */
 
 #define TIMER_POLL 1
 #define TIMER_BLINK 2
 #define TIMER_TEST 3
+#define TIMER_SHOW 4
 
 /* the 16 text colours of the VGA */
 static const COLORREF vga[16] = {
@@ -1102,6 +1117,8 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             clip_sync(h);
             if (!vm) {
                 KillTimer(h, TIMER_POLL);
+                if (serving)
+                    return 0;           /* serve ends the process, with the exit code */
                 if (!test_mode) {
                     DestroyWindow(h);
                     return 0;
@@ -1111,6 +1128,9 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         } else if (wp == TIMER_BLINK) {
             blink_on = !blink_on;
             InvalidateRect(h, NULL, FALSE);
+        } else if (wp == TIMER_SHOW) {
+            KillTimer(h, TIMER_SHOW);
+            ShowWindow(h, SW_SHOW);
         } else if (wp == TIMER_TEST) {
             test_step();
             if (!vm && test_mode)
@@ -1213,6 +1233,14 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return 0;
     }
     return DefWindowProcA(h, m, wp, lp);
+}
+
+/* The thread that gives the DOS program its standard handles; its end is
+ * the process's */
+static DWORD WINAPI serve(LPVOID arg)
+{
+    ExitProcess(vm_serve((DWORD)arg));
+    return 0;
 }
 
 /* the command line after our own name: "/T" and the program to run */
@@ -1318,7 +1346,12 @@ __declspec(dllexport) HWND WINAPI DosPromptOpen(LPCSTR cmd)
         return NULL;
     }
     d->f_wnd = h;
-    d->f_vm = vm_create(prog[0] ? prog : NULL, pargs);
+    serving = standalone && !test_mode && vm_run && vm_serve;
+    if (serving) {
+        d->f_vm = vm_run(prog[0] ? prog : NULL, pargs);
+        from_console = vm_console ? vm_console() : 0;
+    } else
+        d->f_vm = vm_create(prog[0] ? prog : NULL, pargs);
     if (!d->f_vm) {
         DestroyWindow(h);
         HeapFree(GetProcessHeap(), 0, d);
@@ -1334,10 +1367,20 @@ __declspec(dllexport) HWND WINAPI DosPromptOpen(LPCSTR cmd)
                         str(IDS_DOS_MODE_ITEM));
         }
     }
-    ShowWindow(h, SW_SHOW);
-    UpdateWindow(h);
-    if (!IsIconic(h))                   /* load= in WIN.INI, a shortcut: opened minimized */
-        SetFocus(h);
+    if (serving) {
+        DWORD tid;
+        HANDLE t = CreateThread(NULL, 0, serve, (LPVOID)d->f_vm, 0, &tid);
+        if (!t)
+            ExitProcess(1);
+        CloseHandle(t);
+    }
+    if (!from_console) {
+        ShowWindow(h, SW_SHOW);
+        UpdateWindow(h);
+        if (!IsIconic(h))               /* load= in WIN.INI, a shortcut: opened minimized */
+            SetFocus(h);
+    } else if (!(from_console & CON_HIDE))
+        SetTimer(h, TIMER_SHOW, SHOW_MS, NULL);
     SetTimer(h, TIMER_POLL, 55, NULL);
     SetTimer(h, TIMER_BLINK, 275, NULL);
     if (test_mode)

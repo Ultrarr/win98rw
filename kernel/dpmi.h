@@ -82,7 +82,9 @@ struct ct {
     u32 power_seen;                 /* then: sched_hint.power when it began to wait */
     u8 wake_msgsrv;                 /* CT_WAIT: work for the message server wakes it (318h ECX bit 4) */
     u32 msgsrv_seen;                /* then: sched_hint.msgsrv when it began to wait */
-    u8 wake_rare;                   /* one of these three */
+    u8 wake_dosstd;                 /* CT_WAIT: work for a DOS program's process wakes it (318h ECX bit 9) */
+    u32 dosstd_seen;                /* then: sched_hint.dosstd when it began to wait */
+    u8 wake_rare;                   /* one of these four */
     union {
         struct {
             u32 wake_ms;            /* CT_WAIT: vtd_ms() when it wakes, or NO_DUE */

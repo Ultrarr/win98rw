@@ -53,7 +53,7 @@ static struct fnode *sft_node(u32 sft)
 
 /* an SFT entry for the file at the start of full: ours, the index-th of
  * what magic says */
-static void sft_fill(u32 sft, const char *full, u32 drive, u16 magic, u32 index, u32 attr, u32 datetime, u32 size)
+void kfs_sft_fill(u32 sft, const char *full, u32 drive, u16 magic, u32 index, u32 attr, u32 datetime, u32 size)
 {
     struct path p;
     u8 name[11];
@@ -77,7 +77,7 @@ static void sft_fill(u32 sft, const char *full, u32 drive, u16 magic, u32 index,
 /* the same for a file of the FAT code's, with what DOS's own entries have */
 static void sft_node_fill(u32 sft, const char *full, struct fnode *f, u32 mode)
 {
-    sft_fill(sft, full, vols[f->vol].drive, SFT_MAGIC, (u32)(f - nodes + 1), f->attr,
+    kfs_sft_fill(sft, full, vols[f->vol].drive, SFT_MAGIC, (u32)(f - nodes + 1), f->attr,
              (u32)f->date << 16 | f->time, f->size);
     poke16(V(sft + 0x0B), (u16)f->first);
     poke16(V(sft + 0x19), (u16)mode);  /* the cluster read last, which nobody asks for: how it was opened */
@@ -411,6 +411,10 @@ static int redirector(struct regs *r)
             get_name(fn1, full, sizeof full);
         break;
     case 0x06: case 0x07: case 0x08: case 0x09: case 0x0A: case 0x0B: case 0x21:
+        if (dstd_redir(r, fn, esdi, LIN(peek16(V(s + SDA_DTA + 2)), peek16(V(s + SDA_DTA))), &k)) {
+            ret_cf(r, k);
+            return 1;
+        }
         h = sft_ifs(esdi);
         if (!h && kfs_on)
             f = sft_node(esdi);
@@ -557,7 +561,7 @@ static int redirector(struct regs *r)
         if (fsd) {
             struct ifs_stat st;
             ifs_stat(h, &st);
-            sft_fill(esdi, full, (u32)(full[0] - 'A'), SFT_IFS, h - IFS_HANDLE0 + 1, st.attr, st.datetime, st.size);
+            kfs_sft_fill(esdi, full, (u32)(full[0] - 'A'), SFT_IFS, h - IFS_HANDLE0 + 1, st.attr, st.datetime, st.size);
         } else {
             share_count(f, mode, 1);
             sft_node_fill(esdi, full, f, mode & 0xFF);

@@ -56,6 +56,62 @@ the call, the file could be deleted and no memory was missing at the end.
 A DOS program that loops with interrupts off (`CLI`) still stops the whole
 computer, window or not: V86 code runs with IOPL 3.
 
+## DOS programs of console programs
+
+A DOS program that a console program starts next to the desktop runs in a
+DOS machine of its own, as one that a program with windows starts. Before,
+it ran in VM 1 and every window waited until it ended. `DOSPRMPT.EXE`
+runs in the process whose handle the caller gets. It has the standard
+handles the DOS program is to have: it writes what the program writes,
+reads what the program asks for (`w32/kernel32/dosstd.c`) and ends with
+the program's exit code. In the DOS machine each of these handles is an
+entry of DOS's file table that belongs to the kernel, which has the data
+ready before the call enters DOS (`kernel/dosstd.c`): the process could
+not run while another machine is inside DOS. A program that DOS starts in
+the machine, a batch file's for example, inherits them as usual.
+
+`make test-start` runs `CONDOS.EXE` (`tests/condos.c`) with `CONDKID.COM`
+(`tests/condkid.asm`): long programs beside a window that wants a timer
+message every 20 ms, exit codes, files and pipes as standard handles, for
+DOS's file and character functions and from protected mode, one file
+pointer for all who hold the handle, batch files, more programs at once
+than there are DOS machines, `TerminateProcess`, the environment and the
+text that stays in the console. It also runs on Windows 98 (copy both
+files to one folder and `CONDKID.COM` to the Windows folder; the result is
+in `CONDOS.LOG` beside them).
+
+It passed all 141 checks on Windows 98 SE and here on 27 December 2026
+(QEMU, Pentium MMX profile, 64 MiB). One run each:
+
+| | Windows 98 SE | win98rw |
+|---|---|---|
+| `CreateProcess` returns, a program of 1.5 s runs on | 28 ms | 8 ms |
+| longest wait of the window meanwhile | 68 ms | 56 ms |
+| 20 short programs one after another, three times | 1665, 1008, 885 ms | 419, 407, 418 ms |
+
+The same in both: the program has the caller's standard handles even with
+`bInheritHandles` FALSE. Handles given in `STARTUPINFO` are used, those of
+`SetStdHandle` too. Its variables are the caller's or the block given. A
+DOS program of a program with windows gets neither.
+
+Different from SE:
+
+- On SE all DOS programs of a console share its DOS machine. Two started
+  at once run side by side there too. Here each has a machine, and when no
+  more are free the next one waits for one to end, 15 s at most.
+- The console shows what the DOS program put on the screen when it ends,
+  on SE at once. If it runs longer than 250 ms, its own window shows it
+  meanwhile and takes the keys. That window does not come when the
+  console was started hidden.
+- `GetExitCodeProcess` gives `STILL_ACTIVE` while the program runs. SE
+  gives 0.
+- `COMMAND /C` and batch files end with the errorlevel of the last
+  program, on SE with 0.
+- With `CREATE_NEW_CONSOLE` or `DETACHED_PROCESS` the window closes at the
+  end. On SE it stays as "Finished" until the user closes it.
+- Without the desktop, or with `W98RW_DOSRUN` on, such a program still
+  runs in VM 1 ([DOSRUN.md](../DOSRUN.md)).
+
 ## EMS and upper memory
 
 Every DOS VM gets expanded memory and upper memory blocks of its own

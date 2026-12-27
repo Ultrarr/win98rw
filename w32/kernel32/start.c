@@ -10,11 +10,12 @@
 /* Win32 children are processes of their own (proc.c): CreateProcessA
  * returns at once and the child runs whenever its parent waits. DOS
  * programs (.COM, .BAT through COMSPEC, MZ .EXE without a PE or NE header;
- * a 16-bit Windows program goes to W16RUN.EXE) that
- * a GUI program starts run in a DOS window (dos_window below); the others
+ * a 16-bit Windows program goes to W16RUN.EXE)
+ * run in a DOS window (dos_window below) while there is a desktop. Without
+ * one, or with W98RW_DOSRUN on, they
  * run synchronously with INT 21h AX=4B00h from here; the screen goes to text
  * mode for them and USER32 gets it back afterwards. Their process handle is
- * already signalled: WaitForSingleObject returns at once, GetExitCodeProcess
+ * already signalled then: WaitForSingleObject returns at once, GetExitCodeProcess
  * gives the code from INT 21h AX=4D00h. */
 
 /* the extension of a name with its dot, or where the name ends */
@@ -269,17 +270,34 @@ static int is_dos_program(const char *p)
     return mz;
 }
 
-/* A DOS program (prog with its command tail) that a GUI program starts
- * runs in a DOS window, as in Windows 98: DOSPRMPT.EXE in a process of
- * its own, whose handle the caller gets; the window closes when the
- * program ends. Its variables are the system's (the first program's), not
- * the caller's and not a block given for it: so a new virtual machine
- * starts on Windows 98. NULL: not this way (W98RW_DOSRUN on, a console program,
- * no DOSPRMPT.EXE), the caller runs it in VM 1 as before. */
-static struct proc *dos_window(const char *prog, const char *args, const STARTUPINFOA *si)
+/* A console program, or a DOS program of one, whose console is not to be
+ * seen: started so, or in the console of one that was */
+static int starts_hidden(DWORD flags, const STARTUPINFOA *si)
+{
+    if ((si->dwFlags & STARTF_USESHOWWINDOW) && si->wShowWindow == SW_HIDE)
+        return 1;
+    return !(flags & (CREATE_NEW_CONSOLE | DETACHED_PROCESS)) && cur->con_hide;
+}
+
+/* A DOS program (prog with its command tail) started while the desktop
+ * is up runs in a DOS machine of its own, as in Windows 98: DOSPRMPT.EXE
+ * in a process of its own, whose handle the caller gets, shows it in a
+ * window and ends with it (dosstd.c).
+ *
+ * A console program's DOS program goes on in the caller's console: it has
+ * the caller's standard handles, or those it was given (with or without
+ * bInheritHandles), its variables or the block given for it, and the text
+ * of the console. For a GUI program Windows 98 starts a new machine:
+ * nothing is redirected and the variables are the system's (the first
+ * program's), not the caller's and not a block given for it.
+ *
+ * NULL: not this way (W98RW_DOSRUN on, no desktop, no DOSPRMPT.EXE), the
+ * caller runs it in VM 1. */
+static struct proc *dos_window(const char *prog, const char *args, const char *env, DWORD flags, const STARTUPINFOA *si)
 {
     static char dp[MAX_PATH], line[300], sp[MAX_PATH];
-    if (dosrun_on() || !cur_is_gui() || !find_program(dp, "DOSPRMPT.EXE"))
+    int gui = cur_is_gui();
+    if (dosrun_on() || (!gui && !con_desktop()) || !find_program(dp, "DOSPRMPT.EXE"))
         return NULL;
     if (!GetShortPathNameA(prog, sp, sizeof sp))
         strcpy_(sp, prog);
@@ -292,7 +310,21 @@ static struct proc *dos_window(const char *prog, const char *args, const STARTUP
         line[13 + pl] = ' ';
         strcpy_(line + 14 + pl, args);
     }
-    return proc_spawn(dp, line, procs[0].env, si, FALSE);
+    if (gui)
+        return proc_spawn(dp, line, procs[0].env, si, FALSE);
+    int own = (flags & (CREATE_NEW_CONSOLE | DETACHED_PROCESS)) != 0;
+    if (si->dwFlags & STARTF_USESTDHANDLES) {
+        spawn_std[0] = si->hStdInput;
+        spawn_std[1] = si->hStdOutput;
+        spawn_std[2] = si->hStdError;
+        spawn_std_set = 1;
+    }
+    spawn_std_dup = 1;
+    struct proc *p = proc_spawn(dp, line, env, si, FALSE);
+    spawn_std_set = spawn_std_dup = 0;
+    if (p)
+        p->dos_con = (u8)(DOSCON_CHILD | (own ? 0 : DOSCON_SHARED) | (starts_hidden(flags, si) ? DOSCON_HIDE : 0));
+    return p;
 }
 
 /* INT 21h AX=4B00h, all it needs in the transfer buffer. env: the block
@@ -544,7 +576,7 @@ static BOOL create_process(int cold, LPCSTR app, LPSTR cmd, BOOL inherit, DWORD 
             strcpy_(args, "/C ");
             strcpy_(args + 3, bat);
             if (tl) { args[3 + pl] = ' '; strcpy_(args + 4 + pl, tail); }
-            child = dos_window(comspec, args, si);
+            child = dos_window(comspec, args, env, flags, si);
             ok = child ? 1 : dos_exec(comspec, args, env, &code);
         }
     } else if (prog_kind == 1) {
@@ -586,6 +618,8 @@ static BOOL create_process(int cold, LPCSTR app, LPSTR cmd, BOOL inherit, DWORD 
         child = proc_spawn(path, line, env, si, inherit);
         if (child && si->lpTitle && ((flags & CREATE_NEW_CONSOLE) || cur_is_gui()))
             child->con_title = 1;
+        if (child)
+            child->con_hide = (u8)starts_hidden(flags, si);
         klog("CreateProcess: %s -> %s\n", line, child ? "started" : "failed");
         if (own)
             HeapFree(GetProcessHeap(), 0, own);
@@ -633,7 +667,7 @@ static BOOL create_process(int cold, LPCSTR app, LPSTR cmd, BOOL inherit, DWORD 
     } else if (!is_dos_program(path)) {
         SETERR(ERROR_BAD_EXE_FORMAT);
     } else {
-        child = dos_window(path, tail, si);
+        child = dos_window(path, tail, env, flags, si);
         ok = child ? 1 : dos_exec(path, tail, env, &code);
     }
     if (!child)

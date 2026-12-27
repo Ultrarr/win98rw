@@ -16,12 +16,12 @@ memory and runs as fast as from DOS that way, with nothing else running.
 Why the handover exists: the system VM's client is `W32RUN` with every
 Win32 program in it (`kernel/dpmi.c`,
 [STRUCTURE.md](STRUCTURE.md#how-it-works)), so a DOS program that KERNEL32
-runs in VM 1 cannot be a second client next to it. Handing the machine
+runs in VM 1 (with this option, or when there is no desktop) cannot be a second client next to it. Handing the machine
 over lets it be the only one.
 
 ## What happens
 
-KERNEL32 runs DOS programs synchronously in VM 1 (`dos_exec` in
+With the option on, KERNEL32 runs DOS programs synchronously in VM 1 (`dos_exec` in
 `w32/kernel32/start.c`): it sets text mode 3, calls INT 21h AX=4B00h
 through the DPMI host and gives the screen back to USER32 afterwards.
 Around that call it arms the handover (vendor API 320h). A program that
@@ -110,11 +110,13 @@ it is a chain of frames, 4092 bytes of image and a link each.
 
 `W98RW_DOSRUN` (read by KERNEL32 when it starts the program, from the
 environment or the settings page, [SETTINGS.md](SETTINGS.md)) chooses:
-`OFF`, the default, starts DOS programs of GUI processes in a DOS window
-(`DOSPRMPT.EXE`) and never hands the machine over; `AUTO` hands it over
+`OFF`, the default, starts DOS programs in a DOS window
+(`DOSPRMPT.EXE`) while there is a desktop and never hands the machine over; `AUTO` hands it over
 with the image where the rule puts it; `RAM` or `DISK` force where the
-image goes. A console program's DOS child runs in VM 1 as before and,
-with `OFF`, gets no DPMI there.
+image goes. Without the desktop a console program's DOS child runs in
+VM 1 and, with `OFF`, gets no DPMI there. Next to the desktop it has a
+DOS machine and the console program's standard handles
+([testing/dos.md](testing/dos.md#dos-programs-of-console-programs)).
 
 ## Vendor API
 
