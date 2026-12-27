@@ -817,12 +817,20 @@ What SE's answers show, and what we do:
   running thread's stack closes them again. C runtimes do that in
   `_resetstkoflw`. SE moves the guard down from that page as the stack
   grows; ours is always at the end.
-- `IsBadReadPtr` and its like answer "bad" for the closed pages and do not
+- `IsBadReadPtr` and its like [answer "bad"](#isbadreadptr-and-isbadwriteptr) for the closed pages and do not
   open them.
 
 Still different from SE: FS:[8] always shows the end (SE lowers it as the
 stack grows), `VirtualQuery` shows no guard page, and the exit code is the
 exception's (SE: FFFFFFFFh).
+
+### IsBadReadPtr and IsBadWritePtr
+
+W32TEST check 86. A length of 0 is never bad; address 0 and a range that wraps are. Otherwise one byte of each page is
+touched, a fault answers TRUE, and nothing reaches the program's handlers. The write puts back the byte that is there.
+On SE a reserved page is bad, and one with `PAGE_READONLY` bad for writing; here both are good, as [protection is not kept](#less-common-exports).
+Programs call them in inner loops (ATI's OpenGL driver for each vertex), so there is no call or frame inside
+(`BAD_PTR` in [exc.c](../../w32/kernel32/exc.c)).
 
 ## Programs on a CD
 
@@ -1994,6 +2002,9 @@ What SE does ([edit.c](../../w32/user32/edit.c) follows it):
 - **Scrolling.** `EM_SETSEL` scrolls a single-line control, a multi-line one waits for
   `EM_SCROLLCARET` or a key. Sideways it goes a quarter of the width further than needed (multi-line)
   or puts the caret at three quarters (single-line).
+- **Drawing.** A multi-line control draws at once, not at the next `WM_PAINT`: after `EM_REPLACESEL`, `EM_SCROLLCARET`,
+  `EM_LINESCROLL`, `EM_SCROLL` and the scroll bars no update region is left (GUITEST 301). Not copied: `WM_SETREDRAW`
+  answers 1 on SE and changes the update region itself.
 - **The caret where a line is broken.** The position is the end of one line and the start of the next. After an edit,
   End, Up, Down or a click there the caret stands at the end of the first, and the control scrolls to show that
   line. After `EM_SETSEL`, Left, Right, Home, Page Up and Page Down it is at the start of the second. End pressed again
@@ -2685,6 +2696,16 @@ What the records show, beyond the documentation:
 Not copied: `LVM_SCROLL` past the last column of a list, and that an edge changed with `SetWindowLong` counts only after the next change of size. The 11 failures of Wine's `comctl32:listview`
 are the header's notifications around `HDN_ITEMCHANGING`, `WM_NCPAINT` for a window without a border, which USER32 does not send
 before `WM_ERASEBKGND`, and manifests and Unicode windows, which SE does not have either.
+
+#### SysAnimate32
+
+GUITEST checks 209 and 210. With `ACS_TRANSPARENT` SE does this:
+
+- The style is read when the clip is opened, not when a frame is drawn.
+- It counts only for 8-bit clips whose header says how many colours there are (`biClrUsed`). Half-Life's logo does
+  not say, and is drawn opaque.
+- All colours equal to that of frame 0's top left pixel become the background colour which the parent has set in
+  the DC of `WM_CTLCOLORSTATIC` (`SetBkColor`). The brush it returns fills only what the frame does not cover.
 
 #### WinEvents of the controls
 

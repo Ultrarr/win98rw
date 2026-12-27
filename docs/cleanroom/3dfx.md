@@ -75,7 +75,8 @@ room for its heap. The CPU's address of the screen changes with it, and
 | Banshee | F2F09000h | F2FB3080h |
 
 SE's DirectDraw reports the primary at the same offsets. GDI32 reads the
-PDEVICE again after each escape, points the desktop's bitmap at the new
+PDEVICE again after each escape and, when the address there has changed or
+the escape was DirectDraw's, points the desktop's bitmap at the new
 address and tells the other programs. The log says `gdi: the driver
 moved the frame buffer`. At 8 bpp nothing moves.
 

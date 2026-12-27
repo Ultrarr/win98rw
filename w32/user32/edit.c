@@ -608,6 +608,15 @@ static void refresh(struct wnd *w)
     refresh_lines(w, 0, -1);
 }
 
+/* A multi-line control shows what these messages change at once: Unreal's
+ * log window fills while the program loads and takes no messages. */
+static LRESULT drawn(struct wnd *w, LRESULT r)
+{
+    if (multi(w))
+        UpdateWindow(w->h);
+    return r;
+}
+
 /* draws s[0..n) from pixel x (x0: where the line starts), tabs as gaps in
  * the background colour */
 static void paint_run(HDC dc, struct edit *e, int x0, int x, int y, const char *s, int n)
@@ -1765,9 +1774,9 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         edit_menu(w, lp);
         return 0;
     case WM_VSCROLL: case WM_HSCROLL:
-        return scroll(w, m == WM_VSCROLL ? SB_VERT : SB_HORZ, LOWORD(wp), HIWORD(wp));
+        return drawn(w, scroll(w, m == WM_VSCROLL ? SB_VERT : SB_HORZ, LOWORD(wp), HIWORD(wp)));
     case EM_SCROLL:
-        return wp <= SB_PAGEDOWN ? scroll(w, SB_VERT, (int)wp, 0) : 0;
+        return wp <= SB_PAGEDOWN ? drawn(w, scroll(w, SB_VERT, (int)wp, 0)) : 0;
     case EM_GETTHUMB:
         return (w->style & WS_VSCROLL) ? e->top : 0;
     case WM_SETTEXT:
@@ -1836,7 +1845,7 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         const char *s = lp ? (const char *)lp : "";
         no_undo(e);
         replace_sel(w, s, (int)strlen(s), wp ? BLOCK : BLOCK_NO_UNDO);
-        return 1;
+        return IsWindow(h) ? drawn(w, 1) : 1;
     }
     case EM_GETLINECOUNT:
         return multi(w) ? line_count(e) : 1;
@@ -1885,7 +1894,7 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             update_bars(w);
         }
         place_caret(w);
-        return multi(w);
+        return drawn(w, multi(w));
     case EM_GETFIRSTVISIBLELINE: {
         if (multi(w))
             return e->top;
@@ -1897,7 +1906,7 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case EM_LINESCROLL:
         if (!multi(w)) return FALSE;
         line_scroll(w, (int)wp, (int)lp);
-        return TRUE;
+        return drawn(w, TRUE);
     case EM_GETHANDLE:                  /* multiline only, as Windows */
         if (!multi(w) || (!e->given && !buf_new(e, e->cap, 1)))
             return 0;

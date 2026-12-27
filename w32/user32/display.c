@@ -271,14 +271,28 @@ EXPORT LONG WINAPI ChangeDisplaySettingsA(DEVMODEA *dm, DWORD flags)
     wnd_init();
     int w = GetSystemMetrics(SM_CXSCREEN), h = GetSystemMetrics(SM_CYSCREEN), bpp = screen_bpp();
     struct desktop_mode old = { w, h, bpp };
-    BOOL reset = !dm || !dm->dmSize;
+    BOOL reset = !dm;
+    /* 3dfx's Glide passes an empty structure while a program's mode is on */
+    if (dm && dm->dmSize < FIELD_OFFSET(DEVMODEA, dmDisplayFrequency))
+        return DISP_CHANGE_BADMODE;
     if (reset) {
         registry_mode(&w, &h, &bpp);    /* back to the registry's mode */
         flags &= ~CDS_UPDATEREGISTRY;
     } else {
-        if (dm->dmFields & DM_PELSWIDTH) w = (int)dm->dmPelsWidth;
-        if (dm->dmFields & DM_PELSHEIGHT) h = (int)dm->dmPelsHeight;
-        if ((dm->dmFields & DM_BITSPERPEL) && dm->dmBitsPerPel) bpp = (int)dm->dmBitsPerPel;
+        /* what is not given is the desktop's, not a temporary mode's, and
+         * half a size counts as none (SE) */
+        const DWORD size = DM_PELSWIDTH | DM_PELSHEIGHT;
+        if (pending.bpp) {
+            w = pending.w;
+            h = pending.h;
+            bpp = pending.bpp;
+        }
+        if ((dm->dmFields & size) == size && dm->dmPelsWidth && dm->dmPelsHeight) {
+            w = (int)dm->dmPelsWidth;
+            h = (int)dm->dmPelsHeight;
+        }
+        if ((dm->dmFields & DM_BITSPERPEL) && dm->dmBitsPerPel)
+            bpp = (int)dm->dmBitsPerPel;
     }
     if ((flags & CDS_UPDATEREGISTRY) && (flags & CDS_FULLSCREEN))
         return DISP_CHANGE_BADFLAGS;
@@ -363,8 +377,10 @@ EXPORT BOOL WINAPI EnumDisplaySettingsExW(LPCWSTR dev, DWORD mode, DEVMODEW *dm,
 EXPORT LONG WINAPI ChangeDisplaySettingsW(DEVMODEW *dm, DWORD flags)
 {
     DEVMODEA a;
-    if (!dm || !dm->dmSize)
+    if (!dm)
         return ChangeDisplaySettingsA(NULL, flags);
+    if (dm->dmSize < FIELD_OFFSET(DEVMODEW, dmDisplayFrequency))
+        return DISP_CHANGE_BADMODE;
     memset(&a, 0, sizeof a);
     a.dmSize = sizeof a;
     a.dmFields = dm->dmFields;

@@ -949,28 +949,6 @@ EXPORT LPSTR WINAPI lstrcpynA(LPSTR d, LPCSTR s, int n)
 }
 
 
-/* Each page of the range is touched, a fault answers TRUE (k32_probe_copy) */
-static BOOL bad_byte(u32 a, int write)
-{
-    u8 t;
-    return k32_probe_copy(&t, (const void *)a, 1) || (write && k32_probe_copy((void *)a, &t, 1));
-}
-
-static BOOL bad_range(u32 a, u32 n, int write)
-{
-    u32 end = a + n - 1;
-    if (!n)
-        return FALSE;
-    if (!a || end < a)
-        return TRUE;
-    for (; (a & ~0xFFFu) != (end & ~0xFFFu); a = (a & ~0xFFFu) + 0x1000)
-        if (bad_byte(a, write))
-            return TRUE;
-    return bad_byte(a, write) || bad_byte(end, write);
-}
-
-EXPORT BOOL WINAPI IsBadReadPtr(const VOID *p, UINT_PTR n) { return bad_range((u32)p, n, 0); }
-EXPORT BOOL WINAPI IsBadWritePtr(LPVOID p, UINT_PTR n) { return bad_range((u32)p, n, 1); }
 EXPORT BOOL WINAPI IsBadCodePtr(FARPROC p) { return IsBadReadPtr((LPCVOID)p, 1); }
 
 /* readable up to its end, or for n characters */

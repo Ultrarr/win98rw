@@ -91,8 +91,6 @@ all_83
 arena_of
 at_offset
 at_rva
-bad_byte
-bad_range
 bind_imports
 break_set
 byte_keys

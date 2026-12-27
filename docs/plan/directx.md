@@ -166,7 +166,8 @@ Mystique draw the same scenes, except for the
 OpenGL (26 December 2026):
 
 - Done: [OPENGL32.DLL through the card's OpenGL driver](../cleanroom/opengl.md), with
-  [Quake II](../GAMES.md#quake-ii-with-opengl) on five cards in 86Box.
+  [Quake II](../GAMES.md#quake-ii-with-opengl) on five cards in 86Box,
+  [Half-Life and Unreal Gold](../GAMES.md#half-life-and-unreal-gold-with-opengl) on four.
 - Done (#862): [`GLU32.DLL`](../cleanroom/opengl.md#glu32) and
   [solid characters](../cleanroom/opengl.md#outlines).
 - Left: a software renderer for cards without a driver; more games.

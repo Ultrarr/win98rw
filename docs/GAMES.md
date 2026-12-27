@@ -44,11 +44,11 @@ setup program where it has one.
 | Carmageddon (`CARM95.EXE`) | setup, menus, a race; menu and play again on the 86Box S3 Trio64V2/DX and GD5429 with their Windows 98 drivers after the [surface changes](testing/s3.md#kinds-and-formats-of-surfaces-overlays) | #226 | the car gains speed very slowly in QEMU, in the DOS version too; to be checked on hardware |
 | Carmageddon 2 | US CD: setup, the registration program, the launcher. GOG 2.1.0.28 (the 1998 executables without protection, GOG's wrapper DLLs removed): `CARMA2_SW.EXE` intro movies, menus, a race in 640x480x8 with DirectSound and the DirectInput keyboard, the race menu, Quit, a second start from Start > Run (on 4c79a5f) | #213, #569 | the CD's SafeDisc 1 loader takes ring 0 by writing to the interrupt table, which the kernel does not allow, and checks the disc in a way a CD image cannot pass; no CD music (the GOG copy plays OGG files through its own `WINMM.DLL`); `CARMA2_HW.EXE` needs 3dfx Glide (`glide2x`), which win98rw does not have |
 | Parkan | its installer with the program group; the intro and the cockpit | #225, #241 | starts only from a disc with its audio tracks (86Box, a real drive); the installer divides by zero on a machine that draws a frame in under 1 ms |
-| Unreal Gold (GOG 2.0.0.6, version 226) | the first-start settings window, the intro flight, menus, New Game, the first level of Return to Na Pali with walking, jumping, sound and music, quick save and load, exit, a second start from Start > Run and the save loaded again; software renderer, 640x480x16 and in a window; the same on Windows 98 SE | #609 | OpenGL and Glide are not there; [Direct3D on the Rage Pro PCI](#direct3d-games-on-the-rage-pro-pci) works. In the first start the picture behind "Initial Configuration" is blank ([details](#unreal-gold)) |
+| Unreal Gold (GOG 2.0.0.6, version 226) | the first-start settings window, the intro flight, menus, New Game, the first level of Return to Na Pali with walking, jumping, sound and music, quick save and load, exit, a second start from Start > Run and the save loaded again; software renderer, 640x480x16 and in a window; the same on Windows 98 SE | #609 | Glide is not there; [OpenGL](#half-life-and-unreal-gold-with-opengl) and [Direct3D on the Rage Pro PCI](#direct3d-games-on-the-rage-pro-pci) works. In the first start the picture behind "Initial Configuration" is blank ([details](#unreal-gold)) |
 | Age of Empires 1.0 and 1.0c | [setup, films, menus, a random map, save, load, exit, restart and the patch](#age-of-empires), the same on Windows 98 SE; CD music in 86Box | #617 | multiplayer was not tried; a match was not played to its end |
 | Tomb Raider II (Russian edition) | [setup, films, menu, the first level, save, load, exit and restart](#tomb-raider-ii), the same on Windows 98 SE; Direct3D on the software HAL; CD music in 86Box | #630 | later levels were not tried; [Direct3D on the Rage Pro PCI](#direct3d-games-on-the-rage-pro-pci) works |
 | LEGO Rock Raiders (Russian edition) | [setup with DirectX Media, films, menu, the first training mission, a mission's end, save, load, exit and restart](#lego-rock-raiders), the same picture and speed as on Windows 98 SE; Direct3D Retained Mode on the software rasteriser | #633 | later missions were not tried; [Direct3D on the Rage Pro PCI](#direct3d-games-on-the-rage-pro-pci) works; on SE the save itself was not compared |
-| Half-Life 1.0 | setup, the menu full screen and in a window, a new game on the software renderer: on 86Box with the audio tracks the tram ride runs with its CD music, [as fast as on SE](#half-life-against-windows-98-se) (B06) | #225, B06 | [Direct3D on the Rage Pro PCI](#direct3d-games-on-the-rage-pro-pci) works; a new game needs the disc's audio tracks (86Box, a real drive) |
+| Half-Life 1.0 | setup, the menu full screen and in a window, a new game on the software renderer: on 86Box with the audio tracks the tram ride runs with its CD music, [as fast as on SE](#half-life-against-windows-98-se) (B06) | #225, B06 | [OpenGL](#half-life-and-unreal-gold-with-opengl) and [Direct3D on the Rage Pro PCI](#direct3d-games-on-the-rage-pro-pci) work; a new game needs the disc's audio tracks (86Box, a real drive) |
 | X-COM Collector's Edition (UFO Defense, Terror from the Deep) | InstallShield 5 setup, both games: menu, the globe, a base; UFO Defense: an interception, a landing and a ground assault (equipment, two turns) | the first Flip without `DDFLIP_WAIT` of each frame is refused as on Windows 98 SE, and the game flips on its second try | Terror from the Deep battles not tried. A copy made without the setup needs its empty `MISSDAT` and `GAME_1`…`GAME_10` folders, or the game stops when a mission starts |
 | Dune Runner, Windows version | the CD's autorun and installer (a 16-bit DPMI program in a DOS window), its Start menu shortcuts, intro, menus, a race | #227, #228, #232, B05 | without a 320x240 mode (VBE in QEMU) the race runs in a 320x240 window drawn by GDI, as the game chooses; its menu, a window over it and Alt+Tab work. With `W98RW_DISPLAY=CIRRUSMM.DRV` (and `CIRRUSMM.DLL` in the system folder for its DirectDraw HAL) the race runs full screen at 320x240 with the right colours, as on SE with that driver (#496); without the HAL DLL it runs in the window. The "bail out" question is not shown |
 
@@ -449,6 +449,49 @@ The figures are single runs. The Rage 128 was at 12 until `glFinish` was
 called [from the right place](cleanroom/opengl.md#contexts). Quake II 3.05 stops at
 "connect" with ATI's drivers, on SE too. The Banshee's driver takes 85 MB:
 the machine had 128 MB.
+
+### Half-Life and Unreal Gold with OpenGL
+
+27 December 2026, 86Box (a Pentium MMX 200), the drivers of the section
+above, 640×480×16, full screen, frames a second:
+
+| Card | Half-Life, win98rw | SE | Unreal Gold, win98rw | SE |
+|---|---|---|---|---|
+| Savage4 | 18.3 | 15.2 | 27.1 | 26.9 |
+| Voodoo 3 | 14.8 | 12.8 | 5.6 | 5.7 |
+| Rage Pro | 13.2 | 11.8 | 10.7 | 9.4 |
+| Rage 128 | 11.8 | 9.4 | 6.9 | 7.0 |
+
+Half-Life 1.0 is a recorded demo with `timedemo`, Unreal Gold (226) the
+level `Vortex2` with `timedemo 1`. The figures are single runs, those of
+Half-Life from before the two changes below that made calls cheaper. Both games
+start, play, and end from their menus.
+
+What was wrong:
+
+- Half-Life in 320×240 on the Voodoo 3 drew into a corner of the desktop's
+  mode. 3dfx's driver sends an empty `DEVMODE`, which
+  [has to fail](testing/display.md#changing-the-mode).
+- Unreal ran at 4.8 on the Voodoo 3 and at 5.2 on the Rage Pro: 3dfx's
+  driver sends hundreds of escapes and ATI's calls `IsBadReadPtr`
+  for each vertex. [Both are cheap now](cleanroom/opengl.md#what-the-drivers-need-from-the-rest-of-the-system).
+- Half-Life's menu had noise around the logo
+  ([transparent clips](testing/win32.md#sysanimate32)), and the window of
+  Unreal's `-log` stayed empty until the game was up
+  ([EDIT](testing/win32.md#messages-of-an-edit-control)).
+
+The same on SE: on the Savage4 some frames of Half-Life are 128 pixels to
+the side. On that card SE shows purple holes in a floor of `Vortex2` that
+win98rw draws black, as the other cards do.
+
+At the new speed Unreal had wrong textures on the Rage Pro in 86Box. That
+is the emulator: its GUI-master copy writes a texture while queued
+triangles still read it. With a wait for the queue in
+`mach64_ragepro_gui_copy` all frames are right (the Rage Pro's figures are
+from that build).
+An unchanged 86Box shows the fault.
+
+Scripts and the patch: win98helpers `templates/cloud86box/opengl/games`.
 
 ### 3DMark on the Rage Pro PCI
 
