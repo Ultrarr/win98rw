@@ -66,10 +66,10 @@ group sound && for m in $(machines 486:20 pentium3:64); do
     grep -av 'pcspk tap: [0-9a-f]*$' "$tap" > "$log"
     for t in 'SNDTEST: PASS' 'DSTEST: PASS' 'RECTEST: PASS' 'SNDTEST: speaker notes played' \
         'SNDTEST: MIDI stream and MCI sequencer played'; do times 2 "$t"; done
-    has 'ALL TESTS DONE'
+    has 'ALL TESTS DONE' 'pcspk: silence, the carrier rests'
     python3 "$root/scripts/pcspk2wav.py" "$tap" "${wav%.wav}-pwm.wav" >> "$log" 2>&1 || miss 'pcspk2wav failed'
     rm -f "$tap"
-    tones "${wav%.wav}-pwm.wav" 1000:500 500:500 750:500 440:500
+    tones "${wav%.wav}-pwm.wav" 1000:500 500:500 750:500 440:500 1250:200
     tones "$wav" 1500:400 440:1000 1047:500 784:500 880:500 1320:600
     report "pcspk-$id"
 done

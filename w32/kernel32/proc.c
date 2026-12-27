@@ -155,6 +155,44 @@ static u32 bios_ticks(void)
 static int have_clock = -1;
 #define CLOCK_INVERSE (u32)(((1ull << 51) + 1193181) / 1193182)
 
+static u32 told;                        /* counts, the low half, as last given to anyone */
+
+/* t / 1193182 for t < 2^27, without a division: 2^51 / 1193182 */
+static inline u32 frac_ms(u32 t) { return (u32)((u64)t * CLOCK_INVERSE >> 32) >> 19; }
+
+/* The clock while the PC speaker plays samples: the PIT runs at their rate,
+ * and its interrupts count the time in steps of a sample (54 us). That is
+ * enough for the ms, without a look at the PIT. The kernel, which reads
+ * it, may be a part of a step ahead: then it is the kernel's time. */
+static __attribute__((noinline)) int sample_clock(u32 *ms, u64 *counts)
+{
+    u32 flags, d, t, p, now, left;
+    __asm__ volatile("pushfl\n\tpopl %0\n\tcli" : "=r"(flags) :: "memory");
+    p = hint->clock.sample;
+    d = hint->clock.sub * p;
+    if (p && counts) {
+        __asm__ volatile("outb %b0, $0x43\n\tinb $0x40, %b0\n\tmovb %b0, %h0\n\tinb $0x40, %b0\n\txchgb %b0, %h0"
+                         : "=a"(left) : "0"(0));
+        if (left - 1 < p)
+            d += p - left;
+    }
+    t = hint->clock.last;
+    d = d < t ? 0 : d - t;              /* the counter started over and its interrupt has not come yet */
+    if (counts) {
+        u32 lo32 = (u32)hint->clock.counts + d;
+        if (told - lo32 - 1 < 65535)
+            d += told - lo32;
+        else
+            told = lo32;
+        *counts = hint->clock.counts + d;
+    }
+    t = hint->clock.frac;
+    now = hint->ms;
+    __asm__ volatile("pushl %0\n\tpopfl" :: "r"(flags) : "memory", "cc");
+    *ms = now + frac_ms(t + d * 1000);
+    return p != 0;
+}
+
 /* The same from the PIT, without a call into the kernel: programs ask for
  * the time thousands of times a second. Interrupts are off meanwhile: IRQ 0
  * moves the numbers on the page, and the kernel reads the counter too. The
@@ -163,7 +201,6 @@ static int have_clock = -1;
  * knows, the time stands still (told), and never goes back. */
 static inline __attribute__((always_inline)) int pit_clock(u32 *ms, u64 *counts)
 {
-    static u32 told;                    /* counts, the low half, as last given to anyone */
     u32 flags, d, t, p, now, lo32;
     if (!hint)
         return 0;
@@ -171,7 +208,7 @@ static inline __attribute__((always_inline)) int pit_clock(u32 *ms, u64 *counts)
     p = hint->clock.period;
     if (!p) {
         __asm__ volatile("pushl %0\n\tpopfl" :: "r"(flags) : "memory", "cc");
-        return 0;
+        return sample_clock(ms, counts);
     }
     __asm__ volatile("outb %b0, $0x43\n\tinb $0x40, %b0\n\tmovb %b0, %h0\n\tinb $0x40, %b0\n\txchgb %b0, %h0"
                      : "=a"(d) : "0"(0));   /* latch channel 0: what is left of the period, 0: 65536 */
@@ -193,9 +230,7 @@ static inline __attribute__((always_inline)) int pit_clock(u32 *ms, u64 *counts)
     if (counts)
         *counts = hint->clock.counts + d;
     __asm__ volatile("pushl %0\n\tpopfl" :: "r"(flags) : "memory", "cc");
-    /* t / 1193182 for t < 2^27, without a division: 2^51 / 1193182 */
-    t += d * 1000;
-    *ms = now + ((u32)((u64)t * CLOCK_INVERSE >> 32) >> 19);
+    *ms = now + frac_ms(t + d * 1000);
     return 1;
 }
 

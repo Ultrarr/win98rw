@@ -3,7 +3,7 @@
 
         bits    32
         section .text
-        extern  isr_dispatch, espfix_ptr, pcspk, vflat, vflat_fault
+        extern  isr_dispatch, espfix_ptr, pcspk, sched_hint, vflat, vflat_fault
         global  isr_table, enter_v86_frame, isr_resume
 
 IRQ0_VEC equ 50h                        ; IRQ_BASE in kernel.h
@@ -37,13 +37,13 @@ PS_POS    equ 12
 PS_FRAC   equ 16
 PS_STEP   equ 20
 PS_PLAYED equ 24
-PS_SUB    equ 28
-PS_K      equ 32
-PS_SLOW   equ 36
-PS_PASS   equ 40
-PS_TABLE  equ 44
-PS_TAP    equ 300
-PS_TAPN   equ 304
+PS_K      equ 28
+PS_SLOW   equ 32
+PS_PASS   equ 36
+PS_TABLE  equ 40
+PS_TAP    equ 296
+PS_TAPN   equ 300
+HINT_SUB  equ 164                       ; sched_hint.clock.sub
 
 ; IRQ 0 while the PC speaker plays samples (pcspk.c): the next sample's
 ; count to channel 2, and only every PS_K-th tick on to the kernel's timer
@@ -56,8 +56,6 @@ irq0_fast:
         je      isr_common
         push    eax
         push    edx
-        cmp     dword [ss:pcspk + PS_ON], 1
-        jne     .tick                   ; paused
         mov     edx, [ss:pcspk + PS_POS]
         mov     eax, [ss:pcspk + PS_RING]
         movzx   eax, byte [ss:eax + edx]
@@ -74,11 +72,11 @@ irq0_fast:
         jb      .pos
         xor     edx, edx
 .pos:   mov     [ss:pcspk + PS_POS], edx
-.tick:  mov     eax, [ss:pcspk + PS_SUB]
+.tick:  mov     eax, [ss:sched_hint + HINT_SUB]
         inc     eax
         cmp     eax, [ss:pcspk + PS_K]
         jae     .slow
-        mov     [ss:pcspk + PS_SUB], eax
+        mov     [ss:sched_hint + HINT_SUB], eax
         ; back to a protected-mode client with a 16-bit stack: through
         ; isr_dispatch for its ESP fix, but past the timer (PS_PASS)
         test    dword [esp + 24], 20000h ; EFLAGS.VM
@@ -109,7 +107,7 @@ irq0_fast:
         mov     [ss:pcspk + PS_TAP], ecx
         pop     ecx
         jmp     .step
-.slow:  mov     dword [ss:pcspk + PS_SUB], 0
+.slow:  mov     dword [ss:sched_hint + HINT_SUB], 0
         inc     dword [ss:pcspk + PS_SLOW]
         pop     edx
         pop     eax

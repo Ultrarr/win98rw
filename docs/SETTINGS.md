@@ -68,7 +68,7 @@ The numeric ranges are the limits enforced by the Control Panel.
 | `SOUND` | `auto`, `wdm`, `native`, `sb`, `wss`, `ac97`, `spk`, `none` | WINMM | the sound driver ([WINMM tests](testing/sound.md#sound-in-win32-programs-winmm)) |
 | `MIDI` | `fm`, `mpu` | WINMM | which MIDI port `MIDI_MAPPER` plays on first |
 | `FM` | `3`, `2`, `0` | WINMM | the OPL chip as an OPL3, as an OPL2, or not used |
-| `PCSPK` | 0–149, default 64 | WINMM | 0 disables the PC speaker as a wave device. Values 40–149 set the PIT counts per carrier tick. Values 1–39 leave the default unchanged. |
+| `PCSPK` | 0–149, default 64 | WINMM | 0 disables the PC speaker as a wave device. Values 40–149 set the PIT counts per carrier tick ([what it costs](testing/sound.md#what-the-pc-speaker-costs)). Values 1–39 leave the default unchanged. |
 | `AC97` | `AUTO`, `48` | WINMM | `48`: fixed 48 kHz on an AC'97 codec whose variable rate is broken |
 | `WSS` | text, `A530 I5 D1` | WINMM, kernel | a Windows Sound System codec's resources (also the kernel's WSS device node) |
 | `DMPORT` | `auto`, `synth`, `fm`, `mpu` | DMUSIC | the default DirectMusic port ([directx/dmusic.md](directx/dmusic.md)) |
