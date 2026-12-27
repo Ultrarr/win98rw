@@ -599,6 +599,10 @@ EXPORT SHORT WINAPI GetAsyncKeyState(int vk)
     async_ks[vk] &= (u8)~1;
     return (SHORT)((s & 0x80 ? 0x8000 : 0) | (s & 1));
 }
+/* Is Shift down, for the desktop as it starts: by the BIOS's flags too, for
+ * a key that went down before USER32 began to listen */
+EXPORT BOOL WINAPI W98RW_ShiftHeld(void) { return GetAsyncKeyState(VK_SHIFT) < 0 || (bios_flags() & 3); }
+
 EXPORT BOOL WINAPI GetKeyboardState(BYTE *k)
 {
     for (int i = 0; i < 256; i++)

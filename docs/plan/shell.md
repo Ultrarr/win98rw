@@ -5,8 +5,9 @@
 Done:
 
 - `SHELL.EXE` (#18, #28): a desktop with shortcuts, a taskbar with the
-  Start button, task buttons, a clock and the En/Ru indicator; menu,
-  shortcuts and autostart from `SHELL.INI`; Programs also lists the
+  Start button, task buttons, a clock and the En/Ru indicator; menu
+  and shortcuts from `SHELL.INI`, [autostart](../AUTOSTART.md) from there,
+  `WIN.INI`, the registry and the StartUp folder; Programs also lists the
   `Start Menu\Programs` folder (installers' shortcuts and their folders,
   read each time the menu opens, #232), and the desktop shows the Desktop
   folders of the user and of all users as they change, shortcuts with
@@ -89,6 +90,7 @@ Done:
 | H39 | Done ([#826](https://github.com/Ultrarr/win98rw/pull/826)) | [A DOS window ended from outside](../testing/dos.md#a-dos-window-ended-from-outside) (`TerminateProcess`, Close Program) takes its DOS machine along: the memory, XMS blocks and open files come back and `DOSRUN` gets the machine to itself. |
 | H40 | Done ([#830](https://github.com/Ultrarr/win98rw/pull/830)) | [Control Panel from the keyboard](../testing/shell.md#control-panel-from-the-keyboard): Tab, the arrow keys, Alt+letter, Enter, Esc and Ctrl+Tab on all eight pages, looked at on 640x480 in English and Russian. A key typed ahead of a change of the focus now [goes to the new control](../testing/win32.md#keys-that-a-program-presses), as on SE. |
 | H41 | Done ([#831](https://github.com/Ultrarr/win98rw/pull/831)) | [GDI objects a program did not delete](../testing/win32.md#gdi-objects-a-program-leaves) go when it ends. Found with DOS windows ended in graphics mode, it held for every program. |
+| H42 | Done ([#876](https://github.com/Ultrarr/win98rw/pull/876)) | [What starts with the desktop](../AUTOSTART.md): `load=` and `run=` of `WIN.INI` and the StartUp folders were not read. Programs, batch files and shortcuts there start in SE's order, with its window states and folders, and Shift leaves them out. A batch file whose path has blanks runs from the shell, and `CreateProcess` [refuses files that are no programs](../testing/win32.md#files-that-are-no-programs). `AUTOTEST` passes. |
 
 See [H01–H05](win32.md#h-stability-and-compatibility) for kernel, Win32
 and Win16 diagnostics.

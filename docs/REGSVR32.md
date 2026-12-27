@@ -44,8 +44,8 @@ continues with the other entries. Once the process exits, regardless of
 its exit code, the shell deletes the entry if its command is unchanged.
 For HKCU this happens while the shell is running. `REG_EXPAND_SZ` values have
 their environment variables expanded. A program is started in its own
-directory. `SHELL /T` (the test run) runs none of them. The `[Startup]`
-section of `SHELL.INI` runs after `Run`.
+directory. [AUTOSTART.md](AUTOSTART.md) has the order with `WIN.INI`, the
+StartUp folders and `SHELL.INI`.
 
 ## Our DLLs and the system folder's copies
 

@@ -1,0 +1,14 @@
+; The registry's part of the autostart test (autotest.c)
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+[Version]
+Signature="$CHICAGO$"
+
+[DefaultInstall]
+AddReg=Auto.AddReg
+
+[Auto.AddReg]
+HKLM,Software\Microsoft\Windows\CurrentVersion\RunOnce,Auto,,"C:\AUTO\AUTOTEST.EXE /L"
+HKLM,Software\Microsoft\Windows\CurrentVersion\Run,Auto,,"C:\AUTO\AUTOTEST.EXE machine-run"
+HKCU,Software\Microsoft\Windows\CurrentVersion\Run,Auto,,"C:\AUTO\AUTOTEST.EXE user-run"
+HKCU,Software\Microsoft\Windows\CurrentVersion\RunOnce,Auto,,"C:\AUTO\AUTOTEST.EXE user-once"

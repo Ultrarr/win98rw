@@ -409,6 +409,9 @@ $(eval $(call vxd,DEVTEST.VXD,DEVTEST,tests/svctest/dev.asm,tests/svctest/devtes
 $(eval $(call dosbin,SVCTEST.COM,tests/svctest/dos.asm))
 $(eval $(call dosbin,DEVTEST.COM,tests/svctest/devdos.asm))
 
+# AUTOTEST.EXE: what the desktop starts (docs/AUTOSTART.md)
+$(eval $(call window,AUTOTEST,tests/autostart/autotest.c,,ole32 uuid))
+
 # APPYTEST.EXE, APPYTST.VXD, APPYDRV.DRV and APPYREF.DRV: application time for
 # VxDs and SYSTEM.INI's drivers= (docs/cleanroom/vxd-services.md, section 21).
 # APPYST.VXD is the same VxD as a static one, APPYREF.DRV the same driver

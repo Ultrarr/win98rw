@@ -647,6 +647,16 @@ MEM_RESERVE and PAGE_NOACCESS. A plain 3000h request for 28h bytes
 returned 00750000h. The addresses illustrate placement on that boot.
 win98rw uses its own [shared arena](../STRUCTURE.md#address-space).
 
+## Files that are no programs
+
+`CreateProcess` starts a file with the "MZ" of an `.EXE` whatever its name,
+a `.COM` without it, a `.BAT` and a `.PIF`. Any other file is
+`ERROR_BAD_EXE_FORMAT` (193), a shortcut, a text or an `.EXE` without "MZ"
+too, as on Windows 98 SE. win98rw used to hand them to DOS, which left a
+DOS window hanging. SE gives 193 also for a file without an extension, win98rw
+error 2. `AUTOTEST` checks a shortcut and a text
+([AUTOSTART.md](../AUTOSTART.md#test)).
+
 ## What a started program gets
 
 `STRTPROB.EXE` (`tools/startprob/startprob.c`, H11) starts itself, the
