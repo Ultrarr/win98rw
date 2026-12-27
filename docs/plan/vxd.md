@@ -130,7 +130,7 @@ driver reports no hardware secondary buffers. #655 added drivers that
 need a wave device open, locking or have one format, and compared
 [three cards with SE](../testing/sound.md#three-more-cards-against-windows-98-se).
 Hardware secondary buffers came [later](../directx/dsound.md#hardware-buffers)
-(#PRNUM).
+(#890).
 
 ### Blocking VxD calls
 
