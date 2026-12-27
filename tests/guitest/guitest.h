@@ -68,6 +68,7 @@ void test_commctl(void);
 void test_listview(void);
 void test_ccevents(void);
 void test_toolkeys(void);
+void test_smallctl(void);
 void test_tabsizes(void);
 void test_framectl(void);
 void test_scrolbar(void);

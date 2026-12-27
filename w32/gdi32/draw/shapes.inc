@@ -933,12 +933,15 @@ again:;
 }
 
 /* USER32's FillRect and FrameRect: a rectangle (logical coordinates) in
- * brush b, without selecting the brush into the DC and back */
+ * brush b, without selecting the brush into the DC and back. For anything
+ * but a brush it is the one that the DC has. */
 EXPORT BOOL WINAPI W98RW_GdiFill(HDC h, const RECT *rc, HBRUSH b)
 {
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
+    if (!obj_get(b, O_BRUSH))
+        b = d->brush;
     MF(d, mf_fill(d, rc, 1, b, PATCOPY));
     RECT r;
     lrect(d, &r, rc->left, rc->top, rc->right, rc->bottom);
