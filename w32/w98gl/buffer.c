@@ -110,17 +110,20 @@ static void show(struct drawable *d, HDC dc, const struct surface *s, const RECT
         to_332(d, s, r);
         s = &d->out8;
     }
-    struct { BITMAPINFOHEADER h; WORD index[256]; } b;
+    struct { BITMAPINFOHEADER h; union { WORD index[256]; RGBQUAD rgb[256]; } u; } b;
     memset(&b.h, 0, sizeof b.h);
     b.h.biSize = sizeof b.h;
     b.h.biWidth = s->pitch;
     b.h.biHeight = -(r->bottom - r->top);
     b.h.biPlanes = 1;
     b.h.biBitCount = 8;
-    for (int i = 0; i < 256; i++)
-        b.index[i] = (WORD)i;
+    /* the numbers as they are: to a window through its palette, to a bitmap
+     * with the bitmap's own colours */
+    UINT use = !d->win && GetDIBColorTable(dc, 0, 256, b.u.rgb) == 256 ? DIB_RGB_COLORS : DIB_PAL_COLORS;
+    for (int i = 0; use == DIB_PAL_COLORS && i < 256; i++)
+        b.u.index[i] = (WORD)i;
     SetDIBitsToDevice(dc, r->left, r->top, (DWORD)(r->right - r->left), (DWORD)(r->bottom - r->top), r->left, 0, 0,
-                      (UINT)(r->bottom - r->top), s->bits + r->top * s->pitch, (BITMAPINFO *)&b, DIB_PAL_COLORS);
+                      (UINT)(r->bottom - r->top), s->bits + r->top * s->pitch, (BITMAPINFO *)&b, use);
 }
 
 /* what is in the window becomes the copy's contents */

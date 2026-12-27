@@ -154,7 +154,7 @@ EXPORT int APIENTRY DrvDescribePixelFormat(HDC dc, int i, ULONG n, PIXELFORMATDE
     d->dwFlags |= f.bitmap ? PFD_DRAW_TO_BITMAP | PFD_SUPPORT_GDI
                   : f.single ? PFD_DRAW_TO_WINDOW | PFD_DRAW_TO_BITMAP | PFD_SUPPORT_GDI
                              : PFD_DRAW_TO_WINDOW | PFD_DOUBLEBUFFER | PFD_SWAP_COPY;
-    if (f.bpp == 8 && !f.bitmap)
+    if (f.bpp == 8 && !f.bitmap && !f.ci)
         d->dwFlags |= PFD_NEED_PALETTE;
     d->iPixelType = f.ci ? PFD_TYPE_COLORINDEX : PFD_TYPE_RGBA;
     d->cColorBits = (BYTE)f.bpp;

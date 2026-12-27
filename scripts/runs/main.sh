@@ -63,7 +63,7 @@ main_log() {
     never 'HALTEST: FAIL'
     # TESTVXD's GET_VDD_BANK: the VDD keeps the 64 KiB after the screen
     has 'vdd: VGA 4-plane area 50000-5ffff (eax=5), driver memory from 60000' 'HALTEST: heap from 60000 after VDD_DRIVER_REGISTER: PASS'
-    has 'GLTEST: [0-9]* checks: PASS' 'GLTEST: a display driver without OpenGL: PASS'
+    has 'GLSOFT: [0-9]* checks: PASS' 'GLTEST: [0-9]* checks: PASS' 'GLTEST: a display driver without OpenGL: PASS'
     has 'D3DTEST: PASS' 'D3DTEST: pixel loops forced by W98RW_D3DSPAN=generic: PASS' 'RMTEST: PASS'
     # Direct3D 8 and 9 on VBE, then on W16H555, whose screen is 5-5-5 where
     # its mode list says 5-6-5 (CIRRUSMM.DRV on the GD5429), and which has

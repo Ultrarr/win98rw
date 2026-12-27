@@ -103,8 +103,8 @@ static __attribute__((noinline)) void make_rows(struct gl *c, DWORD v)
 #else
     const DWORD cut = p->cut[1], down = c->d->is565 ? 0 : 1;
     for (int i = 0; i < 32; i++) {
-        DWORD d5 = p->rows[0][0][i], d6 = p->rows[1][0][i];
-        p->one[0][i] = (WORD)((b + d5) >> 11 | ((g + d6) & cut) >> 5 >> down | ((r + d5) & 0xF800) >> down);
+        DWORD d5 = p->rows[0][i >> 3][i & 7], d6 = p->rows[1][i >> 3][i & 7];
+        p->one[i >> 3][i & 7] = (WORD)((b + d5) >> 11 | ((g + d6) & cut) >> 5 >> down | ((r + d5) & 0xF800) >> down);
     }
 #endif
 }
@@ -475,7 +475,7 @@ static inline DWORD add_argb(DWORD a, DWORD b)
 static inline DWORD mix_argb(DWORD a, DWORD b, DWORD f)
 {
     const DWORD m = 0xFF00FF;
-    return ((a & m) * f + (b & m) * (256 - f)) >> 8 & m | (((a >> 8 & m) * f + (b >> 8 & m) * (256 - f)) & ~m);
+    return (((a & m) * f + (b & m) * (256 - f)) >> 8 & m) | (((a >> 8 & m) * f + (b >> 8 & m) * (256 - f)) & ~m);
 }
 #define DONE() ((void)0)
 #endif

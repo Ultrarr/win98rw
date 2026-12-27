@@ -19,6 +19,8 @@ static void clean(void);
 #define DRIVERS "Software\\Microsoft\\Windows\\CurrentVersion\\OpenGLdrivers"
 #define NAME "W98RWGL"
 
+enum { SOFTWARE = 24 };                         /* formats, after the driver's */
+
 static HKEY key;
 static const char *(WINAPI *calls)(void);
 
@@ -63,10 +65,14 @@ static void no_driver(void)
 {
     PIXELFORMATDESCRIPTOR d = request(PFD_DOUBLEBUFFER, 16, 0);
     HDC dc = GetDC(window(0));
-    FAILS(DescribePixelFormat(dc, 1, sizeof d, &d), ERROR_INVALID_PIXEL_FORMAT);
-    FAILS(ChoosePixelFormat(dc, &d), ERROR_INVALID_PIXEL_FORMAT);
-    FAILS(SetPixelFormat(dc, 1, &d), ERROR_INVALID_PIXEL_FORMAT);
-    FAILS(wglCreateContext(dc), ERROR_INVALID_PIXEL_FORMAT);
+    int f = ChoosePixelFormat(dc, &d);
+    CHECK(f, "ChoosePixelFormat: error %lu", GetLastError());
+    CHECK(DescribePixelFormat(dc, f, sizeof d, &d) == SOFTWARE, "the formats that are drawn in software");
+    CHECK((d.dwFlags & (PFD_GENERIC_FORMAT | PFD_GENERIC_ACCELERATED)) == PFD_GENERIC_FORMAT, "format %d: flags %lx", f, d.dwFlags);
+    CHECK(SetPixelFormat(dc, f, &d), "SetPixelFormat");
+    HGLRC rc = wglCreateContext(dc);
+    CHECK(rc && wglMakeCurrent(dc, rc) && glGetString(GL_VENDOR), "a context");
+    CHECK(wglDeleteContext(rc), "wglDeleteContext");
     CHECK(!GetModuleHandleA("GLTICD.DLL"), "no driver is loaded");
 }
 
@@ -74,16 +80,16 @@ static void formats(HDC dc)
 {
     PIXELFORMATDESCRIPTOR d, q;
     int f;
-    CHECK(DescribePixelFormat(dc, 1, 0, NULL) == 3, "three formats");
+    CHECK(DescribePixelFormat(dc, 1, 0, NULL) == 3 + SOFTWARE, "the driver's three formats and the others");
     HMODULE m = GetModuleHandleA("GLTICD.DLL");
     CHECK(m != NULL, "the driver is loaded by the first question");
     calls = (void *)GetProcAddress(m, "TestCalls");
     CHECK(calls != NULL, "TestCalls");
     CALLED("Validate(7) ");
     memset(&d, 0, sizeof d);
-    CHECK(DescribePixelFormat(dc, 3, sizeof d, &d) == 3 && d.cDepthBits == 24 && d.cStencilBits == 8, "format 3: depth %d", d.cDepthBits);
+    CHECK(DescribePixelFormat(dc, 3, sizeof d, &d) == 3 + SOFTWARE && d.cDepthBits == 24 && d.cStencilBits == 8, "format 3: depth %d", d.cDepthBits);
     FAILS(DescribePixelFormat(dc, 0, sizeof d, &d), ERROR_INVALID_PARAMETER);
-    FAILS(DescribePixelFormat(dc, 4, sizeof d, &d), ERROR_INVALID_PARAMETER);
+    FAILS(DescribePixelFormat(dc, 4 + SOFTWARE, sizeof d, &d), ERROR_INVALID_PARAMETER);
     FAILS(DescribePixelFormat(dc, 1, sizeof d - 1, &d), ERROR_INVALID_PARAMETER);
     FAILS(DescribePixelFormat(NULL, 1, sizeof d, &d), ERROR_INVALID_HANDLE);
     q = request(0, 16, 0);
@@ -93,14 +99,14 @@ static void formats(HDC dc)
     q = request(PFD_DOUBLEBUFFER, 16, 8);
     CHECK((f = ChoosePixelFormat(dc, &q)) == 3, "a stencil: %d", f);
     q.iPixelType = PFD_TYPE_COLORINDEX;
-    FAILS(ChoosePixelFormat(dc, &q), ERROR_INVALID_PIXEL_FORMAT);
+    CHECK((f = ChoosePixelFormat(dc, &q)) > 3, "colour indices, which the driver has not: %d", f);
     q.iPixelType = PFD_TYPE_RGBA;
 
     FAILS(GetPixelFormat(dc), ERROR_INVALID_PIXEL_FORMAT);
     FAILS(wglCreateContext(dc), ERROR_INVALID_PIXEL_FORMAT);
     FAILS(SwapBuffers(dc), ERROR_INVALID_HANDLE);
     FAILS(SetPixelFormat(dc, 0, &q), ERROR_INVALID_PARAMETER);
-    FAILS(SetPixelFormat(dc, 4, &q), ERROR_INVALID_PARAMETER);
+    FAILS(SetPixelFormat(dc, 4 + SOFTWARE, &q), ERROR_INVALID_PARAMETER);
     FAILS(SetPixelFormat(NULL, 1, &q), ERROR_INVALID_HANDLE);
     CALLED("");
     CHECK(SetPixelFormat(dc, 2, &q), "SetPixelFormat");
@@ -227,7 +233,7 @@ static void bitmaps(HDC dc)
 {
     PIXELFORMATDESCRIPTOR d;
     HDC mem = CreateCompatibleDC(dc);
-    CHECK(DescribePixelFormat(mem, 1, sizeof d, &d) == 3, "the formats of a memory DC");
+    CHECK(DescribePixelFormat(mem, 1, sizeof d, &d) == 3 + SOFTWARE, "the formats of a memory DC");
     FAILS(GetPixelFormat(mem), ERROR_INVALID_PIXEL_FORMAT);
     CHECK(SwapBuffers(mem), "SwapBuffers with a memory DC does nothing");
     CALLED("");

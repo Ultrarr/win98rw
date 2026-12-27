@@ -261,6 +261,14 @@ static float offset(const struct gl *c, struct vtx **v, int n)
     return (dzx > dzy ? dzx : dzy) * c->s.poly.factor + c->s.poly.units * (c->d->depth32 ? 1 / 16777216.0f : 1 / 65536.0f);
 }
 
+/* a corner with the place and colour that it is drawn with */
+static void feedback_as(struct gl *c, const struct vtx *v, const struct rv *r)
+{
+    struct vtx t = *v;
+    t.r = *r;
+    feedback_vertex(c, &t);
+}
+
 /* the polygon's outline or corners, from the vertices drawn */
 static void edges(struct gl *c, struct vtx **v, const struct rv *const *r, int n, GLenum mode)
 {
@@ -268,10 +276,17 @@ static void edges(struct gl *c, struct vtx **v, const struct rv *const *r, int n
     for (int i = 0; i < n; i++) {
         if (!v[i]->edge)
             continue;
-        if (mode == GL_POINT)
+        int k = i + 1 < n ? i + 1 : 0;
+        if (c->rmode == GL_FEEDBACK) {
+            feedback(c, mode == GL_POINT ? GL_POINT_TOKEN : c->stip_count++ ? GL_LINE_TOKEN : GL_LINE_RESET_TOKEN);
+            feedback_as(c, v[i], r[i]);
+            if (mode != GL_POINT)
+                feedback_as(c, v[k], r[k]);
+        } else if (mode == GL_POINT) {
             draw_point(c, r[i]);
-        else
-            draw_line(c, r[i], r[i + 1 < n ? i + 1 : 0]);
+        } else {
+            draw_line(c, r[i], r[k]);
+        }
     }
 }
 
@@ -297,7 +312,7 @@ static void draw_poly(struct gl *c, struct vtx **v, int n, const struct vtx *pro
     struct rv fc;
     for (int i = 0; i < n; i++)
         r[i] = &v[i]->r;
-    if (two || shift || (flat && mode != GL_FILL)) {
+    if (two || shift || (flat && (mode != GL_FILL || c->rmode == GL_FEEDBACK))) {
         float o = shift ? offset(c, v, n) : 0;
         if (two) {
             fc = prov->r;
@@ -314,20 +329,20 @@ static void draw_poly(struct gl *c, struct vtx **v, int n, const struct vtx *pro
             r[i] = &copies[i];
         }
     }
-    if (c->rmode == GL_FEEDBACK) {
-        feedback(c, GL_POLYGON_TOKEN);
-        feedback(c, (float)n);
-        for (int i = 0; i < n; i++) {
-            struct vtx t = *v[i];
-            t.r = *r[i];
-            if (flat)
-                copy4(t.r.col, f->col);
-            feedback_vertex(c, &t);
-        }
-        return;
-    }
     if (mode != GL_FILL) {
         edges(c, v, r, n, mode);
+        return;
+    }
+    if (c->rmode == GL_FEEDBACK) {              /* in triangles, as SE hands them out: 1 2 3 and 3 4 1 of a quadrilateral */
+        for (int i = 1; i + 1 < n; i++) {
+            int of[3] = { 0, i, i + 1 };
+            if (n == 4 && i == 2)
+                of[0] = 2, of[1] = 3, of[2] = 0;
+            feedback(c, GL_POLYGON_TOKEN);
+            feedback(c, 3);
+            for (int k = 0; k < 3; k++)
+                feedback_as(c, v[of[k]], r[of[k]]);
+        }
         return;
     }
     for (int i = 1; i + 1 < n; i++)
