@@ -2178,8 +2178,40 @@ driver called through the interface only:
   1 ms. WINMM keeps the last good position meanwhile (`ds_settled`,
   `w32/winmm/drv16.c`), else either would count as once round the ring.
 
-Not done: a driver's hardware secondary buffers (SBPCI128 has 32) and its
-own capability flags. DirectSound mixes in software and reports its own.
+### Secondary buffers
+
+A driver whose `GetCaps` names hardware mixing buffers gets the secondary
+buffers, too ([rules](../directx/dsound.md#hardware-buffers)). The functions
+are 41Dh's operations 9 to 20 (`W98RW_DS_*` in `common/vendor/drivers.h`),
+the methods those of `IDsDriver` and `IDsDriverBuffer` in the public
+`dsdriver.h`; what the drivers do with them was watched in 86Box through
+the interface only.
+
+- **Create.** `CreateSoundBuffer` with the format, the program's `DSBCAPS_*`
+  flags and the size. The driver gives the memory; with `USESYSTEMMEMORY`
+  (`YDSXG.VXD`) the kernel gives it contiguous locked memory. The program
+  writes into that memory through its own mapping. A driver with
+  `DOMMSYSTEMSETFORMAT` gets no secondary buffers.
+- **Voices.** `GetCaps` is called again each time a program asks. On DS-XG
+  and Vortex 2 a stereo buffer takes two voices.
+- **Volume** goes as `DSVOLUMEPAN`: volume and pan in hundredths of a decibel
+  and the amplification of both sides, FFFFh being all of it.
+- **Duplicates.** `DuplicateSoundBuffer`; the two share the memory, which is
+  freed with the last of them.
+- **Lock.** A driver without `DONTNEEDSECONDARYLOCK` gets `Lock` and `Unlock`
+  after each write, for the bytes that were written.
+- **Write cursor.** Without `DONTNEEDWRITELEAD` 10 ms are added to the
+  driver's, which gives SE's distances (216 and 866 bytes at 11025 Hz 8-bit
+  and 22050 Hz 16-bit mono on SBPCI128).
+- **End of a sound.** The interface has no notice of it. The position of a
+  sound that does not loop stays at the buffer's size or beyond; DirectSound
+  sees that when it looks, and stops the buffer.
+- `YDSXG.VXD` turns a looping sound into one that ends only from a stop, so
+  such a `Play` stops it first.
+- The calls save the registers and run with interrupts enabled, as those of
+  the primary.
+
+`DSCAPS_CERTIFIED` is not reported.
 
 ## 21. Application time and posted messages
 

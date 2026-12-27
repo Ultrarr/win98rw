@@ -1004,12 +1004,51 @@ All of SE's numbers come from the driver's own DirectSound, too. What
 still differs:
 
 - SBPCI128 plays secondary buffers in hardware on SE (32 of them), so a
-  sound starts at once. Ours are mixed into the primary, 45 to 65 ms
-  ahead of the play cursor.
-- `GetCaps` reports our mixer's flags (F1Fh), not the driver's.
+  sound starts at once. Ours were mixed into the primary, 45 to 65 ms
+  ahead of the play cursor; [now](#hardware-buffers-against-windows-98-se)
+  they are the driver's, too.
 - `WOM_DONE` of short 8-bit sounds at 11025 Hz comes 50 to 126 ms later
   than on SE. #680 brought it back to SE's times in most cases; the sound
   itself had a gap then, [see below](#es1688-waveout-against-windows-98-se).
+
+### Hardware buffers against Windows 98 SE
+
+27 December 2026. `DSHWPROB.EXE` (`tools/dshwprob/`, log `C:\DSHWPROB.LOG`)
+runs on Windows 98 SE and win98rw and shows what a card's driver gives: the
+capabilities, where each kind of buffer lands, how many there are, when a
+300 ms sound starts and ends, the cursors, and what calls and playing
+buffers cost. 86Box, Pentium MMX, the pack drivers of SBPCI128 (ES1371) and
+Yamaha DS-XG (YMF744), the same machine for both systems. "Before" is
+the software mixer.
+
+| | SBPCI128: SE | before | now | DS-XG: SE | before | now |
+|---|---|---|---|---|---|---|
+| Hardware voices, most and free | 32, 31 | none | 32, 31 | 22, 20 | none | 22, 20 |
+| First move of the cursor, ms | 3.5–8.5 | 29–39 | 2.2–6.7 | 11.5–15.7 | 29–39 | 11.8–15.9 |
+| End of a 300 ms sound, ms | 301–308 | 339 | 300–305 | 310–313 | 339 | 309–314 |
+| Write cursor ahead, 11025/8 and 22050/16, bytes | 216, 866 | | 216, 866 | 110, 442 | | 110, 442 |
+| 40 `Play`, µs | 795 | 605 | 878 | 1765 | 605 | 1455 |
+| 40 `GetCurrentPosition`, µs | 626 | 644 | 376 | 730 | 644 | 504 |
+| CPU left of 1000 with 8 buffers | 985 | 987 | 989 | 990 | 988 | 994 |
+| CPU left of 1000 with 32 buffers | 962 | 960 | 961 | 972 | 962 | 966 |
+
+"Before" for calls and CPU is `DSBCAPS_LOCSOFTWARE` on the new build. The
+[rules](../directx/dsound.md#hardware-buffers) for where a buffer lands are the
+same on both systems with both cards. SE was also measured with a Vortex 2
+(96 voices, 76 free): the same rules, a sound starts after 1.2 to 1.9 ms.
+Its driver does not register a DirectSound driver on win98rw yet, so sounds
+are mixed in software there.
+
+Sound recorded from 86Box on both cards: left, right, -12 dB, 8 and 16 bits,
+double frequency, and a hardware buffer together with a software one at the
+same level are all as they should be. Quake II (22050 Hz) and Unreal Gold
+with SBPCI128 (also with its `Use3dHardware=True`) look alike on both systems
+and their recordings have no gap.
+StarCraft was not run: [a check for the laptop](../plan/hardware.md#checks-waiting-for-a-laptop).
+
+`W32RUN DSHWTEST /T` tests the same in CI on `native.img` with a driver of
+ours ([tests](../directx/dsound.md#tests)); expect
+`DSHWTEST: memory of the driver's: PASS` and `DSHWTEST: PASS`.
 
 ### ES1688 waveOut against Windows 98 SE
 
