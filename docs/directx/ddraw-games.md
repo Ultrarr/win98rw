@@ -375,8 +375,22 @@ such a frame, without the game's own work. Milliseconds a frame, 640x480x8:
   back buffer, and the program read that from its caps as well. SE's log has
   video memory in every frame. `DXTEST` checks the caps after a flip.
 
-The game itself was not run again yet, and that recording lacked the
-city in the background, which adds two large keyed copies a frame.
+The same recording after the fix, on 27 December 2026 (frames a second,
+the average of the match; `/play` on the Windows test PC):
+
+| | run 1 | run 2 |
+|---|---|---|
+| win98rw at 93e128ed77, before | 141.8 | 140.9 |
+| win98rw at 7fd216e875 | 151.6 | 151.3 |
+| Windows 98 SE | 153.7 | |
+
+That leaves 0.10 ms a frame, 1.5 %. Its cause was not looked for. The
+newer build also draws [the city](../GAMES.md#the-city-of-worms-armageddon),
+which the older one left out. SE went on from a saved desktop and win98rw
+from a fresh boot; the settings and the game's files were the same. Run
+one `WA.EXE` at a time: a second copy beside it, from
+[a batch file that starts both](../cleanroom/winexec.md#int-21h-ax4b00h-load-and-execute),
+cost 3 frames a second.
 
 ## The logger and Direct3D
 
