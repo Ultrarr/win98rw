@@ -274,7 +274,7 @@ there):
   other lights go one after the other through 32 vertices (`struct lit`).
   `1/x` and `1/√x` come from a table and one step of Newton's method, `x^p` from a table for each
   power (`struct gloss`), looked up by the square of x, which needs no root.
-- With SSE (`sse.c`: Pentium III on, when the system keeps its registers)
+- With SSE (`sse.c`: only in the Pentium II build, on a Pentium III or later when the system keeps its registers)
   positions, lights and linear fog are worked out for four vertices at a time, by the same steps.
   The positions have the same bits. Draws of fewer than four vertices, a
   clip volume with a side inside the viewport, and `tint` 2 take the x87 loops.
@@ -401,7 +401,7 @@ there):
   changes. Blending and the "read the target" paths take the entry's
   RGB. The 8-bit specialised loops are the same macro with a palette
   write.
-- No code generation at run time (Crusoe) and no SSE code (our choice).
+- No code generation at run time (Crusoe) and no SSE code in the rasterizer (our choice).
   We do not touch the FPU control word (our choice):
   round to nearest, as the program leaves it.
 
@@ -731,8 +731,8 @@ directional light took 199 cycles.
   creation, DrawPrimitives2 errors).
 - `W98RW_D3DSPAN=generic`: only the generic pixel loop (to compare with
   the specialised ones; CI runs D3DTEST twice).
-- `W98RW_D3DCPU=486|pentium|mmx`: pretend to be another processor (`mmx`: no
-  SSE). `D3D8.DLL` and `D3D9.DLL` run vertex shaders without SSE with any of them.
+- `W98RW_D3DCPU=486|pentium`: pretend to be an older processor. Either also
+  turns SSE off, for the vertex shaders of `D3D8.DLL` and `D3D9.DLL` too.
 
 ## Test
 

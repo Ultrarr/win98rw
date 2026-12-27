@@ -11,10 +11,12 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
         char v[8];
         if (GetEnvironmentVariableA("W98RW_D3DTRACE", v, sizeof v) && v[0] == '1')
             dc_trace = 1;
+#ifdef __i686__
         /* the system says so if it keeps the registers; W98RW_D3DCPU names an older processor (D3DIM) */
         if (IsProcessorFeaturePresent(PF_XMMI_INSTRUCTIONS_AVAILABLE) &&
             (!GetEnvironmentVariableA("W98RW_D3DCPU", v, sizeof v) || v[0] == 'a'))
             vs_loops = &vs_sse;
+#endif
     }
     return TRUE;
 }

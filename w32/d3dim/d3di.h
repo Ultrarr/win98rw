@@ -63,7 +63,12 @@ extern W98RW_DDSURFACELOST dd_lost;
 extern W98RW_DDSURFACEMANAGED dd_managed;
 
 /* CPU features (main.c) */
-extern int cpu_mmx, cpu_sse, cpu_level; /* level: 4 = 486, 5 = Pentium, 6 = P6 class */
+extern int cpu_mmx, cpu_level; /* level: 4 = 486, 5 = Pentium, 6 = P6 class */
+#ifdef __i686__
+extern int cpu_sse;                     /* Pentium III on; the 486 and Pentium MMX builds leave SSE out */
+#else
+#define cpu_sse 0
+#endif
 
 /* ---------------------------------------------------------------- math */
 

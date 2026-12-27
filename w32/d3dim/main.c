@@ -6,7 +6,10 @@
 #include "d3di.h"
 
 int d3d_trace;
-int cpu_mmx, cpu_sse, cpu_level = 4;
+int cpu_mmx, cpu_level = 4;
+#ifdef __i686__
+int cpu_sse;
+#endif
 
 W98RW_DDDRIVER3D dd_driver3d;
 W98RW_DDSOFTWAREHAL dd_soft_hal;
@@ -118,14 +121,16 @@ static void cpu_detect(void)
     if (cpu_level > 6)
         cpu_level = 6;
     cpu_mmx = (d >> 23) & 1;
-    cpu_sse = (d >> 25 & 1) && IsProcessorFeaturePresent(PF_XMMI_INSTRUCTIONS_AVAILABLE);   /* the system keeps its registers */
     char v[16];
     DWORD n = GetEnvironmentVariableA("W98RW_D3DCPU", v, sizeof v);
     if (n && n < sizeof v) {
-        if (!stricmp_(v, "486")) { cpu_level = 4; cpu_mmx = cpu_sse = 0; }
-        else if (!stricmp_(v, "pentium")) { cpu_level = 5; cpu_mmx = cpu_sse = 0; }
-        else if (!stricmp_(v, "mmx")) cpu_sse = 0;
+        if (!stricmp_(v, "486")) { cpu_level = 4; cpu_mmx = 0; }
+        else if (!stricmp_(v, "pentium")) { cpu_level = 5; cpu_mmx = 0; }
     }
+#ifdef __i686__
+    /* not with an older processor's code; the system says so if it keeps the registers */
+    cpu_sse = cpu_mmx && (d >> 25 & 1) && IsProcessorFeaturePresent(PF_XMMI_INSTRUCTIONS_AVAILABLE);
+#endif
 }
 
 /* --------------------------------------------------------------- hooks */

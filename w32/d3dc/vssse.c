@@ -8,6 +8,7 @@
  * the stack, which Windows 98 programs do not keep at 16 bytes. Nothing uses
  * the FPU between the first MMX instruction and _mm_empty.
  * SPDX-License-Identifier: GPL-2.0-or-later */
+#ifdef __i686__         /* only the Pentium II build has it */
 #pragma GCC optimize("O2")      /* the DLL is built for size */
 #pragma GCC target("mmx,sse,fpmath=sse")
 #include "vs.h"
@@ -283,3 +284,4 @@ const struct vs_loops vs_sse = {
     .enter = enter,
     .leave = leave,
 };
+#endif

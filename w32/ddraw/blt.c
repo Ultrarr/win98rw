@@ -12,11 +12,12 @@
  * reading is slow, the keyed copy only writes the pixels it keeps: with
  * MMX it tests 32 source bytes at once and writes them with four movq
  * when none is the key, which is all a sprite's inside.
- * On the Pentium III and Pentium M (CPUID SSE) the copies and fills into
- * video memory use the SSE additions that work on MMX registers and need
- * no operating system support for the XMM state: prefetchnta for the
- * source and movntq (non-temporal stores that go to the bus as whole
- * write-combined lines instead of through the cache). sfence ends each run.
+ * In the Pentium II build, on the Pentium III and Pentium M (CPUID SSE),
+ * the copies and fills into video memory use the SSE additions that work on
+ * MMX registers and need no operating system support for the XMM state:
+ * prefetchnta for the source and movntq (non-temporal stores that go to the
+ * bus as whole write-combined lines instead of through the cache). sfence
+ * ends each run.
  * No code is generated at run time (the Crusoe retranslates it at a high
  * cost; docs/directx/plan.md).
  * The Pentium MMX and Pentium II builds (Makefile CPU=pmmx|p2) only start
@@ -30,7 +31,7 @@
 #include "dd.h"
 
 const char *cpu_name = "486";
-static int has_mmx, is_pentium, has_sse;
+static int has_mmx, is_pentium;
 
 typedef void rect_copy_fn(BYTE *d, int dpitch, const BYTE *s, int spitch, unsigned n, int h);
 typedef void rect_fill_fn(BYTE *d, int dpitch, DWORD pat, unsigned n, int h);   /* pat: 4 bytes repeated */
@@ -39,6 +40,7 @@ static rect_fill_fn *rect_fill, *vram_fill;
 
 /* ---------------------------------------------------------------- 486 */
 
+#if !defined __MMX__ || defined __i686__        /* what the x87 and SSE copies leave over */
 static void copy_movsd(BYTE *d, const BYTE *s, unsigned n)
 {
     unsigned a = (0u - (unsigned)d) & 3;
@@ -54,6 +56,7 @@ static void copy_movsd(BYTE *d, const BYTE *s, unsigned n)
                      : "+D"(d), "+S"(s), "+c"(a)
                      : "rm"(q), "rm"(r) : "memory");
 }
+#endif
 
 /* Fills up to an aligned d; pat goes on where that ends. */
 static inline void fill_align(BYTE **d, DWORD *pat, unsigned *n, unsigned mask)
@@ -419,6 +422,7 @@ static void key_mmx(BYTE *d, int dpitch, const BYTE *s, int spitch, unsigned n, 
 
 /* ---------------------------------------------------------------- SSE */
 
+#ifdef __i686__         /* only the Pentium II build has it */
 static void copy_sse(BYTE *d, const BYTE *s, unsigned n)
 {
     unsigned a = (0u - (unsigned)d) & 7;
@@ -492,6 +496,7 @@ static void rect_fill_sse(BYTE *d, int dpitch, DWORD pat, unsigned n, int h)
     for (; h > 0; h--, d += dpitch)
         fill_sse(d, pat, n);
 }
+#endif
 
 /* keyed copies into video memory with MMX, a whole rectangle per call.
  * 32 source bytes are compared with the key at once (MMX) and the four
@@ -660,6 +665,9 @@ void blt_init(void)
 {
     rect_copy = rect_copy_486;
     rect_fill = rect_fill_486;
+#ifdef __i686__
+    int has_sse = 0;
+#endif
     char env[16];
     DWORD force = GetEnvironmentVariableA("W98RW_DDCPU", env, sizeof env);  /* 486, pentium, mmx: for tests */
     if (cpuid_ok()) {
@@ -668,12 +676,16 @@ void blt_init(void)
         int family = (a >> 8) & 15;
         is_pentium = family >= 5 && (d & 1);
         has_mmx = (d >> 23) & 1;
-        has_sse = has_mmx && ((d >> 25) & 1);
+#ifdef __i686__
+        has_sse = d >> 25 & 1;
+#endif
     }
     if (force && force < sizeof env) {
-        if (!stricmp_(env, "486")) is_pentium = has_mmx = has_sse = 0;
-        else if (!stricmp_(env, "pentium")) has_mmx = has_sse = 0;
+        if (!stricmp_(env, "486")) is_pentium = has_mmx = 0;
+        else if (!stricmp_(env, "pentium")) has_mmx = 0;
+#ifdef __i686__
         else if (!stricmp_(env, "mmx")) has_sse = 0;
+#endif
     }
     if (has_mmx) {
         cpu_name = "MMX";
@@ -688,11 +700,13 @@ void blt_init(void)
 #endif
     vram_copy = rect_copy;
     vram_fill = rect_fill;
-    if (has_sse) {
+#ifdef __i686__
+    if (has_mmx && has_sse) {
         cpu_name = "SSE";
         vram_copy = rect_copy_sse;
         vram_fill = rect_fill_sse;
     }
+#endif
 }
 
 /* ------------------------------------------------------------ the blits */
