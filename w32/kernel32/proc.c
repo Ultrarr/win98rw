@@ -201,11 +201,12 @@ static __attribute__((noinline)) int sample_clock(u32 *ms, u64 *counts)
  * knows, the time stands still (told), and never goes back. After the PIT
  * got another period last is 0 and shows nothing: a count this small may be
  * of a period that the kernel does not know yet, and the time would be up to
- * 5 ms late, once. */
+ * 5 ms late, once. At 0 the interrupt may not even be there: QEMU's PIT
+ * raises it one count later. */
 #define CLOCK_JUST 64                   /* PIT counts, 54 us: longer than interrupts are off here */
 static inline __attribute__((always_inline)) int pit_clock(u32 *ms, u64 *counts)
 {
-    u32 flags, d, t, p, now, lo32, once = 1;
+    u32 flags, d, t, p, now, lo32, looks = 64;
     if (!hint)
         return 0;
     __asm__ volatile("pushfl\n\tpopl %0\n\tcli" : "=r"(flags) :: "memory");
@@ -224,8 +225,8 @@ again:
         d = d ? p - d : 0;
     }
     t = hint->clock.last;
-    if (d >= t && d < CLOCK_JUST && once && (flags & 0x200)) {
-        once = 0;                       /* let IRQ 0 in, if it waits, and look again */
+    if (d >= t && d < CLOCK_JUST && looks && (flags & 0x200)) {
+        looks = d ? 0 : looks - 1;      /* let IRQ 0 in, if it waits, and look again */
         __asm__ volatile("sti\n\tnop\n\tcli" ::: "memory");
         p = hint->clock.period;
         if (p)
