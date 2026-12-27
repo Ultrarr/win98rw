@@ -3,9 +3,11 @@
 # and AVIFIL32.DLL (reading AVI files), private to each process at
 # 070000000h and 070200000h. The decompressors are built for speed.
 # AVITEST.EXE checks them on the AVI files in tests/video.
-VFWSRC := w32/msvfw32/icm.c w32/msvfw32/drawdib.c w32/msvfw32/codec.c w32/msvfw32/mciwnd.c w32/lib/mini.c
+VFWSRC := w32/msvfw32/icm.c w32/msvfw32/drawdib.c w32/msvfw32/vidmem.c w32/msvfw32/codec.c w32/msvfw32/mciwnd.c w32/lib/mini.c
 VFWDEC := w32/msvfw32/cvid.c w32/msvfw32/msvc.c w32/msvfw32/rle.c w32/msvfw32/iv32.c
-$(eval $(call pe_objects,VFWDEC,$(VFWDEC),$(GUIFLAGS)))
+# A 486 takes longer for the movzbl that gcc makes for it than for the xor and
+# movb of a Pentium.
+$(eval $(call pe_objects,VFWDEC,$(VFWDEC),$(GUIFLAGS)$(if $(filter 486,$(CPU)), -mtune=pentium)))
 $(eval $(call system_dll,MSVFW32.DLL,0x70000000,$(VFWSRC),winmm user32 gdi32,$(VFWDEC_OBJS)))
 
 AVISRC := $(wildcard w32/avifil32/*.c) w32/lib/com.c w32/lib/mini.c

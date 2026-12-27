@@ -123,6 +123,7 @@ has been done.
 | 20CT, 70CT | The [log by cable](../SERIAL.md); COM1 of the 20CT may be set to infrared in its setup. |
 | all | An MP3 file (44.1 kHz stereo, 128 kbit/s) and a WAV file through `play` in [MCI](../directx/video.md#mci-the-avivideo-driver) and in a DirectShow player: no gaps, and on the 20CT whether its 486 keeps up at all. |
 | all | [Sound while the program sleeps](../testing/sound.md#sound-while-the-program-sleeps): `W32RUN SNDGAP` with a card of each kind (ESS on the C1X, YMF711 on the 70CT, YMF744 on the Z505LE and C1VP, the PC speaker on the 20CT). Expect `SNDGAP: PASS` and no break in the tones. |
+| all | A video in its own size, `play` in [MCI](../directx/video.md#mci-the-avivideo-driver) of a Cinepak file for example, with the [picture in video memory](../directx/video.md#a-picture-in-video-memory), on the desktop at 8 and 16 bits: right colours, no flicker or tearing worse than on its own Windows, right again after another window was over it. `W32RUN C:\TESTS\AVITEST /S` ends with `PASS`. |
 | Z505LE, C1VP | [Hardware buffers](../testing/sound.md#hardware-buffers-against-windows-98-se) of the YMF744 with its Windows 98 driver: `DSHWPROB` on both systems and compare the two logs, `DSTEST /H`, then StarCraft and Unreal Gold: sound at once, no clicks, both sides right. On any PC with a PCI card (SBPCI128, Vortex 2) the same. |
 | 70CT | Sound of the YMF711, display on the F65550, with our drivers and with those of its own Windows 98. |
 | C1X | ES1879 sound, NM2200 display, the battery program of its own Windows 98. |
