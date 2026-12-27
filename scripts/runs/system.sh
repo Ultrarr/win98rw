@@ -106,6 +106,48 @@ for r in ondemand boot; do
     grep -aE '^(APPY|shell:|w16:)' "$logs/appy-$r.log" | indent
 done
 
+# What the desktop starts (docs/AUTOSTART.md): WIN.INI, the registry and the
+# StartUp folder with programs, batch files and shortcuts, on a copy of the
+# system disk. AUTOTEST names each on the debug console.
+log=$logs/autostart.log d=${logs:?}/autostart ok=1
+rm -rf "$d"
+mkdir "$d"
+img=$d/c.img i=$d/c.img@@32256 startup='::/WINDOWS/Start Menu/Programs/StartUp'
+cp "$b/system.img" "$img"
+mmd -i "$i" ::/AUTO
+mcopy -i "$i" "$b/AUTOTEST.EXE" ::/AUTO/
+for f in LOAD RUN; do
+    mcopy -i "$i" "$b/AUTOTEST.EXE" "::/AUTO/$f.EXE"
+    printf '@C:\\AUTO\\AUTOTEST.EXE %s-batch\r\n' "${f,,}" > "$d/$f.BAT"
+    mcopy -i "$i" "$d/$f.BAT" "::/AUTO/${f}B.BAT"
+done
+mcopy -i "$i" "$b/AUTOTEST.EXE" "$startup/a program.exe"
+printf '@C:\\AUTO\\AUTOTEST.EXE startup-batch\r\n' > "$d/START.BAT"
+mcopy -i "$i" "$d/START.BAT" "$startup/a batch file.bat"
+mcopy -i "$i" "$b/AUTOTEST.EXE" "$startup/HIDDEN.EXE"
+mattrib +h -i "$i" "$startup/HIDDEN.EXE"
+mcopy -n -i "$i" ::/WINDOWS/WIN.INI ::/WINDOWS/SYSTEM.DAT ::/WINDOWS/USER.DAT "$d/"
+sed -i 's/^load=\r$/load=C:\\AUTO\\LOAD.EXE,C:\\AUTO\\LOADB.BAT\r/; s/^run=\r$/run=C:\\AUTO\\RUN C:\\AUTO\\RUNB.BAT C:\\AUTO\\RUN.LNK\r/' "$d/WIN.INI"
+"$b/host/drvinst" /Q /D "$d" /S DefaultInstall "$root/tests/autostart/AUTOTEST.INF"
+mcopy -o -i "$i" "$d/WIN.INI" "$d/SYSTEM.DAT" "$d/USER.DAT" ::/WINDOWS/
+auto=('AUTOTEST.EXE /L in ' 'LOAD.EXE in C:\AUTO show 7' 'AUTOTEST.EXE load-batch in C:\AUTO '
+      'RUN.EXE in C:\AUTO show 1' 'AUTOTEST.EXE run-batch in C:\AUTO ' 'AUTOTEST.EXE run-link in C:\AUTO show 1'
+      'AUTOTEST.EXE machine-run in ' 'AUTOTEST.EXE user-run in ' 'AUTOTEST.EXE user-once in '
+      'a program.exe in C:\WINDOWS show 1' 'AUTOTEST.EXE startup-batch in C:\WINDOWS '
+      'AUTOTEST.EXE startup-link in C:\WINDOWS show 7' 'refused C:\AUTO\RUN.LNK' 'refused C:\WINDOWS\WIN.INI')
+timed pentium3 64 '' "$log" -drive "$ide,file=$img"
+for (( n = 0; n < 120; n++ )); do
+    [[ $(grep -acs "^AUTOTEST: " "$log") -ge ${#auto[@]} ]] && break
+    sleep 0.5
+done
+stop
+has -F "${auto[@]/#/AUTOTEST: }"
+times ${#auto[@]} '^AUTOTEST: '
+never 'AUTOTEST: FAIL' 'PANIC'
+result autostart $ok
+grep -a '^AUTOTEST: ' "$log" | indent
+rm -rf "$d"
+
 # Real-mode initialisation of static VxDs (tests/realinit): SYSTEM.INI's
 # device= names one that checks what it is given and one that refuses
 log=$logs/realinit.log img=${logs:?}/realinit.img ini=${logs:?}/realinit.ini ok=1

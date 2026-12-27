@@ -2952,14 +2952,103 @@ static void places_prune(void)
     pRegCloseKey(k);
 }
 
-static void run_registry(int before_desktop)
+/* ---- WIN.INI and the StartUp folder ------------------------------------- */
+/* What Windows 98 starts besides the registry's programs (docs/AUTOSTART.md
+ * has the order and what was compared). */
+
+static BOOL open_file(const char *file, const char *dir, int show, HANDLE *process)
 {
-    if (before_desktop) {
-        run_key_values(HKEY_LOCAL_MACHINE, runonce_key, 1, 1);
-        return;
+    __typeof__(&ShellExecuteExA) exec = DLLFN("SHELL32.DLL", ShellExecuteExA);
+    SHELLEXECUTEINFOA e;
+    memset(&e, 0, sizeof e);
+    e.cbSize = sizeof e;
+    e.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+    e.hwnd = bar;
+    e.lpFile = file;
+    e.lpDirectory = dir;
+    e.nShow = show;
+    BOOL ok = exec && exec(&e);
+    *process = ok ? e.hProcess : NULL;
+    return ok;
+}
+
+/* Opens a program, shortcut, document or folder. A box says that it cannot
+ * be opened, and the next one waits until it is answered. */
+static void autostart(const char *file, const char *dir, int show)
+{
+    HANDLE process;
+    if (!open_file(file, dir, show, &process))
+        message(bar, IDS_CANNOT_RUN, file);
+    else if (process)
+        start_watch(process, file);
+}
+
+/* load= or run= in [windows] of WIN.INI: files with blanks or commas
+ * between them. Quotes mean nothing there and none can have arguments. Each
+ * starts in its own folder. */
+static void run_win_ini(const char *key, int show)
+{
+    char line[1024], path[MAX_PATH], dir[MAX_PATH];
+    static const char *const ext[] = { ".EXE", ".COM", ".BAT", ".PIF", ".LNK" };
+    GetProfileStringA("windows", key, "", line, sizeof line);
+    for (char *p = line; *p;) {
+        char *name = p, *file;
+        while (*p && *p != ' ' && *p != '\t' && *p != ',') p++;
+        if (*p) *p++ = 0;
+        if (!*name) continue;
+        DWORD n = 0;
+        for (unsigned i = 0; i < sizeof ext / sizeof *ext && (!n || n >= sizeof path); i++)
+            n = SearchPathA(NULL, name, ext[i], sizeof path, path, &file);
+        if (!n || n >= sizeof path) {
+            message(bar, IDS_CANNOT_RUN, name);
+            continue;
+        }
+        scpy(dir, path, sizeof dir);
+        n = (DWORD)(base_name(path) - path);
+        dir[n > 3 ? n - 1 : n] = 0;             /* "C:\" keeps its backslash */
+        autostart(path, dir, show);
+    }
+}
+
+/* The files of a StartUp folder, by name. The folder is searched again for
+ * each: the desktop works on behind a box, and a program may delete its own
+ * shortcut. */
+static void run_startup_folder(int csidl)
+{
+    char dir[MAX_PATH], windir[MAX_PATH], path[MAX_PATH], last[MAX_PATH] = "", next[MAX_PATH];
+    WIN32_FIND_DATAA fd;
+    if (!folder_path(csidl, dir, FALSE) || slen(dir) + 3 > MAX_PATH) return;
+    GetWindowsDirectoryA(windir, sizeof windir);
+    for (;; scpy(last, next, sizeof last)) {
+        HANDLE h = FindFirstFileA(path_in(path, dir, "*"), &fd);
+        if (h == INVALID_HANDLE_VALUE) return;
+        next[0] = 0;
+        do {
+            if (fd.cFileName[0] == '.' || is_hidden(&fd) || lstrcmpiA(fd.cFileName, last) <= 0) continue;
+            if (!next[0] || lstrcmpiA(fd.cFileName, next) < 0) scpy(next, fd.cFileName, sizeof next);
+        } while (FindNextFileA(h, &fd));
+        FindClose(h);
+        if (!next[0]) return;
+        autostart(path_in(path, dir, next), windir, SW_SHOWNORMAL);
+    }
+}
+
+/* Everything that starts once the desktop is up. Shift held down leaves
+ * out WIN.INI and the StartUp folders, not the registry. */
+static void run_programs(void)
+{
+    BOOL (WINAPI *shift)(void) = dll_fn("USER32.DLL", "W98RW_ShiftHeld");
+    int skip = shift && shift();
+    if (!skip) {
+        run_win_ini("load", SW_SHOWMINNOACTIVE);
+        run_win_ini("run", SW_SHOWNORMAL);
     }
     run_key_values(HKEY_LOCAL_MACHINE, run_key, 0, 0);
     run_key_values(HKEY_CURRENT_USER, run_key, 0, 0);
+    if (!skip) {
+        run_startup_folder(CSIDL_COMMON_STARTUP);
+        run_startup_folder(CSIDL_STARTUP);
+    }
     run_key_values(HKEY_CURRENT_USER, runonce_key, 1, 0);
 }
 
@@ -3038,7 +3127,7 @@ void __stdcall start(void)
     if (FindWindowA("Shell_TrayWnd", SHELL_TITLE)) ExitProcess(1);   /* one shell only */
     langid = GetUserDefaultLangID();
     load_ini();
-    if (!testmode) run_registry(1);
+    if (!testmode) run_key_values(HKEY_LOCAL_MACHINE, runonce_key, 1, 1);
     start_label = shell_str("Start", IDS_START);
 
     scr_w = GetSystemMetrics(SM_CXSCREEN);
@@ -3117,11 +3206,11 @@ void __stdcall start(void)
 
     if (testmode) SetTimer(bar, TIMER_TEST, 300, NULL);
 
-    /* The registry's Run entries and the programs listed in [Startup] run
-     * once the desktop is up */
+    /* The programs of WIN.INI, the registry and the StartUp folders, then
+     * those listed in [Startup] of SHELL.INI */
     if (!testmode) {
         boot_drivers();
-        run_registry(0);
+        run_programs();
     }
     int i = testmode ? -1 : ini_section("Startup");
     for (; i >= 0 && i < nlines && lines[i][0] != '['; i++) {

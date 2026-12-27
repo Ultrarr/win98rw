@@ -252,6 +252,23 @@ static int cur_is_gui(void)
     return cur && cur->exe && nt_of(cur->exe->base)->OptionalHeader.Subsystem == IMAGE_SUBSYSTEM_WINDOWS_GUI;
 }
 
+/* DOS would start anything. Windows 98 refuses a file without the "MZ"
+ * of an .EXE unless it is called .COM: a shortcut or a text given to
+ * CreateProcess is ERROR_BAD_EXE_FORMAT. */
+static int is_dos_program(const char *p)
+{
+    if (!stricmp_(ext_of(p), ".COM"))
+        return 1;
+    HANDLE h = CreateFileA(p, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE)
+        return 0;
+    u8 b[2];
+    DWORD got = 0;
+    int mz = ReadFile(h, b, sizeof b, &got, NULL) && got == sizeof b && b[0] == 'M' && b[1] == 'Z';
+    CloseHandle(h);
+    return mz;
+}
+
 /* A DOS program (prog with its command tail) that a GUI program starts
  * runs in a DOS window, as in Windows 98: DOSPRMPT.EXE in a process of
  * its own, whose handle the caller gets; the window closes when the
@@ -512,16 +529,20 @@ static BOOL create_process(int cold, LPCSTR app, LPSTR cmd, BOOL inherit, DWORD 
         if (!pif)
             SETERR(ERROR_BAD_FORMAT);
     } else if (!stricmp_(ext_of(path), ".BAT")) {
-        static char comspec[MAX_PATH], args[260];
+        static char comspec[MAX_PATH], args[260], bat[MAX_PATH];
         pe_probe_end();
+        /* COMMAND.COM takes a name without blanks; %0 is the short name on
+         * Windows 98 too */
+        if (!GetShortPathNameA(path, bat, sizeof bat))
+            strcpy_(bat, path);
         if (!GetEnvironmentVariableA("COMSPEC", comspec, sizeof comspec))
             strcpy_(comspec, "COMMAND.COM");
-        u32 pl = strlen(path), tl = strlen(tail);
+        u32 pl = strlen(bat), tl = strlen(tail);
         if (pl + tl + 5 >= sizeof args) {
             SETERR(ERROR_FILENAME_EXCED_RANGE);
         } else {
             strcpy_(args, "/C ");
-            strcpy_(args + 3, path);
+            strcpy_(args + 3, bat);
             if (tl) { args[3 + pl] = ' '; strcpy_(args + 4 + pl, tail); }
             child = dos_window(comspec, args, si);
             ok = child ? 1 : dos_exec(comspec, args, env, &code);
@@ -609,6 +630,8 @@ static BOOL create_process(int cold, LPCSTR app, LPSTR cmd, BOOL inherit, DWORD 
             child = proc_spawn(run, line, env, si, inherit);
             ok = child != NULL;
         }
+    } else if (!is_dos_program(path)) {
+        SETERR(ERROR_BAD_EXE_FORMAT);
     } else {
         child = dos_window(path, tail, si);
         ok = child ? 1 : dos_exec(path, tail, env, &code);

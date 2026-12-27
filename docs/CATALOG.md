@@ -22,6 +22,7 @@
 | [SWAP.md](SWAP.md) | the swap file: when pages of programs go to disk and come back, what never does, settings, cost |
 | [LOW-MEMORY.md](LOW-MEMORY.md) | the least RAM for the desktop and DOS windows, against Windows 95 and 98 SE, and what takes the memory |
 | [REGSVR32.md](REGSVR32.md) | how installers finish: `REGSVR32.EXE`, the shell's `Run` and `RunOnce`, our DLLs against the system folder's copies |
+| [AUTOSTART.md](AUTOSTART.md) | what starts with the desktop: `load=` and `run=` of `WIN.INI`, the registry, the StartUp folders, `SHELL.INI`; the order, Shift, against Windows 98 SE |
 | [GRPCONV.md](GRPCONV.md) | `GRPCONV.EXE`: the program groups old setup programs write to `SETUP.INI` become Start menu shortcuts |
 | [DOSGFX.md](DOSGFX.md) | graphics in a DOS window: the virtual VGA (modes 4-6, 0Dh-13h, mode X), emulated planar memory and BIOS, the picture in the window, the keyboard there, the VBE window function and protected-mode table, full screen and back |
 | [MOUSE.md](MOUSE.md) | the mouse without a DOS driver: the kernel's PS/2 driver for the desktop, INT 33h in DOS windows, marking, copying and pasting text there |

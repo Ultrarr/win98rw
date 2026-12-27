@@ -13,6 +13,9 @@ put their shortcuts: see [Desktop folders](#desktop-folders). What to check:
 - Start with the mouse and Ctrl+Esc (no DOS mouse driver is needed: the
   log says `input: PS/2 mouse on`); File Manager opens `FM.EXE`, Control
   Panel opens `CONTROL.EXE`, MS-DOS Prompt opens a DOS window;
+- programs in `WIN.INI`, the registry and the StartUp folder start with the
+  desktop ([AUTOSTART.md](../AUTOSTART.md)), without the first and last
+  while Shift is held;
 - taskbar buttons: every program gets one, a click activates the window;
 - Ctrl+Alt+Del opens Close Program (also over a DOS program that had the
   whole screen): the programs' windows, `[Not responding]` after one that

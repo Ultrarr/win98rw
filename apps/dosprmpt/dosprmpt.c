@@ -1336,7 +1336,8 @@ __declspec(dllexport) HWND WINAPI DosPromptOpen(LPCSTR cmd)
     }
     ShowWindow(h, SW_SHOW);
     UpdateWindow(h);
-    SetFocus(h);
+    if (!IsIconic(h))                   /* load= in WIN.INI, a shortcut: opened minimized */
+        SetFocus(h);
     SetTimer(h, TIMER_POLL, 55, NULL);
     SetTimer(h, TIMER_BLINK, 275, NULL);
     if (test_mode)
