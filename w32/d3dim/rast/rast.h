@@ -12,6 +12,9 @@
  *           specialised for the common states (generated with macros),
  *           and Gouraud loops in assembly (per span, and per triangle
  *           with its scanlines)
+ *   mix.c   the loop for nearly everything else: specular colour, fog,
+ *           other blend factors, comparisons and texture addresses, all
+ *           channels at once (filter.h)
  *
  * Fixed point in the pixel loops: colours 8.16, texture coordinates in
  * texels 16.16, depth z * 2^30. No run-time code generation (Crusoe).
@@ -198,7 +201,10 @@ struct swctx {
     int cull;
     int fill;
     span_fn span;                       /* the loop for these states */
-    int fast;                           /* span is a specialised loop */
+    int fast;                           /* span is a specialised loop, without specular colour and fog */
+    span_fn (*mixes)(struct swctx *c, int spec, int fog); /* mix.c: the loop for these states, or NULL */
+    int mixf;                           /* its flags */
+    double mix[13];                     /* what it worked out (struct mix) */
     span_fn span_white;                 /* the loop for white triangles (texture alone), or NULL */
     gtri_fn gtri;                       /* span's states as a whole-triangle loop (struct gtri), or NULL */
     int fp_zless, fp_amode, fp_amin;    /* its parameters (span.c) */
@@ -243,6 +249,13 @@ void span_generic(struct span *s);
 span_fn span_pick(struct swctx *c, int *fast);
 void span_init(void);                   /* once, before the first span */
 int stage_uses_tex(const DWORD *tss);
+/* where a colour or alpha of stage 0 comes from: the texture, the vertex, their product */
+enum source { SRC_TEX, SRC_DIF, SRC_BOTH };
+
+/* mix.c */
+int mix_pick(struct swctx *c, int col, int alpha);
+int mix_hot(const struct swctx *c);       /* it has a loop of its own for them */
+span_fn mix_span(struct swctx *c, int spec, int fog);
 
 /* tri.c */
 /* a vertex decoded for drawing */

@@ -65,7 +65,8 @@ DrawPrimitives2, and observed behaviour. No Microsoft code was looked at
   |  CreateSurfaceEx, DestroySurface
  software rasterizer (rast/): sw.c DP2 parsing and state validation,
     tri.c triangles (W98GL.DLL's too), num.c its arithmetic,
-    tex.c textures, span.c pixel loops
+    tex.c textures, span.c short pixel loops, mix.c the loop for the other
+    states, filter.h four channels at once
 ```
 
 The diagram shows the software path shared by RGB, MMX and Ramp.
@@ -330,7 +331,7 @@ there):
   texel gradients (along x and along y) plus `MIPMAPLODBIAS`; at or
   below 0 the magnification filter applies, above 0 the minification
   filter. `D3DTFP_POINT` takes the nearest level, `D3DTFP_LINEAR` the
-  two around it and blends them (generic loop only), `MAXMIPLEVEL` is
+  two around it and blends them, `MAXMIPLEVEL` is
   the largest level used. Without perspective the level of detail is
   the same for the whole triangle; with perspective it is computed at
   the start of every 16-pixel piece (our choice), so the specialised
@@ -349,20 +350,35 @@ there):
   test, then the operation for the outcome (`STENCILFAIL`, `ZFAIL` or
   `PASS`) through `STENCILWRITEMASK`; without it the depth test comes
   first (cheaper).
-- Pixel loops: a generic one (`span_generic`: all stages, alpha test,
-  specular, fog, all blend factors, all depth functions) and 198
-  specialised loops from one macro for the common cases: 565/555/32-bit
-  or 8-bit palettized target; no Z, or 16-bit Z LESS/LESSEQUAL with or
-  without writes; no texture, texture × vertex colour, or texture only
-  (WRAP, power of two, point or bilinear sampling with both filters
-  alike, nearest mipmap level); no blending, alpha, additive, or alpha
-  test without blending. Bilinear loops exist for the 565 and 32-bit
-  targets (555 and 8-bit targets take the generic loop for it, to keep
-  the DLL smaller). The loop is
-  chosen when the state changes; a triangle with specular or fog goes
-  through the generic loop, and a white triangle with "texture × colour"
-  through the "texture only" loop (the multiplication is done so that on
-  white the result is the same).
+- Pixel loops, three kinds. The choice is made when the state changes, and
+  once more for each triangle:
+  - 198 short loops from one macro (`span.c`) for the common cases:
+    565/555/32-bit or 8-bit palettized target; no Z, or 16-bit Z
+    LESS/LESSEQUAL with or without writes; no texture, texture × vertex
+    colour, or texture only (WRAP, power of two, point or bilinear
+    sampling with both filters alike, nearest mipmap level); no blending,
+    alpha, additive, or alpha test without blending. Bilinear ones exist
+    for the 565 and 32-bit targets. A white triangle with "texture ×
+    colour" takes the "texture only" loop (the multiplication is done so
+    that on white the result is the same).
+  - `mix_run` (`mix.c`) for what they leave out: specular colour, fog,
+    mirrored and clamped textures, the linear mipmap filter, one bilinear
+    and one point filter, every blend factor, depth and alpha comparison,
+    bilinear on 555 and 8-bit targets. All four channels go through
+    together: words of an MMX register, or two pairs of 16 bits in the 486
+    build, with the same results (`filter.h`). Twelve copies have their
+    flags built in: a 565 target with depth, with and without a texture, a
+    bilinear one, specular colour and fog. The others test the flags for
+    each pixel. With MMX the copies also draw a plain "texture × colour"
+    on such a target, where they are quicker than the short loop.
+  - `span_generic` for the rest: several texture stages, other texture
+    operations, stencil, 32-bit depth, border colours, textures whose
+    sizes are not powers of two, 24-bit targets.
+- `mix_run` rounds once per channel and operation, `span_generic` keeps
+  8.16 longer. On 100,000 random spans the depth buffers were the same and
+  no channel of a 16-bit target was more than two steps off (9 % of the
+  pixels one step, 0.03 % two). An alpha test at the very threshold can
+  come out differently for a pixel.
 - Bilinear filtering in the specialised loops uses the generic loop's
   arithmetic (9-bit weights, two channels per 32-bit multiply), so both
   give the same pixels. In the Pentium MMX and Pentium II builds
@@ -370,9 +386,7 @@ there):
   instead: the four texels unpacked to words, weights from a 256-entry
   table, the same results again; `EMMS` at the end of each scanline. The
   486 build has no MMX code (our choice: one build runs everywhere, the
-  others are for CPUs that have it). The other loops stay scalar: with
-  colours kept at 8.16 precision, packing them for MMX costs what the
-  three multiplications it would save do.
+  others are for CPUs that have it). The other short loops stay scalar.
 - Textures in the target's format: an opaque texture (no colour key)
   drawn alone with no blending on a 565 or 555 target is also kept as
   16-bit texels, so the loop copies a word per pixel. The copy is made on
@@ -466,10 +480,12 @@ pixels there, apart from that rounding.
 
 ## What is not there yet
 
-- MMX in the loops other than the bilinear filter (see above), and the
-  linear mipmap filter in specialised loops. Gouraud triangles and
-  vertex lighting are where Windows 98 is faster on the Pentiums (see
-  "Against Windows 98").
+- MMX or packed code for several texture stages and for stencil
+  (`span_generic`: 300 to 900 cycles a pixel on a Pentium MMX).
+- Gouraud triangles of 8x8 pixels with specular colour are a quarter
+  slower than on Windows 98 (see
+  [below](#pixels-by-state-against-windows-98-se)): the set-up of the
+  triangle, not its pixels.
 - The explicit software option can also present the software
   rasterizer to programs as a "Direct3D HAL"
   (`W98RW_D3DHAL=1` or `HKLM\Software\win98rw\Direct3D`,
@@ -568,6 +584,47 @@ Windows 98's DX7 RGB device keeps up to about 340 frames of commands and
 draws them later, so every measurement ends with a lock of the target,
 which waits for them; without it the frames still queued are counted
 but not timed. Nothing of Windows 98 is kept or committed.
+
+### Pixels by state against Windows 98 SE
+
+LEGO Rock Raiders' missions ran three times slower than on SE under
+`-icount`. Direct3D Retained Mode turns specular colour on for every material
+with a highlight, and until 27 December 2026 a triangle with specular colour or
+fog took `span_generic`. It was not an effect of the instruction count: 86Box
+shows the same difference for these states. The game itself was not measured
+in 86Box.
+
+Processor cycles a pixel in 86Box (Pentium MMX 200), the DX7 RGB device,
+640x480x16 in system memory with a 16-bit Z buffer, squares of 256 and of
+8 pixels (set-up included; before the change only the large ones):
+
+| State | Windows 98 SE, 256 / 8 | before, 256 | now, 256 / 8 |
+|---|---:|---:|---:|
+| Gouraud | 79 / 185 | 31 | 31 / 116 |
+| Gouraud, specular | 94 / 217 | 343 | 55 / 270 |
+| Gouraud, fog | 100 / 262 | 429 | 65 / 249 |
+| texture × colour | 317 / 571 | 124 | 98 / 416 |
+| the same, specular | 332 / 603 | 797 | 120 / 488 |
+| fog in the vertices | 338 / 657 | 883 | 132 / 471 |
+| table fog | 338 / 667 | 883 | 132 / 483 |
+| specular and fog | 353 / 694 | 912 | 134 / 516 |
+| alpha blending | 369 / 622 | - | 190 / 492 |
+| alpha blending, fog | 390 / 708 | - | 268 / 614 |
+| `SRCALPHA` + `ONE` | 366 / 619 | 1043 | 225 / 556 |
+| clamped | 334 / 587 | - | 194 / 525 |
+| mirrored | 318 / 571 | - | 200 / 531 |
+| linear mipmap filter | 597 / 968 | - | 213 / 574 |
+| bilinear | 459 / 712 | - | 149 / 472 |
+| bilinear, specular | 473 / 744 | - | 187 / 557 |
+| bilinear, fog | 480 / 798 | - | 197 / 537 |
+| colour key, specular | 341 / 613 | - | 104 / 472 |
+
+54 states were measured, on the DX7 device and through
+`IDirect3DDevice3`; SE's numbers for the two are alike and so are ours.
+Everything is faster than SE except the small Gouraud triangles with
+specular colour. 86Box does not charge for the switch from MMX to floating
+point (`EMMS`), which happens once for 16 pixels with perspective, so a
+real Pentium MMX gains a little less.
 
 ### Calls against Windows 98 SE through a display driver
 
@@ -685,7 +742,8 @@ clear (including 4,097 rectangles on win98rw), a triangle and its
 corners by the fill rule, two triangles with a shared edge under
 additive blending, Gouraud and flat shading, Z test, a
 texture with point and bilinear sampling, wrapping, modulation, colour
-key, alpha blending and alpha test, fog, specular, projection and
+key, alpha blending and alpha test, fog, specular, both together with blend
+factors, texture addresses and depth comparisons, projection and
 near-plane clipping, indexed primitives (including draws with 32,772
 indices on win98rw), lighting and ambient light, face
 culling, a 32-bit target. Then the newer rasterizer features (each
