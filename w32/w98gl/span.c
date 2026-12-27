@@ -898,24 +898,31 @@ static void line_run(struct gl *c, const struct line *l, const struct span *tex)
         }
         if (times)
             modulate_run(o, steps ? col : NULL, one, k);
-        for (int j = 0; j < k; j++)
+        int j = 0;
+#ifdef __MMX__
+        const v64 low = _mm_set1_pi32(0xFFFFFF), v = _mm_set1_pi32((int)one);
+        for (; j + 2 <= k; j += 2) {
+            v64 n = _mm_and_si64(tex || steps ? *(const v64 *)(o + j) : v, low);
+            if (fail) {
+                v64 m = _mm_cvtsi32_si64(*(const int *)(fail + j));
+                m = _mm_unpacklo_pi16(m, m);
+                n = _mm_or_si64(_mm_andnot_si64(m, n), _mm_and_si64(m, *(const v64 *)(q + j)));
+            }
+            *(v64 *)(q + j) = n;
+        }
+#endif
+        for (; j < k; j++)
             if (!fail || !fail[j])
                 q[j] = (tex || steps ? o[j] : one) & 0xFFFFFF;
     }
     DONE();
 }
 
-/* one colour with a depth test, or in 32 bits */
+/* one colour with a depth test */
 static void line_flat(struct gl *c, const struct line *l)
 {
     if (c->d->px == 4) {
-        if (l->zp) {
-            line_run(c, l, NULL);
-            return;
-        }
-        DWORD v = (DWORD)(l->c.r >> 16) << 16 | (DWORD)(l->c.g & 0xFF0000) >> 8 | (DWORD)l->c.b >> 16;
-        for (DWORD *q = (DWORD *)l->dst, *e = q + l->n; q != e;)
-            *q++ = v;
+        line_run(c, l, NULL);
         return;
     }
     const WORD *k = one_row(c, 0xFF000000 | (DWORD)(l->c.r >> 16) << 16 | (DWORD)(l->c.g & 0xFF0000) >> 8 | (DWORD)l->c.b >> 16, l->y) + (l->x & 3);
@@ -940,45 +947,73 @@ static void line_flat(struct gl *c, const struct line *l)
 }
 
 /* The same for whole triangles, set up by tri.c. First the simplest: one
- * colour without depth, 16 bits. */
-static __attribute__((noinline)) void whole_flat(struct gl *c, const struct gtri *g)
+ * colour without depth. */
+#define LINES(g, y, row, l, n)                                                                          \
+    for (const int *e = &(g)->lx, *last = e + 10; e != last; e += 5)    /* lx ldx rx rdx n of each half */ \
+        for (int lx = e[0] + 0xFFFF, rx = e[2] + 0xFFFF, end = y + e[4], l, n;                          \
+             y < end && (l = imax(lx >> 16, (g)->cl), n = imin(rx >> 16, (g)->cr) - l, 1);              \
+             y++, lx += e[1], rx += e[3], row += (g)->pitch)                                            \
+            if (n > 0)
+
+static __attribute__((noinline)) void whole_flat16(struct gl *c, const struct gtri *g)
 {
     BYTE *row = g->row;
     int y = (int)((unsigned)(row - c->sw.t.bits) / (unsigned)g->pitch);
-    const int *e = &g->lx;                      /* lx ldx rx rdx n of each half */
     const WORD *rows = one_row(c, 0xFF000000 | (g->br >> 24) << 16 | (g->bg >> 24) << 8 | g->bb >> 24, 0);
-    for (int half = 0; half < 2; half++, e += 5) {
-        int lx = e[0] + 0xFFFF, rx = e[2] + 0xFFFF;
-        for (int end = y + e[4]; y < end; y++, lx += e[1], rx += e[3], row += g->pitch) {
-            int l = lx >> 16, r = rx >> 16;
-            if (l < g->cl) l = g->cl;
-            if (r > g->cr) r = g->cr;
-            r -= l;
-            if (r <= 0)
-                continue;
-            const WORD *k = rows + (y & 3) * 8;
-            WORD *q = (WORD *)row + l;
-            if (r >= 12) {
-                fill16(q, k, l, r, NULL);
-                continue;
-            }
-            k += l & 3;
-            if (r & 1)
-                q[r - 1] = k[(r - 1) & 3];
-            for (r >>= 1; r; r--, q += 2) {
-                *(DWORD *)q = *(const DWORD *)k;
-                k = (const WORD *)((DWORD)k ^ 4);       /* the two after them */
-            }
+    LINES(g, y, row, l, r) {
+        const WORD *k = rows + (y & 3) * 8;
+        WORD *q = (WORD *)row + l;
+        if (r >= 12) {
+            fill16(q, k, l, r, NULL);
+            continue;
+        }
+        k += l & 3;
+        if (r & 1)
+            q[r - 1] = k[(r - 1) & 3];
+        for (r >>= 1; r; r--, q += 2) {
+            *(DWORD *)q = *(const DWORD *)k;
+            k = (const WORD *)((DWORD)k ^ 4);           /* the two after them */
         }
     }
+}
+
+static __attribute__((noinline)) void whole_flat32(const struct gtri *g)
+{
+    BYTE *row = g->row;
+    int y = 0;
+    const DWORD v = (g->br >> 24) << 16 | (g->bg >> 24) << 8 | g->bb >> 24;
+#ifdef __MMX__
+    const v64 two = _mm_set1_pi32((int)v);
+#endif
+    LINES(g, y, row, l, n) {
+        DWORD *q = (DWORD *)row + l;
+#ifdef __MMX__
+        if ((DWORD)q & 4)
+            *q++ = v, n--;
+        for (; n >= 8; n -= 8, q += 8)
+            ((v64 *)q)[0] = ((v64 *)q)[1] = ((v64 *)q)[2] = ((v64 *)q)[3] = two;
+        for (; n >= 2; n -= 2, q += 2)
+            *(v64 *)q = two;
+        if (n)
+            *q = v;
+#else
+        do
+            *q++ = v;
+        while (--n);
+#endif
+    }
+    DONE();
 }
 
 static void whole(const struct gtri *g)
 {
     struct gl *c = cur();
     int size = c->d->px, depth = c->p.depth, smooth = (g->xr | g->xg | g->xb | g->yr | g->yg | g->yb) != 0;
-    if (!smooth && !depth && size == 2) {
-        whole_flat(c, g);
+    if (!smooth && !depth) {
+        if (size == 2)
+            whole_flat16(c, g);
+        else
+            whole_flat32(g);
         return;
     }
     BYTE *row = g->row;

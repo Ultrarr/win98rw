@@ -11,6 +11,9 @@
  * and from time to time after glEnd.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gl.h"
+#ifdef __MMX__
+#include <mmintrin.h>
+#endif
 
 enum { SHOW_EVERY = 50 };                       /* ms */
 
@@ -67,32 +70,40 @@ static int surface_make(struct drawable *d, struct surface *s, int px)
     return 1;
 }
 
-/* red 3, green 3, blue 2 bits from the lowest up, dithered */
+/* red 3, green 3, blue 2 bits from the lowest up, dithered: each is
+ * (value * its factor + 32 * (1 to 31)) >> 10 */
+enum { RED3 = 231, GREEN3 = 114, BLUE2 = 99 };
+
 static void to_332(const struct drawable *d, const struct surface *s, const RECT *r)
 {
     static const BYTE order[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
-    static BYTE k[4][4][3][64];
-    static int made;
-    if (!made) {
-        for (int y = 0; y < 4; y++)
-            for (int x = 0; x < 4; x++)
-                for (int i = 0; i < 64; i++) {
-                    int o = order[y][x] * 2 + 1;        /* of 32 */
-                    k[y][x][0][i] = (BYTE)(((i & 31) * 7 * 32 / 31 + o) >> 5 & 7);
-                    k[y][x][1][i] = (BYTE)(((i * 7 * 32 / 63 + o) >> 5) << 3);
-                    k[y][x][2][i] = (BYTE)((((i & 31) * 3 * 32 / 31 + o) >> 5) << 6);
-                }
-        made = 1;
-    }
+    WORD add[4][4] __attribute__((aligned(8)));
+    for (int i = 0; i < 16; i++)
+        add[i >> 2][i & 3] = (WORD)((order[i >> 2][i & 3] * 2 + 1) * 32);
     for (int y = r->top; y < r->bottom; y++) {
-        const WORD *p = (const WORD *)(s->bits + y * s->pitch);
+        const WORD *p = (const WORD *)(s->bits + y * s->pitch), *k = add[y & 3];
         BYTE *o = d->out8.bits + y * d->out8.pitch;
-        for (int x = r->left; x < r->right; x++) {
-            const BYTE (*t)[64] = (const BYTE (*)[64])k[y & 3][x & 3];
-            DWORD v = p[x];
-            o[x] = (BYTE)(t[0][v >> 11] | t[1][v >> 5 & 63] | t[2][v & 31]);
+        int x = r->left & ~3;
+#ifdef __MMX__
+        const __m64 dd = *(const __m64 *)k, kr = _mm_set1_pi16(RED3), kg = _mm_set1_pi16(GREEN3), kb = _mm_set1_pi16(BLUE2),
+                    five = _mm_set1_pi16(31), six = _mm_set1_pi16(63), green = _mm_set1_pi16(0x38), blue = _mm_set1_pi16(0xC0);
+        for (; x + 4 <= r->right; x += 4) {
+            __m64 v = *(const __m64 *)(p + x);
+            __m64 a = _mm_srli_pi16(_mm_add_pi16(_mm_mullo_pi16(_mm_srli_pi16(v, 11), kr), dd), 10);
+            __m64 g = _mm_srli_pi16(_mm_add_pi16(_mm_mullo_pi16(_mm_and_si64(_mm_srli_pi16(v, 5), six), kg), dd), 7);
+            __m64 b = _mm_srli_pi16(_mm_add_pi16(_mm_mullo_pi16(_mm_and_si64(v, five), kb), dd), 4);
+            v = _mm_or_si64(a, _mm_or_si64(_mm_and_si64(g, green), _mm_and_si64(b, blue)));
+            *(int *)(o + x) = _mm_cvtsi64_si32(_mm_packs_pu16(v, v));
+        }
+#endif
+        for (; x < r->right; x++) {
+            DWORD v = p[x], t = k[x & 3];
+            o[x] = (BYTE)(((v >> 11) * RED3 + t) >> 10 | ((((v >> 5 & 63) * GREEN3 + t) >> 7) & 0x38) | ((((v & 31) * BLUE2 + t) >> 4) & 0xC0));
         }
     }
+#ifdef __MMX__
+    _mm_empty();
+#endif
 }
 
 /* a part of a buffer to the window or bitmap */
