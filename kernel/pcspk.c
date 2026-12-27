@@ -18,8 +18,18 @@
  * 42h, step through the ring at the stream's rate (the carrier is faster:
  * samples are held), and end the IRQ. Only every pcspk.k-th tick goes on
  * to the kernel's timer as usual, so the VMs and the clock see the period
- * they asked for (vtd.c). On a 486 DX4/75 a tick is a few hundred cycles,
- * about a tenth of the processor while samples play; nothing while not.
+ * they asked for (vtd.c). On an emulated 486 DX4/75 a tick is some 600
+ * cycles, most of them the interrupt itself and the two port writes: about
+ * an eighth of the processor while samples play (docs/testing/sound.md).
+ *
+ * Silence costs nothing: programs leave their sound running when there is
+ * nothing to hear (DirectSound's primary buffer). After QUIET_AFTER ms of
+ * silent samples the carrier stops and the PIT goes back to its normal
+ * period; the place in the ring moves on by the clock, and the timer, now
+ * at least every 5 ms, looks AHEAD ms further for sound. The speaker is
+ * left high then, not at the middle, so the middle moves there and back in
+ * small steps (lean): at once it would click. A pause does the same without
+ * the steps, as its last count runs out anyway.
  *
  *   406h  play: EBX = physical address of the ring (RAM, 8-bit unsigned
  *         mono samples), ECX = its size in bytes, DX = the samples' rate
@@ -52,13 +62,27 @@
 #include "../common/vendor/drivers.h"
 
 struct pcspk_fast pcspk = { .k = 1 };
+u32 spk_period;                         /* PIT counts: how often pcspk_timer must come (vtd.c), 0: any */
 /* isr.asm's PS_* offsets */
-_Static_assert(__builtin_offsetof(struct pcspk_fast, pass) == 40 &&
-               __builtin_offsetof(struct pcspk_fast, table) == 44 &&
-               __builtin_offsetof(struct pcspk_fast, tap_left) == 304, "struct pcspk_fast and isr.asm");
-u32 pcspk_div;
+_Static_assert(__builtin_offsetof(struct pcspk_fast, pass) == 36 &&
+               __builtin_offsetof(struct pcspk_fast, table) == 40 &&
+               __builtin_offsetof(struct pcspk_fast, tap_left) == 300 &&
+               __builtin_offsetof(struct sched_hint, clock.sub) == 164, "struct pcspk_fast and isr.asm");
+u32 pcspk_div;                          /* the carrier's PIT counts while it runs (vtd.c) */
+static u32 carrier_div, hz;             /* the same also while it rests, and the samples' rate */
 static u32 vol = 256;
 static u8 tone_on;
+#define QUIET_AFTER 200u                /* ms */
+#define AHEAD 15u
+#define LEAN_MS 4u                      /* a step of the middle's way, each LEAN_STEP counts */
+#define LEAN_STEP 2u
+#define TIMER_5MS 5965u
+static u8 resting, rested;              /* playing, but the carrier does not run; it did not once before */
+static u8 paused;                       /* by the program */
+static u8 silent;                       /* since silent_at */
+static u32 silent_at, lean_at, lean;    /* how far the middle is moved, counts, and since when */
+static u32 rest_frac;                   /* of a sample, in 1193182ths */
+static u64 rest_at;                     /* vtd_counts() that pos belongs to */
 static u32 tone_end;                    /* vtd_ms() at its end, 0: none */
 static u8 cmos_hooked, cmos_index;      /* the RTC index the VMs chose last */
 static int rtc_last = -1;               /* the RTC's second at the last look, -1: none yet */
@@ -66,6 +90,10 @@ static u8 anchored;
 static u8 *tapbuf;
 static u32 tap_n;                       /* counts asked of the tap, 0: none */
 static u32 anchor_ms, edges;            /* the clock at a second's start, and seconds since */
+static u32 edge_ms;                     /* the clock when the last one ended */
+#define LOOK_FROM 600u                  /* ms after that: up to 40 % of the ticks may be lost */
+#define LAG_MAX 500u                    /* more in a second is not lost ticks: the RTC was set, or it goes by
+                                         * another time than the PIT (QEMU's -icount without -rtc clock=vm) */
 
 static u32 cmos_in(u16 port, int size)
 {
@@ -98,27 +126,30 @@ static int rtc_second(void)             /* -1 while the RTC updates */
 /* A new RTC second: where the clock should be */
 static void rtc_check(void)
 {
+    u32 now = vtd_ms();
+    if (anchored && now - edge_ms < LOOK_FROM)
+        return;                         /* six port accesses a look: not before the second can end */
     int s = rtc_second();
-    if (s < 0 || s == rtc_last)
+    if (s < 0)
+        return;
+    s = (s >> 4) * 10 + (s & 15);
+    if (s == rtc_last)
         return;
     int first = rtc_last < 0;
+    u32 ended = (u32)(s + 60 - rtc_last) % 60;
     rtc_last = s;
     if (first)
         return;                         /* the start of a second is not known yet */
-    u32 now = vtd_ms();
-    if (!anchored) {
-        anchored = 1;
-        anchor_ms = now;
-        edges = 0;
-        return;
-    }
-    edges++;
+    edge_ms = now;
+    edges += ended;
     int lag = (int)(anchor_ms + edges * 1000 - now);
-    if (lag > 3000 || lag < -3000) {    /* the RTC was set */
+    if (!anchored || lag > (int)LAG_MAX || lag < -3000) {
+        anchored = 1;
         anchor_ms = now;
         edges = 0;
     } else if (lag > 0) {
         vtd_add_ms((u32)lag);
+        edge_ms += (u32)lag;
     }
 }
 
@@ -132,10 +163,10 @@ static void speaker(int on)             /* port 61h: bit 0 channel 2's gate, bit
  * 128 is half and half */
 static void make_table(void)
 {
-    u32 d = pcspk_div;
+    u32 d = carrier_div;
     for (u32 s = 0; s < 256; s++) {
         int v = ((int)s - 128) * (int)vol / 256;
-        int c = (int)d / 2 - v * ((int)d - 2) / 256;
+        int c = (int)d / 2 - v * ((int)d - 2) / 256 - (int)lean;
         if (c < 1)
             c = 1;
         if (c > (int)d - 1)
@@ -171,25 +202,152 @@ static void tap_dump(u32 div)
     }
 }
 
+static int playing(void) { return pcspk.on || resting; }
+
+static void timer_period(u32 p)
+{
+    if (spk_period != p) {
+        spk_period = p;
+        vtd_recalc();
+    }
+}
+
+/* Channel 2 at the sample at pos, and the carrier runs */
+static void carrier_on(void)
+{
+    resting = 0;
+    rtc_last = -1;
+    anchored = 0;
+    pcspk.frac = 0;
+    make_table();
+    outb(0x43, 0x90);                   /* channel 2: low byte only, mode 0 */
+    outb(0x42, pcspk.table[pcspk.ring[pcspk.pos]]);
+    pcspk.on = 1;
+    vtd_speaker_rate(carrier_div);      /* the fast path starts with the next tick */
+}
+
+static void carrier_off(void)
+{
+    pcspk.on = 0;
+    vtd_speaker_rate(0);
+    resting = 1;
+    rest_frac = 0;
+    rest_at = vtd_counts();
+}
+
+/* The place in the ring while the carrier rests */
+static void rest_advance(void)
+{
+    u64 now = vtd_counts();
+    u32 d = now - rest_at > 1193182 ? 1193182 : (u32)(now - rest_at);
+    rest_at = now;
+    if (paused)
+        return;
+    while (d) {                         /* parts whose product fits */
+        u32 part = d < 65536 ? d : 65536, t = rest_frac + part * hz, n = t / 1193182;
+        rest_frac = t % 1193182;
+        pcspk.played += n;
+        pcspk.pos = (pcspk.pos + n) % pcspk.size;
+        d -= part;
+    }
+}
+
+/* Is there sound in the next AHEAD ms of the ring? */
+static int sound_ahead(void)
+{
+    u32 n = hz * AHEAD / 1000, at = pcspk.pos;
+    if (n > pcspk.size)
+        n = pcspk.size;
+    while (n) {
+        if (at >= pcspk.size)
+            at = 0;
+        if (n >= 4 && pcspk.size - at >= 4) {
+            if (*(u32 *)(pcspk.ring + at) != 0x80808080u)
+                return 1;
+            at += 4;
+            n -= 4;
+        } else {
+            if (pcspk.ring[at] != 0x80)
+                return 1;
+            at++;
+            n--;
+        }
+    }
+    return 0;
+}
+
+static void silence_check(void)
+{
+    u32 full = carrier_div / 2 - 1, now;    /* the middle at a count of 1: high all the time */
+    if (resting) {
+        rest_advance();
+        if (!paused && sound_ahead()) {
+            silent = 0;
+            lean = full;
+            lean_at = vtd_ms();
+            carrier_on();
+        }
+        return;
+    }
+    if (sound_ahead()) {
+        silent = 0;
+        if (!lean) {
+            timer_period(0);
+            return;
+        }
+    } else {
+        now = vtd_ms();
+        if (!silent) {
+            silent = 1;
+            silent_at = now;
+        }
+        if (now - silent_at < QUIET_AFTER && !lean)
+            return;
+        timer_period(TIMER_5MS);
+        if (now - silent_at >= QUIET_AFTER && lean >= full) {
+            carrier_off();
+            if (!rested)
+                kprintf("pcspk: silence, the carrier rests\n");
+            rested = 1;
+            return;
+        }
+    }
+    now = vtd_ms();
+    if (now - lean_at < LEAN_MS)
+        return;
+    lean_at = now;
+    if (silent && now - silent_at >= QUIET_AFTER)
+        lean = lean + LEAN_STEP > full ? full : lean + LEAN_STEP;
+    else
+        lean = lean > LEAN_STEP ? lean - LEAN_STEP : 0;
+    make_table();
+}
+
 static void stop(void)
 {
     tone_off();
-    if (!pcspk.on)
+    if (!playing())
         return;
-    u32 div = pcspk_div;
+    if (resting)
+        rest_advance();
     pcspk.on = 0;
+    resting = rested = paused = silent = 0;
+    lean = 0;
     vtd_speaker_rate(0);
+    timer_period(0);
     speaker(0);
     outb(0x43, 0xB6);                   /* channel 2 as the BIOS keeps it: square wave */
     kprintf("pcspk: stopped, %u samples\n", pcspk.played);
     if (tap_n)
-        tap_dump(div);
+        tap_dump(carrier_div);
 }
 
 void pcspk_timer(void)
 {
     if (pcspk.on)
         rtc_check();
+    if (playing())
+        silence_check();
     if (tone_on && tone_end && (int)(vtd_ms() - tone_end) >= 0)
         tone_off();
 }
@@ -213,21 +371,15 @@ void pcspk_vendor_call(struct regs *r)
             cmos_index = 0x0D;          /* the BIOS leaves D (status) selected */
             v86_port_hook(0x70, cmos_in, cmos_out);
         }
-        rtc_last = -1;
-        anchored = 0;
         pcspk.ring = (u8 *)P2V(phys);
         pcspk.size = n;
         pcspk.pos = pcspk.played = 0;
-        pcspk.frac = 0;
         pcspk.step = rate >= carrier ? 0xFFFF : rate * 65536 / carrier;
-        pcspk_div = div;
+        carrier_div = div;
+        hz = rate;
         vol = v;
-        make_table();
-        outb(0x43, 0x90);               /* channel 2: low byte only, mode 0 */
-        outb(0x42, pcspk.table[128]);
+        carrier_on();
         speaker(1);
-        pcspk.on = 1;
-        vtd_speaker_rate(div);          /* the fast path starts with the next tick */
         kprintf("pcspk: %u Hz samples on a %u Hz carrier\n", rate, carrier);
         r->eax = 0;
         return;
@@ -237,23 +389,31 @@ void pcspk_vendor_call(struct regs *r)
         r->eax = 0;
         return;
     case W98RW_SPK_STATUS:
+        if (resting)
+            rest_advance();
         r->ebx = pcspk.played;
-        r->ecx = pcspk.on != 0;
-        r->edx = pcspk_div;
+        r->ecx = (u32)playing();
+        r->edx = playing() ? carrier_div : 0;
         r->eax = 0;
         return;
     case W98RW_SPK_CONTROL:
         if (r->ebx > 256)
             break;
         vol = r->ebx;
-        if (pcspk.on) {
-            make_table();
-            pcspk.on = r->ecx ? 2 : 1;  /* paused: channel 2 ran out, the speaker stays put */
+        if (playing()) {
+            if (resting)
+                rest_advance();         /* up to now with the old state */
+            paused = r->ecx != 0;
+            if (pcspk.on)
+                make_table();
+            if (paused && !resting)
+                carrier_off();          /* channel 2 runs out, the speaker stays put */
+            timer_period(resting ? TIMER_5MS : spk_period);
         }
         r->eax = 0;
         return;
     case W98RW_SPK_TAP:
-        if (!r->ebx || r->ebx > 65536 || tap_n || !pcspk.on)
+        if (!r->ebx || r->ebx > 65536 || tap_n || !playing())
             break;
         if (!tapbuf && !(tapbuf = heap_alloc(65536, 0)))
             break;
@@ -263,7 +423,7 @@ void pcspk_vendor_call(struct regs *r)
         r->eax = 0;
         return;
     case W98RW_SPK_TONE: {
-        if (pcspk.on) {
+        if (playing()) {
             r->eax = 5;
             return;
         }

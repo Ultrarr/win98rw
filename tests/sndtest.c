@@ -297,17 +297,57 @@ static unsigned spin(void)                  /* loop rounds in 100 ms, the best o
     for (int i = 0; i < 5; i++) {
         unsigned n = 0;
         DWORD t0 = timeGetTime();
-        while (timeGetTime() - t0 < 100)
+        while (timeGetTime() - t0 < 100) {
+            for (volatile int k = 0; k < 5000; k++)     /* a look at the clock costs less while samples play */
+                ;
             n++;
+        }
         if (n > best)
             best = n;
     }
     return best;
 }
 
+/* Silence stops the carrier (kernel/pcspk.c), the position goes on by the
+ * clock, and the tone behind it is heard in time: 1.5 s of silence, then
+ * 1250 Hz for 0.3 s */
+static void check_silence(unsigned before)
+{
+    WAVEFORMATEX f;
+    HWAVEOUT h;
+    WAVEHDR hd = { 0 };
+    MMTIME p = { .wType = TIME_SAMPLES };
+    unsigned ph = 0;
+    fmt(&f, 11025, 8, 1);
+    CHECK(134, waveOutOpen(&h, 0, &f, 0, 0, 0) == 0, "waveOutOpen on the speaker for silence");
+    for (unsigned i = 0; i < 16538; i++)
+        big[i] = (char)0x80;
+    tone(big + 16538, 3308, 11025, 1250, 8, 1, &ph);
+    hd.lpData = big;
+    hd.dwBufferLength = 16538 + 3308;
+    waveOutPrepareHeader(h, &hd, sizeof hd);
+    DWORD t0 = timeGetTime();
+    waveOutWrite(h, &hd, sizeof hd);
+    Sleep(500);
+    unsigned quiet = spin();
+    long cost = before ? 100 - (long)((unsigned long long)quiet * 100 / before) : 0;
+    num("processor taken by silence on the speaker, percent", cost);
+    waveOutGetPosition(h, &p, sizeof p);
+    long off = (long)(p.u.sample * 1000ull / 11025) - (long)(timeGetTime() - t0);
+    num("the position in silence against the clock, ms", off);
+    CHECK(131, off >= -150 && off <= 20, "the position does not go on in silence");
+    while (!(hd.dwFlags & WHDR_DONE) && timeGetTime() - t0 < 4000)
+        Sleep(10);
+    long t = (long)(timeGetTime() - t0);
+    num("1.8 s of silence and a tone, ms", t);
+    CHECK(132, t >= 1750 && t <= 2050, "the time of silence and a tone");
+    waveOutUnprepareHeader(h, &hd, sizeof hd);
+    CHECK(133, waveOutClose(h) == 0, "waveOutClose after silence");
+}
+
 static void check_speaker(void)
 {
-    /* 7 s of silence on the speaker: the PIT ticks at the carrier now */
+    /* 7 s of next to silence on the speaker: the PIT ticks at the carrier now */
     WAVEFORMATEX f;
     HWAVEOUT h;
     fmt(&f, 11025, 8, 1);
@@ -315,7 +355,7 @@ static void check_speaker(void)
     CHECK(110, waveOutOpen(&h, 0, &f, 0, 0, 0) == 0, "waveOutOpen on the speaker");
     WAVEHDR hd = { 0 };
     for (unsigned i = 0; i < 11025 * 7; i++)
-        big[i] = (char)0x80;
+        big[i] = (char)(0x80 | (i >> 5 & 1));
     hd.lpData = big;
     hd.dwBufferLength = 11025 * 7;
     waveOutPrepareHeader(h, &hd, sizeof hd);
@@ -339,6 +379,7 @@ static void check_speaker(void)
     waveOutReset(h);
     waveOutUnprepareHeader(h, &hd, sizeof hd);
     CHECK(112, waveOutClose(h) == 0, "waveOutClose on the speaker");
+    check_silence(before);
 
     /* Beep: 1500 Hz for 0.3 s */
     t0 = timeGetTime();
