@@ -6,11 +6,14 @@
  *     describe its WAVE form): decoding to 8- or 16-bit PCM;
  *   Microsoft ADPCM (WAVE_FORMAT_ADPCM, as Microsoft's "New Multimedia
  *     Data Types and Data Techniques" describes it, coefficients from the
- *     format): decoding to 8- or 16-bit PCM.
+ *     format): decoding to 8- or 16-bit PCM;
+ *   CCITT G.711 A-law and u-law (ITU-T G.711): decoding to 8- or 16-bit
+ *     PCM;
+ *   MPEG audio Layer III: mp3.c.
  * MS ADPCM matches FFmpeg's decoder bit for bit. IMA ADPCM adds the step
  * up from the code's bits as the description does; FFmpeg multiplies
  * ((2d+1)*step/8), so the two differ by a few steps.
- * Our choices: no ADPCM encoding (the drivers decode only); block sizes of
+ * Our choices: no encoding (the drivers decode only); block sizes of
  * the standard formats follow the usual 256/512/1024 bytes per channel
  * by rate.
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -19,6 +22,7 @@
 static const WORD pcm_tags[] = { WAVE_FORMAT_PCM };
 static const WORD ima_tags[] = { WAVE_FORMAT_PCM, WAVE_FORMAT_IMA_ADPCM };
 static const WORD ms_tags[] = { WAVE_FORMAT_PCM, WAVE_FORMAT_ADPCM };
+static const WORD g711_tags[] = { WAVE_FORMAT_PCM, WAVE_FORMAT_ALAW, WAVE_FORMAT_MULAW };
 
 static int is_pcm(const WAVEFORMATEX *w)
 {
@@ -44,14 +48,21 @@ static int is_ms(const WAVEFORMATEX *w)
     return a->wNumCoef >= 1 && a->wNumCoef <= 32 && w->cbSize >= 4 + 4 * a->wNumCoef;
 }
 
+static int is_g711(const WAVEFORMATEX *w)
+{
+    return (w->wFormatTag == WAVE_FORMAT_ALAW || w->wFormatTag == WAVE_FORMAT_MULAW) && (w->nChannels == 1 || w->nChannels == 2) &&
+           w->wBitsPerSample == 8 && w->nBlockAlign == w->nChannels;
+}
+
 static int pcm_can(const WAVEFORMATEX *s, const WAVEFORMATEX *d) { return is_pcm(s) && (!d || is_pcm(d)); }
 
-static int same_layout(const WAVEFORMATEX *s, const WAVEFORMATEX *d)
+int decodes_to(const WAVEFORMATEX *s, const WAVEFORMATEX *d)
 {
-    return d->nChannels == s->nChannels && d->nSamplesPerSec == s->nSamplesPerSec;
+    return !d || (is_pcm(d) && d->nChannels == s->nChannels && d->nSamplesPerSec == s->nSamplesPerSec);
 }
-static int ima_can(const WAVEFORMATEX *s, const WAVEFORMATEX *d) { return is_ima(s) && (!d || (is_pcm(d) && same_layout(s, d))); }
-static int ms_can(const WAVEFORMATEX *s, const WAVEFORMATEX *d) { return is_ms(s) && (!d || (is_pcm(d) && same_layout(s, d))); }
+static int ima_can(const WAVEFORMATEX *s, const WAVEFORMATEX *d) { return is_ima(s) && decodes_to(s, d); }
+static int ms_can(const WAVEFORMATEX *s, const WAVEFORMATEX *d) { return is_ms(s) && decodes_to(s, d); }
+static int g711_can(const WAVEFORMATEX *s, const WAVEFORMATEX *d) { return is_g711(s) && decodes_to(s, d); }
 
 static void pcm_fill(WAVEFORMATEX *w, int rate, int bits, int ch)
 {
@@ -78,30 +89,35 @@ static int suggest_pcm(const WAVEFORMATEX *s, WAVEFORMATEX *d, DWORD f, int bits
     return 1;
 }
 static int pcm_suggest(const WAVEFORMATEX *s, WAVEFORMATEX *d, DWORD f) { return is_pcm(s) && suggest_pcm(s, d, f, s->wBitsPerSample); }
-static int adpcm_suggest(const WAVEFORMATEX *s, WAVEFORMATEX *d, DWORD f)
+int decoder_suggest(const WAVEFORMATEX *s, WAVEFORMATEX *d, DWORD f)
 {
     if ((f & ACM_FORMATSUGGESTF_NCHANNELS && d->nChannels != s->nChannels) ||
         (f & ACM_FORMATSUGGESTF_NSAMPLESPERSEC && d->nSamplesPerSec != s->nSamplesPerSec))
         return 0;
     return suggest_pcm(s, d, f, 16);
 }
-static int ima_suggest(const WAVEFORMATEX *s, WAVEFORMATEX *d, DWORD f) { return is_ima(s) && adpcm_suggest(s, d, f); }
-static int ms_suggest(const WAVEFORMATEX *s, WAVEFORMATEX *d, DWORD f) { return is_ms(s) && adpcm_suggest(s, d, f); }
+static int ima_suggest(const WAVEFORMATEX *s, WAVEFORMATEX *d, DWORD f) { return is_ima(s) && decoder_suggest(s, d, f); }
+static int ms_suggest(const WAVEFORMATEX *s, WAVEFORMATEX *d, DWORD f) { return is_ms(s) && decoder_suggest(s, d, f); }
+static int g711_suggest(const WAVEFORMATEX *s, WAVEFORMATEX *d, DWORD f) { return is_g711(s) && decoder_suggest(s, d, f); }
 
 const struct acmdrv drv_ima = {
-    "IMA ADPCM", "IMA ADPCM CODEC", MM_MICROSOFT, 33, ACMDRIVERDETAILS_SUPPORTF_CODEC,
-    ima_tags, 2, ima_can, ima_suggest,
+    "Microsoft IMA ADPCM", "Microsoft IMA ADPCM CODEC", MM_MICROSOFT, MM_MSFT_ACM_IMAADPCM, ACMDRIVERDETAILS_SUPPORTF_CODEC,
+    ima_tags, 2, ima_can, ima_suggest, 0,
 };
 const struct acmdrv drv_msadpcm = {
-    "MS-ADPCM", "Microsoft ADPCM CODEC", MM_MICROSOFT, 33, ACMDRIVERDETAILS_SUPPORTF_CODEC,
-    ms_tags, 2, ms_can, ms_suggest,
+    "MS-ADPCM", "Microsoft ADPCM CODEC", MM_MICROSOFT, MM_MSFT_ACM_MSADPCM, ACMDRIVERDETAILS_SUPPORTF_CODEC,
+    ms_tags, 2, ms_can, ms_suggest, 0,
+};
+const struct acmdrv drv_g711 = {
+    "Microsoft CCITT G.711", "Microsoft CCITT G.711 A-Law and u-Law CODEC", MM_MICROSOFT, MM_MSFT_ACM_G711,
+    ACMDRIVERDETAILS_SUPPORTF_CODEC, g711_tags, 3, g711_can, g711_suggest, 0,
 };
 const struct acmdrv drv_pcm = {
-    "MS-PCM", "Microsoft PCM Converter", MM_MICROSOFT, 13, ACMDRIVERDETAILS_SUPPORTF_CONVERTER,
-    pcm_tags, 1, pcm_can, pcm_suggest,
+    "MS-PCM", "Microsoft PCM Converter", MM_MICROSOFT, MM_MSFT_ACM_PCM, ACMDRIVERDETAILS_SUPPORTF_CONVERTER,
+    pcm_tags, 1, pcm_can, pcm_suggest, 0,
 };
-const struct acmdrv *const drivers[] = { &drv_msadpcm, &drv_ima, &drv_pcm };
-const int ndrivers = 3;
+const struct acmdrv *const drivers[] = { &drv_ima, &drv_msadpcm, &drv_g711, &drv_mp3, &drv_pcm };
+const int ndrivers = sizeof drivers / sizeof drivers[0];
 
 /* --- standard formats ----------------------------------------------- */
 
@@ -134,27 +150,41 @@ static void ms_fill(WAVEFORMATEX *w, int rate, int ch)
     memcpy(a->aCoef, ms_coef, sizeof ms_coef);
 }
 
-int fmt_count(WORD tag)
+static void g711_fill(WAVEFORMATEX *w, WORD tag, int rate, int ch)
 {
-    return tag == WAVE_FORMAT_PCM ? 16 : tag == WAVE_FORMAT_IMA_ADPCM || tag == WAVE_FORMAT_ADPCM ? 8 : 0;
+    pcm_fill(w, rate, 8, ch);
+    w->wFormatTag = tag;
 }
 
-int fmt_size(WORD tag)
+static const struct { WORD tag; int count, size; const char *name; } known[] = {
+    { WAVE_FORMAT_PCM, 16, sizeof(PCMWAVEFORMAT), "PCM" }, { WAVE_FORMAT_IMA_ADPCM, 8, 20, "IMA ADPCM" },
+    { WAVE_FORMAT_ADPCM, 8, 50, "Microsoft ADPCM" },       { WAVE_FORMAT_ALAW, 8, 18, "CCITT A-Law" },
+    { WAVE_FORMAT_MULAW, 8, 18, "CCITT u-Law" },           { WAVE_FORMAT_MPEGLAYER3, MP3_FORMATS, 30, "MPEG Layer-3" },
+};
+static int find_tag(WORD tag)
 {
-    return tag == WAVE_FORMAT_PCM ? (int)sizeof(PCMWAVEFORMAT) : tag == WAVE_FORMAT_IMA_ADPCM ? 20 : tag == WAVE_FORMAT_ADPCM ? 50 : 0;
+    for (int i = 0; i < (int)(sizeof known / sizeof known[0]); i++)
+        if (known[i].tag == tag)
+            return i;
+    return -1;
 }
+int fmt_count(WORD tag) { int i = find_tag(tag); return i < 0 ? 0 : known[i].count; }
+int fmt_size(WORD tag) { int i = find_tag(tag); return i < 0 ? 0 : known[i].size; }
+const char *fmt_name(WORD tag) { int i = find_tag(tag); return i < 0 ? "" : known[i].name; }
 
 /* index-th standard format: by rate, then (PCM) bits, then channels */
 int fmt_make(WORD tag, int i, WAVEFORMATEX *w)
 {
     if (i < 0 || i >= fmt_count(tag))
         return 0;
-    if (tag == WAVE_FORMAT_PCM)
-        pcm_fill(w, rates[i / 4], i & 2 ? 16 : 8, (i & 1) + 1);
-    else if (tag == WAVE_FORMAT_IMA_ADPCM)
-        adpcm_fill(w, tag, rates[i / 2], (i & 1) + 1, 2);
-    else
-        ms_fill(w, rates[i / 2], (i & 1) + 1);
+    int ch = (i & 1) + 1;
+    switch (tag) {
+    case WAVE_FORMAT_PCM: pcm_fill(w, rates[i / 4], i & 2 ? 16 : 8, ch); break;
+    case WAVE_FORMAT_IMA_ADPCM: adpcm_fill(w, tag, rates[i / 2], ch, 2); break;
+    case WAVE_FORMAT_ADPCM: ms_fill(w, rates[i / 2], ch); break;
+    case WAVE_FORMAT_MPEGLAYER3: mp3_fill(w, i); break;
+    default: g711_fill(w, tag, rates[i / 2], ch);
+    }
     return 1;
 }
 
@@ -281,8 +311,23 @@ static int spb_of(const WAVEFORMATEX *w)
     return a->wSamplesPerBlock ? a->wSamplesPerBlock : ms_spb(w);
 }
 
+/* the companded byte v as 16 bits (ITU-T G.711, tables 1a to 2b): a sign,
+ * three bits of the segment and four of the step in it */
+static int g711_sample(int ulaw, int v)
+{
+    v ^= ulaw ? 0xFF : 0x55;
+    int seg = v >> 4 & 7, step = v & 15, x;
+    if (ulaw)
+        x = (((step << 3) + 0x84) << seg) - 0x84;
+    else
+        x = seg ? ((step << 4) + 0x108) << (seg - 1) : (step << 4) + 8;
+    return (v & 0x80) == (ulaw ? 0x80 : 0) ? -x : x;
+}
+
 void conv_start(struct astream *s)
 {
+    if (s->d == &drv_mp3)
+        mp3_start(s);
     s->primed = s->have_b = 0;
     s->phase = 0;
     if (s->d == &drv_pcm)
@@ -312,6 +357,20 @@ void conv_run(struct astream *s, const u8 *src, u32 sn, u8 *dst, u32 dn, DWORD f
 {
     const WAVEFORMATEX *si = &s->src.w, *di = &s->dst.w;
     u32 u = 0, m = 0;
+    if (s->d == &drv_mp3) {
+        mp3_run(s, src, sn, dst, dn, used, made);
+        return;
+    }
+    if (s->d == &drv_g711) {
+        u8 *o = dst;
+        u32 n = sn / si->nBlockAlign, room = dn / di->nBlockAlign;
+        n = (n < room ? n : room) * si->nChannels;
+        for (; u < n; u++)
+            put(&o, g711_sample(si->wFormatTag == WAVE_FORMAT_MULAW, src[u]), di->wBitsPerSample);
+        *used = u;
+        *made = (u32)(o - dst);
+        return;
+    }
     if (s->d != &drv_pcm) {                     /* ADPCM: whole blocks */
         u32 ba = si->nBlockAlign, fb = di->nBlockAlign, out = (u32)spb_of(si) * fb;
         /* the end of the stream may stop in the middle of a block */
@@ -380,7 +439,9 @@ out:
 u32 conv_size(const struct astream *s, u32 n, int from_dst)
 {
     const WAVEFORMATEX *si = &s->src.w, *di = &s->dst.w;
-    if (s->d != &drv_pcm) {
+    if (s->d == &drv_mp3)
+        return mp3_size(s, n, from_dst);
+    if (s->d != &drv_pcm && s->d != &drv_g711) {
         u32 spb = (u32)spb_of(si);
         if (!from_dst)
             return (n + si->nBlockAlign - 1) / si->nBlockAlign * spb * di->nBlockAlign;

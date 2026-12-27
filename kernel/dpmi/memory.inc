@@ -298,7 +298,17 @@ static void mem_free(int b)
         if (H->shared_next == end && k->lin >= SHARED_DYN_BASE)
             H->shared_next = k->lin;
     } else if (k->as == H->cur_as && LIN_NEXT == end) {
-        LIN_NEXT = k->lin;
+        /* and what is free below it: freed in another order than taken, two
+         * buffers would move up with each round, and every 4 MiB of
+         * addresses keep a page table that each switch has to carry */
+        u32 lin = CLIENT_LIN_BASE;
+        for (int i = 0; i < H->blocks_top; i++) {
+            const struct blk *o = &H->blocks[i];
+            u32 e = o->lin + (o->npages + 1) * 4096;
+            if (o->lin < k->lin && e > lin && o->used && o->as == H->cur_as)
+                lin = e;
+        }
+        LIN_NEXT = lin;
     }
 }
 

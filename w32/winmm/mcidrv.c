@@ -107,8 +107,9 @@ static const char *type_of_extension(const char *x)
 {
     static const struct { const char *ext, *type; } known[] = {
         { "avi", "avivideo" }, { "mpg", "mpegvideo" }, { "mpeg", "mpegvideo" }, { "mpe", "mpegvideo" },
-        { "m1v", "mpegvideo" }, { "mpa", "mpegvideo" }, { "mp2", "mpegvideo" }, { "mid", "sequencer" },
-        { "midi", "sequencer" }, { "rmi", "sequencer" }, { "kar", "sequencer" }, { "wav", "waveaudio" },
+        { "m1v", "mpegvideo" }, { "mpa", "mpegvideo" }, { "mp2", "mpegvideo" }, { "mp3", "mpegvideo" },
+        { "mid", "sequencer" }, { "midi", "sequencer" }, { "rmi", "sequencer" }, { "kar", "sequencer" },
+        { "wav", "waveaudio" },
     };
     for (u32 i = 0; i < sizeof known / sizeof known[0]; i++)
         if (!stricmp_(x, known[i].ext))

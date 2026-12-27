@@ -1,4 +1,4 @@
-/* MPGFILE's MPEG-1 decoders (w32/mpgfile) on the build machine, against
+/* MPGFILE's MPEG-1 decoders (w32/mpgfile, w32/lib/mpa.c) on the build machine, against
  * FFmpeg's decoding of the test files in tests/video as scripts/mkvideo.sh
  * cut it down into <name>.REF: the 8 x 8 block averages of every frame
  * and every 16th sample. Frames read out of order must equal the same
@@ -155,29 +155,44 @@ static void test(const char *dir, const char *name)
     u32 got = 0;
     if (f->has_audio) {
         struct audio *a = &f->a;
-        CHECK(a->channels == ch && a->frames * 1152 == samples, "audio %d ch, %u samples; want %d, %u", a->channels, a->frames * 1152,
-              ch, samples);
-        for (u32 k = 0; k < a->frames; k++) {
+        u32 per = (u32)a->samples;
+        for (u32 k = 0; k < samples / per; k++) {
             CHECK(audio_frame(f, k), "audio frame %u", k);
-            for (u32 i = 0; i < 1152 * (u32)a->channels; i++, got++)
-                if (got % 16 == 0 && got / 16 < samples * (u32)ch / 16 + 1) {
+            for (u32 i = 0; i < per * (u32)a->channels; i++, got++)
+                if (got % 16 == 0) {
                     int r = (s16)(pcm_ref[got / 16 * 2] | pcm_ref[got / 16 * 2 + 1] << 8), e = abs(a->pcm[i] - r);
                     if (e > pworst)
                         pworst = e;
                 }
         }
-        CHECK(pworst <= PCM_TOL, "sound differs from FFmpeg's by %d", pworst);
-        /* a jump back decodes the frame before it first: the same samples */
+        CHECK(!audio_frame(f, samples / per) && a->all, "an audio frame past the end");
+        CHECK(a->channels == ch && a->frames * per == samples, "audio %d ch, %u samples; want %d, %u", a->channels, a->frames * per, ch,
+              samples);
+        /* without a system stream it is an estimate, from the size of the file */
+        CHECK(f->system ? a->length == samples : a->length >= samples && a->length < samples + samples / 8, "%u samples long, not %u",
+              a->length, samples);
+        CHECK(pworst <= (a->layer == 3 ? 1 : PCM_TOL), "sound differs from FFmpeg's by %d", pworst);
+        /* a jump back decodes the frames before it first: the same samples */
         s16 keep[1152 * 2];
-        u32 k = a->frames / 2;
-        audio_frame(f, k);
-        memcpy(keep, a->pcm, sizeof keep);
-        audio_frame(f, 0);
-        CHECK(audio_frame(f, k) && !memcmp(keep, a->pcm, 1152 * 2 * (u32)a->channels), "audio frame %u after a jump", k);
-        CHECK(!audio_frame(f, a->frames), "an audio frame past the end");
+        for (u32 k = 1; k < a->frames; k += a->frames / 5) {
+            audio_frame(f, k - 1);
+            audio_frame(f, k);
+            memcpy(keep, a->pcm, sizeof keep);
+            audio_frame(f, 0);
+            CHECK(audio_frame(f, k) && !memcmp(keep, a->pcm, 2 * per * (u32)a->channels), "audio frame %u after a jump", k);
+        }
+        /* spoiled data: any sound, but no fault */
+        for (damage = 5; damage < 5000; damage *= 3) {
+            a->win_n = 0;
+            for (u32 k = 0; k < a->frames; k++) {
+                a->win_n = 0;
+                audio_frame(f, k);
+            }
+        }
+        damage = 0;
     }
     printf("%s: %dx%d, %u frames, worst block %d; %d Hz x %d, %u samples, worst %d\n", name, f->v.w, f->v.h, f->v.nframes, worst,
-           f->a.rate, f->a.channels, f->a.frames * 1152, pworst);
+           f->a.rate, f->a.channels, f->a.frames * (u32)f->a.samples, pworst);
     video_free(&f->v);
     free(f->a.at);
     free(f->ves.pc);
@@ -276,6 +291,9 @@ int main(int argc, char **argv)
     test(dir, "MPEG1.MPG");
     test(dir, "STEREO.MPG");
     test(dir, "TONE.MP2");
+    test(dir, "JOINT.MP3");
+    test(dir, "LOW.MP3");
+    test(dir, "MP3.WAV");
     /* not MPEG-1 */
     struct mfile *f = calloc(1, sizeof *f);
     char path[512];

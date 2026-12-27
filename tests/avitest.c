@@ -14,13 +14,14 @@
  * picture after a play, positions, notifications, a play full screen and
  * one through mciSendCommand (their sound is checked from QEMU's
  * recording); MPEG-1 through MPGFILE.DLL (frames and sound against
- * FFmpeg's, an MCI play); MCIWnd with RLE.AVI; then decoding speed in
- * frames per second.
+ * FFmpeg's, an MCI play), MP3 files the same way and MP3 sound in a WAV
+ * file through AVIFIL32 and MSACM32; MCIWnd with RLE.AVI; then decoding
+ * speed in frames per second.
  *
  * Imports only AVIFIL32, MSVFW32, MSACM32, WINMM, USER32, GDI32 and KERNEL32 and runs on
  * Windows 98 too, for comparison: there it writes AVITEST.LOG instead of
  * the debug console. "AVITEST /T" runs the checks and exits; without /T
- * the last video stays on the screen a little longer. /AVI omits MPEG-1
+ * the last video stays on the screen a little longer. /AVI omits MPEG
  * and the registration of MPGFILE.DLL on a reference system.
  * The exit code is the failed check, 0 = pass.
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -333,6 +334,27 @@ static void test_acm(const struct vidcheck *v)
     note("%s: sound to PCM, %d bytes", v->file, (int)made);
 }
 
+/* MCI */
+static char mci_out[260];
+static MCIERROR mci(const char *fmt, ...)
+{
+    char cmd[200];
+    va_list ap;
+    va_start(ap, fmt);
+    wvsprintfA(cmd, fmt, ap);
+    va_end(ap);
+    mci_out[0] = 0;
+    return mciSendStringA(cmd, mci_out, sizeof mci_out, win);
+}
+static int is(const char *a, const char *b) { return lstrcmpiA(a, b) == 0; }
+static unsigned atoi_(const char *s)
+{
+    unsigned v = 0;
+    while (*s >= '0' && *s <= '9')
+        v = v * 10 + (unsigned)(*s++ - '0');
+    return v;
+}
+
 /* the wave mapper: a file's ADPCM sound with waveOut on WAVE_MAPPER,
  * which WINMM hands to MSACM32 to convert: queries, the formats a device
  * opened directly refuses, three headers played to their WOM_DONE in
@@ -424,6 +446,19 @@ static void test_mapper(const struct vidcheck *v, int play_sound)
         CHECK(PlaySoundA((LPCSTR)img, NULL, SND_MEMORY | SND_SYNC), "%s: PlaySound of ADPCM", v->file);
         took = GetTickCount() - t0;
         CHECK(took + 100 >= ms && took < ms + 3000, "%s: PlaySound of %d ms took %d ms", v->file, (int)ms, (int)took);
+        /* the same as a file on the waveaudio device: its length is by the bytes a second */
+        DWORD n = 0;
+        HANDLE t = CreateFileA("ADPCM.WAV", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+        CHECK(t != INVALID_HANDLE_VALUE && WriteFile(t, img, total, &n, NULL) && n == total && CloseHandle(t), "ADPCM.WAV");
+        CHECK(mci("open ADPCM.WAV type waveaudio alias w") == 0 && mci("set w time format ms") == 0 && mci("status w length") == 0,
+              "waveaudio with ADPCM");
+        CHECK(iabs((int)atoi_(mci_out) - (int)(v->audio_bytes * 1000 / f->nAvgBytesPerSec)) <= 1, "waveaudio: length %s", mci_out);
+        t0 = GetTickCount();
+        CHECK(mci("play w wait") == 0, "waveaudio: play ADPCM");
+        took = GetTickCount() - t0;
+        CHECK(took + 100 >= ms && took < ms + 3000, "waveaudio: %d ms took %d ms", (int)ms, (int)took);
+        CHECK(mci("close w") == 0, "waveaudio: close");
+        DeleteFileA("ADPCM.WAV");
         HeapFree(GetProcessHeap(), 0, img);
     }
     HeapFree(GetProcessHeap(), 0, in);
@@ -637,27 +672,6 @@ static void test_drawdib(void)
     AVIStreamRelease(s);
 }
 
-/* MCI */
-static char mci_out[260];
-static MCIERROR mci(const char *fmt, ...)
-{
-    char cmd[200];
-    va_list ap;
-    va_start(ap, fmt);
-    wvsprintfA(cmd, fmt, ap);
-    va_end(ap);
-    mci_out[0] = 0;
-    return mciSendStringA(cmd, mci_out, sizeof mci_out, win);
-}
-static int is(const char *a, const char *b) { return lstrcmpiA(a, b) == 0; }
-static unsigned atoi_(const char *s)
-{
-    unsigned v = 0;
-    while (*s >= '0' && *s <= '9')
-        v = v * 10 + (unsigned)(*s++ - '0');
-    return v;
-}
-
 /* a 32-bit DIB section the size of CVID.AVI, selected into a memory DC */
 static HDC dib_dc(void **bits, HBITMAP *bm)
 {
@@ -796,6 +810,29 @@ static unsigned char *mref;
 static int mref_w, mref_h, mref_frames, mref_ch, mref_samples;
 static unsigned le32(const unsigned char *p) { return p[0] | p[1] << 8 | p[2] << 16 | (unsigned)p[3] << 24; }
 
+/* what FFmpeg makes of a file (scripts/mkvideo.sh) into mref; its samples */
+static const short *load_ref(const char *name)
+{
+    HANDLE h = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    DWORD n = h != INVALID_HANDLE_VALUE ? GetFileSize(h, NULL) : 0, got = 0;
+    mref = HeapAlloc(GetProcessHeap(), 0, n + 1);
+    CHECK(n > 24 && ReadFile(h, mref, n, &got, NULL) && got == n && le32(mref) == fcc("MREF"), "%s", name);
+    CloseHandle(h);
+    mref_w = (int)le32(mref + 4), mref_h = (int)le32(mref + 8), mref_frames = (int)le32(mref + 12);
+    mref_ch = (int)le32(mref + 16), mref_samples = (int)le32(mref + 20);
+    return (const short *)(mref + 24 + ((mref_w + 7) / 8) * ((mref_h + 7) / 8) * 3 * mref_frames);
+}
+
+/* the largest difference of n samples (16-bit, all channels) from those */
+static int pcm_diff(const short *pcm, const short *ref, LONG n)
+{
+    int worst = 0;
+    for (LONG i = 0; i < n; i += 16)
+        if (iabs(pcm[i] - ref[i / 16]) > worst)
+            worst = iabs(pcm[i] - ref[i / 16]);
+    return worst;
+}
+
 static int mpeg_blocks(BITMAPINFOHEADER *b, int k)
 {
     int bw = (mref_w + 7) / 8, bh = (mref_h + 7) / 8, worst = 0;
@@ -841,14 +878,7 @@ static void test_mpeg(void)
     HMODULE dll = LoadLibraryA("MPGFILE.DLL");
     HRESULT (WINAPI *reg)(void) = dll ? (HRESULT (WINAPI *)(void))(void *)GetProcAddress(dll, "DllRegisterServer") : NULL;
     CHECK(reg && reg() == S_OK, "MPGFILE DllRegisterServer");
-    HANDLE h = CreateFileA("MPEG1.REF", GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    DWORD n = h != INVALID_HANDLE_VALUE ? GetFileSize(h, NULL) : 0, got = 0;
-    mref = HeapAlloc(GetProcessHeap(), 0, n + 1);
-    CHECK(n > 24 && ReadFile(h, mref, n, &got, NULL) && got == n && le32(mref) == fcc("MREF"), "MPEG1.REF");
-    CloseHandle(h);
-    mref_w = (int)le32(mref + 4), mref_h = (int)le32(mref + 8), mref_frames = (int)le32(mref + 12);
-    mref_ch = (int)le32(mref + 16), mref_samples = (int)le32(mref + 20);
-    const short *pref = (const short *)(mref + 24 + ((mref_w + 7) / 8) * ((mref_h + 7) / 8) * 3 * mref_frames);
+    const short *pref = load_ref("MPEG1.REF");
 
     PAVIFILE f;
     AVIFILEINFOA fi;
@@ -904,10 +934,7 @@ static void test_mpeg(void)
     LONG at = 0;
     while (at < mref_samples && AVIStreamRead(as, at, 1000, pcm + at, (mref_samples - at) * 2, &bytes, &samples) == 0 && samples > 0)
         at += samples;
-    int pworst = 0;
-    for (LONG i = 0; i < at; i += 16)
-        if (iabs(pcm[i] - pref[i / 16]) > pworst)
-            pworst = iabs(pcm[i] - pref[i / 16]);
+    int pworst = pcm_diff(pcm, pref, at);
     CHECK(at == mref_samples && pworst <= 4, "MPEG audio: %d samples, differs by %d", (int)at, pworst);
     HeapFree(GetProcessHeap(), 0, pcm);
     AVIStreamRelease(vs);
@@ -925,6 +952,156 @@ static void test_mpeg(void)
     CHECK(mci("close p") == 0, "MPEG close");
     HeapFree(GetProcessHeap(), 0, mref);
     note("MPEG-1: MPEG1.MPG frames within %d, sound within %d; played in %d ms", worst, pworst, (int)took);
+}
+
+/* n bytes through an ACM stream in pieces of at most `piece`, what is left
+ * of one carried to the next, into out; the bytes made */
+static DWORD acm_pieces(HACMSTREAM h, const unsigned char *in, DWORD n, DWORD piece, unsigned char *out, DWORD room)
+{
+    unsigned char buf[2048];
+    DWORD size = 0, left = 0, made = 0, at = 0;
+    CHECK(acmStreamSize(h, piece, &size, ACM_STREAMSIZEF_SOURCE) == 0 && size, "acmStreamSize %d", (int)piece);
+    ACMSTREAMHEADER a;
+    memset(&a, 0, sizeof a);
+    a.cbStruct = sizeof a;
+    a.pbSrc = buf;
+    a.cbSrcLength = piece;
+    a.pbDst = HeapAlloc(GetProcessHeap(), 0, size);
+    a.cbDstLength = size;
+    CHECK(acmStreamPrepareHeader(h, &a, 0) == 0, "prepare");
+    DWORD flags = ACM_STREAMCONVERTF_START | ACM_STREAMCONVERTF_BLOCKALIGN;
+    while (at < n) {
+        DWORD take = n - at < piece - left ? n - at : piece - left;
+        memcpy(buf + left, in + at, take);
+        at += take;
+        a.cbSrcLength = left + take;
+        CHECK(acmStreamConvert(h, &a, flags) == 0 && a.cbSrcLengthUsed <= a.cbSrcLength && a.cbDstLengthUsed <= size &&
+              made + a.cbDstLengthUsed <= room, "convert at %d", (int)at);
+        flags &= ~ACM_STREAMCONVERTF_START;
+        memcpy(out + made, a.pbDst, a.cbDstLengthUsed);
+        made += a.cbDstLengthUsed;
+        left = a.cbSrcLength - a.cbSrcLengthUsed;
+        CHECK(left < piece, "nothing taken of %d bytes", (int)piece);
+        for (DWORD i = 0; i < left; i++)
+            buf[i] = buf[a.cbSrcLengthUsed + i];
+    }
+    a.cbSrcLength = piece;
+    acmStreamUnprepareHeader(h, &a, 0);
+    HeapFree(GetProcessHeap(), 0, a.pbDst);
+    return made;
+}
+
+/* MSACM32's MPEG Layer III: the sound of MP3.WAV, which AVIFIL32 reads as
+ * a file of one stream, against FFmpeg's; then with its bytes spoiled.
+ * And G.711 by the values of the standard. */
+static void test_acm_mp3(void)
+{
+    PAVIFILE f;
+    AVIFILEINFOA fi;
+    PAVISTREAM as, none;
+    CHECK(AVIFileOpenA(&f, "MP3.WAV", OF_READ, NULL) == 0, "AVIFileOpen MP3.WAV");
+    CHECK(AVIFileInfoA(f, &fi, sizeof fi) == 0 && fi.dwStreams == 1, "MP3.WAV: %d streams", (int)fi.dwStreams);
+    CHECK(AVIFileGetStream(f, &as, streamtypeAUDIO, 0) == 0 && AVIFileGetStream(f, &none, streamtypeVIDEO, 0) == AVIERR_NODATA,
+          "MP3.WAV: its stream");
+    wfx_t src, dst;
+    LONG n = sizeof src, bytes = 0, samples = 0;
+    CHECK(AVIStreamReadFormat(as, 0, &src, &n) == 0 && src.w.wFormatTag == WAVE_FORMAT_MPEGLAYER3 && src.w.nSamplesPerSec == 22050,
+          "MP3.WAV: format %d", src.w.wFormatTag);
+    unsigned char *in = HeapAlloc(GetProcessHeap(), 0, 8192);
+    CHECK(AVIStreamRead(as, 0, AVIStreamLength(as), in, 8192, &bytes, &samples) == 0 && samples == AVIStreamLength(as) &&
+          bytes == samples * src.w.nBlockAlign, "MP3.WAV: %d bytes", (int)bytes);
+    n = bytes;                          /* and the last block, which is not whole */
+    CHECK(AVIStreamRead(as, samples, 1, in + n, 8192 - n, &bytes, &samples) == 0 && samples == 1 && bytes > 0 &&
+          bytes < src.w.nBlockAlign, "MP3.WAV: %d bytes more", (int)bytes);
+    bytes += n;
+    AVIStreamRelease(as);
+    AVIFileRelease(f);
+
+    memset(&dst, 0, sizeof dst);
+    CHECK(acmFormatSuggest(NULL, &src.w, &dst.w, sizeof dst, 0) == 0 && dst.w.wFormatTag == WAVE_FORMAT_PCM && dst.w.nChannels == 1 &&
+          dst.w.nSamplesPerSec == 22050 && dst.w.wBitsPerSample == 16, "acmFormatSuggest for MP3");
+    const short *ref = load_ref("MP3.REF");
+    DWORD room = (DWORD)mref_samples * 2 + 4096;
+    short *pcm = HeapAlloc(GetProcessHeap(), 0, room);
+    HACMSTREAM h;
+    int worst = 0;
+    for (DWORD piece = 200; piece < 2048; piece += 611) {       /* below a frame, 104 or 105 bytes twice, and above */
+        CHECK(acmStreamOpen(&h, NULL, &src.w, &dst.w, NULL, 0, 0, 0) == 0, "acmStreamOpen for MP3");
+        DWORD made = acm_pieces(h, in, (DWORD)bytes, piece, (unsigned char *)pcm, room);
+        worst = pcm_diff(pcm, ref, mref_samples);
+        CHECK(made == (DWORD)mref_samples * 2 && worst <= 1, "MP3 through ACM: %d bytes, not %d, differs by %d", (int)made,
+              mref_samples * 2, worst);
+        acmStreamClose(h, 0);
+    }
+    unsigned seed = 1;
+    for (int round = 2; round < 200; round *= 3) {
+        for (LONG i = 0; i < bytes; i++)
+            if ((seed = seed * 1103515245u + 12345u) >> 8 & 1 && (seed >> 9) % (unsigned)round == 0)
+                in[i] = (unsigned char)(seed >> 16);
+        CHECK(acmStreamOpen(&h, NULL, &src.w, &dst.w, NULL, 0, 0, 0) == 0, "acmStreamOpen for MP3");
+        acm_pieces(h, in, (DWORD)bytes, 500, (unsigned char *)pcm, room);
+        acmStreamClose(h, 0);
+    }
+    HeapFree(GetProcessHeap(), 0, in);
+    HeapFree(GetProcessHeap(), 0, mref);
+
+    static const struct { WORD tag; unsigned char code[4]; short want[4]; } laws[] = {
+        { WAVE_FORMAT_MULAW, { 0x00, 0x80, 0xFF, 0x6F }, { -32124, 32124, 0, -132 } },
+        { WAVE_FORMAT_ALAW, { 0x2A, 0xAA, 0xD5, 0x55 }, { -32256, 32256, 8, -8 } },
+    };
+    for (int k = 0; k < 2; k++) {
+        src.w = (WAVEFORMATEX){ .wFormatTag = laws[k].tag, .nChannels = 1, .nSamplesPerSec = 8000, .nAvgBytesPerSec = 8000,
+                                .nBlockAlign = 1, .wBitsPerSample = 8 };
+        CHECK(acmFormatSuggest(NULL, &src.w, &dst.w, sizeof dst, 0) == 0 && dst.w.wBitsPerSample == 16 && dst.w.nSamplesPerSec == 8000 &&
+              acmStreamOpen(&h, NULL, &src.w, &dst.w, NULL, 0, 0, 0) == 0, "G.711 %d", laws[k].tag);
+        CHECK(acm_pieces(h, laws[k].code, 4, 4, (unsigned char *)pcm, 8) == 8, "G.711 %d: 4 samples", laws[k].tag);
+        for (int i = 0; i < 4; i++)
+            CHECK(pcm[i] == laws[k].want[i], "G.711 %d: %x is %d, not %d", laws[k].tag, laws[k].code[i], pcm[i], laws[k].want[i]);
+        acmStreamClose(h, 0);
+    }
+    HeapFree(GetProcessHeap(), 0, pcm);
+    note("ACM: MP3.WAV within %d, G.711", worst);
+}
+
+/* an MP3 file: its one stream is PCM, read in order and then from the
+ * middle, against FFmpeg's; the length is an estimate from its size */
+static void test_mp3_file(const char *name, const char *refname, DWORD rate)
+{
+    const short *ref = load_ref(refname);
+    PAVIFILE f;
+    AVIFILEINFOA fi;
+    PAVISTREAM as;
+    CHECK(AVIFileOpenA(&f, name, OF_READ, NULL) == 0 && AVIFileInfoA(f, &fi, sizeof fi) == 0 && fi.dwStreams == 1 &&
+          AVIFileGetStream(f, &as, streamtypeAUDIO, 0) == 0, "AVIFileOpen %s", name);
+    WAVEFORMATEX wf;
+    LONG n = sizeof wf, bytes, samples, at = 0, len = AVIStreamLength(as);
+    CHECK(AVIStreamReadFormat(as, 0, &wf, &n) == 0 && wf.wFormatTag == WAVE_FORMAT_PCM && wf.nChannels == mref_ch &&
+          wf.nSamplesPerSec == rate && wf.wBitsPerSample == 16, "%s: format", name);
+    CHECK(len >= mref_samples && len < mref_samples + mref_samples / 8, "%s: length %d, not %d", name, (int)len, mref_samples);
+    short *pcm = HeapAlloc(GetProcessHeap(), 0, (SIZE_T)(mref_samples + 1000) * wf.nBlockAlign), one[2];
+    while (at <= mref_samples && AVIStreamRead(as, at, 1000, pcm + at * mref_ch, 1000 * wf.nBlockAlign, &bytes, &samples) == 0 && samples > 0)
+        at += samples;
+    int worst = pcm_diff(pcm, ref, mref_samples * mref_ch);
+    CHECK(at == mref_samples && worst <= 1, "%s: %d samples, differs by %d", name, (int)at, worst);
+    at = mref_samples / 2;
+    CHECK(AVIStreamRead(as, at, 1, one, sizeof one, &bytes, &samples) == 0 && samples == 1 && one[0] == pcm[at * mref_ch],
+          "%s: a sample in the middle", name);
+    HeapFree(GetProcessHeap(), 0, pcm);
+    HeapFree(GetProcessHeap(), 0, mref);
+    AVIStreamRelease(as);
+    AVIFileRelease(f);
+
+    /* MCI: time and position are the sound's */
+    CHECK(mci("open %s alias m", name) == 0 && mci("set m time format ms") == 0 && mci("status m length") == 0, "MCI open %s", name);
+    DWORD ms = atoi_(mci_out);
+    CHECK(ms >= 1000 && ms < 1200, "%s: %d ms", name, (int)ms);
+    DWORD t0 = GetTickCount();
+    CHECK(mci("play m wait") == 0, "play %s", name);
+    DWORD took = GetTickCount() - t0;
+    CHECK(took >= 900 && took < 8000, "a play of %s took %d ms", name, (int)took);
+    CHECK(mci("status m position") == 0 && atoi_(mci_out) + 60 >= ms, "%s: ends at %s of %d ms", name, mci_out, (int)ms);
+    CHECK(mci("close m") == 0, "close %s", name);
+    note("%s: within %d, played in %d ms", name, worst, (int)took);
 }
 
 /* MCIWnd: RLE.AVI in a child window with its play bar */
@@ -1037,7 +1214,9 @@ void WINAPI start(void)
     if (avi_only)
         note("AVI only: skipping MPEG-1 and handler registration");
     else
-        test_mpeg();
+        test_mpeg(), test_mp3_file("JOINT.MP3", "JOINT.REF", 44100), test_mp3_file("LOW.MP3", "LOW.REF", 11025);
+    if (on_w98rw)                       /* SE has no MP3 codec for ACM */
+        test_acm_mp3();
     test_mciwnd();
     pump();
     play_speed();
