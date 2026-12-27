@@ -9,7 +9,7 @@
 ;   remove the directory;
 ;   on the CD-ROM (Joliet, kernel/isofs.c): find "Long File Name.txt" and
 ;   read it by its long name;
-;   on A: (DOS's floppy): AX=7100h, as without long names;
+;   on A: (a diskette): volume information (FDDOS has the rest);
 ;   the 8.3 name of a long name (71A8h).
 ; Usage: LFNDOS [/T]   /T: also log to the QEMU debug console and power
 ;                      QEMU off on failure.
@@ -386,7 +386,7 @@ start:
         repe cmpsb
         jne     bad
 
-        ; ---- 13: DOS's floppy has no long names ----
+        ; ---- 13: a diskette has long names too ----
         step    13
         mov     ax, 71A0h
         mov     dx, root_a
@@ -394,8 +394,10 @@ start:
         mov     cx, 32
         stc
         int     21h
-        jnc     bad
-        cmp     ax, 7100h
+        jc      bad
+        test    bx, 4000h
+        jz      bad
+        cmp     word [buf], 'FA'
         jne     bad
 
         ; ---- 14: the 8.3 name of a long name ----

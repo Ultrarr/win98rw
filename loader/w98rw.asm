@@ -606,7 +606,21 @@ disk_info:
         inc     bl
         cmp     bl, 27
         jb      .ser
-        mov     dl, 80h
+        mov     ax, 4B01h               ; is A: the diskette image of a boot CD? (El Torito:
+        mov     dl, 0                   ; the specification packet, DS:SI)
+        mov     si, numbuf
+        mov     byte [si], 13h
+        mov     word [si + 1], 0FFh     ; stays so in a BIOS that does not know the call
+        push    es
+        int     13h
+        pop     es
+        jc      .noimg
+        mov     al, [numbuf + 1]        ; the kind of image: 1 to 3 a diskette
+        and     al, 0Fh
+        dec     al
+        cmp     al, 3
+        adc     byte [bi_fd_image], 0
+.noimg: mov     dl, 80h
 .bd:    cmp     dword [bi_nbios], 4
         jae     .bddone
         push    dx
@@ -1228,7 +1242,7 @@ bootinfo_lin dd 0
 fhandle      dw 0
 bufseg       dw 0
 chunk        dw 0
-numbuf       times 12 db 0
+numbuf       times 20 db 0
 bd_end       db 81h
 kpath        times 128 db 0
 rpath        times 128 db 0
@@ -1292,6 +1306,7 @@ bi_apm_cs16     dw 0                    ; the 16-bit code and the data
 bi_apm_ds       dw 0
 bi_apm_entry    dd 0                    ; offset of the 32-bit entry point
 bi_dos_cds      dw 0                    ; CD-ROM drives of DOS's own MSCDEX
+bi_fd_image     db 0, 0                 ; 1: INT 13h's drive 0 is the image of a boot CD
 
 ; INT 15h/87h block move descriptor table
              align 8

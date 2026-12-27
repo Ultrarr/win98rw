@@ -85,9 +85,9 @@ INT 21h AX=71AAh, BL the drive (1 = A:), CF and AX as usual:
 - File calls put the directory in front of the path where the kernel takes
   a path apart (`subst_path`); a volume is looked up by the drive the
   directory is on (`subst_drive`).
-- A directory on a drive DOS itself serves (a floppy drive of the BIOS)
-  gets the table entry that DOS's own SUBST makes, and DOS does the rest.
-  APIPROBE checks it in the main run, which has a disk in A:.
+- A directory on a drive DOS itself serves (a diskette drive with
+  `W98RW_FLOPPY=OFF`) gets the table entry that DOS's own SUBST makes, and DOS does the rest.
+  APIPROBE checks a disk in A: in the main run.
 - `SUBST.COM` is ours. It lists the drives, makes one
   (`SUBST Q: C:\DIR`) or removes it (`SUBST Q: /D`) through 71AAh.
 - The kernel notes the last 16 changes for `WM_DEVICECHANGE`. USER32 asks

@@ -7,6 +7,7 @@
   volswap.py check DIR LOG       the probe's log and both disks: 0 if right
 
 SPDX-License-Identifier: GPL-2.0-or-later"""
+import difflib
 import os
 import re
 import socket
@@ -15,8 +16,13 @@ import subprocess
 import sys
 import time
 
-START = 63
+START = 63                          # a diskette has no partitions: 0 (start_of)
 SHAPE = {'12': (12, 1, 8), '16': (64, 6, 4), '32': (40, 11, 1)}    # MiB, type, sectors per cluster
+
+
+def start_of(where):
+    """The first sector of the FAT volume of a.img and b.img"""
+    return 0 if os.path.getsize(where + '/a.img') == 2880 * 512 else START
 
 
 def run(*cmd, check=True):
@@ -33,7 +39,38 @@ def files_of(n):
     return files + [pad] if n == 'A' else [pad] + files
 
 
-def make(where, fat):
+def fill(where, img, start, n):
+    for name, data in files_of(n):
+        with open(f'{where}/{name}', 'wb') as f:
+            f.write(data)
+        run('mcopy', '-i', f'{img}@@{start * 512}', f'{where}/{name}', '::/')
+
+
+# On the diskettes of the case floppy-names: written by Linux (mtools)
+LONG = 'Written by another system.txt'
+INNER = 'Directory of another system/Inner file with a long name.txt'
+
+
+def make(where, fat, driver=''):
+    if driver == 'names':
+        for n in 'AB':
+            img = f'{where}/{n.lower()}.img'
+            run('mkfs.fat', '-C', '-n', 'DISK' + n, '-i', '1111000' + n, img, '1440')
+            run('mmd', '-i', img, '::/' + INNER.split('/')[0], '::/Empty directory')
+            for name in ('WHO.TXT', LONG, INNER):
+                with open(where + '/part', 'wb') as f:
+                    f.write(b'this is disk ' + n.encode())
+                run('mcopy', '-i', img, where + '/part', '::/' + name)
+        os.replace(where + '/b.img', where + '/b0.img')
+        with open(where + '/b0.img', 'rb') as f, open(where + '/b.img', 'wb') as g:
+            g.write(f.read())
+        return
+    if fat == 'floppy':
+        for n in 'AB':
+            img = f'{where}/{n.lower()}.img'
+            run('mkfs.fat', '-C', '-n', 'DISK' + n, '-i', '1111000' + n, img, '1440')
+            fill(where, img, 0, n)
+        return
     mib, kind, spc = SHAPE[fat]
     total = mib * 2048 // 1008 * 1008
 
@@ -51,10 +88,7 @@ def make(where, fat):
             f.write(b'\x55\xaa')
         run('mkfs.fat', '-F', fat, '-s', str(spc), '-n', 'DISK' + n, '-i', '1111000' + n, '-g', '16/63', '-h', '63',
             '--offset', str(START), img, str((total - START) // 2))
-        for name, data in files_of(n):
-            with open(f'{where}/{name}', 'wb') as f:
-                f.write(data)
-            run('mcopy', '-i', f'{img}@@{START * 512}', f'{where}/{name}', '::/')
+        fill(where, img, START, n)
 
 
 def monitor(where, line):
@@ -69,7 +103,7 @@ def monitor(where, line):
 
 
 def serve(where, log, pid):
-    done = 0
+    done, drive = 0, 'stick' if start_of(where) else 'floppy0'
     while os.path.exists('/proc/' + pid):
         time.sleep(0.05)
         try:
@@ -81,13 +115,42 @@ def serve(where, log, pid):
             done += 1
             if verb == b'end':
                 return
-            monitor(where, 'eject -f stick')
-            if verb == b'load':
-                monitor(where, f'change stick {where}/{disk.decode().lower()}.img raw')
+            monitor(where, 'eject -f ' + drive)
+            if verb in (b'load', b'protect'):
+                monitor(where, f'change {drive} {where}/{disk.decode().lower()}.img raw read-' + ('only' if verb == b'protect' else 'write'))
+
+
+def check_names(where, log):
+    """FLOPPRB: what Windows 98 SE says to the same calls, and then both disks"""
+    bad = []
+    with open(log, 'rb') as f:
+        got = [m.decode('latin-1').rstrip() for m in re.findall(rb'FLOPPRB: ([^\n]*)', f.read())]
+    with open(os.path.dirname(os.path.abspath(__file__)) + '/../tools/flopprb/se.txt') as f:
+        want = f.read().splitlines()
+    bad += [x for x in difflib.unified_diff(want, got, 'Windows 98 SE', 'here', lineterm='', n=1)]
+    a, b = where + '/a.img', where + '/b.img'
+    r = run('fsck.fat', '-n', a, check=False)
+    if r.returncode:
+        bad.append('disk A: fsck.fat: ' + r.stdout[:800])
+    for name, data in (('WHO.TXT', b'this is disk A'), (LONG, b'this is disk A'), (INNER, b'this is disk A'),
+                       ('Renamed to another long name.txt', b'a' * 3000), ('Copied on the same diskette.txt', b'a' * 3000),
+                       ('Directory with a long name/A file inside it.document', b'i' * 5000),
+                       ('Directory with a long name/Moved here.txt', b'b' * 700), ('The last one.txt', b'e' * 1234)):
+        r = subprocess.run(['mtype', '-i', a, '::/' + name], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        if r.stdout != data:
+            bad.append(f'disk A: {name} is not what it was, or missing')
+    with open(b, 'rb') as f, open(where + '/b0.img', 'rb') as g:
+        if f.read() != g.read():
+            bad.append('disk B changed, though it is write-protected')
+    for x in bad:
+        print('volswap:', x)
+    return bool(bad)
 
 
 def check(where, log):
-    bad = []
+    if os.path.exists(where + '/b0.img'):
+        return check_names(where, log)
+    bad, start = [], start_of(where)
 
     def want(ok, what):
         if not ok:
@@ -115,9 +178,9 @@ def check(where, log):
         want(line in empty, f'5 no disk: not "{line}"')
     for n, new, gone in (('A', {'A-CLOSED.TXT': b'c' * 3000}, 'OLD.TXT'),
                          ('B', {'B-NEW.TXT': b'b' * 5000, 'B-TWO.TXT': b'B' * 40000}, None)):
-        img = f'{where}/{n.lower()}.img@@{START * 512}'
+        img = f'{where}/{n.lower()}.img@@{start * 512}'
         with open(img.split('@')[0], 'rb') as f, open(f'{where}/part', 'wb') as g:
-            f.seek(START * 512)
+            f.seek(start * 512)
             g.write(f.read())
         r = run('fsck.fat', '-n', f'{where}/part', check=False)
         # Windows' VFAT.VXD puts a number of its own over a boot sector's OEM

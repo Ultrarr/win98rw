@@ -27,7 +27,9 @@ static u32 nbcb, maxbcb, *pages;    /* maxbcb: without the borrowed ones, which 
 static u32 xmax;                    /* at most so many borrowed entries */
 static u32 hash[HASH];
 static u32 lru_head, lru_tail;      /* head: most recently used */
-static u32 ndirty, dirty_since;
+static u32 ndirty, dirty_since;     /* without the diskettes', which have a write-back of their own */
+static u32 fdirty[FDD_MAX];
+static u32 fflight_n;               /* the same of the diskettes' current write */
 static u32 *flight;                 /* the held entries of the current ATA write */
 static u32 flight_n;
 #define PER_PAGE (4096 / sizeof(struct bcb))
@@ -322,7 +324,9 @@ static void mark_dirty(struct bcb *b)
         b->dirty = 1;
         if (b->xfree)
             x_unlink(b);
-        if (!ndirty++)
+        if (disk_is_fd(b->dev))
+            fdirty[b->dev - DISK_FD0]++;
+        else if (!ndirty++)
             dirty_since = vtd_ms();
     }
 }
@@ -332,7 +336,10 @@ static void mark_clean(struct bcb *b)
 {
     int big = b->dirty == DIRTY_BIG;
     b->dirty = 0;
-    ndirty--;
+    if (disk_is_fd(b->dev))
+        fdirty[b->dev - DISK_FD0]--;
+    else
+        ndirty--;
     if (is_x(b))
         x_add(b);
     else if (big)
@@ -381,15 +388,21 @@ static struct bcb *take(int change)
         if (pass)
             break;
         if (!can_write) {
-            if (!flight_n)
+            if (!flight_n && !fflight_n)
                 break;
             ata_quiesce();          /* the disk may be the only holder */
+            fdc_quiesce();
             continue;
         }
 #ifdef KFS_WAIT_TRACE
         bc_forced++;
 #endif
-        bc_flush(-1);               /* everything unpinned is dirty: write it out */
+        if (ndirty)
+            bc_flush(-1);           /* everything unpinned is dirty: write it out */
+        else
+            for (u32 i = 0; i < FDD_MAX; i++)
+                if (fdirty[i])
+                    bc_flush((int)(DISK_FD0 + i));
     }
     return NULL;
 }
@@ -426,8 +439,11 @@ static struct bcb *fill(u32 dev, u32 lba, u32 n)
 {
     if (n > run_max)
         n = run_max;
-    if (disk_rw(dev, lba, n, bounce, 0))
-        return NULL;
+    if (disk_rw(dev, lba, n, bounce, 0)) {
+        if (!disk_is_fd(dev) || n == 1 || fdc_empty(dev - DISK_FD0) || disk_rw(dev, lba, 1, bounce, 0))
+            return NULL;
+        n = 1;                      /* a bad sector after the one that is wanted */
+    }
     struct bcb *first = NULL;
     for (u32 i = 0; i < n; i++) {
         struct bcb *b = install(dev, lba + i, 0);
@@ -483,12 +499,12 @@ static u32 direct_since;            /* when a direct write left drain_devs set *
 
 /* Give a failed drive a second before trying it again in the
  * background. Other drives and explicit flushes need not wait. */
-static u32 delayed, failed_at[DISK_IOS0 + IOSDISK_MAX];
-static u8 failures[DISK_IOS0 + IOSDISK_MAX];    /* counted for bc_commit_step, bc_parts_step */
+static u32 delayed, failed_at[DISK_NONE];
+static u8 failures[DISK_NONE];    /* counted for bc_commit_step, bc_parts_step */
 
 static void defer_write(u32 dev)
 {
-    if (dev < DISK_IOS0 + IOSDISK_MAX) {
+    if (dev < DISK_NONE) {
         failed_at[dev] = vtd_ms();
         delayed |= 1u << dev;
         failures[dev]++;
@@ -514,7 +530,7 @@ static int resting(u32 dev)
 
 static int ready(struct bcb *b)
 {
-    return b->dirty && !resting(b->dev);
+    return b->dirty && !disk_is_fd(b->dev) && !resting(b->dev);
 }
 
 /* A FLUSH CACHE failed: the drive still owes it. A later one takes up
@@ -635,7 +651,7 @@ static struct bcb *bc_get_(u32 dev, u32 lba, u32 ahead)
     if (ahead > maxbcb / 4)
         ahead = maxbcb / 4;
     u32 k = missing_run(dev, lba, 1 + ahead, run_max);
-    if (kio_probing && (dev < DISK_IOS0 || dev >= DISK_CD0) && probe_miss(dev, lba, k))
+    if (kio_probing && (dev < DISK_IOS0 || dev >= DISK_FD0) && probe_miss(dev, lba, k))
         return NULL;
     return fill(dev, lba, k);
 }
@@ -645,7 +661,7 @@ static struct bcb *bc_new_(u32 dev, u32 lba)
     struct bcb *b = find(dev, lba);
     if (b)
         touch(b);
-    else if (!(b = install(dev, lba, 1)))
+    else if (!(b = install(dev, lba, !disk_is_fd(dev))))
         return NULL;
     pin(b);
     return b;
@@ -742,7 +758,7 @@ static int bc_read_(u32 dev, u32 lba, u32 n, void *dst)
          * unless the transfer is big */
         int keep = !big(n);
         u32 k = missing_run(dev, lba, n, keep ? run_max : 256);
-        if (kio_probing && dev < DISK_IOS0) {
+        if (kio_probing && (dev < DISK_IOS0 || disk_is_fd(dev))) {
             if (probe_miss(dev, lba, k))
                 return -1;
             /* in a slot: kept as the call would keep it; the call reads
@@ -783,7 +799,7 @@ static int range_held(u32 dev, u32 lba, u32 n)
 static int bc_write_(u32 dev, u32 lba, u32 n, const void *src)
 {
     const u8 *s = src;
-    if (past(n) && maxbcb && !range_held(dev, lba, n)) {
+    if (past(n) && maxbcb && !disk_is_fd(dev) && !range_held(dev, lba, n)) {
         bc_direct += n;
         bc_wrote(dev);
         if (disk_rw(dev, lba, n, (void *)s, 1)) {
@@ -801,7 +817,7 @@ static int bc_write_(u32 dev, u32 lba, u32 n, const void *src)
         }
         return 0;
     }
-    int room = 1, change = big(n) ? 2 : 1;
+    int room = 1, change = disk_is_fd(dev) ? 0 : big(n) ? 2 : 1;    /* no borrowed memory: a diskette is slow */
     for (; n; n--, lba++, s += 512) {
         struct bcb *b = look(dev, lba);
         if (b) {                    /* cached: new contents in place */
@@ -845,6 +861,8 @@ COLD u32 bc_drop(u32 dev)
     u32 lost = 0;
     if (dev < ATA_MAX)
         ata_quiesce();
+    if (disk_is_fd(dev))
+        fdc_quiesce();
     delayed &= ~(1u << dev);
     drain_devs &= ~(1u << dev);
     for (u32 i = 1; i <= nbcb; i++) {
@@ -863,6 +881,106 @@ COLD u32 bc_drop(u32 dev)
             lru_back(b);
     }
     return lost;
+}
+
+/* ---------------------------------------------- the diskettes' write-back
+ * A diskette takes a second for 30 KB. So its changes begin to go out as
+ * soon as an operation is complete (rm_sync in kfs.c), a stretch of at most
+ * a track at a time (fdc.c), and nobody waits but who closes a file, who
+ * commits and who writes more than FD_SHARE allows; others run meanwhile.
+ * A pass goes up the disk once, from the first data sector on, and then to
+ * the tables: a file's data come before the entries that name them. While
+ * a program still writes to a file the tables wait for up to a second. */
+#define FD_RUN 36                   /* a track */
+#define FD_SHARE 4                  /* our choice: a quarter of the cache at most */
+#define FD_REST 5                   /* our choice: after so many failures in a row ... */
+#define FD_REST_MS 10000            /* ... it is tried this often */
+static u8 fbuf[FD_RUN * 512] LAZY(fbuf);
+static u32 fflight[FD_RUN], fd_dev, fd_at, fd_row[FDD_MAX], fd_first[FDD_MAX], fd_pass;
+static u8 fd_all;                   /* bit per drive: the tables may go too */
+
+u32 bc_fd_dirty(u32 dev) { return fdirty[dev - DISK_FD0] + (fflight_n && fd_dev == dev ? fflight_n : 0); }
+u32 bc_fd_failures(u32 dev) { return failures[dev]; }
+u32 bc_fd_mark(void) { return maxbcb / FD_SHARE; }
+
+void bc_fd_first(u32 dev, u32 lba) { fd_first[dev - DISK_FD0] = lba; }
+
+void bc_fd_finish(u32 dev)
+{
+    if (bc_fd_dirty(dev)) {
+        fd_all |= (u8)(1u << (dev - DISK_FD0));
+        bc_fd_pump();
+    }
+}
+
+int bc_fd_pump(void)
+{
+    if (fflight_n || !fdc_idle())
+        return fflight_n != 0;
+    u32 dev = fdirty[fd_dev == DISK_FD0 + 1] ? DISK_FD0 + (fd_dev == DISK_FD0 + 1) : DISK_FD0 + (fd_dev != DISK_FD0 + 1);
+    if (!fdirty[dev - DISK_FD0]) {
+        fd_all = 0;
+        fd_at = 0;
+        fd_dev = 0;
+        return 0;
+    }
+    if (resting(dev) ||
+        (fd_row[dev - DISK_FD0] >= FD_REST && vtd_ms_seen() - failed_at[dev] < FD_REST_MS))
+        return 0;
+    if (dev != fd_dev) {
+        fd_at = fd_first[dev - DISK_FD0];
+        fd_pass = vtd_ms();
+    }
+    fd_dev = dev;
+    /* the first dirty sector from fd_at on, else the first of all */
+    u32 on = ~0u, any = ~0u;
+    for (u32 i = 1; i <= nbcb; i++) {
+        struct bcb *b = B(i);
+        if (!b->dirty || b->dev != dev || b->lba == ~0u)
+            continue;
+        if (b->lba < any)
+            any = b->lba;
+        if (b->lba >= fd_at && b->lba < on)
+            on = b->lba;
+    }
+    if (on == ~0u) {                /* from the beginning again */
+        if (!(fd_all >> (dev - DISK_FD0) & 1) && fdirty[dev - DISK_FD0] < bc_fd_mark() / 2 && vtd_ms() - fd_pass < 1000)
+            return 0;
+        fd_pass = vtd_ms();
+    }
+    u32 lba = on != ~0u ? on : any, n = 0;
+    struct bcb *b;
+    while (n < FD_RUN && (b = look(dev, lba + n)) && b->dirty) {
+        memcpy(fbuf + n * 512, b->data, 512);
+        pin(b);
+        mark_clean(b);
+        fflight[n++] = I(b);
+    }
+    fflight_n = n;
+    fd_at = lba + n;
+    if (!n || fdc_start(dev - DISK_FD0, lba, n, fbuf, 1)) {
+        bc_fd_done(1);              /* the BIOS has the controller: that is no failure */
+        fd_at = lba;                /* the data still go before the tables */
+        return 0;
+    }
+    return 1;
+}
+
+/* 0 written, 1 not begun, else it failed */
+void bc_fd_done(int result)
+{
+    for (u32 k = 0; k < fflight_n; k++) {
+        struct bcb *b = B(fflight[k]);
+        if (result)
+            mark_dirty(b);
+        bc_put(b);
+    }
+    if (result < 0) {
+        defer_write(fd_dev);
+        fd_row[fd_dev - DISK_FD0]++;
+    } else if (!result)
+        fd_row[fd_dev - DISK_FD0] = 0;
+    fflight_n = 0;
 }
 
 u32 bc_dirty_count(void) { return ndirty; }
@@ -988,7 +1106,8 @@ static void round_again(void)
  * reached the disk. Only retire a sector the device accepted. */
 static int write_one(struct bcb *b)
 {
-    drain_devs |= 1u << b->dev;
+    if (!disk_is_fd(b->dev))
+        drain_devs |= 1u << b->dev;
     if (disk_rw(b->dev, b->lba, 1, b->data, 1))
         return -1;
     mark_clean(b);
@@ -1011,7 +1130,8 @@ static u32 gather(const u32 *x, u32 n)
 static int write_run(const u32 *x, u32 j)
 {
     struct bcb *f = B(x[0]);
-    drain_devs |= 1u << f->dev;
+    if (!disk_is_fd(f->dev))
+        drain_devs |= 1u << f->dev;
     if (disk_rw(f->dev, f->lba, j, wbuf, 1)) {
         kprintf("bcache: write of %u sectors at %u failed: still dirty\n", j, f->lba);
         return -1;
@@ -1359,11 +1479,11 @@ static int commit_step(u32 *state)
 
 /* A disk that cannot work in the background (USB, a disk of IOS's): a part
  * of the write-back at each step, and the caller lets the others run between
- * two. The state has the disk in bits 20-23, and as they were at the start
+ * two. The state has the disk in bits 20-24, and as they were at the start
  * its failures in bits 16-19 and the rounds in bits 0-15. The end is the
  * drive's own flush. */
 #define PART_MS 10                  /* our choice: a part goes on until so much time has passed */
-_Static_assert(DISK_NONE <= 16, "the disk's four bits");
+_Static_assert(DISK_NONE <= 32, "the disk's five bits");
 
 u32 bc_parts_begin(u32 dev)
 {
@@ -1416,7 +1536,10 @@ static u32 bc_flush_(int dev, int drives)
 {
     ata_quiesce();                  /* a background write ends first: wbuf, and the order of writes */
     u32 asked = dev < 0 ? ~0u : 1u << dev;
-    if (!ndirty)
+    int floppy = dev >= 0 && disk_is_fd((u32)dev);
+    if (floppy)
+        fdc_quiesce();
+    if (floppy ? !fdirty[(u32)dev - DISK_FD0] : !ndirty)
         return drives ? flush_drives(1) & asked : 0;
     round_again();                  /* the list is made again here */
     grow_list();
@@ -1425,7 +1548,7 @@ static u32 bc_flush_(int dev, int drives)
         u32 n = 0;
         while (at < nbcb && (n < cap || !cap)) {
             struct bcb *b = B(++at);
-            if (!b->dirty || (dev >= 0 && b->dev != (u32)dev))
+            if (!b->dirty || (dev >= 0 ? b->dev != (u32)dev : disk_is_fd(b->dev)))
                 continue;
             if (cap)
                 list[n++] = at;
@@ -1436,7 +1559,7 @@ static u32 bc_flush_(int dev, int drives)
     }
     if (dev < 0)
         delayed = 0;
-    else if ((u32)dev < DISK_IOS0 + IOSDISK_MAX)
+    else if ((u32)dev < DISK_NONE)
         delayed &= ~(1u << dev);
     defer_writes(failed);
     return (drives ? failed | flush_drives(1) : failed) & asked;
