@@ -870,6 +870,45 @@ static DWORD PASCAL n_Blt(LPDDHAL_BLTDATA d)
     return hel.surf.Blt(d);
 }
 
+#pragma GCC push_options
+#pragma GCC optimize("O2")
+int native_copies(const struct surface *s, DWORD flags)
+{
+    DWORD need = DDCAPS_BLT;
+    if (flags & ~(DDBLT_WAIT | DDBLT_DONOTWAIT | DDBLT_KEYSRC))
+        return 0;
+    if (flags & DDBLT_KEYSRC) {
+        /* one comparison in the hardware cannot represent a range */
+        if (!(native.caps.dwCKeyCaps & DDCKEYCAPS_SRCBLT) || key_range(&s->desc.ddckCKSrcBlt))
+            return 0;
+        need |= DDCAPS_COLORKEY;
+    }
+    return (hal_caps & need) == need && ddrv == &native && VSURF(Blt, SURFCB32_BLT);
+}
+
+/* the same packet as n_Blt's */
+int native_copy(struct surface *d, const RECT *dr, struct surface *s, const RECT *sr, DWORD flags, HRESULT *hr)
+{
+    LPDDHALSURFCB_BLT f = vsurf.Blt;
+    DDHAL_BLTDATA b;
+    blt_packet(&b, d, dr, s, sr, (flags & ~DDBLT_KEYSRC) | DDBLT_ROP, NULL);
+    b.bltFX.dwROP = SRCCOPY;
+    if (flags & DDBLT_KEYSRC) {
+        b.bltFX.ddckSrcColorkey = s->lcl.ddckCKSrcBlt;
+        b.dwFlags |= DDBLT_KEYSRCOVERRIDE;
+    }
+    b.Blt = f;
+    DWORD handled = f(&b);
+    if ((flags & DDBLT_WAIT) && !(flags & DDBLT_DONOTWAIT))
+        UNTIL_DRAWN(handled, b.ddRVal, f(&b));
+    if (handled != DDHAL_DRIVER_HANDLED)
+        return 0;
+    calls++;
+    *hr = b.ddRVal;
+    return 1;
+}
+#pragma GCC pop_options
+
 static DWORD PASCAL n_Lock(LPDDHAL_LOCKDATA d)
 {
     LPDDHALSURFCB_LOCK f = VSURF(Lock, SURFCB32_LOCK);

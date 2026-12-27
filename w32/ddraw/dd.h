@@ -360,6 +360,10 @@ HRESULT native_list(struct surface *root, struct surface **part, int n, int nonl
 HRESULT native_flip(struct surface *front, struct surface *target, DWORD flags);
 void native_primary(struct surface *s);  /* a driver without heaps learns of the primary */
 void native_vidmem(DWORD caps, DWORD *total, DWORD *freeb); /* adds what the driver manages itself */
+/* A plain or source keyed copy of the same size inside video memory:
+ * whether the driver's Blt takes it, and the call. 0: it did not after all. */
+int native_copies(const struct surface *s, DWORD flags);
+int native_copy(struct surface *d, const RECT *dr, struct surface *s, const RECT *sr, DWORD flags, HRESULT *hr);
 HRESULT native_place(struct surface *s);  /* S_FALSE leaves placement to the runtime */
 int native_dx7(void);                   /* the driver has DirectX 7's callbacks */
 void native_color_key(struct surface *s, DWORD flags, const DDCOLORKEY *key);    /* a new key, to the driver */
@@ -520,7 +524,14 @@ static inline void *user32_entry(const char *name)
 
 /* Direct3D (main.c): D3DIM.DLL, loaded on first use; NULL without it */
 const struct w98rw_d3dhooks *d3d_hooks(void);
-void d3d_sync(struct surface *s);       /* send the draws that wait and use s, NULL: all */
+extern const struct w98rw_d3dhooks *dd_d3d;
+/* Draw calls that Direct3D holds back go to the driver before s changes
+ * or is read; NULL: all of them */
+static inline void d3d_sync(struct surface *s)
+{
+    if (dd_d3d)
+        dd_d3d->surface_use(s ? &s->lcl : NULL);
+}
 int d3d_iid(REFIID riid);               /* 1: a Direct3D interface of DirectDraw, 2: of a surface */
 extern struct w98rw_ddchanges dd_changes;               /* W98RW_DDSurfaceChanges */
 #define CHANGED() (dd_changes.textures += !dd_changes.ours, dd_changes.all++)
@@ -552,6 +563,25 @@ static inline struct bsurf bits_of(const struct surface *s)
 
 /* DDHAL packets have RECTL where programs give RECT */
 static inline RECTL rectl(const RECT *r) { return (RECTL){ r->left, r->top, r->right, r->bottom }; }
+
+/* a driver's Blt packet; s, sr and fx may be NULL */
+static inline void blt_packet(DDHAL_BLTDATA *b, struct surface *d, const RECT *dr, struct surface *s, const RECT *sr,
+                              DWORD flags, const DDBLTFX *fx)
+{
+    b->lpDD = &dd_gbl;
+    b->lpDDDestSurface = &d->lcl;
+    b->rDest = b->rOrigDest = rectl(dr);
+    b->lpDDSrcSurface = s ? &s->lcl : NULL;
+    b->rSrc = b->rOrigSrc = s ? rectl(sr) : (RECTL){ 0, 0, 0, 0 };
+    b->dwFlags = flags;
+    b->dwROPFlags = 0;
+    b->bltFX = fx ? *fx : (DDBLTFX){ 0 };
+    b->ddRVal = DD_OK;
+    b->Blt = NULL;
+    b->IsClipped = FALSE;
+    b->dwRectCnt = 0;
+    b->prDestRects = NULL;
+}
 
 /* the first character of an environment variable, 0 if it is not set or longer than a switch is */
 static inline char env_switch(const char *name)
