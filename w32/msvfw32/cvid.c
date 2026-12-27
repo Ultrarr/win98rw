@@ -15,6 +15,7 @@
  * in place in the pixel. Video stored with 8 bits per pixel (palettized
  * Cinepak) keeps palette indices in the luma values.
  * SPDX-License-Identifier: GPL-2.0-or-later */
+#include <stddef.h>
 #include "msvfw.h"
 
 #define MAX_STRIPS 32
@@ -25,25 +26,30 @@
  *    8    2 words (dword 0, 1)    4 dwords, a row each (the dither differs)
  *   16    2 dwords                4 dwords: pixel 0, 1, 2, 3 twice
  *   24    2 x (4 + 2 bytes)       4 dwords: a pixel each
- *   32    4 dwords                4 dwords: a pixel each */
+ *   32    4 dwords                4 dwords: a pixel each
+ * An entry takes ENTRY_DWORDS: where two are enough the CPU finds it by its
+ * number without a shift. */
 enum { V4, V1 };
+#define ENTRY_DWORDS(bpp, book) ((book) == V4 && (bpp) <= 16 ? 2u : 4u)
 struct strip {
-    u8 raw[2][256][6];          /* by book: Y0 Y1 Y2 Y3 U V */
-    u32 cv[2][256][4] __attribute__((aligned(8)));
+    u32 raw[2][256 * 4];        /* by book: the bytes Y0 Y1 Y2 Y3 U V, as far from each other as in cv */
+    u32 cv[2][256 * 4] __attribute__((aligned(8)));
 };
+_Static_assert(offsetof(struct strip, cv) - offsetof(struct strip, raw) == sizeof(((struct strip *)0)->raw), "CV");
 /* the sums Y + 2V and so on go from -256 to 509 */
 #define SUM_LOW 256
 #define SUMS 768
 struct cvid {
     struct strip *s[MAX_STRIPS];
+    int bpp;                    /* the output's when raw was laid out */
     u32 part[3][SUMS];          /* what R, G, B give the pixel, to add up (8 bits: the
                                  * four places in the dither a byte each; 16 bits: the pixel twice) */
 #ifdef __MMX__
     __m64 v_r[256], u_g[256], v_g[256], u_b[256];   /* by U or V: what it adds to R, G, B, four times */
-    __m64 r_up, g_mask, g_up;   /* 16 bits: where red and green go */
+    __m64 rg_mask, rg_down;     /* 16 bits: what of red and green is kept, and 1 to shift them for 5-5-5 */
 #else
     const u32 *v_r[256], *u_g[256], *u_b[256];      /* by U or V: where in part[] luma 0 is */
-    int v_g[256];                                   /* and V's share for G */
+    int v_g[256];                                   /* and V's share for G, in bytes */
 #endif
 };
 
@@ -105,15 +111,14 @@ static void make_tables(struct cinst *ci)
         st->u_g[i] = _mm_set1_pi16((short)-(c / 2));
         st->v_g[i] = _mm_set1_pi16((short)-c);
     }
-    st->r_up = _mm_cvtsi32_si64(o->r565 ? 8 : 7);
-    st->g_mask = _mm_set1_pi16(o->r565 ? 0xFC : 0xF8);
-    st->g_up = _mm_cvtsi32_si64(o->r565 ? 3 : 2);
+    st->rg_mask = _mm_set_pi32(o->r565 ? (int)0xFCFCFCFC : (int)0xF8F8F8F8, (int)0xF8F8F8F8);
+    st->rg_down = _mm_cvtsi32_si64(!o->r565);
 #else
     for (int i = 0; i < 256; i++) {
         int c = (s8)i;
         st->v_r[i] = st->part[0] + SUM_LOW + c * 2;
         st->u_g[i] = st->part[1] + SUM_LOW - c / 2;
-        st->v_g[i] = -c;
+        st->v_g[i] = -c * 4;
         st->u_b[i] = st->part[2] + SUM_LOW + c * 2;
     }
 #endif
@@ -143,31 +148,45 @@ static inline __attribute__((always_inline)) void entry(int bpp, int book, u32 a
     }
 }
 
+/* what a loop over a book keeps in registers */
+struct consts {
+#ifdef __MMX__
+    __m64 zero, rg_mask, rg_down, top5;
+#endif
+};
+static inline __attribute__((always_inline)) struct consts consts_of(int bpp, const struct cvid *st)
+{
+#ifdef __MMX__
+    if (bpp > 8)
+        return (struct consts){ _mm_setzero_si64(), st->rg_mask, st->rg_down, _mm_set1_pi8((char)0xF8) };
+#endif
+    return (struct consts){ };
+}
+
 /* the raw entry e of a book as the dwords cv */
-static inline __attribute__((always_inline)) void convert_yuv(int bpp, const struct cvid *st, int book, const u8 *e, u32 *cv)
+static inline __attribute__((always_inline)) void convert_yuv(int bpp, const struct cvid *st, const struct consts *k, int book, const u8 *e, u32 *cv)
 {
 #ifdef __MMX__
     if (bpp > 8) {
-        const __m64 zero = _mm_setzero_si64();
+        const __m64 zero = k->zero;
         __m64 *to = (__m64 *)cv;
         __m64 y = _mm_unpacklo_pi8(_mm_cvtsi32_si64((int)get32(e)), zero);
         __m64 r = _mm_add_pi16(y, st->v_r[e[5]]);
         __m64 g = _mm_add_pi16(_mm_add_pi16(y, st->u_g[e[4]]), st->v_g[e[5]]);
         __m64 b = _mm_add_pi16(y, st->u_b[e[4]]);
-        r = _mm_packs_pu16(r, r);               /* clipped to 0..255 */
-        g = _mm_packs_pu16(g, g);
-        b = _mm_packs_pu16(b, b);
         if (bpp == 16) {                        /* each pixel a word */
-            const __m64 top5 = _mm_set1_pi16(0xF8);
-            r = _mm_sll_pi16(_mm_and_si64(_mm_unpacklo_pi8(r, zero), top5), st->r_up);
-            g = _mm_sll_pi16(_mm_and_si64(_mm_unpacklo_pi8(g, zero), st->g_mask), st->g_up);
-            b = _mm_srli_pi16(_mm_unpacklo_pi8(b, zero), 3);
-            b = _mm_or_si64(_mm_or_si64(b, g), r);
+            r = _mm_srl_pi16(_mm_and_si64(_mm_packs_pu16(r, g), k->rg_mask), k->rg_down);   /* clipped to 0..255 */
+            b = _mm_srli_pi16(_mm_and_si64(_mm_packs_pu16(b, b), k->top5), 3);
+            g = _mm_slli_pi16(_mm_unpackhi_pi8(r, zero), 3);
+            b = _mm_or_si64(_mm_unpacklo_pi8(b, r), g);
             to[0] = book == V4 ? b : _mm_unpacklo_pi16(b, b);
             if (book == V1)
                 to[1] = _mm_unpackhi_pi16(b, b);
             return;
         }
+        r = _mm_packs_pu16(r, r);
+        g = _mm_packs_pu16(g, g);
+        b = _mm_packs_pu16(b, b);
         b = _mm_unpacklo_pi8(b, g);             /* each pixel a dword */
         r = _mm_unpacklo_pi8(r, zero);
         y = _mm_unpacklo_pi16(b, r);
@@ -186,9 +205,17 @@ static inline __attribute__((always_inline)) void convert_yuv(int bpp, const str
     const int u = (s8)e[4], v = (s8)e[5];       /* 8 bits */
     const u32 *r = st->part[0] + SUM_LOW + v * 2, *g = st->part[1] + SUM_LOW - u / 2 - v, *b = st->part[2] + SUM_LOW + u * 2;
 #else
-    const u32 *r = st->v_r[e[5]], *g = st->u_g[e[4]] + st->v_g[e[5]], *b = st->u_b[e[4]];
+    const u32 *r = st->v_r[e[5]], *g = (const u32 *)((const u8 *)st->u_g[e[4]] + st->v_g[e[5]]), *b = st->u_b[e[4]];
 #endif
+#ifdef __MMX__
 #define PIXEL(k) (r[e[k]] + g[e[k]] + b[e[k]])
+#else
+/* gcc shifts the number and adds it to each pointer */
+#define PIXEL(k) ({ u32 at_, v_; \
+        __asm__("xorl %0, %0\n\tmovb %2, %b0\n\tmovl (%3,%0,4), %1\n\taddl (%4,%0,4), %1\n\taddl (%5,%0,4), %1" \
+                : "=&q"(at_), "=&r"(v_) : "m"(e[k]), "r"(r), "r"(g), "r"(b), "m"(st->part) : "cc"); \
+        v_; })
+#endif
     if (bpp == 16 && book == V4) {              /* a word of each, one by one: registers are few */
         typedef u16 at16 __attribute__((may_alias));
         ((at16 *)cv)[0] = (u16)PIXEL(0);
@@ -218,19 +245,33 @@ static void convert(const struct cinst *ci, int book, const u8 *e, u32 *cv)
 {
     if (ci->in.biBitCount == 8)
         convert_index(&ci->o, book, e, cv);
-    else
-        convert_yuv(ci->o.bpp, (const struct cvid *)ci->state, book, e, cv);
+    else {
+        const struct consts k = consts_of(ci->o.bpp, (const struct cvid *)ci->state);
+        convert_yuv(ci->o.bpp, (const struct cvid *)ci->state, &k, book, e, cv);
+    }
 }
 
 static void started(struct cinst *ci)
 {
     struct cvid *st = (struct cvid *)ci->state;
+    const int now = ci->o.bpp;
     make_tables(ci);
-    for (int i = 0; i < MAX_STRIPS; i++)
-        if (st->s[i])
-            for (int b = 0; b < 2; b++)
-                for (int n = 0; n < 256; n++)
-                    convert(ci, b, st->s[i]->raw[b][n], st->s[i]->cv[b][n]);
+    for (int i = 0; i < MAX_STRIPS; i++) {
+        struct strip *s = st->s[i];
+        if (!s)
+            continue;
+        const unsigned was = ENTRY_DWORDS(st->bpp, V4), is = ENTRY_DWORDS(now, V4);
+        for (unsigned k = 0; k < 256 && was != is; k++) {
+            const unsigned n = is < was ? k : 255 - k;
+            u32 y = s->raw[V4][n * was], uv = s->raw[V4][n * was + 1];
+            s->raw[V4][n * is] = y;
+            s->raw[V4][n * is + 1] = uv;
+        }
+        for (int b = 0; b < 2; b++)
+            for (unsigned n = 0; n < 256; n++)
+                convert(ci, b, (const u8 *)(s->raw[b] + n * ENTRY_DWORDS(now, b)), s->cv[b] + n * ENTRY_DWORDS(now, b));
+    }
+    st->bpp = now;
 #ifdef __MMX__
     _mm_empty();
 #endif
@@ -243,28 +284,68 @@ static void cleanup(struct cinst *ci)
         mem_free(st->s[i]);
 }
 
+#ifndef __MMX__
+/* An entry with chroma at d goes to e as it is and to where cv is behind e
+ * as four dwords, or for the V4 book at 16 bits four words. It wants all
+ * seven registers, which gcc shares out badly. */
+#define QUICK_ENTRY (n == 6 && (depth == 16 || depth == 32 || (depth == 24 && book == V1)))
+static inline __attribute__((always_inline)) void new_entry(int depth, int book, const struct cvid *st, const u8 *d, u32 *e)
+{
+    const u32 *r, *g, *b;
+    u32 y, v;
+#define PUT(k, size, to) "xorl %[y], %[y]\n\tmovb " k "(%[d]), %b[y]\n\tmovl (%[r],%[y],4), %[v]\n\t" \
+        "addl (%[g],%[y],4), %[v]\n\taddl (%[b],%[y],4), %[v]\n\tmov" size "[v], " to "+%c[cv](%[e])\n\t"
+#define ENTRY(p0, p1, p2, p3) \
+        "movl %[st], %[b]\n\tmovl (%[d]), %[y]\n\tmovl %[y], (%[e])\n\txorl %[y], %[y]\n\txorl %[v], %[v]\n\t" \
+        "movb 4(%[d]), %b[y]\n\tmovb 5(%[d]), %b[v]\n\tmovb %b[y], 4(%[e])\n\tmovb %b[v], 5(%[e])\n\t" \
+        "movl %c[v_r](%[b],%[v],4), %[r]\n\tmovl %c[u_g](%[b],%[y],4), %[g]\n\taddl %c[v_g](%[b],%[v],4), %[g]\n\t" \
+        "movl %c[u_b](%[b],%[y],4), %[b]\n\t" p0 p1 p2 p3
+#define OPERANDS : [r] "=&r"(r), [g] "=&r"(g), [b] "=&r"(b), [y] "=&q"(y), [v] "=&q"(v) \
+        : [d] "r"(d), [e] "r"(e), [st] "m"(st), [cv] "i"(sizeof(((struct strip *)0)->raw)), [v_r] "i"(offsetof(struct cvid, v_r)), \
+          [u_g] "i"(offsetof(struct cvid, u_g)), [v_g] "i"(offsetof(struct cvid, v_g)), [u_b] "i"(offsetof(struct cvid, u_b)) \
+        : "cc", "memory"
+    if (depth == 16 && book == V4)
+        __asm__ volatile(ENTRY(PUT("0", "w %w", "0"), PUT("1", "w %w", "2"), PUT("2", "w %w", "4"), PUT("3", "w %w", "6")) OPERANDS);
+    else
+        __asm__ volatile(ENTRY(PUT("0", "l %", "0"), PUT("1", "l %", "4"), PUT("2", "l %", "8"), PUT("3", "l %", "12")) OPERANDS);
+#undef PUT
+#undef ENTRY
+#undef OPERANDS
+}
+#else
+#define QUICK_ENTRY 0
+static inline void new_entry(int depth, int book, const struct cvid *st, const u8 *d, u32 *e) { }
+#endif
+
 /* the entries of a codebook chunk; depth: the output's if the video is not
  * palettized, or 0 */
-static inline __attribute__((always_inline)) void entries(int depth, struct cinst *ci, struct strip *s, int book, int id,
+static inline __attribute__((always_inline)) void entries(int depth, struct cinst *ci, struct strip *s, int book, int id, const int n,
                                                           const u8 *d, const u8 *end)
-{
-    const int n = id & 4 ? 4 : 6;               /* luma only, or with chroma */
+{                                               /* n: 4, luma only, or 6 with chroma */
+    const struct consts k = consts_of(depth, (const struct cvid *)ci->state);
     struct flags f = { d, end, NO_FLAGS };
     int count = 256;
     if (!(id & 1))                              /* all of them, as far as the data goes */
         count = imin(count, (end - d) / n);
-    u8 *e = s->raw[book][0];
-    u32 *cv = s->cv[book][0];
+    u32 *e = s->raw[book];                      /* cv is as far behind it for every entry */
+#define CV(e) ((u32 *)((u8 *)(e) + sizeof s->raw))
+    const unsigned next = ENTRY_DWORDS(depth ? depth : ci->o.bpp, book);
 #define NEW_ENTRY() do { \
-        put32(e, get32(f.d)); \
-        *(u16 *)(e + 4) = n == 6 ? *(const u16 *)(f.d + 4) : 0; \
+        if (QUICK_ENTRY) { \
+            new_entry(depth, book, (const struct cvid *)ci->state, f.d, e); \
+            f.d += n; \
+            break; \
+        } \
+        e[0] = get32(f.d); \
+        ((u8 *)e)[4] = n == 6 ? f.d[4] : 0; \
+        ((u8 *)e)[5] = n == 6 ? f.d[5] : 0; \
         f.d += n; \
         if (depth) \
-            convert_yuv(depth, (const struct cvid *)ci->state, book, e, cv); \
+            convert_yuv(depth, (const struct cvid *)ci->state, &k, book, (const u8 *)e, CV(e)); \
         else \
-            convert(ci, book, e, cv); } while (0)
+            convert(ci, book, (const u8 *)e, CV(e)); } while (0)
     if (id & 1)                                 /* partial update: a bit per entry */
-        for (; count > 0; count--, e += 6, cv += 4) {
+        for (; count > 0; count--, e += next) {
             int new = flag(&f, 1);
             if (!new)
                 continue;
@@ -273,15 +354,17 @@ static inline __attribute__((always_inline)) void entries(int depth, struct cins
             NEW_ENTRY();
         }
     else
-        for (; count > 0; count--, e += 6, cv += 4)
+        for (; count > 0; count--, e += next)
             NEW_ENTRY();
 #undef NEW_ENTRY
+#undef CV
 }
 
 static void codebook(struct cinst *ci, struct strip *s, int id, const u8 *d, const u8 *end)
 {
     int book = id & 2 ? V1 : V4;
-#define ENTRIES(bpp) (book == V1 ? entries(bpp, ci, s, V1, id & 5, d, end) : entries(bpp, ci, s, V4, id & 5, d, end))
+#define ENTRIES(bpp) (id & 4 ? entries(bpp, ci, s, book, id, 4, d, end) : \
+                      book == V1 ? entries(bpp, ci, s, V1, id, 6, d, end) : entries(bpp, ci, s, V4, id, 6, d, end))
     switch (ci->in.biBitCount == 8 ? 0 : ci->o.bpp) {
     case 8: ENTRIES(8); break;
     case 16: ENTRIES(16); break;
@@ -383,33 +466,125 @@ static inline __attribute__((always_inline)) void half_v4(int bpp, u8 *p, int st
 #endif
 }
 
-/* the 4x4 block at p: one entry of the V1 book, or four of the V4 book */
-static inline __attribute__((always_inline)) void block_v1(int bpp, u8 *p, int step, const u32 *e)
+/* p goes on as it is: gcc makes a pointer for each row of it otherwise */
+#define ONE_POINTER(p) __asm__("" : "+r"(p))
+
+/* the 4x4 block at p: one entry of the V1 book, or four of the V4 book.
+ * Returns p + 2 * step: one pointer goes down and back, registers are few. */
+static inline __attribute__((always_inline)) u8 *block_v1(int bpp, u8 *p, int step, const struct strip *s, const u8 *d)
 {
+    const u32 *e = s->cv[V1] + d[0] * ENTRY_DWORDS(bpp, V1);
     half_v1(bpp, p, step, e);
-    half_v1(bpp, p + 2 * step, step, e + 2);
+    p += 2 * step;
+    ONE_POINTER(p);
+    half_v1(bpp, p, step, e + 2);
+    return p;
 }
-static inline __attribute__((always_inline)) void block_v4(int bpp, u8 *p, int step, const u32 (*cv)[4], const u8 *d)
+static inline __attribute__((always_inline)) u8 *block_v4(int bpp, u8 *p, int step, const struct strip *s, const u8 *d)
 {
-    half_v4(bpp, p, step, cv[d[0]], cv[d[1]]);
-    half_v4(bpp, p + 2 * step, step, cv[d[2]], cv[d[3]]);
+#define AT(k) (s->cv[V4] + d[k] * ENTRY_DWORDS(bpp, V4))
+    half_v4(bpp, p, step, AT(0), AT(1));
+    p += 2 * step;
+    ONE_POINTER(p);
+    half_v4(bpp, p, step, AT(2), AT(3));
+#undef AT
+    return p;
 }
 
 /* Whole blocks side by side with all of their data there; made for each depth
- * and for frames that can skip blocks (inter). */
+ * and for frames that can skip blocks (inter). The flag comes out of the top
+ * of bits: if nothing is left then, it was the 1 below the last one. */
+#define NEXT_FLAG(refill, is_0) \
+    __asm__ goto("addl %0, %0\n\tjz %l[" #refill "]\n\tjnc %l[" #is_0 "]" : "+r"(bits) : : "cc" : refill, is_0)
+#define REFILL(is_0) do { \
+        u32 b_ = be32(d); \
+        d += 4; \
+        bits = b_ << 1 | 1; \
+        if (!(b_ >> 31)) \
+            goto is_0; } while (0)
+#ifndef __MMX__
+/* The same for 16 bits and a CPU without MMX: seven registers are just
+ * enough, and what gcc keeps on the stack is needed at every block. */
+static inline __attribute__((always_inline)) void row16_asm(int inter, const struct strip *s, struct flags *fl, u8 *p, int step, int n)
+{
+    const u8 *d = fl->d, *end = p + n * 8;
+    const int back = 8 - 2 * step;
+    u32 bits = fl->bits, a, v;
+#define ENTRY_NO(k) "xorl %[a], %[a]\n\tmovb " k "(%[d]), %b[a]\n\t"
+#define QUARTER(k, to) ENTRY_NO(k) "movl (%[b],%[a],8), %[v]\n\tmovl 4(%[b],%[a],8), %[a]\n\t" \
+        "movl %[v], " to "(%[p])\n\tmovl %[a], " to "(%[p],%[step])\n\t"
+#define TWICE(from, to) "movl " from "+%c[v1](%[b],%[a],8), %[v]\n\t" \
+        "movl %[v], " to "(%[p])\n\tmovl %[v], " to "(%[p],%[step])\n\t"
+#define HALF_DOWN "leal (%[p],%[step],2), %[p]\n\t"
+#define FLAG(refill, is_0) "addl %[bits], %[bits]\n\tjz " refill "\n\tjnc " is_0 "\n"
+#define NEW_FLAGS "movl (%[d]), %[bits]\n\taddl $4, %[d]\n\tbswap %[bits]\n\tstc\n\tadcl %[bits], %[bits]\n\t"
+#define NEXT(first) "cmpl %[end], %[p]\n\tjne " first "b\n\tjmp 9f\n"
+#define BLOCKS(first) \
+        "2:\t" FLAG("6f", "3f") \
+        "7:\t" QUARTER("0", "0") QUARTER("1", "4") HALF_DOWN QUARTER("2", "0") QUARTER("3", "4") \
+        "addl $4, %[d]\n\taddl %[back], %[p]\n\t" NEXT(first) \
+        "3:\t" ENTRY_NO("0") "addl %[a], %[a]\n\t" TWICE("0", "0") TWICE("4", "4") HALF_DOWN TWICE("8", "0") TWICE("12", "4") \
+        "incl %[d]\n\taddl %[back], %[p]\n\t" NEXT(first) \
+        "6:\t" NEW_FLAGS "jc 7b\n\tjmp 3b\n"
+#define OPERANDS : [p] "+&r"(p), [d] "+&r"(d), [bits] "+&r"(bits), [a] "=&q"(a), [v] "=&r"(v) \
+        : [b] "r"(s->cv[V4]), [step] "r"(step), [end] "m"(end), [back] "m"(back), [v1] "i"(sizeof s->cv[V4]) : "cc", "memory"
+    if (inter)
+        __asm__ volatile("1:\t" FLAG("5f", "4f") BLOCKS("1")
+                "5:\t" NEW_FLAGS "jc 2b\n"
+                "4:\taddl $8, %[p]\n\t" NEXT("1") "9:" OPERANDS);
+    else
+        __asm__ volatile(BLOCKS("2") "9:" OPERANDS);
+    fl->d = d;
+    fl->bits = bits;
+#undef ENTRY_NO
+#undef QUARTER
+#undef TWICE
+#undef HALF_DOWN
+#undef FLAG
+#undef NEW_FLAGS
+#undef NEXT
+#undef BLOCKS
+#undef OPERANDS
+}
+#endif
+
 static inline __attribute__((always_inline)) void row(int bpp, int inter, const struct strip *s, struct flags *fl, u8 *p, int step, int n)
 {
-    struct flags f = *fl;
-    for (const u8 *end = p + n * (bpp / 2); p != end; p += bpp / 2) {
-        if (inter && !flag(&f, 0))              /* skipped: the old pixels stay */
-            continue;
-        if (flag(&f, 0)) {
-            block_v4(bpp, p, step, s->cv[V4], f.d);
-            f.d += 4;
-        } else
-            block_v1(bpp, p, step, s->cv[V1][*f.d++]);
+#ifndef __MMX__
+    if (bpp == 16) {
+        row16_asm(inter, s, fl, p, step, n);
+        return;
     }
-    *fl = f;
+#endif
+    const u8 *d = fl->d, *const end = p + n * (bpp / 2);
+    const int back = bpp / 2 - 2 * step;        /* from half way down a block to the next one */
+    u32 bits = fl->bits;
+    do {
+        if (inter) {
+            NEXT_FLAG(more_coded, skipped);
+            goto coded;
+more_coded:
+            REFILL(skipped);
+        }
+coded:
+        NEXT_FLAG(more_v4, v1);
+        goto v4;
+more_v4:
+        REFILL(v1);
+v4:
+        p = block_v4(bpp, p, step, s, d) + back;
+        d += 4;
+        continue;
+v1:
+        p = block_v1(bpp, p, step, s, d) + back;
+        d++;
+        continue;
+skipped:                                        /* the old pixels stay */
+        p += bpp / 2;
+        ONE_POINTER(p);
+    } while (p != end);
+    fl->d = d;
+    fl->bits = bits;
 }
 #define ROW(bpp) \
     static void row##bpp(const struct strip *s, struct flags *f, u8 *p, int step, int n) { row(bpp, 0, s, f, p, step, n); } \
@@ -434,9 +609,9 @@ static int careful(const struct vout *o, const struct strip *s, int id, struct f
             return 0;
         u8 tmp[4 * 4 * 4];
         if (v4)
-            block_v4(o->bpp, tmp, 4 * px, s->cv[V4], f->d);
+            block_v4(o->bpp, tmp, 4 * px, s, f->d);
         else
-            block_v1(o->bpp, tmp, 4 * px, s->cv[V1][*f->d]);
+            block_v1(o->bpp, tmp, 4 * px, s, f->d);
         f->d += v4 ? 4 : 1;
         for (int r = 0; r < 4 && y + r < o->h; r++)
             memcpy(vrow(o, bits, y) + r * step + x * px, tmp + r * 4 * px, (unsigned)(imin(o->w - x, 4) * px));
