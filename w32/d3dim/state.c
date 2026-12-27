@@ -336,11 +336,26 @@ void dev_set_lightstate(struct device *d, DWORD s, DWORD v)
 
 /* -------------------------------------------- viewports and lights */
 
+RECT viewport_drawn(const struct device *d)
+{
+    DWORD w = d->rt->lpGbl->wWidth, h = d->rt->lpGbl->wHeight;
+    RECT r;
+    r.left = (LONG)(d->vp.dwX < w ? d->vp.dwX : w);
+    r.top = (LONG)(d->vp.dwY < h ? d->vp.dwY : h);
+    r.right = (LONG)(d->vp.dwWidth < w - (DWORD)r.left ? (DWORD)r.left + d->vp.dwWidth : w);
+    r.bottom = (LONG)(d->vp.dwHeight < h - (DWORD)r.top ? (DWORD)r.top + d->vp.dwHeight : h);
+    return r;
+}
+
 void dev_set_viewport7(struct device *d, const D3DVIEWPORT7 *vp)
 {
     d->vp = *vp;
     d->dirty |= DIRTY_VP;
     D3DHAL_DP2VIEWPORTINFO vi = { vp->dwX, vp->dwY, vp->dwWidth, vp->dwHeight };
+    if (d->drv->display && viewport_over(d)) {      /* the software rasterizer looks itself */
+        RECT r = viewport_drawn(d);
+        vi = (D3DHAL_DP2VIEWPORTINFO){ (DWORD)r.left, (DWORD)r.top, (DWORD)(r.right - r.left), (DWORD)(r.bottom - r.top) };
+    }
     pipe_cmd(d, D3DDP2OP_VIEWPORTINFO, 1, &vi, sizeof vi);
     D3DHAL_DP2ZRANGE zr = { vp->dvMinZ, vp->dvMaxZ };
     if (!d->drv->native || zr.dvMinZ != d->zrange[0] || zr.dvMaxZ != d->zrange[1])
@@ -583,14 +598,19 @@ HRESULT WINAPI d7_SetViewport(IDirect3DDevice7 *This, D3DVIEWPORT7 *vp)
     struct device *d = DEV(This);
     if (!vp)
         return DDERR_INVALIDPARAMS;
-    if (vp->dwX + vp->dwWidth > d->rt->lpGbl->wWidth || vp->dwY + vp->dwHeight > d->rt->lpGbl->wHeight)
+    DWORD w = d->rt->lpGbl->wWidth, h = d->rt->lpGbl->wHeight;
+    if (vp->dwX > w || vp->dwWidth > w - vp->dwX || vp->dwY > h || vp->dwHeight > h - vp->dwY)
         return DDERR_INVALIDPARAMS;
+    /* a range without a depth gets a thin one, as on SE (DDRULES, targets) */
+    D3DVIEWPORT7 v = *vp;
+    if (v.dvMaxZ <= v.dvMinZ)
+        v.dvMaxZ = v.dvMinZ + 0.001f;
     if (d->recording) {
-        d->recording->vp = *vp;
+        d->recording->vp = v;
         d->recording->has_vp = 1;
         return D3D_OK;
     }
-    dev_set_viewport7(d, vp);
+    dev_set_viewport7(d, &v);
     return D3D_OK;
 }
 
@@ -636,8 +656,12 @@ HRESULT WINAPI d7_SetLight(IDirect3DDevice7 *This, DWORD i, D3DLIGHT7 *l)
     struct device *d = DEV(This);
     if (!l || l->dltType < D3DLIGHT_POINT || l->dltType > D3DLIGHT_DIRECTIONAL)
         return DDERR_INVALIDPARAMS;
-    if (l->dltType != D3DLIGHT_DIRECTIONAL && (l->dvRange < 0 || l->dvRange > LIGHT_RANGE_MAX))
+    if (l->dvRange < 0 || l->dvRange > LIGHT_RANGE_MAX)
         return DDERR_INVALIDPARAMS;
+    if (l->dltType == D3DLIGHT_SPOT &&
+        (l->dvAttenuation0 < 0 || l->dvAttenuation1 < 0 || l->dvAttenuation2 < 0 ||
+         l->dvTheta < 0 || l->dvTheta > l->dvPhi || l->dvPhi > 3.1415927f))
+        return DDERR_INVALIDPARAMS;     /* DDRULES, lights */
     if (d->recording) {
         struct blocklight *b = block_light(d->recording, i);
         if (!b)

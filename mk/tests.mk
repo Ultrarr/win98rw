@@ -37,6 +37,8 @@ $(eval $(call probe,DEVPROBE,devprobe/devprobe,,advapi32))
 $(eval $(call probe,VMPROBE,vmprobe/vmprobe,,ddraw))
 # Direct3D through the display driver's HAL (docs/directx/d3d.md).
 $(eval $(call probe,D3DPROBE,d3dprobe/d3dprobe,,ddraw))
+# Answers of DirectDraw and Direct3D to unusual calls (docs/directx/winetest.md).
+$(eval $(call probe,DDRULES,ddrules/ddrules,,ddraw))
 # OpenGL through the display driver's client driver (docs/cleanroom/opengl.md).
 $(eval $(call probe,GLPROBE,glprobe/glprobe,,opengl32))
 # Focus and device windows of DirectDraw (docs/directx/ddraw.md).
