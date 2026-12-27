@@ -17,7 +17,7 @@
 
 int surf_slot_of_ddver(int ver) { return ver == 7 ? SF7 : ver == 4 ? SF4 : SF1; }
 
-struct surface *surf_from(void *iface, int *slot)
+__attribute__((optimize("O2"))) struct surface *surf_from(void *iface, int *slot)
 {
     if (!iface)
         return NULL;
@@ -25,7 +25,7 @@ struct surface *surf_from(void *iface, int *slot)
     static const size_t off[SF_NIF] = {
         offsetof(struct surface, i1), offsetof(struct surface, i2), offsetof(struct surface, i3),
         offsetof(struct surface, i4), offsetof(struct surface, i7) };
-    for (int i = 0; i < SF_NIF; i++)
+    for (int i = SF_NIF - 1; i >= 0; i--)       /* Direct3D 7 calls the most */
         if (vt == surf_vts[i]) {
             if (slot)
                 *slot = i;

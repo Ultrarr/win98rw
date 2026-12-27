@@ -139,6 +139,7 @@ HRESULT WINAPI s_Flip(void *This, void *target_iface, DWORD flags)
         if (!t && !emulated)
             rotate(ring + 1, n - 1, 0);
         TOUCH(f);
+        dd_changes.surfaces++;
         if (dd_fps)
             fps_flipped(f);
         return DD_OK;
@@ -183,6 +184,7 @@ HRESULT WINAPI s_Flip(void *This, void *target_iface, DWORD flags)
         return flip;
     }
     TOUCH(f);
+    dd_changes.surfaces++;              /* the pages changed their memory */
     if (dd_fps)
         fps_flipped(f);
     return DD_OK;

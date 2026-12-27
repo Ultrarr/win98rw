@@ -164,8 +164,8 @@ static int gdi_blt(struct surface *d, const RECT *dr, struct surface *s, const R
 HRESULT WINAPI s_Blt(void *This, RECT *drect, void *src_iface, RECT *srect, DWORD flags, DDBLTFX *fx)
 {
     DD_LOCK();
-    struct surface *d = surf_from(This, NULL);
-    struct surface *s = src_iface ? surf_from(src_iface, NULL) : NULL;
+    struct surface *d = surf_quick(This);
+    struct surface *s = surf_quick(src_iface);
     ALIVE(d);
     if (src_iface && !s)
         return DDERR_INVALIDPARAMS;
@@ -179,7 +179,7 @@ HRESULT WINAPI s_Blt(void *This, RECT *drect, void *src_iface, RECT *srect, DWOR
         return DDERR_INVALIDPARAMS;
     if ((flags & DDBLT_DDFX) && (fx->dwDDFX & (DDBLTFX_ROTATE90 | DDBLTFX_ROTATE180 | DDBLTFX_ROTATE270)))
         return DDERR_NOROTATIONHW;
-    if (surf_is_lost(d) || (s && surf_is_lost(s)))
+    if (surf_lost(d) || (s && surf_lost(s)))
         return DDERR_SURFACELOST;
     if (d->locked || d->dc || (s && (s->locked || s->dc)))
         return DDERR_SURFACEBUSY;

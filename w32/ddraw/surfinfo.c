@@ -189,6 +189,7 @@ HRESULT WINAPI s_SetColorKey(void *This, DWORD flags, DDCOLORKEY *key)
     if (key)
         native_color_key(s, flags, desc_key(&s->desc, k));
     TOUCH(s);                           /* 3D drivers convert keyed textures again */
+    CHANGED();
     return DD_OK;
 }
 

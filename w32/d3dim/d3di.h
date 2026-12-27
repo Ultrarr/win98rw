@@ -57,6 +57,7 @@ extern W98RW_DDSOFTWAREHAL dd_soft_hal;
 extern W98RW_DDSURFACELCL dd_lcl;
 extern W98RW_DDSURFACESTAMP dd_stamp;
 extern struct w98rw_ddchanges *dd_changes;        /* W98RW_DDSurfaceChanges */
+extern DWORD hal_round;                 /* counts what makes a struct found out of date, but for dd_changes (hal.c) */
 extern void (WINAPI *dd_lock)(void), (WINAPI *dd_unlock)(void);
 extern W98RW_DDSURFACEPALETTE dd_palette;
 extern W98RW_DDSURFACELOST dd_lost;
@@ -507,6 +508,7 @@ struct device {
     DDRAWI_DDRAWSURFACE_GBL cmd_gbl;
     int dirty;                          /* DIRTY_* */
     float winfo[2];                     /* the W range the driver has (D3DDP2OP_WINFO) */
+    float winfo_of[4];                  /* the elements of the projection it is from */
     float zrange[2];                    /* the depths last sent */
     D3DMATRIX m_clip;                   /* world * view * projection * viewport fix-up */
     D3DMATRIX m_wv;                     /* world * view */
@@ -566,6 +568,8 @@ struct device {
     DWORD vstart;                       /* the current draw's first vertex there */
     DWORD short_fvf;                    /* the last vertices of pipe_draw_short, or 0 */
     DWORD short_size;
+    int same;                           /* nothing is new since the last pipe_draw_short; */
+    DWORD same_changes;                 /* all_changes then */
     DWORD stages_on;                    /* texture stages in use; ~0: to be counted again (stages_count) */
     int tci_ours;                       /* the driver's TEXCOORDINDEX: 1 ours, 0 the program's, -1 not known */
     DWORD marked;                       /* the batch that hal_mark was last called for */

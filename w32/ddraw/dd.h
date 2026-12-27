@@ -310,6 +310,8 @@ struct surface {
     struct palette *pal;
     struct clipper *clip;
     DWORD uniq;
+    FLATPTR seen_mem;                   /* where the memory was at the last TOUCH */
+    LONG seen_pitch;
     DWORD copy_key, copy_mask;      /* last plain HEL source comparison, zero mask if invalid */
     DWORD priority, lod;
     struct privdata *priv;
@@ -534,12 +536,23 @@ static inline void d3d_sync(struct surface *s)
 }
 int d3d_iid(REFIID riid);               /* 1: a Direct3D interface of DirectDraw, 2: of a surface */
 extern struct w98rw_ddchanges dd_changes;               /* W98RW_DDSurfaceChanges */
-#define CHANGED() (dd_changes.textures += !dd_changes.ours, dd_changes.all++)
-/* a screen, back or depth buffer that is no texture counts in all alone:
- * every frame has some, and the textures are what they were */
+#define CHANGED() (dd_changes.textures += !dd_changes.ours, dd_changes.moved++, dd_changes.surfaces++)
+/* New pixels. A screen, back or depth buffer that is no texture does not
+ * count: every frame has some, and the textures are what they were. */
 #define BUFFERS (DDSCAPS_PRIMARYSURFACE | DDSCAPS_FRONTBUFFER | DDSCAPS_BACKBUFFER | DDSCAPS_FLIP | DDSCAPS_ZBUFFER)
-#define TOUCH(s) ((s)->uniq++, dd_changes.all++, dd_changes.textures += !dd_changes.ours && \
-                  (!((s)->desc.ddsCaps.dwCaps & BUFFERS) || ((s)->desc.ddsCaps.dwCaps & DDSCAPS_TEXTURE)))
+static inline void TOUCH(struct surface *s)
+{
+    s->uniq++;
+    int tex = !(s->desc.ddsCaps.dwCaps & BUFFERS) || (s->desc.ddsCaps.dwCaps & DDSCAPS_TEXTURE);
+    dd_changes.textures += tex && !dd_changes.ours;
+    /* a driver may have moved it, or given it another pitch */
+    if (s->gbl.fpVidMem != s->seen_mem || s->gbl.lPitch != s->seen_pitch) {
+        s->seen_mem = s->gbl.fpVidMem;
+        s->seen_pitch = s->gbl.lPitch;
+        dd_changes.moved += tex;
+        dd_changes.surfaces++;
+    }
+}
 
 /* class factory (main.c) */
 HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void **out);
