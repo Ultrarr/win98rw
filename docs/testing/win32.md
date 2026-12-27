@@ -2918,6 +2918,56 @@ Every date from 14 September 1752 to 31 December 9999 works, and `MCM_SETCURSEL`
 failures left in Wine's `comctl32:monthcal` three are manifests, as on SE, and four an additional
 `WM_NCPAINT` from USER32.
 
+#### The small controls
+
+GUITEST check 302 ([smallctl.c](../../tests/guitest/smallctl.c)) does the same for the progress bar, the up-down control, the
+trackbar and the header, and for `SubtractRect`, `FillRect` and `FrameRect`: 12 groups with return values, the messages and
+WinEvents that the parent and the buddy get, sizes, places and every pixel. All records are the same on SE.
+`make build/SMALLCTL.EXE` builds it alone; it is used like CCTEST. The wanted sums are SE's.
+
+Every one of these controls asks its parent with `WM_NOTIFYFORMAT` when it is made, then with `WM_QUERYUISTATE`. A key
+that it uses sends `WM_CHANGEUISTATE` to the parent.
+
+Progress bar:
+
+- It has `WS_EX_STATICEDGE` from its creation on; the frame is the window's, not drawn by the control.
+- A block is 2/3 as wide as the bar inside is high. The last pixel is never reached.
+- `PBM_STEPIT` past the end starts again from the lower limit and erases. The same range again repaints nothing.
+
+Up-down control:
+
+- `UDS_HORZ` counts as it was at creation, like `UDS_SETBUDDYINT` and `UDS_ARROWKEYS`.
+- Alone it is 16 pixels wide without its border. Beside a buddy it is 15, loses its border and takes
+  the place from the buddy; it overlaps one that has both `WS_BORDER` and `WS_EX_CLIENTEDGE` by 2.
+- The class of the buddy decides: an `Edit` gets text, a `ListBox` is asked for its selection, and only these two get the focus.
+- `UDM_SETPOS` gives back the position that was stored last, `UDM_GETPOS` reads the buddy and reports an error for what is no number.
+- `UDM_SETBUDDY` with no window and `UDS_AUTOBUDDY` takes the window before it.
+
+Trackbar:
+
+- The thumb is 21 pixels long, 23 with `TBS_ENABLESELRANGE`, and shorter in a control too small for it. It is dithered while it is dragged or disabled.
+- The thumb moves on the screen when the user or a message with a redraw moves it, or the size changes; other messages only store the numbers.
+- `TBM_CLEARSEL` leaves -1 as both ends, `TBM_SETTICFREQ` removes the ticks set by hand.
+- `TBS_TOOLTIPS` sends no `NM_TOOLTIPSCREATED`.
+
+Header:
+
+- `HDM_LAYOUT` gives the height of the font and 4, whatever border the control has.
+- A divider is caught up to 8 pixels away, at most a quarter of the item. Behind an item without a width it is `HHT_ONDIVOPEN`.
+- `WM_SETFONT` and `HDM_SETIMAGELIST` do not repaint. A new width is drawn before `HDN_ITEMCHANGED`.
+
+GDI and USER32: `SubtractRect` gives an empty rectangle of zeros when nothing is left. `FillRect` with a handle that is no brush fills
+with the brush of the DC, `FrameRect` then draws nothing and returns 0. The numbers of system colours that stand for a brush end with `COLOR_GRADIENTINACTIVECAPTION`.
+
+Not copied:
+
+- `HDS_FILTERBAR` is not there; SE's header is then a second row higher.
+- An up-down control with `UDS_AUTOBUDDY` and an alignment gets back the style it was created with, so on SE one that was
+  shown meanwhile is hidden and shown again.
+- What SE does with a brush that was deleted depends on what its memory holds by then.
+
+DDE is no worse than SE: Wine's `user32:dde` has 28 failures here and [129 there](../directx/winetest.md#the-system-dlls).
+
 ### System parameters
 
 GUITEST check 267 ([params.c](../../tests/guitest/params.c)) asks `SystemParametersInfo` and `GetSystemMetrics`, changes every setting,
