@@ -17,6 +17,62 @@ typedef void (WINAPI *halbusy_fn)(DWORD);
  * the driver's HAL or (W98RW_DDHAL=0) by the HEL */
 static void t_vram_speed(IDirectDrawSurface *a, IDirectDrawSurface *b, int bytes, int hal);
 
+/* Programs read their pictures from the disk straight into a locked
+ * surface (Worms Armageddon the 640x157 city behind the land) and save
+ * them straight from one. Video memory is mapped where the
+ * kernel's own memory is. */
+static BYTE file_byte(DWORD i)
+{
+    return (BYTE)(1 + (i * 7 + i / 640 * 13) % 250);
+}
+
+static void t_file_vram(IDirectDraw *dd)
+{
+    enum { SIZE = 640 * 157, SKIP = 5 };
+    static const char name[] = "VRAMFILE.TMP";
+    static BYTE mem[SIZE + SKIP];
+    DWORD n, bad = 0;
+    IDirectDrawSurface *s = mk_surface(dd, 640, 157, 0, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY);
+    LONG pitch;
+    BYTE *p = lock(s, &pitch);
+    CHECK(pitch >= 640, "pitch %d", (int)pitch);
+    for (DWORD i = 0; i < SIZE + SKIP; i++)
+        mem[i] = file_byte(i);
+    HANDLE f = CreateFileA(name, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    CHECK(f != INVALID_HANDLE_VALUE, "create %s: %u", name, (unsigned)GetLastError());
+    CHECK(WriteFile(f, mem, sizeof mem, &n, NULL) && n == sizeof mem, "write from memory");
+
+    memset(p, 0, SIZE);
+    SetFilePointer(f, SKIP, NULL, FILE_BEGIN);
+    n = 1;
+    BOOL ok = ReadFile(f, p, SIZE, &n, NULL);
+    CHECK(ok && n == SIZE, "ReadFile into video memory: %d, %u bytes, error %u", ok, (unsigned)n, (unsigned)GetLastError());
+    for (DWORD i = 0; i < SIZE; i++)
+        bad += p[i] != file_byte(i + SKIP);
+    CHECK(!bad, "ReadFile into video memory: %u bytes differ", (unsigned)bad);
+    /* the end of the file inside the buffer */
+    SetFilePointer(f, SIZE + SKIP - 100, NULL, FILE_BEGIN);
+    ok = ReadFile(f, p, 50000, &n, NULL);
+    CHECK(ok && n == 100 && p[99] == file_byte(SIZE + SKIP - 1) && p[100] == file_byte(100 + SKIP),
+          "ReadFile past the end: %d, %u bytes", ok, (unsigned)n);
+
+    for (DWORD i = 0; i < SIZE; i++)
+        p[i] = file_byte(SIZE - i);
+    SetFilePointer(f, 0, NULL, FILE_BEGIN);
+    ok = WriteFile(f, p, SIZE, &n, NULL);
+    CHECK(ok && n == SIZE, "WriteFile from video memory: %d, %u bytes, error %u", ok, (unsigned)n, (unsigned)GetLastError());
+    unlock(s);
+    SetFilePointer(f, 0, NULL, FILE_BEGIN);
+    CHECK(ReadFile(f, mem, SIZE, &n, NULL) && n == SIZE, "read back");
+    for (DWORD i = 0; i < SIZE; i++)
+        bad += mem[i] != file_byte(SIZE - i);
+    CHECK(!bad, "WriteFile from video memory: %u bytes differ", (unsigned)bad);
+    CloseHandle(f);
+    DeleteFileA(name);
+    IDirectDrawSurface_Release(s);
+    note("files into and out of video memory: PASS");
+}
+
 static void t_hal_vram(IDirectDraw *dd, int hal)
 {
     IDirectDrawSurface *a = mk_surface(dd, 256, 256, 0, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY);
@@ -41,6 +97,8 @@ static void t_hal_vram(IDirectDraw *dd, int hal)
         t_vram_speed(a, b, bytes, hal);
     IDirectDrawSurface_Release(b);
     IDirectDrawSurface_Release(a);
+    if (bytes == 1)
+        t_file_vram(dd);
 }
 
 static void t_vram_speed(IDirectDrawSurface *a, IDirectDrawSurface *b, int bytes, int hal)

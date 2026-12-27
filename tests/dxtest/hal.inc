@@ -133,6 +133,7 @@ static void t_banked(IDirectDraw *dd)
     HR(IDirectDraw_EnumDisplayModes(dd, 0, NULL, &count, bank_mode), DD_OK);
     CHECK(count == 1, "expected one 24 bpp driver mode, got %d", count);
     note("banked driver mode masks: PASS");
+    t_file_vram(dd);
 }
 
 static void t_nonlocal(IDirectDraw *dd)

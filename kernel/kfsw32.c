@@ -501,8 +501,7 @@ static int ifs_vendor_op(struct regs *r, u32 base)
             break;
         }
         if (!mm_user_ok(p, n, !wr)) {
-            if (wr)
-                r->ecx = 0;
+            r->ecx = 0;
             k = W98RW_E_BUFFER;
             break;
         }
@@ -918,6 +917,7 @@ void kfs_vendor_call(struct regs *r)
         if (wr)
             r->ecx = 0;
         if (!mm_user_ok(p, n, !wr)) {
+            r->ecx = 0;
             k = W98RW_E_BUFFER;     /* never a kernel fault */
             break;
         }

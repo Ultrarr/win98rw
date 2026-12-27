@@ -568,7 +568,13 @@ the collision when its installer removed a file before copying a new one.
   one, a UNC name, or a name too long goes to DOS as before. Reads and
   writes go straight between the program's buffer and the cache, 32 KiB
   per kernel call (interrupts wait while one runs). The module loader
-  reads executables and DLLs the same way. GetDriveType says
+  reads executables and DLLs the same way.
+- The kernel takes a buffer only from a program's own memory and answers
+  998 for another, with ECX = 0. The frame buffer is mapped among the kernel's
+  addresses, so for a buffer from C0000000h on that the program can touch, `ReadFile` and `WriteFile`
+  use a piece of the process heap in between (our choice). On Windows 98 SE both calls work on a locked surface in
+  video memory (100 to 100,480 bytes, CIRRUSMM.DRV). [Worms Armageddon](../GAMES.md#the-city-of-worms-armageddon) reads a background so.
+- GetDriveType says
   DRIVE_FIXED for these drives and DRIVE_REMOVABLE for a USB disk that
   says it is one; GetDiskFreeSpace reports at most 2 GB,
   as Windows 98 does.

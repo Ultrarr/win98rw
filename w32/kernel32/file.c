@@ -516,6 +516,47 @@ static struct hobj *file_obj(HANDLE h)
     return o && o->type == H_FILE ? o : NULL;
 }
 
+/* A buffer in video memory (a locked
+ * DirectDraw surface: Worms Armageddon reads its background straight into
+ * one). The mapping lies among the kernel's own, where the disk code takes
+ * no buffer (W98RW_E_BUFFER), and a banked card's pages come and go. So the
+ * data takes a detour through ordinary memory, and the copy is made here,
+ * where the program itself could make it. */
+#define DEVICE_ARENA 0xC0000000u
+
+static BOOL read_file(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, u32 wait, int profile);
+static BOOL write_from_device(HANDLE h, const u8 *buf, DWORD n, LPDWORD put, int profile, u32 wait);
+
+static BOOL read_to_device(HANDLE h, u8 *buf, DWORD n, LPDWORD got, u32 wait, int profile)
+{
+    if ((u32)buf < DEVICE_ARENA || IsBadWritePtr(buf, n))
+        return fail(ERROR_NOACCESS);
+    u8 *tmp = HeapAlloc(GetProcessHeap(), 0, n < KIO_CHUNK ? n : KIO_CHUNK);
+    if (!tmp)
+        return fail(ERROR_NOT_ENOUGH_MEMORY);
+    BOOL ok = TRUE;
+    for (DWORD done = 0, c = 0, want; ok && done < n; done += c) {
+        if (done) {
+            k32_pass();
+            if (profile && !k32_self()->io_file) {
+                ok = FALSE;
+                break;
+            }
+        }
+        want = n - done < KIO_CHUNK ? n - done : KIO_CHUNK;
+        ok = read_file(h, tmp, want, &c, wait, profile);
+        memcpy(buf + done, tmp, c);
+        if (got)
+            *got = done + c;
+        if (c < want)
+            break;
+    }
+    DWORD err = GetLastError();
+    HeapFree(GetProcessHeap(), 0, tmp);
+    SETERR(err);
+    return ok;
+}
+
 /* The public entry knows whether its caller may be switched out. Keep
  * that decision across wrappers such as _lread and CopyFileA. */
 static BOOL read_file(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, u32 wait, int profile)
@@ -550,6 +591,8 @@ static BOOL read_file(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, u32 wait, int 
             }
             u32 b = o->dos, c = n - done > part ? part : n - done, want = c, all = n;
             u32 e = kio_call(W98RW_FS_READ | wait, &b, &c, &all, (u8 *)buf + done, NULL);
+            if (e == W98RW_E_BUFFER && !done)
+                return read_to_device(h, buf, n, got, wait, profile);
             done += c;
             if (got)
                 *got = done;
@@ -667,6 +710,8 @@ static BOOL write_file(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, int profile,
              * A shorter count was committed and advanced the position. */
             if (e && c >= want)
                 c = 0;
+            if (e == W98RW_E_BUFFER && !done)
+                return write_from_device(h, buf, n, put, profile, wait);
             if (all == 1)
                 since = k32_ms();   /* it waited for the disk while the others ran */
             done += c;
@@ -706,6 +751,22 @@ static BOOL write_file(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, int profile,
         }
     } while (done < n);
     return TRUE;
+}
+
+/* The way back from video memory, in one piece: a write that does not fit counts as nothing written */
+static BOOL write_from_device(HANDLE h, const u8 *buf, DWORD n, LPDWORD put, int profile, u32 wait)
+{
+    if ((u32)buf < DEVICE_ARENA || IsBadReadPtr(buf, n))
+        return fail(ERROR_NOACCESS);
+    u8 *tmp = HeapAlloc(GetProcessHeap(), 0, n);
+    if (!tmp)
+        return fail(ERROR_NOT_ENOUGH_MEMORY);
+    memcpy(tmp, buf, n);
+    BOOL ok = write_file(h, tmp, n, put, profile, wait);
+    DWORD err = GetLastError();
+    HeapFree(GetProcessHeap(), 0, tmp);
+    SETERR(err);
+    return ok;
 }
 
 __attribute__((noinline)) EXPORT BOOL WINAPI WriteFile(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, LPOVERLAPPED ov)
