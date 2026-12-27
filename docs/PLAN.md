@@ -70,6 +70,7 @@ better, write that down and close it.
 | 19 | Measure | Documentation against the code | Several pages still describe work that is done; the last review was on 24 December. | Each open item checked in the code. | `docs` |
 | 20 | Measure | [Disks for the laptops](testing/boot.md) (on 2 January) | Egor gets a build that has passed a rehearsal. | A fresh build on the 86Box machines like the 20CT, 70CT and C1X: boot, W98BENCH, sound, `PCCARD`, shutdown, the log. Then the [laptop checks](plan/hardware.md#checks-waiting-for-a-laptop). | None |
 | 21 | Measure | Games again, if the queue ends before 3 January | Much code changes in a week: finds what became worse or slower. Chosen by Egor on 27 December. | The games of [GAMES.md](GAMES.md) that already work, on a fresh build next to Windows 98 SE, picture, sound and speed. No new games. | A fix goes to the lane that owns the code |
+| 22 | Kernel | [A diskette swapped before all is written](cleanroom/disk.md#11-diskettes) | What was not written yet is dropped and the program is not told. SE keeps it and asks for the old disk on a blue screen. On SE files left open also go on when their disk comes back after another one; here they give error 31. | `VOLSWAP A:` without and with `/W` on both systems, `fsck.fat` and every file of both disks, a disk that never comes back. A USB drive has the same gap. | `kernel/kfsvol.c`, `kernel/bcache.c`, `kernel/fdc.c` |
 
 The first four to run: 1, 2, 3 and 4. Lane Windows starts when 1 ends.
 
