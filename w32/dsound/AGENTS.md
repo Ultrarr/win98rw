@@ -2,7 +2,9 @@
 
 `ds.c` owns devices and the card, `buf.c` buffers, `ds3d.c` 3D sound,
 `dsfmt.c` formats, `capture.c` recording, `mix.c` the mixer,
-`mixk.c` and `mixmmx.c` its inner loops. Compare the integer and MMX
+`mixk.c` and `mixmmx.c` its inner loops, `hw.c` the buffers that the card's
+driver mixes (`DSHWTEST`; DSHWPROB in `tools/dshwprob/` compares a card with
+Windows 98 SE). Compare the integer and MMX
 results with `make check-sound`. Follow the output into `w32/winmm/`
 for device or timing issues.
 

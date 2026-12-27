@@ -30,7 +30,7 @@ static void dbtab_init(void)
 }
 
 /* hundredths of dB (<= 0) to Q15 */
-static s32 db_gain(LONG mb)
+s32 db_gain(LONG mb)
 {
     if (mb >= 0)
         return 32768;
@@ -38,6 +38,20 @@ static s32 db_gain(LONG mb)
         return 0;
     u32 x = (u32)-mb;
     return (s32)((dbtab[x % 602] >> (x / 602)) >> 15);
+}
+
+/* and back: the least attenuation that gives no more than g */
+LONG gain_db(s32 g)
+{
+    LONG lo = 0, hi = 10000;
+    while (lo < hi) {
+        LONG mid = (lo + hi) / 2;
+        if (db_gain(-mid) > g)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return -lo;
 }
 
 /* 32768 is a gain only for both sides (mixk.h) */
@@ -201,7 +215,7 @@ static void ended(struct dsbuf *b, u32 at)
 }
 
 /* what the mixer multiplies the two sides by (mixk.h) */
-static void buf_gains(const struct dsbuf *b, s32 *l, s32 *r)
+void buf_gains(const struct dsbuf *b, s32 *l, s32 *r)
 {
     side_gains(b->vol, b->pan, l, r);
     if (b->flags & DSBCAPS_CTRL3D) {
@@ -441,6 +455,8 @@ static int audible(const struct dsbuf *b, DWORD fg)
     return (b->flags & DSBCAPS_STICKYFOCUS) && !object_of(fg, 0);
 }
 
+int buf_heard(const struct dsbuf *b) { return audible(b, focus_thread()); }
+
 /* Several processes have the one card. It has the primary format of the
  * one that was in front last, the leader; when another opened it anew,
  * this one goes on in the new ring. 0: it is not open now */
@@ -489,7 +505,10 @@ static void ring_held(void)
                 primary_plays(b, 0);
                 continue;
             }
-            b->pos = buf_play_cursor(b);
+            if (b->hw)
+                hw_stop(b);
+            else
+                b->pos = buf_play_cursor(b);
             b->frac = 0;
             b->playing = b->ending = 0;
         }
@@ -538,7 +557,7 @@ static void late(u32 low)
     u32 n = ((low - card.mixed + card.hw_frame - 1) / card.hw_frame + 1) & ~1u;
     int any = 0;
     EACH_BUF(b)
-        if (b->playing && !b->ending && !b->primary) {
+        if (b->playing && !b->ending && !b->primary && !b->hw) {
             skip(b, n, low);
             any = 1;
         }
@@ -560,7 +579,7 @@ static void mix_block(u32 n, DWORD fg, int shared)
     k.halves = 0;
     int any = 0;
     EACH_BUF(b) {
-        if (!b->playing || b->ending || b->primary)
+        if (!b->playing || b->ending || b->primary || b->hw)
             continue;
         s32 l = 0, r = 0;
         if (audible(b, fg))
@@ -577,6 +596,14 @@ static void mix_block(u32 n, DWORD fg, int shared)
     if (k.halves)
         twice(k.half, k.acc, n, !card.nearest);
     put(k.acc, n, shared, any);
+}
+
+/* the driver's buffers follow the focus and the primary buffer's volume */
+static void hw_focus(DWORD fg)
+{
+    EACH_BUF(b)
+        if (b->hw && b->playing && (b->hw_heard != audible(b, fg) || b->hw_all != snd.share->volume))
+            hw_volume(b);
 }
 
 void mix_update(void)
@@ -599,6 +626,7 @@ void mix_update(void)
         card.mixed = first_free();
     }
     int shared = snd.share->users > 1;
+    hw_focus(fg);
     played_out();
     u32 low = p + card.guard, target = low + card.lead;
     if ((int)(card.mixed - low) < 0) {
@@ -650,6 +678,12 @@ void mix_look(void)
         }
     }
     mix_update();
+}
+
+void mix_watch(void)
+{
+    if (card.users && !alone())
+        mix_update();
 }
 
 /* DSTEST's measure of the mixer (exported): ms of sound of `voices`
@@ -751,7 +785,7 @@ static DWORD pump(void)
     mix_update();
     int any = 0;
     EACH_BUF(b)
-        any |= b->playing;
+        any |= b->playing && !b->hw;
     LeaveCriticalSection(&ds_cs);
     return any ? MIX_MS : IDLE_MS;
 }
