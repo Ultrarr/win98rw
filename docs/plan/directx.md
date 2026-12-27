@@ -169,7 +169,9 @@ OpenGL (26 December 2026):
   [Quake II](../GAMES.md#quake-ii-with-opengl) on five cards in 86Box.
 - Done (#862): [`GLU32.DLL`](../cleanroom/opengl.md#glu32) and
   [solid characters](../cleanroom/opengl.md#outlines).
-- Left: a software renderer for cards without a driver; more games.
+- Done (#PRNUM): [OpenGL in software](../cleanroom/opengl-software.md) for cards without
+  such a driver, with [Quake II](../GAMES.md#quake-ii-with-opengl).
+- Left: more games.
 
 After [laptop validation](hardware.md#j-laptop-preparation), compare
 [advertised Direct3D callbacks](../directx/plan.md#dx-7-hardware-3d)

@@ -3,13 +3,9 @@
 `OPENGL32.DLL` gives programs the OpenGL 1.1 functions and the `wgl`
 functions that join OpenGL to windows. It draws nothing itself: the
 drawing is done by the *installable client driver* (ICD) that comes with
-the display driver, as on Windows 98. The code is in `w32/opengl32/`,
+the display driver, as on Windows 98, or [in software](opengl-software.md). The code is in `w32/opengl32/`,
 loaded at 73400000h, and `w32/gdi32/obj.c` has GDI32's four pixel format
 functions, which load `OPENGL32.DLL` and hand over to it.
-
-Without such a driver there is no OpenGL yet: `ChoosePixelFormat` fails
-and programs say so. Windows 98 has a software renderer of its own for
-that case; ours is [later work](#what-is-not-there).
 
 Sources:
 
@@ -60,8 +56,8 @@ them (`drv_escape` in `w32/gdi32/drv.c`).
 ## Pixel formats
 
 `DescribePixelFormat` first asks the driver for the number of its formats
-(format 1, size 0, no descriptor). On SE the driver's formats come first
-and 24 of the software renderer follow; ours are the driver's alone.
+(format 1, size 0, no descriptor). The driver's formats come first and
+[24 that are drawn in software](opengl-software.md#pixel-formats) follow.
 
 | Call | Answer |
 |---|---|
@@ -92,8 +88,8 @@ got the formats that SE takes on the five cards:
 - `PFD_DOUBLEBUFFER_DONTCARE`, `PFD_STEREO_DONTCARE` and
   `PFD_DEPTH_DONTCARE` leave these out.
 
-Where SE takes a format of its software renderer, we take one of the
-driver's or none. Quake II on the Rage Pro is such a case.
+A format that is drawn in software is taken only when none of the driver's
+will do. SE takes one in more cases: Quake II on the Rage Pro is such a one.
 
 ## Contexts
 
@@ -271,7 +267,7 @@ hand-made display driver `W16DISP.DRV` (`make test-opengl`,
 found, formats, contexts in two threads, the table and its change, the
 order of the driver's calls and the errors above, characters as lines
 and polygons, GLU's tessellator, a cylinder and a scaled picture. `GLTEST /T /N` checks a
-display driver without OpenGL.
+display driver without OpenGL, `GLSOFT` [what is drawn then](opengl-software.md#checks).
 
 With the vendors' drivers in 86Box (a Pentium MMX), on SE and here, on
 26 and 27 December 2026:
@@ -291,8 +287,6 @@ With the vendors' drivers in 86Box (a Pentium MMX), on SE and here, on
 
 ## What is not there
 
-- A software renderer for cards without a driver, and the 24 formats of
-  Windows 98's one.
 - `GLPROBE` differs in the text of two drivers, as above.
 - The Banshee shows Quake II as coloured stripes in 86Box, on SE too.
 - Real cards: everything above is from emulators.

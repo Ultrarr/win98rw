@@ -90,6 +90,7 @@ Direct3D, each with pixel checks on the software rasterizer:
 | `W32RUN D3D8TEST` | Direct3D 8 and its vertex shaders ([directx/d3d8.md](../directx/d3d8.md)) | `D3D8TEST: PASS` |
 | `W32RUN D3D9TEST` | Direct3D 9 | `D3D9TEST: PASS` |
 | `W32RUN GLTEST /T` | [OpenGL](../cleanroom/opengl.md#checks) with `W98RW_DISPLAY=W16DISP.DRV`: formats, contexts, the driver's table; `/T /N` on a display driver without OpenGL | `GLTEST: PASS` |
+| `W32RUN GLSOFT /T` | [OpenGL in software](../cleanroom/opengl-software.md#checks), at any depth of the screen | `GLSOFT: 303 checks: PASS` |
 | `W32RUN RMTEST` | Direct3D retained mode ([directx/d3drm.md](../directx/d3drm.md)); a turning cube in a window for a few seconds | `RMTEST: PASS` |
 
 Switches for comparing code paths: `SET W98RW_DDCPU=486` (or `pentium`,
