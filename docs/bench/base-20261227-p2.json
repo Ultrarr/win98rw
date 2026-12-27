@@ -1,0 +1,34 @@
+{
+ "commit": "dd772d1",
+ "cpu": "p2",
+ "dlls": [
+  "GDI32.DLL",
+  "KERNEL32.DLL",
+  "USER32.DLL"
+ ],
+ "profiles": {
+  "pentium3-64m": {
+   "boot_ms": 2025.38,
+   "dll_kb": 1664,
+   "file_find_us": 152.2,
+   "file_open_us": 15.0,
+   "file_read_ms": 0.431,
+   "file_small_us": 48.3,
+   "file_write_ms": 0.555,
+   "free_kb": 60088,
+   "icount_shift": 1,
+   "idle_cpu_pct": 0.269,
+   "kernel_kb": 622,
+   "launch_exit_ms": 0.312,
+   "launch_fm_ready_ms": 2.856,
+   "launch_window_ms": 0.637,
+   "ram_mb": 64,
+   "ui_post_us": 1.9,
+   "ui_send_us": 4.7,
+   "ui_window_ms": 0.2,
+   "used_kb": 5448
+  }
+ },
+ "qemu": "QEMU emulator version 11.1.0",
+ "system": "win98rw"
+}

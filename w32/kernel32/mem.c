@@ -1014,9 +1014,14 @@ static void *heap_get(struct heap *hp, DWORD flags, SIZE_T n, u32 keep, int open
                     b->next->prev = r;
                 b->next = r;
                 b->size = need;
-                struct arena *a = arena_of(hp, r);
+                /* on b's page it is in b's chunk, which knows b as free */
+                struct arena *a = ((u32)b ^ (u32)r) >> 12 ? arena_of(hp, r) : NULL;
                 if (a)
                     chunk_free(a, r);
+                /* searches that began at b begin at the rest: b is in use now */
+                for (int i = 0; i < FITS; i++)
+                    if (hp->ff[i] == b)
+                        hp->ff[i] = r;
             }
             heap_used(b, n);
             if (clear > b->size)
@@ -1040,31 +1045,31 @@ static void *heap_get(struct heap *hp, DWORD flags, SIZE_T n, u32 keep, int open
 
 /* a block we handed out: blocks are 16-byte aligned and linked to aligned
  * neighbours. Programs pass other pointers (Windows fails the call, it
- * does not fault), and a freed block is not freed twice. */
-static int heap_block(const struct heap *hp, const struct blk *b)
+ * does not fault), and a freed block is not freed twice. Its arena, or NULL. */
+static struct arena *heap_block(const struct heap *hp, const struct blk *b)
 {
-    const struct arena *a = arena_of(hp, b);
+    struct arena *a = arena_of(hp, b);
     if (!a || !b->used || b->used > b->size || blk_free(b) || (b->size & 15))
-        return 0;
+        return NULL;
     u32 off = (u32)b - (u32)a;
     if (b->size > a->have - off - sizeof *b)
-        return 0;
+        return NULL;
     /* Inside the arena neighbours are contiguous. Only at the two
      * boundaries can a link point into a different reservation. */
     u32 end = off + sizeof *b + b->size;
     if (end < a->size) {
         if (a->have - end < sizeof *b || (u32)b->next != (u32)a + end)
-            return 0;
+            return NULL;
     } else if (b->next && !arena_of(hp, b->next))
-        return 0;
+        return NULL;
     if (off > a->head) {
         u32 poff = (u32)b->prev - (u32)a;
         if ((poff & 15) || poff < a->head || poff > off - sizeof *b ||
             b->prev->size != off - poff - sizeof *b)
-            return 0;
+            return NULL;
     } else if (b == hp->first ? b->prev != NULL : !arena_of(hp, b->prev))
-        return 0;
-    return (!b->next || b->next->prev == b) && (!b->prev || b->prev->next == b);
+        return NULL;
+    return (!b->next || b->next->prev == b) && (!b->prev || b->prev->next == b) ? a : NULL;
 }
 
 EXPORT BOOL WINAPI HeapFree(HANDLE h, DWORD flags, LPVOID p)
@@ -1075,7 +1080,8 @@ EXPORT BOOL WINAPI HeapFree(HANDLE h, DWORD flags, LPVOID p)
     if (!heap_of(h))
         return FALSE;
     struct blk *b = blk_of(p);
-    if (!heap_block(h, b))
+    struct arena *a = heap_block(h, b);
+    if (!a)
         return fail(ERROR_INVALID_PARAMETER);
 #ifdef K32_HEAPCHECK
     hc_check(heap_of(h), (u32)__builtin_return_address(0));
@@ -1089,7 +1095,6 @@ EXPORT BOOL WINAPI HeapFree(HANDLE h, DWORD flags, LPVOID p)
 #endif
     b->used = BLK_FREE | b->size;       /* its body stays committed */
     struct heap *hp = (struct heap *)h;
-    struct arena *a = arena_of(hp, b);
     struct blk *was = b, *gone = NULL;
     /* merge with free neighbours that are adjacent in memory */
     if (b->next && blk_free(b->next) && (u8 *)(b + 1) + b->size == (u8 *)b->next) {
