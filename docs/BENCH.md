@@ -510,7 +510,12 @@ What was wrong, and what it cost:
   back, and leave it 48 % of the processor. On the 486 the busy program keeps 47 % instead of 65 (`disk.left`), and the other one reads twice as much. `cpu.system` on the Pentium MMX (0.20 → 0.35 %) moved by one count of the timer in a piece of 0.4 ms.
 - **Memory**: 28 KB of the memory in use came with StartUp ([#876](https://github.com/Ultrarr/win98rw/pull/876)); there is still less in use than on the 25th.
 
-Behind SE and open: waking a thread (12 to 14 %), the sorted list (up to 7 %), a bitmap copied to the
+**The sorted list since then** ([#888](https://github.com/Ultrarr/win98rw/pull/888)). Each string that makes the list longer shortens the thumb of its scroll
+bar, and all of the thumb was drawn again, eight fills. A thumb that only gets shorter now has its new end drawn, two lines. W98BENCH's
+list of 100 strings, counted in instructions on the Pentium III machine: 3.03 ms before, 2.09 now, 2.67 on SE.
+SCROLBAR compares every pixel of such bars with SE.
+
+Behind SE and open: waking a thread (12 to 14 %), a bitmap copied to the
 screen (27 %), small blocks (16 %). DirectDraw is level with SE or ahead.
 
 ### A smaller and faster kernel

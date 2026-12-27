@@ -13,9 +13,11 @@
  *   TBM_SETPAGESIZE -1 goes back to that;
  * - with TBS_AUTOTICKS the tick array is rebuilt whenever the range or the
  *   frequency changes; TBM_GETNUMTICS counts the two ends as well;
- * - the thumb rectangle is computed when the control is drawn or the
- *   position is set with redraw, not on every change, so TBM_GETTHUMBRECT
- *   tells where the thumb is on screen;
+ * - the thumb is placed when the control gets its size, when the user moves
+ *   it and by a change asked for with redraw; after any other change it is
+ *   drawn, and TBM_GETTHUMBRECT tells it, where it was;
+ * - without TBS_FIXEDLENGTH the thumb follows the size of the control and
+ *   TBM_SETTHUMBLENGTH does nothing;
  * - a change asked for with redraw is drawn at once; every drawing asks
  *   the parent for WM_CTLCOLORSTATIC and sends NM_CUSTOMDRAW.
  *
@@ -24,10 +26,11 @@
 
 struct tk {
     int min, max, pos, page, line, freq;
-    int selmin, selmax;
+    int selmin, selmax, selected;       /* selected: one was asked for, and not taken away */
     int *tics, ntics, captics;
     int drag, drag_off;
     int thumblen;
+    int thick;                  /* its size along the channel when it had to be made smaller, or 0 */
     RECT th;                    /* the thumb as last placed */
     HWND buddy[2];              /* [0] left/top, [1] right/bottom */
     HWND tip;
@@ -35,35 +38,65 @@ struct tk {
     BOOL unicode;
 };
 
-#define TH 10           /* thumb thickness along the channel */
-
 static int vert(HWND h) { return (cc_style(h) & TBS_VERT) != 0; }
 static int page_of(struct tk *t) { return t->page == -1 ? (t->max - t->min) / 5 : t->page; }
 
-/* the channel's usable span in client pixels */
-static void span(HWND h, int *a, int *b)
+/* the selection range only exists with TBS_ENABLESELRANGE */
+static int has_sel(HWND h) { return (cc_style(h) & TBS_ENABLESELRANGE) != 0; }
+
+/* How long the thumb is in a control of this size. The 4 that leaves room for
+ * the tick marks is the least there is. */
+static void fit_thumb(HWND h, struct tk *t)
+{
+    static const signed char tight[] = { 5, 6, 6, 7, 9, 10, 10, 11, 12, 13 };   /* 13 to 22 high */
+    if (cc_style(h) & TBS_FIXEDLENGTH)
+        return;
+    RECT c;
+    GetClientRect(h, &c);
+    int across = vert(h) ? c.right : c.bottom;
+    t->thick = !has_sel(h) || across > 22 ? 0 : across < 17 ? 3 : across < 22 ? 5 : 7;
+    if (has_sel(h))
+        t->thumblen = across > 22 ? 23 : across < 13 ? 4 : tight[across - 13];
+    else
+        t->thumblen = across > 20 ? 21 : imax(4, across - 6);
+}
+
+/* its size along the channel, always odd */
+static int thick(HWND h, struct tk *t) { return t->thick ? t->thick : (has_sel(h) ? t->thumblen * 9 / 40 : t->thumblen / 4) * 2 + 1; }
+
+/* where the thumb begins across the channel: tick marks go before it */
+static int thumb_top(HWND h)
+{
+    DWORD st = cc_style(h);
+    return !(st & TBS_NOTICKS) && (st & (TBS_BOTH | TBS_TOP)) ? 10 : 2;
+}
+
+/* the client pixels between the middle of the thumb at the least and at the
+ * greatest position */
+static void span(HWND h, struct tk *t, int *a, int *b)
 {
     RECT c;
     GetClientRect(h, &c);
-    int len = vert(h) ? c.bottom : c.right;
-    *a = TH / 2 + 4;
-    *b = imax(*a + 1, len - TH / 2 - 4);
+    int len = vert(h) ? c.bottom : c.right, w = thick(h, t), edge = w / 2 + 3;
+    *a = edge + w / 2;
+    *b = imax(*a + 1, len - edge - w + w / 2);
 }
 
 static int to_px(HWND h, struct tk *t, int v)
 {
     int a, b;
-    span(h, &a, &b);
+    span(h, t, &a, &b);
     if (t->max <= t->min)
         return a;
     v = imax(t->min, imin(t->max, v));
-    return a + (int)((long long)(v - t->min) * (b - a) / (t->max - t->min));
+    int all = t->max - t->min;
+    return a + (int)(((long long)(v - t->min) * (b - a) + all / 2) / all);
 }
 
 static int from_px(HWND h, struct tk *t, int px)
 {
     int a, b;
-    span(h, &a, &b);
+    span(h, t, &a, &b);
     if (b <= a || t->max <= t->min)
         return t->min;
     int v = t->min + (int)(((long long)(px - a) * (t->max - t->min) + (b - a) / 2) / (b - a));
@@ -72,26 +105,27 @@ static int from_px(HWND h, struct tk *t, int px)
 
 static void place_thumb(HWND h, struct tk *t)
 {
-    RECT c;
-    GetClientRect(h, &c);
-    int p = to_px(h, t, t->pos), half = t->thumblen / 2;
+    int w = thick(h, t), at = to_px(h, t, t->pos) - w / 2, top = thumb_top(h);
     if (vert(h))
-        SetRect(&t->th, c.right / 2 - half, p - TH / 2, c.right / 2 - half + t->thumblen, p + TH / 2);
+        SetRect(&t->th, top, at, top + t->thumblen, at + w);
     else
-        SetRect(&t->th, p - TH / 2, c.bottom / 2 - half, p + TH / 2, c.bottom / 2 - half + t->thumblen);
+        SetRect(&t->th, at, top, at + w, top + t->thumblen);
 }
 
-static void channel_rect(HWND h, RECT *r)
+/* The channel lies across the middle of the thumb, away from its point; with
+ * a selection range it is three quarters as wide as the thumb is long. A
+ * vertical one is told, as on Windows 98, with x and y exchanged. */
+static void channel_rect(HWND h, struct tk *t, RECT *r)
 {
     RECT c;
     GetClientRect(h, &c);
-    int a, b;
-    span(h, &a, &b);
-    if (vert(h))
-        SetRect(r, c.right / 2 - 2, a - 2, c.right / 2 + 2, b + 2);
-    else
-        SetRect(r, a - 2, c.bottom / 2 - 2, b + 2, c.bottom / 2 + 2);
+    DWORD st = cc_style(h);
+    int len = vert(h) ? c.bottom : c.right, wide = has_sel(h) ? t->thumblen / 4 * 3 : 4, edge = thick(h, t) / 2 + 3;
+    int top = thumb_top(h) + (t->thumblen - wide) / 2 + (st & TBS_BOTH ? 0 : st & TBS_TOP ? 1 : -1);
+    SetRect(r, edge, top, len - edge, top + wide);
 }
+
+static void exchange(RECT *r) { SetRect(r, r->top, r->left, r->bottom, r->right); }
 
 /* ------------------------------------------------------------- tics */
 
@@ -134,31 +168,139 @@ static LRESULT custom(HWND h, HDC dc, DWORD stage, DWORD_PTR item, RECT *r)
     return cc_notify(h, NM_CUSTOMDRAW, &cd.hdr);
 }
 
-static void draw_tics(HWND h, struct tk *t, HDC dc, RECT *c)
+/* one mark: along the channel at p, across it from a to b (not b itself) */
+static void mark(HDC dc, int v, int p, int a, int b)
+{
+    MoveToEx(dc, v ? a : p, v ? p : a, NULL);
+    LineTo(dc, v ? b : p, v ? p : b);
+}
+
+/* The ends are marked by 4 pixels, the ticks by 3, one pixel away from the
+ * thumb; the selection by a triangle outside of each of its ends. */
+static void draw_tics(HWND h, struct tk *t, HDC dc)
 {
     DWORD st = cc_style(h);
     HGDIOBJ op = SelectObject(dc, GetStockObject(BLACK_PEN));
-    int both = (st & TBS_BOTH) != 0, other = (st & TBS_TOP) != 0;   /* TBS_TOP == TBS_LEFT */
-    int half = t->thumblen / 2;
-    for (int pass = 0; pass < 2; pass++) {
-        int side = pass == 0 ? (other ? 0 : 1) : (other ? 1 : 0);
-        if (pass == 1 && !both)
-            break;
+    COLORREF ink = GetSysColor(COLOR_BTNTEXT);
+    HPEN pen = ink ? CreatePen(PS_SOLID, 1, ink) : NULL;
+    if (pen)
+        SelectObject(dc, pen);
+    int v = vert(h), top = thumb_top(h), marks = has_sel(h) && t->selected;
+    for (int below = 0; below < 2; below++) {
+        if (!(st & TBS_BOTH) && below == ((st & TBS_TOP) != 0))
+            continue;
+        int by = below ? 1 : -1, y = below ? top + t->thumblen + 1 : top - 2;
         for (int k = -2; k < t->ntics; k++) {
-            int v = k == -2 ? t->min : k == -1 ? t->max : t->tics[k];
-            int p = tic_px(h, t, v), len = k < 0 ? 4 : 3;
-            if (vert(h)) {
-                int x = side ? c->right / 2 + half + 2 : c->right / 2 - half - 2 - len;
-                MoveToEx(dc, x, p, NULL);
-                LineTo(dc, x + len, p);
-            } else {
-                int y = side ? c->bottom / 2 + half + 2 : c->bottom / 2 - half - 2 - len;
-                MoveToEx(dc, p, y, NULL);
-                LineTo(dc, p, y + len);
-            }
+            int at = k == -2 ? t->min : k == -1 ? t->max : t->tics[k];
+            mark(dc, v, to_px(h, t, at), y, y + by * (k < 0 ? 4 : 3));
+        }
+        for (int k = 0; marks && k < 3; k++) {
+            mark(dc, v, to_px(h, t, t->selmin) - k, y + by * k, y + by * 3);
+            mark(dc, v, to_px(h, t, t->selmax) + k, y + by * k, y + by * 3);
         }
     }
     SelectObject(dc, op);
+    if (pen)
+        DeleteObject(pen);
+}
+
+/* a line through the points, the last one drawn too */
+static void path(HDC dc, int colour, int x, int y, int n, const POINT *p)
+{
+    POINT q[5];
+    HPEN pen = CreatePen(PS_SOLID, 1, GetSysColor(colour));
+    HGDIOBJ old = SelectObject(dc, pen);
+    for (int i = 0; i < n; i++)
+        q[i].x = x + p[i].x, q[i].y = y + p[i].y;
+    q[n].x = q[n - 1].x + 1;
+    q[n].y = q[n - 1].y;
+    Polyline(dc, q, n + 1);
+    SelectObject(dc, old);
+    DeleteObject(pen);
+}
+#define PATH(c, ...) do { const POINT p_[] = { __VA_ARGS__ }; path(dc, c, x, y, sizeof p_ / sizeof *p_, p_); } while (0)
+
+/* The thumb points at the tick marks, or is a rectangle between them on both
+ * sides; its face is dithered while it is dragged or the control is off. */
+static void draw_thumb(HWND h, struct tk *t, HDC dc)
+{
+    static const WORD chess[8] = { 0x5555, 0xAAAA, 0x5555, 0xAAAA, 0x5555, 0xAAAA, 0x5555, 0xAAAA };
+    enum { DOWN, UP, RIGHT, LEFT, BLOCK };
+    DWORD st = cc_style(h);
+    int x = t->th.left, y = t->th.top, w = t->th.right - x, ht = t->th.bottom - y;
+    int across = vert(h) ? ht : w, q = across / 2;
+    int shape = st & TBS_BOTH || q < 1 ? BLOCK : vert(h) ? (st & TBS_LEFT ? LEFT : RIGHT) : st & TBS_TOP ? UP : DOWN;
+    int body = (vert(h) ? w : ht) - (shape == BLOCK ? 0 : q);
+    HBITMAP bm = t->drag || !IsWindowEnabled(h) ? CreateBitmap(8, 8, 1, 1, chess) : NULL;
+    HBRUSH face = bm ? CreatePatternBrush(bm) : GetSysColorBrush(COLOR_3DFACE);
+    COLORREF ink = SetTextColor(dc, GetSysColor(COLOR_3DFACE)), back = SetBkColor(dc, GetSysColor(COLOR_3DHILIGHT));
+    RECT r = t->th;
+    switch (shape) {
+    case DOWN: r.bottom = y + body; break;
+    case UP: r.top = y + q; break;
+    case RIGHT: r.right = x + body; break;
+    case LEFT: r.left = x + q; break;
+    }
+    FillRect(dc, &r, face);
+    for (int k = 1; shape != BLOCK && k <= q; k++) {     /* each step towards the point */
+        RECT s = r;
+        if (vert(h)) {
+            s.top += k, s.bottom -= k;
+            s.left = shape == RIGHT ? r.right + k - 1 : x + q - k;
+            s.right = s.left + 1;
+        } else {
+            s.left += k, s.right -= k;
+            s.top = shape == DOWN ? r.bottom + k - 1 : y + q - k;
+            s.bottom = s.top + 1;
+        }
+        FillRect(dc, &s, face);
+    }
+    SetTextColor(dc, ink);
+    SetBkColor(dc, back);
+    if (bm) {
+        DeleteObject(face);
+        DeleteObject(bm);
+    }
+    /* shadow, light, highlight, dark shadow: the later one wins a corner */
+    switch (shape) {
+    case DOWN:
+        PATH(COLOR_3DSHADOW, { w - 2, 1 }, { w - 2, body - 1 }, { q, ht - 2 });
+        PATH(COLOR_3DLIGHT, { imax(1, w - 3), 1 }, { 1, 1 }, { 1, imin(body - 1, ht - 3) }, { imax(1, q - 1), ht - 3 });
+        PATH(COLOR_3DHILIGHT, { w - 2, 0 }, { 0, 0 }, { 0, body - 1 }, { q - 1, ht - 2 });
+        PATH(COLOR_3DDKSHADOW, { w - 1, 0 }, { w - 1, body - 1 }, { q, ht - 1 });
+        break;
+    case UP:
+        PATH(COLOR_3DSHADOW, { 1, ht - 2 }, { w - 2, ht - 2 }, { w - 2, q }, { q, 1 });
+        if (ht > 4)
+            PATH(COLOR_3DLIGHT, { 1, ht - 3 }, { 1, imax(2, q) }, { imax(1, q - 1), 2 });
+        PATH(COLOR_3DHILIGHT, { 0, ht - 2 }, { 0, q }, { q - 1, 1 });
+        PATH(COLOR_3DDKSHADOW, { 0, ht - 1 }, { w - 1, ht - 1 }, { w - 1, q }, { q, 0 });
+        break;
+    case RIGHT:                 /* the upper side of the point is lit twice, the light outside */
+        PATH(COLOR_3DSHADOW, { 1, ht - 2 }, { body - 1, ht - 2 }, { w - 2, q });
+        if (q > 1)
+            PATH(COLOR_3DLIGHT, { 1, ht - 3 }, { 1, 1 }, { body - 1, 1 });
+        else if (w > 4)
+            PATH(COLOR_3DLIGHT, { 2, 1 }, { w - 3, 1 });
+        PATH(COLOR_3DLIGHT, { body, 0 }, { w - 1, q - 1 });
+        PATH(COLOR_3DHILIGHT, { 0, ht - 2 }, { 0, 0 }, { body - 1, 0 }, { w - 2, q - 1 });
+        PATH(COLOR_3DDKSHADOW, { 0, ht - 1 }, { body - 1, ht - 1 }, { w - 1, q });
+        break;
+    case LEFT:
+        PATH(COLOR_3DSHADOW, { w - 2, 1 }, { w - 2, ht - 2 }, { q, ht - 2 }, { 1, q });
+        if (q > 1)
+            PATH(COLOR_3DLIGHT, { w - 3, 1 }, { q, 1 }, { 2, q - 1 });
+        else if (w > 4)
+            PATH(COLOR_3DLIGHT, { 2, 1 }, { w - 3, 1 });
+        PATH(COLOR_3DHILIGHT, { w - 2, 0 }, { q, 0 }, { 1, q - 1 });
+        PATH(COLOR_3DDKSHADOW, { w - 1, 0 }, { w - 1, ht - 1 }, { q, ht - 1 }, { 0, q });
+        break;
+    default:
+        PATH(COLOR_3DSHADOW, { 1, ht - 2 }, { w - 2, ht - 2 }, { w - 2, 1 });
+        PATH(COLOR_3DLIGHT, { 1, ht - 3 }, { 1, 1 }, { imax(1, w - 3), 1 });
+        PATH(COLOR_3DHILIGHT, { 0, ht - 2 }, { 0, 0 }, { imax(0, w - 2), 0 });
+        PATH(COLOR_3DDKSHADOW, { 0, ht - 1 }, { w - 1, ht - 1 }, { w - 1, 0 });
+    }
 }
 
 static void paint(HWND h, struct tk *t, HDC given)
@@ -167,7 +309,6 @@ static void paint(HWND h, struct tk *t, HDC given)
     HDC dc = given ? given : BeginPaint(h, &ps);
     RECT c;
     GetClientRect(h, &c);
-    place_thumb(h, t);
     HBRUSH bg = (HBRUSH)SendMessageA(cc_parent(h), WM_CTLCOLORSTATIC, (WPARAM)dc, (LPARAM)h);
     LRESULT cdr = custom(h, dc, CDDS_PREPAINT, 0, &c);
     if (cdr & CDRF_SKIPDEFAULT)
@@ -176,28 +317,30 @@ static void paint(HWND h, struct tk *t, HDC given)
     DWORD st = cc_style(h);
     int items = (cdr & CDRF_NOTIFYITEMDRAW) != 0;
     RECT ch;
-    channel_rect(h, &ch);
+    channel_rect(h, t, &ch);
+    if (vert(h))
+        exchange(&ch);
     if (!items || !(custom(h, dc, CDDS_ITEMPREPAINT, TBCD_CHANNEL, &ch) & CDRF_SKIPDEFAULT)) {
-        DrawEdge(dc, &ch, EDGE_SUNKEN, BF_RECT);
-        if ((st & TBS_ENABLESELRANGE) && t->selmax > t->selmin) {
-            RECT s = ch;
-            InflateRect(&s, -2, -2);
-            if (vert(h)) { s.top = to_px(h, t, t->selmin); s.bottom = to_px(h, t, t->selmax); }
-            else { s.left = to_px(h, t, t->selmin); s.right = to_px(h, t, t->selmax); }
-            FillRect(dc, &s, GetSysColorBrush(COLOR_HIGHLIGHT));
+        RECT s = ch;
+        DrawEdge(dc, &s, EDGE_SUNKEN, BF_RECT | BF_ADJUST);
+        if (st & TBS_ENABLESELRANGE) {
+            FillRect(dc, &s, GetSysColorBrush(COLOR_3DHILIGHT));
+            InflateRect(&s, -1, -1);
+            if (vert(h)) { s.top = to_px(h, t, t->selmin) + 1; s.bottom = to_px(h, t, t->selmax); }
+            else { s.left = to_px(h, t, t->selmin) + 1; s.right = to_px(h, t, t->selmax); }
+            if (t->selected && t->selmax > t->selmin)      /* over all of a channel too thin for it */
+                FillRect(dc, &s, GetSysColorBrush(COLOR_HIGHLIGHT));
         }
         if (items)
             custom(h, dc, CDDS_ITEMPOSTPAINT, TBCD_CHANNEL, &ch);
     }
     if (!(st & TBS_NOTICKS) && (!items || !(custom(h, dc, CDDS_ITEMPREPAINT, TBCD_TICS, &c) & CDRF_SKIPDEFAULT))) {
-        draw_tics(h, t, dc, &c);
+        draw_tics(h, t, dc);
         if (items)
             custom(h, dc, CDDS_ITEMPOSTPAINT, TBCD_TICS, &c);
     }
     if (!(st & TBS_NOTHUMB) && (!items || !(custom(h, dc, CDDS_ITEMPREPAINT, TBCD_THUMB, &t->th) & CDRF_SKIPDEFAULT))) {
-        RECT th = t->th;
-        FillRect(dc, &th, GetSysColorBrush(COLOR_3DFACE));
-        DrawEdge(dc, &th, EDGE_RAISED, BF_RECT);
+        draw_thumb(h, t, dc);
         if (items)
             custom(h, dc, CDDS_ITEMPOSTPAINT, TBCD_THUMB, &t->th);
     }
@@ -216,8 +359,9 @@ done:
 }
 
 /* A change asked for with redraw is drawn before the message returns. */
-static void redraw(HWND h)
+static void redraw(HWND h, struct tk *t)
 {
+    place_thumb(h, t);
     InvalidateRect(h, NULL, FALSE);
     UpdateWindow(h);
 }
@@ -276,14 +420,9 @@ static void tip_show(HWND h, struct tk *t, int on)
     SendMessageA(t->tip, TTM_TRACKACTIVATE, TRUE, (LPARAM)&ti);
 }
 
-static void make_tip(HWND h, struct tk *t)
+static void make_tip(HWND h, struct tk *t)  /* nobody is told, unlike with the other controls */
 {
     t->tip = cc_make_tip(h, WS_EX_TOPMOST, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, TTF_TRACK | TTF_ABSOLUTE, "");
-    if (!t->tip)
-        return;
-    NMTOOLTIPSCREATED nm;
-    nm.hwndToolTips = t->tip;
-    cc_notify(h, NM_TOOLTIPSCREATED, &nm.hdr);
 }
 
 /* ------------------------------------------------------- moving thumb */
@@ -299,8 +438,9 @@ static void user_pos(HWND h, struct tk *t, int v, int code)
     v = imax(t->min, imin(t->max, v));
     if (v != t->pos) {
         t->pos = v;
-        place_thumb(h, t);
-        InvalidateRect(h, NULL, FALSE);
+        redraw(h, t);
+        if (DATA(h) != t)
+            return;
         if (t->drag)
             tip_show(h, t, 1);
         cc_event(EVENT_OBJECT_VALUECHANGE, h, 0);
@@ -319,13 +459,14 @@ static void range_changed(HWND h, struct tk *t, WPARAM redraw_now)
         t->pos = t->max;
     if (t->pos < t->min)
         t->pos = t->min;
+    if (t->selected) {
+        t->selmin = imax(t->min, t->selmin);
+        t->selmax = imin(t->max, t->selmax);
+    }
     auto_tics(h, t);
     if (redraw_now)
-        redraw(h);
+        redraw(h, t);
 }
-
-/* the selection range only exists with TBS_ENABLESELRANGE */
-static int has_sel(HWND h) { return (cc_style(h) & TBS_ENABLESELRANGE) != 0; }
 
 LRESULT WINAPI trackbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
@@ -342,10 +483,11 @@ LRESULT WINAPI trackbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         t->page = -1;
         t->line = 1;
         t->freq = 1;
-        t->thumblen = 20;
+        t->thumblen = 21;
         return DefWindowProcA(h, m, wp, lp);
     case WM_CREATE:
-        t->unicode = cc_notifyformat(h);
+        t->unicode = cc_created(h, cc_parent(h));
+        fit_thumb(h, t);
         place_thumb(h, t);
         if (cc_style(h) & TBS_TOOLTIPS)
             make_tip(h, t);
@@ -366,7 +508,10 @@ LRESULT WINAPI trackbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_ERASEBKGND:
         return 1;
     case WM_SIZE:
-        place_thumb(h, t);
+        fit_thumb(h, t);
+        redraw(h, t);
+        if (DATA(h) != t)
+            return 0;
         align_buddies(h, t);
         InvalidateRect(h, NULL, FALSE);
         return 0;
@@ -375,7 +520,7 @@ LRESULT WINAPI trackbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_SETFOCUS: case WM_KILLFOCUS:
         InvalidateRect(h, NULL, FALSE);
         return 0;
-    case WM_ENABLE:
+    case WM_ENABLE: case WM_SYSCOLORCHANGE:
         InvalidateRect(h, NULL, FALSE);
         return 0;
     case WM_LBUTTONDOWN: {
@@ -386,7 +531,9 @@ LRESULT WINAPI trackbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         int at = vert(h) ? p.y : p.x;
         if (PtInRect(&th, p)) {
             t->drag = 1;
+            place_thumb(h, t);
             t->drag_off = at - to_px(h, t, t->pos);
+            InvalidateRect(h, NULL, FALSE);
             SetCapture(h);
             tip_show(h, t, 1);
             notify(h, TB_THUMBTRACK, t->pos);
@@ -407,6 +554,7 @@ LRESULT WINAPI trackbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (t->drag) {
             t->drag = 0;
             ReleaseCapture();
+            InvalidateRect(h, NULL, FALSE);
             tip_show(h, t, 0);
             notify(h, TB_THUMBPOSITION, t->pos);
             notify(h, TB_ENDTRACK, 0);
@@ -415,6 +563,7 @@ LRESULT WINAPI trackbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_CAPTURECHANGED:
         if (t->drag && (HWND)lp != h) {
             t->drag = 0;
+            InvalidateRect(h, NULL, FALSE);
             tip_show(h, t, 0);
         }
         return 0;
@@ -430,6 +579,7 @@ LRESULT WINAPI trackbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         default: return DefWindowProcA(h, m, wp, lp);
         }
         user_pos(h, t, v, code);
+        cc_key_used(h);
         return 0;
     }
     case WM_KEYUP:
@@ -471,19 +621,20 @@ LRESULT WINAPI trackbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return 0;
     case TBM_SETTICFREQ:
         t->freq = (int)wp;
+        t->ntics = 0;
         auto_tics(h, t);
-        place_thumb(h, t);
-        redraw(h);
+        redraw(h, t);
         return 0;
     case TBM_SETTIC:
-        if ((cc_style(h) & TBS_NOTICKS) || (int)lp < t->min || (int)lp > t->max)
+        if ((int)lp < t->min || (int)lp > t->max)
             return FALSE;
         add_tic(t, (int)lp);
+        InvalidateRect(h, NULL, FALSE);
         return TRUE;
     case TBM_CLEARTICS:
         t->ntics = 0;
         if (wp)
-            redraw(h);
+            redraw(h, t);
         return 0;
     case TBM_GETNUMTICS:
         return (cc_style(h) & TBS_NOTICKS) ? 0 : t->ntics + 2;
@@ -497,45 +648,50 @@ LRESULT WINAPI trackbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case TBM_GETPAGESIZE: return page_of(t);
     case TBM_SETLINESIZE: return cc_swap(t->line, (int)lp);
     case TBM_GETLINESIZE: return t->line;
-    /* the start is kept at or above the minimum, the end at or below the
-     * maximum */
+    /* The start is kept at or above the minimum, the end at or below the
+     * maximum; the one that was not set follows the other. */
     case TBM_SETSEL:
         if (!has_sel(h))
             return 0;
         t->selmin = imax(t->min, (short)LOWORD(lp));
-        t->selmax = imin(t->max, (short)HIWORD(lp));
-        if (wp) redraw(h);
+        t->selmax = imax(t->selmin, imin(t->max, (short)HIWORD(lp)));
+        t->selected = 1;
+        if (wp) redraw(h, t);
         return 0;
     case TBM_SETSELSTART: case TBM_SETSELEND:
         if (!has_sel(h))
             return 0;
-        if (m == TBM_SETSELSTART)
+        if (m == TBM_SETSELSTART) {
             t->selmin = imax(t->min, (int)lp);
-        else
+            t->selmax = imax(t->selmin, t->selmax);
+        } else {
             t->selmax = imin(t->max, (int)lp);
-        if (wp) redraw(h);
+            t->selmin = imin(t->selmin, t->selmax);
+        }
+        t->selected = 1;
+        if (wp) redraw(h, t);
         return 0;
     case TBM_GETSELSTART: return t->selmin;
     case TBM_GETSELEND: return t->selmax;
     case TBM_CLEARSEL:
-        t->selmin = t->selmax = 0;
-        if (wp) redraw(h);
+        t->selmin = t->selmax = -1;
+        t->selected = 0;
+        if (wp) redraw(h, t);
         return 0;
     case TBM_GETTHUMBRECT:
         if (lp) *(RECT *)lp = t->th;
         return 0;
     case TBM_GETCHANNELRECT:
         if (lp) {
-            channel_rect(h, (RECT *)lp);
-            InflateRect((RECT *)lp, vert(h) ? 0 : -2, vert(h) ? -2 : 0);
+            channel_rect(h, t, (RECT *)lp);
         }
         return 0;
     case TBM_SETTHUMBLENGTH:
         if (cc_style(h) & TBS_FIXEDLENGTH) {
-            t->thumblen = imax(1, (int)wp);
-            place_thumb(h, t);
+            t->thumblen = imax(4, (int)wp);
+            redraw(h, t);
+            InvalidateRect(h, NULL, FALSE);
         }
-        redraw(h);
         return 0;
     case TBM_GETTHUMBLENGTH:
         return t->thumblen;
@@ -544,7 +700,8 @@ LRESULT WINAPI trackbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         HWND o = t->buddy[i];
         t->buddy[i] = (HWND)lp;
         align_buddies(h, t);
-        redraw(h);
+        redraw(h, t);
+        InvalidateRect(h, NULL, FALSE);
         return (LRESULT)o;
     }
     case TBM_GETBUDDY:
