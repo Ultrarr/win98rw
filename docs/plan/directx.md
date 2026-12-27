@@ -120,6 +120,9 @@ client area moved by the bar's 19 lines and win98rw kept the pixels, so the
 menu stood 19 lines too high. The window's class has `CS_VREDRAW`, and
 Windows 98 SE then draws all of the client area again
 ([rules](../testing/win32.md#windows-placed-in-a-batch)); MOVETEST, GUITEST check 220.
+In the game on QEMU the menu now has SE's pixels after each visit to the edge,
+and a mission still starts. Not compared: SE's picture while the mouse is at
+the edge.
 
 ### F05b. Focus loss
 

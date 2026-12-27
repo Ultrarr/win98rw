@@ -232,9 +232,11 @@ What the game needed:
 
 - The arrow lay over the game: the pointer's shape is asked for again
   [after any visible window changes](testing/win32.md#title-buttons-and-help).
-- The settings window's arrow flickered in the menu and the levels after a film:
-  the shape is asked for again also when
+- The arrow flickered in the menu and the levels after a film: the shape is
+  asked for again also when
   [the desktop's mode comes back](testing/win32.md#the-pointer-and-mode-changes) (#868).
+  With the fix three starts on QEMU, two from the settings window and one
+  without it, show no arrow in 90 pictures.
 - The settings window's "?" button, and with it presses on title buttons and
   F1 (the same section).
 - `INTRO.EXE` stopped at missing [Win16 functions](cleanroom/win16-thunks.md),
