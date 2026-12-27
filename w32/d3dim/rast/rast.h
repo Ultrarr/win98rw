@@ -16,6 +16,8 @@
  *   mix.c   the loop for nearly everything else: specular colour, fog,
  *           other blend factors, comparisons and texture addresses, all
  *           channels at once (filter.h)
+ *   pass.c  the pixels in passes: several texture stages, stencil and
+ *           whatever else the loops leave out
  *
  * Fixed point in the pixel loops: colours 8.16, texture coordinates in
  * texels 16.16, depth z * 2^30. No run-time code generation (Crusoe).
@@ -167,6 +169,34 @@ struct gtri {
 };
 typedef void (*gtri_fn)(const struct gtri *g);
 
+/* What pass.c works out of the states (pass_pick). */
+enum { TEX_NONE, TEX_WRAP, TEX_MODES, TEX_ODD };    /* how a texture is read: not; wrapped; mirrored or clamped; the rest */
+enum { USE_DIF = 1, USE_SPC = 2, USE_FACTOR = 4, USE_TEX = 8 };     /* colours that the stages take */
+struct pass_stage {
+    DWORD cop, ca1, ca2, aop, aa1, aa2; /* D3DTOP_*, D3DTA_* */
+    BYTE kind;                          /* TEX_* */
+    BYTE need;                          /* what is wanted of the result */
+    BYTE same;                          /* one operation gives colour and alpha */
+};
+struct passes {
+    /* tests before and after the colours; they return how many pixels are left */
+    int (*first)(const struct swctx *c, BYTE *zp, DWORD z, DWORD dz, int n, BYTE *m);
+    int (*last)(const struct swctx *c, BYTE *zp, DWORD z, DWORD dz, int n, BYTE *m);
+    void (*blend)(DWORD *o, const DWORD *q, const DWORD *t, int n, DWORD sb, DWORD db);
+    int zlate;                          /* the depth is written after the colours */
+    int zcmp, scmp, acmp;               /* comparisons: less 1, equal 2, greater 4 */
+    DWORD sref, smask, swrite;          /* stencil, in its place in the depth word */
+    DWORD sop[3];                       /* it fails, the depth fails, both pass */
+    DWORD sb, db;                       /* blend factors */
+    DWORD factor;
+    int colour;                         /* the target changes */
+    int use;                            /* USE_* */
+    int spec, fog;                      /* the triangle has them */
+    int simple;                         /* the vertex colour and a 24-bit depth, nothing else */
+    int nst;
+    struct pass_stage st[STAGES];
+};
+
 struct swctx {
     LPDDRAWI_DDRAWSURFACE_LCL rt, zb;
     DWORD rs[RS_MAX];
@@ -208,9 +238,11 @@ struct swctx {
     int fill;
     span_fn span;                       /* the loop for these states */
     int fast;                           /* span is a specialised loop, without specular colour and fog */
-    span_fn (*mixes)(struct swctx *c, int spec, int fog); /* mix.c: the loop for these states, or NULL */
+    span_fn (*mixes)(struct swctx *c, int spec, int fog); /* mix.c or pass.c: the loop for these states */
     int mixf;                           /* its flags */
     double mix[13];                     /* what it worked out (struct mix) */
+    struct passes pass;                 /* pass.c's */
+    int one_colour;                     /* no pixel looks at the vertices' diffuse colour */
     span_fn span_white;                 /* the loop for white triangles (texture alone), or NULL */
     gtri_fn gtri;                       /* span's states as a whole-triangle loop (struct gtri), or NULL */
     int fp_zless, fp_amode, fp_amin;    /* its parameters (span.c) */
@@ -270,6 +302,10 @@ enum source { SRC_TEX, SRC_DIF, SRC_BOTH };
 int mix_pick(struct swctx *c, int col, int alpha);
 int mix_hot(const struct swctx *c);       /* it has a loop of its own for them */
 span_fn mix_span(struct swctx *c, int spec, int fog);
+
+/* pass.c */
+void pass_pick(struct swctx *c);
+span_fn pass_span(struct swctx *c, int spec, int fog);
 
 /* tri.c */
 /* a vertex decoded for drawing */
