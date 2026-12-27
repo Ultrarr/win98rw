@@ -593,8 +593,9 @@ LEGO Rock Raiders' missions ran three times slower than on SE under
 `-icount`. Direct3D Retained Mode turns specular colour on for every material
 with a highlight, and until 27 December 2026 a triangle with specular colour or
 fog took `span_generic`. It was not an effect of the instruction count: 86Box
-shows the same difference for these states. The game itself was not measured
-in 86Box.
+shows the same difference for these states, and
+[in the game](../GAMES.md#lego-rock-raiders): 0.54 frames a second before and 1.95
+now, against 1.15 on SE.
 
 Processor cycles a pixel in 86Box (Pentium MMX 200), the DX7 RGB device,
 640x480x16 in system memory with a 16-bit Z buffer, squares of 256 and of
