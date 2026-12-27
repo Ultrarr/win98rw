@@ -10,6 +10,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include <GL/gl.h>
+#include <GL/glu.h>
 #define TEST "GLTEST"
 #define TEST_SCREEN
 #define TEST_CLEANUP clean()
@@ -31,8 +32,10 @@ static void clean(void)
 /* what the driver was called with since the last time */
 #define CALLED(want) \
     do { \
-        const char *got_ = calls(); \
-        CHECK(!lstrcmpA(got_, want), "the driver got \"%s\", want \"%s\"", got_, want); \
+        const char *got_ = calls(), *want_ = want; \
+        while (*got_ && *got_ == *want_) \
+            got_++, want_++; \
+        CHECK(*got_ == *want_, "the driver got \"%.80s\", want \"%.80s\" from there", got_, want_); \
     } while (0)
 /* a call that fails with an error */
 #define FAILS(call, error) \
@@ -184,7 +187,7 @@ static void contexts(HDC dc)
     CHECK(!lstrcmpA((const char *)glGetString(GL_VENDOR), "win98rw"), "the driver's glGetString");
     glOrtho(1, 2, 3, 4, 5, -6);
     CALLED("glOrtho(1,2,3,4,5,-6) ");
-    glVertex3f(1, 2, 3);                /* not in the driver's table: nothing happens, the stack stays right */
+    glVertex3i(1, 2, 3);                /* not in the driver's table: nothing happens, the stack stays right */
     CHECK(!glIsEnabled(GL_BLEND), "a function that the driver lacks");
     glClearColor(1, 0, 1, 0);
     glClear(GL_COLOR_BUFFER_BIT);
@@ -234,6 +237,87 @@ static void bitmaps(HDC dc)
     DeleteDC(mem);
 }
 
+/* wglUseFontOutlines and GLU32 (docs/cleanroom/opengl.md "Outlines", "GLU32") */
+static void shapes(HDC dc)
+{
+    const HGLRC rc = wglCreateContext(dc);
+    HMODULE icd = GetModuleHandleA("GLTICD.DLL");
+    void (WINAPI *error)(UINT) = (void *)GetProcAddress(icd, "TestError");
+    GLYPHMETRICSFLOAT m;
+    FAILS(wglUseFontOutlinesA(dc, 'I', 1, 7, 0, 0, WGL_FONT_LINES, NULL), ERROR_INVALID_HANDLE);
+    CHECK(rc && error && wglMakeCurrent(dc, rc), "a context");
+    calls();
+    if (!AddFontResourceA("TT\\LSANS.TTF"))
+        AddFontResourceA("LSANS.TTF");
+    HFONT f = CreateFontA(-20, 0, 0, 0, FW_NORMAL, 0, 0, 0, 0, 0, 0, 0, 0, "Liberation Sans"), old = SelectObject(dc, f);
+    error(GL_NO_ERROR);
+    CHECK(wglUseFontOutlinesA(dc, 'I', 1, 7, 0, 0, WGL_FONT_LINES, &m), "lines");
+    CALLED("list7 n0,0,1000 ccw 2{83,0 83,616 166,616 166,0 83,0 } move249,0,0 end ");
+    CHECK(m.gmfCellIncX > .248f && m.gmfCellIncX < .249f && m.gmfBlackBoxY > .615f && m.gmfBlackBoxY < .617f && !m.gmfCellIncY, "the metrics");
+    CHECK(wglUseFontOutlinesA(dc, 'I', 1, 7, 0, 0.5f, WGL_FONT_LINES, NULL), "lines with a depth");
+    CALLED("list7 n0,0,1000 ccw 2{83,0 83,616 166,616 166,0 83,0 } 2{83,0,-500 83,616,-500 166,616,-500 166,0,-500 } 1{83,0 "
+           "83,0,-500 83,616 83,616,-500 166,616 166,616,-500 166,0 166,0,-500 } move249,0,0 end ");
+    CHECK(wglUseFontOutlinesW(dc, 'I', 1, 7, 0, 0.5f, WGL_FONT_POLYGONS, NULL), "a solid character");
+    CALLED("list7 n0,0,1000 ccw cw 7{n-1000,0,0 83,0,0 83,0,-500 83,616,-500 83,616,0 n0,1000,0 83,616,0 83,616,-500 "
+           "166,616,-500 166,616,0 n1000,0,0 166,616,0 166,616,-500 166,0,-500 166,0,0 n0,-1000,0 166,0,0 166,0,-500 "
+           "83,0,-500 83,0,0 } n0,0,1000 ccw 6{83,0,0 166,0,0 166,616,0 83,616,0 } n0,0,-1000 cw 6{83,0,-500 166,0,-500 "
+           "166,616,-500 83,616,-500 } move249,0,0 end ");
+    CHECK(wglUseFontOutlinesA(dc, 'o', 1, 7, 1, 0.5f, WGL_FONT_POLYGONS, NULL), "a round one");
+    CALLED("list7 n0,0,1000 ccw cw 8{n964,267,0 460,362,0 460,362,-500 n959,-282,0 460,113,0 460,113,-500 n358,-934,0 "
+           "351,-9,0 351,-9,-500 n-374,-927,0 143,-9,0 143,-9,-500 n-961,-276,0 38,117,0 38,117,-500 n-960,279,0 38,359,0 "
+           "38,359,-500 n-357,934,0 144,481,0 144,481,-500 n353,936,0 358,481,0 358,481,-500 n964,267,0 460,362,0 "
+           "460,362,-500 } 8{n-978,208,0 377,140,0 377,140,-500 n-980,-201,0 377,335,0 377,335,-500 n-413,-911,0 319,423,0 "
+           "319,423,-500 n414,-910,0 182,423,0 182,423,-500 n977,-215,0 120,333,0 120,333,-500 n978,209,0 120,143,0 "
+           "120,143,-500 n431,902,0 181,49,0 181,49,-500 n-420,908,0 317,49,0 317,49,-500 n-978,208,0 377,140,0 "
+           "377,140,-500 } n0,0,1000 ccw 5{460,362,0 377,335,0 460,113,0 377,140,0 351,-9,0 317,49,0 181,49,0 } 6{358,481,0 "
+           "144,481,0 182,423,0 319,423,0 377,335,0 460,362,0 } 5{351,-9,0 181,49,0 143,-9,0 120,143,0 38,359,0 120,333,0 "
+           "144,481,0 182,423,0 } 4{143,-9,0 38,359,0 38,117,0 } n0,0,-1000 cw 5{460,362,-500 377,335,-500 460,113,-500 "
+           "377,140,-500 351,-9,-500 317,49,-500 181,49,-500 } 6{358,481,-500 144,481,-500 182,423,-500 319,423,-500 "
+           "377,335,-500 460,362,-500 } 5{351,-9,-500 181,49,-500 143,-9,-500 120,143,-500 38,359,-500 120,333,-500 "
+           "144,481,-500 182,423,-500 } 4{143,-9,-500 38,359,-500 38,117,-500 } move498,0,0 end ");
+    CHECK(wglUseFontOutlinesA(dc, ' ', 1, 7, 0, 0.5f, WGL_FONT_POLYGONS, NULL), "a space");
+    CALLED("list7 n0,0,1000 ccw n0,0,1000 ccw n0,0,-1000 cw move249,0,0 end ");
+    FAILS(wglUseFontOutlinesA(dc, 'I', 1, 7, 0, 0, 2, NULL), ERROR_NOT_ENOUGH_MEMORY);
+    FAILS(wglUseFontOutlinesA(dc, 'I', 1, 7, -1, 0, WGL_FONT_LINES, NULL), ERROR_NOT_ENOUGH_MEMORY);
+    FAILS(wglUseFontOutlinesA(dc, 'I', 1, 7, 0, -1, WGL_FONT_LINES, NULL), ERROR_NOT_ENOUGH_MEMORY);
+    CALLED("delete7,0 delete7,0 delete7,0 ");
+    DeleteObject(SelectObject(dc, old));
+
+    static GLdouble p[8][3] = { { 0, 0, 0 }, { 4, 0, 0 }, { 4, 4, 0 }, { 0, 4, 0 }, { 1, 1, 0 }, { 3, 1, 0 }, { 3, 3, 0 }, { 1, 3, 0 } };
+    HMODULE gl = GetModuleHandleA("OPENGL32.DLL");
+    GLUtesselator *t = gluNewTess();
+    gluTessCallback(t, GLU_TESS_BEGIN, (void *)GetProcAddress(gl, "glBegin"));
+    gluTessCallback(t, GLU_TESS_VERTEX, (void *)GetProcAddress(gl, "glVertex3dv"));
+    gluTessCallback(t, GLU_TESS_END, (void *)GetProcAddress(gl, "glEnd"));
+    gluTessBeginPolygon(t, NULL);
+    for (int i = 0; i < 8; i++) {
+        if (!(i & 3))
+            gluTessBeginContour(t);
+        gluTessVertex(t, p[i], p[i]);
+        if ((i & 3) == 3)
+            gluTessEndContour(t);
+    }
+    gluTessEndPolygon(t);
+    gluDeleteTess(t);
+    CALLED("5{0,0,0 1000,1000,0 0,4000,0 1000,3000,0 4000,4000,0 3000,3000,0 4000,0,0 3000,1000,0 1000,1000,0 } "
+           "4{1000,1000,0 0,0,0 4000,0,0 } ");
+    GLUquadric *q = gluNewQuadric();
+    gluCylinder(q, 1, 0.5, 2, 3, 1);
+    gluDeleteQuadric(q);
+    CALLED("8{n0,970,243 0,1000,0 0,500,2000 n840,-485,243 866,-500,0 433,-250,2000 n-840,-485,243 -866,-500,0 "
+           "-433,-250,2000 n0,970,243 0,1000,0 0,500,2000 } ");
+    static const BYTE in[4 * 4] = { 0, 40, 80, 120, 0, 40, 80, 120, 100, 100, 200, 200, 100, 100, 200, 200 };
+    BYTE out[4];
+    CHECK(!gluScaleImage(GL_LUMINANCE, 4, 4, GL_UNSIGNED_BYTE, in, 2, 2, GL_UNSIGNED_BYTE, out) && out[0] == 20 && out[1] == 100 && out[2] == 100 && out[3] == 200,
+          "gluScaleImage: %d %d %d %d", out[0], out[1], out[2], out[3]);
+    CHECK(!lstrcmpA((const char *)gluErrorString(GL_INVALID_ENUM), "invalid enumerant") && !gluErrorString(5), "gluErrorString");
+    const wchar_t *w = gluErrorUnicodeStringEXT(GLU_OUT_OF_MEMORY);
+    CHECK(w && w[0] == 'o' && lstrlenW(w) == 13, "gluErrorUnicodeStringEXT");
+    CHECK(*(const char *)gluGetString(GLU_VERSION) == '1', "gluGetString");
+    CHECK(wglDeleteContext(rc), "wglDeleteContext");
+    error(GL_INVALID_ENUM);
+}
+
 void WINAPI __attribute__((force_align_arg_pointer)) start(void)
 {
     static const char dll[] = "GLTICD.DLL";
@@ -250,6 +334,7 @@ void WINAPI __attribute__((force_align_arg_pointer)) start(void)
     formats(dc);
     bitmaps(dc);
     contexts(dc);
+    shapes(dc);
     DestroyWindow(w);
     FAILS(SwapBuffers(dc), ERROR_INVALID_HANDLE);
     note("%d checks: PASS", check_no);

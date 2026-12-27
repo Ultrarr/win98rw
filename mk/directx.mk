@@ -134,4 +134,44 @@ $(B)/D3DRM.DLL: $(D3DRM_OBJS) w32/d3drm/d3drm.def $(B)/obj/ver-D3DRM.o
 
 # OPENGL32.DLL (docs/cleanroom/opengl.md): OpenGL through the display
 # driver's own OpenGL driver, a private DLL at 73400000h
-$(eval $(call system_dll,OPENGL32.DLL,0x73400000,$(addprefix w32/opengl32/,glstubs.c icd.c format.c wgl.c font.c) w32/lib/advreg.c w32/lib/mini.c,user32 gdi32,w32/opengl32/opengl32.def))
+$(eval $(call system_dll,OPENGL32.DLL,0x73400000,$(addprefix w32/opengl32/,glstubs.c icd.c format.c wgl.c font.c outline.c) w32/lib/advreg.c w32/lib/mini.c,user32 gdi32,w32/opengl32/opengl32.def))
+
+# GLU32.DLL (docs/cleanroom/opengl.md "GLU32"): SGI's GLU from
+# scripts/glu.sh (THIRD_PARTY.md), the exports of Windows 98's, a private
+# DLL at 73600000h
+GLUSRC := build/glu-src
+GLUFLAGS := -Os $(ARCH) -w -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -fno-jump-tables -DLIBRARYBUILD -DNDEBUG \
+	-D_USE_MATH_DEFINES -D__USE_MINGW_ANSI_STDIO=0 -fno-math-errno -Iw32/glu32 -I$(GLUSRC)/include -I$(GLUSRC)/src/include \
+	$(addprefix -I$(GLUSRC)/src/,libnurbs/internals libnurbs/interface libnurbs/nurbtess libutil)
+# without jump tables, which would keep the mipmaps of OpenGL 1.2 in the DLL
+GLUXX := -D_GLIBCXX_INCLUDE_NEXT_C_HEADERS -fno-exceptions -fno-rtti -fno-threadsafe-statics
+GLUOBJ := $(patsubst %,$(B)/obj/glu/%.o,\
+	libutil/error libutil/glue libutil/mipmap libutil/project libutil/quad libtess/dict \
+	libtess/geom libtess/memalloc libtess/mesh libtess/normal libtess/priorityq libtess/render \
+	libtess/sweep libtess/tess libtess/tessmono \
+	$(addprefix libnurbs/interface/,bezierEval bezierPatch bezierPatchMesh glcurveval glinterface glrenderer glsurfeval incurveeval \
+	insurfeval) \
+	$(addprefix libnurbs/internals/,arc arcsorter arctess backend basiccrveval basicsurfeval bin bufpool cachingeval ccw coveandtiler \
+	curve curvelist curvesub dataTransform displaylist flist flistsorter hull intersect knotvector \
+	mapdesc mapdescv maplist mesher monoTriangulationBackend monotonizer mycode nurbsinterfac nurbstess \
+	patch patchlist quilt reader renderhints slicer sorter splitarcs subdivider tobezier trimline \
+	trimregion trimvertpool uarray varray) \
+	$(addprefix libnurbs/nurbtess/,directedLine gridWrap monoChain monoPolyPart monoTriangulation partitionX partitionY polyDBG polyUtil \
+	primitiveStream quicksort rectBlock sampleComp sampleCompBot sampleCompRight sampleCompTop \
+	sampleMonoPoly sampledLine searchTree))
+$(GLUSRC)/.version: scripts/glu.env scripts/glu.sh
+	bash scripts/glu.sh
+	@touch $@
+$(GLUOBJ): $(GLUSRC)/.version w32/glu32/port.h mk/directx.mk mk/toolchain.mk
+$(B)/obj/glu/libnurbs/%.o:
+	@mkdir -p $(@D)
+	$(MINGWXX) $(GLUFLAGS) $(GLUXX) -std=gnu++14 -include port.h -c -o $@ $(GLUSRC)/src/libnurbs/$*.cc
+$(B)/obj/glu/%.o:
+	@mkdir -p $(@D)
+	$(MINGW) $(GLUFLAGS) -std=gnu11 -include port.h -c -o $@ $(GLUSRC)/src/$*.c
+$(B)/obj/glu/glu32.o: w32/glu32/glu32.cpp mk/directx.mk mk/toolchain.mk
+	@mkdir -p $(@D)
+	$(MINGWXX) -Os $(ARCH) -Wall -Wextra -Werror -fno-exceptions -fno-rtti -fno-asynchronous-unwind-tables -c -o $@ $<
+$(B)/GLU32.DLL: $(GLUOBJ) $(B)/obj/glu/glu32.o w32/glu32/glu32.def
+	$(MINGW) -shared -nostdlib -s -Wl,--gc-sections -Wl,--kill-at -Wl,--enable-stdcall-fixup -Wl,--disable-dynamicbase -Wl,--no-insert-timestamp \
+		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,-e,_DllMain@12 -Wl,--image-base,0x73600000 -o $@ $^ -lmsvcrt -lopengl32 -lkernel32 -lgcc
