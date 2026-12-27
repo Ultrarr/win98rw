@@ -12,6 +12,7 @@
  *           specialised for the common states (generated with macros),
  *           and Gouraud loops in assembly (per span, and per triangle
  *           with its scanlines)
+ *   cube.c  cube maps: their six faces converted, addresses
  *   mix.c   the loop for nearly everything else: specular colour, fog,
  *           other blend factors, comparisons and texture addresses, all
  *           channels at once (filter.h)
@@ -67,8 +68,10 @@ struct swtex {
 struct swsurf {
     LPDDRAWI_DDRAWSURFACE_LCL lcl;
     struct swtex tex;
+    struct swtex *cube;                 /* a cube map: its six faces, once it was drawn with */
 };
 struct swsurf *sw_surf(DWORD handle);
+#define FACES 6                         /* in Direct3D's order: +x -x +y -y +z -z */
 
 /* an 8-bit target's palette: its entries as ARGB and, filled as colours
  * are asked for, the nearest entry of each 15-bit colour */
@@ -181,6 +184,9 @@ struct swctx {
     int stencil;                        /* stencil test and operations */
     RECT clip;                          /* viewport and target */
     struct swtex *tex[2];               /* the textures of stages 0 and 1 (NULL: none) */
+    struct swtex *cube[2];              /* of a cube map its six faces; tex is one of them */
+    int cubes;                          /* a bit for each stage with a cube map */
+    DWORD cube_wrap[2][2];              /* the stage's own addresses, while a face is clamped */
     int texset[2];                      /* their coordinate sets */
     DWORD wrap[2];                      /* D3DWRAP_U/V of those sets (D3DRENDERSTATE_WRAPn) */
     int mip[2];                         /* MIPFILTER: 0 none, 1 point, 2 linear */
@@ -217,6 +223,7 @@ struct swctx {
 /* converted (with the colour key when usekey and the surface has one),
  * NULL if the format is unknown */
 struct swtex *tex_get(struct swsurf *s, int usekey);
+struct swtex *tex_convert(struct swtex *t, LPDDRAWI_DDRAWSURFACE_LCL l, int usekey);
 void tex_drop(struct swtex *t);
 const WORD *tex_get16(struct swtex *t, int f555);  /* the levels as 565 or 555, NULL if no memory */
 extern DWORD sw_tick;                   /* counts validations: textures used now have used == sw_tick */
@@ -244,6 +251,13 @@ static inline float log2_approx(float f)
     return (float)(int)((x.i >> 23) & 255) - 127.0f + (float)(int)(x.i & 0x7FFFFF) * (1.0f / 8388608.0f);
 }
 
+/* cube.c */
+/* the six faces of a cube map, converted; NULL: not one, or not complete */
+struct swtex *cube_get(struct swsurf *s, int usekey);
+void cube_drop(struct swsurf *s);
+void cube_clamp(struct swctx *c);       /* a face ends at its edges, whatever the stage's addresses are */
+void cube_unclamp(struct swctx *c);     /* the stage's own again, before a command changes them */
+
 /* span.c */
 void span_generic(struct span *s);
 span_fn span_pick(struct swctx *c, int *fast);
@@ -264,6 +278,7 @@ struct rv {
     float col[4];                       /* r g b a, 0..255 */
     float spc[4];                       /* r g b fog, 0..255 */
     float u[2], v[2];                   /* the coordinates of stages 0 and 1 (normalised) */
+    float s[2];                         /* the third one, where the stage has a cube map */
 };
 void tri_draw(struct swctx *c, const struct rv *a, const struct rv *b, const struct rv *cc, const struct rv *flat);
 void line_draw(struct swctx *c, const struct rv *a, const struct rv *b, int last);

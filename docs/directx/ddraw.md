@@ -568,7 +568,7 @@ a cube map: `DDSCAPS2_CUBEMAP` with one face or more.
 - `DDERR_INVALIDPARAMS`: no face, sides that differ or are no power of two, an older interface.
   `DDERR_INVALIDCAPS`: a face without `CUBEMAP`, no `TEXTURE`. `DDERR_DDSCAPSCOMPLEXREQUIRED`: no `COMPLEX`.
 - They are in system memory. In video memory they are `DDERR_UNSUPPORTED`, as on SE with a driver
-  that has none: no driver is asked for one yet, and the software renderer does not draw them.
+  that has none: no driver is asked for one yet. The software rasterizer [draws them](d3d.md#cube-maps).
 
 `SetPalette` on a mipmap level is `DDERR_NOTONMIPMAPSUBLEVEL`, but only through `IDirectDrawSurface7`; the older
 interfaces give the level a palette of its own.

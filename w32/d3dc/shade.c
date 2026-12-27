@@ -52,7 +52,13 @@ static void tl_setup(struct dc_dev *d, struct tl_out *t)
     t->planes = d->st.rs[RS_CLIPPLANEENABLE] & 0x3F;
     t->clip = (const float (*)[4])d->st.clip;
     t->fvf = 0x004 | 0x040 | 0x080 | ((DWORD)t->ntex << 8);
-    t->stride = 24 + 8 * (DWORD)t->ntex;
+    t->dims = 2;
+    for (int st = 0; st < DC_STAGES; st++)
+        if (d->st.tex[st] && d->ops->res_of(d->st.tex[st])->type == RES_CUBETEXTURE)
+            t->dims = 3;
+    if (t->dims == 3)
+        t->fvf |= 0x5555u >> (16 - 2 * t->ntex) << 16;      /* D3DFVF_TEXCOORDSIZE3 of each */
+    t->stride = 24 + 4 * (DWORD)(t->dims * t->ntex);
 }
 
 static const float one = 1.0f, to_255 = 255.0f, to_whole = 8388608.0f;
@@ -504,18 +510,42 @@ static void run(struct shade *h, DWORD v, int n)
     vs_exec(h->vs, h->R, n);
 }
 
+/* the results of n vertices to vertices. The loops know two numbers in a
+ * set; for a cube map the third ones are put between them. */
+static DWORD project(DWORD (*by)(const struct tl_out *, const vs_reg *, int, BYTE *, WORD *, DWORD *), const struct tl_out *t,
+                     const vs_reg *r, int n, BYTE *out, WORD *codes, DWORD *common)
+{
+    if (t->dims == 2)
+        return by(t, r, n, out, codes, common);
+    BYTE two[(VS_LANES + 3) * (24 + 64)];
+    struct tl_out u = *t;
+    u.stride = 24 + 8 * (DWORD)t->ntex;
+    DWORD any = by(&u, r, n, two, codes, common);
+    for (int i = 0; i < n; i++, out += t->stride) {
+        const dword_a *from = (const dword_a *)(two + (DWORD)i * u.stride);
+        dword_a *to = (dword_a *)out;
+        memcpy(to, from, 24);
+        for (int k = 0; k < t->ntex; k++) {
+            to[6 + 3 * k] = from[6 + 2 * k];
+            to[7 + 3 * k] = from[7 + 2 * k];
+            to[8 + 3 * k] = ((const dword_a *)r[O_T0 + k][2])[i];
+        }
+    }
+    return any;
+}
+
 /* ------------------------------------------------------ primitives one by one */
 
 /* what clipped vertices need of those of a part of the draw */
 static dword_a *raw_part(struct shade *h, DWORD part) { return (dword_a *)h->d->raw + part * VS_LANES * (DWORD)h->parts; }
 
-/* what positions, colours and fog come from, and of the texture coordinates two */
+/* what positions, colours and fog come from, and of the texture coordinates two or three */
 static void list_parts(struct shade *h)
 {
     int n = 0;
     for (int r = 0; r < h->nout; r++) {
         const int all = r == O_POS || (r == O_D0 && (h->t.each & 1)) || (r == O_D1 && (h->t.each & 2)) ? 4
-                      : r == O_FOG ? (h->t.each & 2) != 0 : r >= O_T0 ? 2 : 0;
+                      : r == O_FOG ? (h->t.each & 2) != 0 : r >= O_T0 ? h->t.dims : 0;
         for (int c = 0; c < all; c++)
             h->part[n++] = (WORD)(r * 4 + c);
         if (r == O_PTS)
@@ -592,7 +622,7 @@ static void project_poly(struct shade *h, const cvert *const *poly, int n, BYTE 
             for (int i = 0; i < m; i++)
                 o[i] = ((const dword_a *)*poly[i])[k];
         }
-        vs_project(&h->t, r, m, to, NULL, NULL);        /* r has not the place in memory SSE needs */
+        project(vs_project, &h->t, r, m, to, NULL, NULL);        /* r has not the place in memory SSE needs */
     }
 }
 
@@ -716,7 +746,7 @@ static HRESULT shade(struct shade *h, DWORD pt, const WORD *idx, DWORD ni)
     for (DWORD part = 0, v = 0; v < nv; part++, v += VS_LANES) {
         int n = (int)(nv - v < VS_LANES ? nv - v : VS_LANES);
         run(h, v, n);
-        const DWORD out = vs_loops->project(&h->t, h->R->r + R_OUT, n, d->tl + v * stride, clipping ? d->codes + v : NULL, &all);
+        const DWORD out = project(vs_loops->project, &h->t, h->R->r + R_OUT, n, d->tl + v * stride, clipping ? d->codes + v : NULL, &all);
         if (!out)
             continue;
         any |= out;
@@ -768,9 +798,9 @@ HRESULT process_shader(struct dc_dev *d, const struct dc_decl *dl, const struct 
     hr = begin(&h) ? DC_OK : DC_OUTOFMEMORY;
     for (DWORD v = 0; v < nv && hr == DC_OK; v += VS_LANES) {
         int n = (int)(nv - v < VS_LANES ? nv - v : VS_LANES);
-        BYTE tl[VS_LANES * (24 + 64)];
+        BYTE tl[VS_LANES * (24 + 96)];
         run(&h, v, n);
-        vs_loops->project(&h.t, h.R->r + R_OUT, n, tl, NULL, NULL);
+        project(vs_loops->project, &h.t, h.R->r + R_OUT, n, tl, NULL, NULL);
         for (int i = 0; i < n; i++, out += od.size) {
             const BYTE *from = tl + (DWORD)i * h.t.stride;
             vs_copy(out, from);

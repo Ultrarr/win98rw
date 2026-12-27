@@ -23,11 +23,9 @@ HRESULT com_query(void *This, REFIID riid, void **out, const GUID *const *iids)
 
 HRESULT priv_set(struct priv **l, REFGUID g, const void *data, DWORD size, DWORD flags)
 {
-    if (!g || (!data && size))
+    if (!g || (!data && size) || ((flags & PRIV_IUNKNOWN) && size != sizeof(IUnknown *)))
         return DC_INVALIDCALL;
     priv_free(l, g);
-    if (flags & PRIV_IUNKNOWN)
-        size = sizeof(IUnknown *);
     struct priv *p = mem_alloc(sizeof *p + size);
     if (!p)
         return DC_OUTOFMEMORY;
@@ -44,10 +42,12 @@ HRESULT priv_set(struct priv **l, REFGUID g, const void *data, DWORD size, DWORD
 
 HRESULT priv_get(struct priv **l, REFGUID g, void *data, DWORD *size)
 {
-    if (!g || !size)
+    if (!g)
         return DC_INVALIDCALL;
     for (struct priv *p = *l; p; p = p->next)
         if (IsEqualGUID(&p->g, g)) {
+            if (!size)
+                return DC_INVALIDCALL;
             if (!data) {
                 *size = p->size;
                 return DC_OK;

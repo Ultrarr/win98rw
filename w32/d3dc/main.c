@@ -68,6 +68,7 @@ void dc_free(struct dc_dev *d)
     dc_free_palettes(d);
     be_close(d->be);
     mem_free(d->run);
+    mem_free(d->cursor.pixels);
     mem_free(d->idx);
     mem_free(d->conv);
     mem_free(d->tl);
