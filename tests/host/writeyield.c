@@ -57,6 +57,8 @@ static BOOL fail(DWORD e) { SETERR(e); return FALSE; }
 /* no scenario passes an OVERLAPPED (FSTEST does) */
 #define at_offset(h, ov) ((ov) ? (abort(), 0) : 0)
 #define at_end(ov, ok, count, out) ((void)(ok), abort(), 0)
+/* the detour of a buffer in video memory (HALTEST's), which takes no other */
+static BOOL write_from_device(HANDLE h, const u8 *buf, DWORD n, LPDWORD put, int profile, u32 wait);
 static u8 xb[32768];
 #define xb_off(p) 0
 #define dos(r) (abort(), 0)
@@ -140,6 +142,15 @@ static void write_undo(u32 kh, u32 done, u32 size)
     CHECK(!final && kh == KERNEL_HANDLE && size == OLD_SIZE);
     CHECK(done == accepted && accepted < test->length && !test->error);
     accepted = 0;
+}
+
+/* only a call refused before any byte was written comes here, whole */
+static BOOL write_from_device(HANDLE h, const u8 *buf, DWORD n, LPDWORD put, int profile, u32 wait)
+{
+    (void)put, (void)profile, (void)wait;
+    CHECK(!final && h == FILE_HANDLE && buf == data && n == test->length);
+    CHECK(calls == 1 && !accepted && test->error == W98RW_E_BUFFER);
+    return fail(ERROR_NOACCESS);
 }
 
 static void k32_pass(void)

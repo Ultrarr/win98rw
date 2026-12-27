@@ -525,7 +525,7 @@ static struct hobj *file_obj(HANDLE h)
 #define DEVICE_ARENA 0xC0000000u
 
 static BOOL read_file(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, u32 wait, int profile);
-static BOOL write_file(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, int profile, u32 wait);
+static BOOL write_from_device(HANDLE h, const u8 *buf, DWORD n, LPDWORD put, int profile, u32 wait);
 
 static BOOL read_to_device(HANDLE h, u8 *buf, DWORD n, LPDWORD got, u32 wait, int profile)
 {
@@ -551,22 +551,6 @@ static BOOL read_to_device(HANDLE h, u8 *buf, DWORD n, LPDWORD got, u32 wait, in
         if (c < want)
             break;
     }
-    DWORD err = GetLastError();
-    HeapFree(GetProcessHeap(), 0, tmp);
-    SETERR(err);
-    return ok;
-}
-
-/* In one piece: a write that does not fit counts as nothing written */
-static BOOL write_from_device(HANDLE h, const u8 *buf, DWORD n, LPDWORD put, int profile, u32 wait)
-{
-    if ((u32)buf < DEVICE_ARENA || IsBadReadPtr(buf, n))
-        return fail(ERROR_NOACCESS);
-    u8 *tmp = HeapAlloc(GetProcessHeap(), 0, n);
-    if (!tmp)
-        return fail(ERROR_NOT_ENOUGH_MEMORY);
-    memcpy(tmp, buf, n);
-    BOOL ok = write_file(h, tmp, n, put, profile, wait);
     DWORD err = GetLastError();
     HeapFree(GetProcessHeap(), 0, tmp);
     SETERR(err);
@@ -767,6 +751,22 @@ static BOOL write_file(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, int profile,
         }
     } while (done < n);
     return TRUE;
+}
+
+/* The way back from video memory, in one piece: a write that does not fit counts as nothing written */
+static BOOL write_from_device(HANDLE h, const u8 *buf, DWORD n, LPDWORD put, int profile, u32 wait)
+{
+    if ((u32)buf < DEVICE_ARENA || IsBadReadPtr(buf, n))
+        return fail(ERROR_NOACCESS);
+    u8 *tmp = HeapAlloc(GetProcessHeap(), 0, n);
+    if (!tmp)
+        return fail(ERROR_NOT_ENOUGH_MEMORY);
+    memcpy(tmp, buf, n);
+    BOOL ok = write_file(h, tmp, n, put, profile, wait);
+    DWORD err = GetLastError();
+    HeapFree(GetProcessHeap(), 0, tmp);
+    SETERR(err);
+    return ok;
 }
 
 __attribute__((noinline)) EXPORT BOOL WINAPI WriteFile(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, LPOVERLAPPED ov)
