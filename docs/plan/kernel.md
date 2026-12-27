@@ -36,9 +36,10 @@ Done:
   kernel's disks, CD-ROM drives); their files are reached from Win32, DOS
   and `IFSMgr_Ring0_FileIO`, and file system API hooks see the calls.
 - CD-ROM drives (#164, [cleanroom/isofs.md](../cleanroom/isofs.md)): the
-  kernel's own ATAPI driver on a channel with no disk, a CD-ROM DCB with
+  kernel's own ATAPI driver, a CD-ROM DCB with
   its own letter in IOS, ISO 9660 with Joliet long names as the kernel's
-  own read-only FSD, and MSCDEX's INT 2Fh calls for DOS programs.
+  own read-only FSD, and MSCDEX's INT 2Fh calls for DOS programs. The drive
+  may be on the [disk's channel](../cleanroom/disk.md#a-cd-rom-drive-on-the-disks-channel) (#886).
 - Long file names for DOS programs (#166, [cleanroom/lfn.md](../cleanroom/lfn.md)):
   INT 21h AX=71xxh as in Windows 98 on the kernel's FAT drives and the
   drives of file system drivers (Joliet names on CD-ROM discs), from V86

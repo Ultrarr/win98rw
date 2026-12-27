@@ -560,8 +560,13 @@ apm_info:
 ; disk buffers (from now on the kernel reads and writes the hard disks);
 ; the code page's upper case table; the volume serial number of drives
 ; C: to Z:; the geometry and a checksum of sector 0 of each BIOS hard disk,
-; so the kernel can tell which ATA drive is which BIOS unit.
+; so the kernel can tell which ATA drive is which BIOS unit; whether DOS
+; has a CD-ROM driver of its own (MSCDEX's installation check).
 disk_info:
+        mov     ax, 1500h
+        xor     bx, bx
+        int     2Fh
+        mov     [bi_dos_cds], bx
         mov     ah, 0Dh
         int     21h
         push    es
@@ -1286,6 +1291,7 @@ bi_apm_cs32     dw 0                    ; 5303h: real-mode segments of the 32-bi
 bi_apm_cs16     dw 0                    ; the 16-bit code and the data
 bi_apm_ds       dw 0
 bi_apm_entry    dd 0                    ; offset of the 32-bit entry point
+bi_dos_cds      dw 0                    ; CD-ROM drives of DOS's own MSCDEX
 
 ; INT 15h/87h block move descriptor table
              align 8

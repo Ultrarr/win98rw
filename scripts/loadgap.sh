@@ -8,6 +8,7 @@
 # the system reads and writes for itself instead (LOADGAP reads). STARTS=1: a
 # program found along PATH, first texts, and first loads from a CD whose drive takes
 # CDSEEK= (120) ms and gives CDKIBPS= (1200) (LOADGAP starts).
+# CDAT=1 puts the CD-ROM drive (without STARTS an empty one) on the disk's channel.
 # SE=IMAGE runs them on a copy of a disk with Windows 98 SE (partition at sector 63).
 set -uo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -40,7 +41,9 @@ if [[ -n ${STARTS:-} ]]; then
         "DLLS/LGONE.DLL=$files/LGONE.DLL" "PAD2.BIN=$tmp/pad" "DLLS/LGTWO.DLL=$files/LGTWO.DLL" "PAD3.BIN=$tmp/pad" \
         "PROGRAM/LGEXE.EXE=$files/LGEXE.EXE" "PAD4.BIN=$tmp/pad" "PROGRAM/LGFOUR.DLL=$files/LGFOUR.DLL" || exit 1
     slow "$tmp/cd.iso" "$tmp/cdnbd" "${CDSEEK:-120}" "${CDKIBPS:-1200}"
-    cd=(-drive "$(slow_drive "$tmp/cdnbd"),if=ide,index=2,media=cdrom,readonly=on")
+    cd=(-drive "$(slow_drive "$tmp/cdnbd"),if=ide,index=${CDAT:-2},media=cdrom,readonly=on")
+elif [[ -n ${CDAT:-} ]]; then
+    cd=(-drive "if=ide,index=$CDAT,media=cdrom")
 fi
 path='C:\LGP1;C:\LGP2;C:\LGP3'
 if [[ -n ${SE:-} ]]; then
