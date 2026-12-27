@@ -168,5 +168,6 @@ int mscdex(struct regs *r);
 /* kfslock.c */
 extern u32 remounts;                        /* volumes waiting for DOS to let go */
 u32 dget(u32 lin, u32 n);                   /* n bytes of DOS's memory, the HMA included */
+void kfs_sft_fill(u32 sft, const char *full, u32 drive, u16 magic, u32 index, u32 attr, u32 datetime, u32 size);   /* kfsdos.c */
 u32 lol(void);                              /* DOS's list of lists, linear */
 void kfs_disk_hooks(void);                  /* INT 13h, 25h and 26h: ours first */

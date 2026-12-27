@@ -27,6 +27,7 @@
 #include "../../common/vendor/drivers.h"
 #include "../../common/vendor/platform.h"
 #include "../../common/vendor/process.h"
+#include "../../common/vendor/dosstd.h"
 
 struct dyntab proc_tab = DYNTAB_INIT(struct proc, MAX_PROCS);
 static u32 gen;
@@ -52,6 +53,7 @@ static const volatile struct {
     u32 cold;                       /* messages whose pages are known (32Dh) */
     u32 removable;                  /* a file on a removable disk was written to (k32_removable) */
     struct w98rw_clock clock;       /* what the kernel's clock goes on from (pit_clock) */
+    u32 dosstd;                     /* DOS programs want something of the processes that run them (kernel/dosstd.c) */
 } *hint;
 static const u32 not_lent;
 const volatile u32 *k32_lent = &not_lent, *k32_removable = &not_lent;
@@ -693,6 +695,17 @@ EXPORT DWORD WINAPI W98RW_WaitMsgSrv(DWORD seen)
     return hint->msgsrv;
 }
 
+/* dosstd.c: the count of what DOS programs wanted so far, and the wait
+ * until it is another than seen */
+u32 k32_dosstd(void) { return hint ? hint->dosstd : 0; }
+void k32_wait_dosstd(u32 seen)
+{
+    if (have_vendor && hint)
+        wait_count(&hint->dosstd, seen, DOSSTD_WAIT, NULL);
+    else
+        k32_wait(50, 0);
+}
+
 /* For USER32: where the kernel's input queue keeps its next event number
  * (vendor 410h), read only; NULL without the kernel. USER32 calls 411h
  * only when it is not the one it wants next. */
@@ -842,6 +855,7 @@ HANDLE WINAPI W98RW_SharedHeap(void);
 
 HANDLE spawn_std[3];
 int spawn_std_set;
+int spawn_std_dup;
 
 /* NAME=value strings and an empty one. A block with no variables may be a
  * single 0 to its owner: only that is read, and it counts as two. */
@@ -973,7 +987,7 @@ struct proc *proc_spawn(const char *path, const char *cmd, const char *envb, con
          * child's own, so that the parent may close its copy and the
          * pipe ends when the child does (a reader sees the end). */
         HANDLE h = spawn_std_set ? spawn_std[i] : me->std_h[i];
-        if (pipe_is(h)) {
+        if (pipe_is(h) || (spawn_std_dup && con_obj(h) < 0)) {
             HANDLE d = h_dup(h, p);
             if (d)
                 h = d;

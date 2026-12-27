@@ -363,6 +363,20 @@ int winx_int21(struct regs *r)
     return 1;
 }
 
+/* At DOS's INT 21h handler, the IRET frame on the V86 stack: the VM goes
+ * on at the stub, whose INT 21h comes to winx_int21 and dstd_int21 */
+void winx_by_stub(struct regs *r)
+{
+    struct vm *v = vm_cur;
+    if (!wx_seg || (r->cs == wx_seg && (u16)r->eip == wx_off))
+        return;
+    v86_iret(r);
+    v->wx_ret_cs = (u16)r->cs;
+    v->wx_ret_ip = (u16)r->eip;
+    r->cs = wx_seg;
+    r->eip = wx_off;
+}
+
 /* At DOS's INT 21h handler, the IRET frame on the V86 stack (r as dpmi.c
  * reflects a call): a Windows program's request goes on at the stub */
 int winx_int21_entry(struct regs *r)
@@ -371,12 +385,7 @@ int winx_int21_entry(struct regs *r)
         return 0;
     if (!exec_request(r))
         return 0;
-    struct vm *v = vm_cur;
-    v86_iret(r);
-    v->wx_ret_cs = (u16)r->cs;
-    v->wx_ret_ip = (u16)r->eip;
-    r->cs = wx_seg;
-    r->eip = wx_off;
+    winx_by_stub(r);
     return 1;
 }
 

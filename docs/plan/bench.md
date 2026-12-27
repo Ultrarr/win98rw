@@ -61,6 +61,14 @@ not require new timings or a change to the I09 thresholds.
   `results.json` and status 1 from the strict comparison. The test does
   this on Linux with ASCII as the default. It was not repeated on Windows.
 
+## The 486 boot that stopped once
+
+**Open, not reproduced.** One `system-486-20m` boot stopped before its
+first log line during #876. It did not come back in
+[3145 boots under different loads](../testing/boot.md#a-boot-that-stops-in-qemu).
+`sysboot.py` now prints the registers, the interrupt controllers and the
+screen of such a boot. Take it up again when a log has them.
+
 ## Existing checks
 
 - The container build uses the versions in

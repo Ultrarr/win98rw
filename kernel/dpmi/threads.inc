@@ -251,7 +251,8 @@ static inline __attribute__((always_inline)) int ct_ready(struct ct *t, u32 *now
         goto wake;
     if (t->wake_rare && ((t->wake_cad && (t->cad_seen != sched_hint.cad || sched_hint.msgsrv_start)) ||
                          (t->wake_power && t->power_seen != sched_hint.power) ||
-                         (t->wake_msgsrv && t->msgsrv_seen != sched_hint.msgsrv)))
+                         (t->wake_msgsrv && t->msgsrv_seen != sched_hint.msgsrv) ||
+                         (t->wake_dosstd && t->dosstd_seen != sched_hint.dosstd)))
         goto wake;
     if (t->wake_ms == NO_DUE)
         return 0;
