@@ -424,15 +424,14 @@ EXPORT_TURN BOOL WINAPI DrawStateA(HDC dc, HBRUSH br, DRAWSTATEPROC fn, LPARAM l
 {
     USER_TURN;
     UINT kind = flags & 0x000F, st = flags & 0x7FF0;
-    if (!cx || !cy) {
+    if (kind == DST_ICON)
+        icon_size((HICON)lp, &cx, &cy);
+    else if (!cx || !cy) {
         if (kind == DST_TEXT || kind == DST_PREFIXTEXT) {
             SIZE s;
             GetTextExtentPoint32A(dc, (LPCSTR)lp, wp ? (int)wp : (int)strlen((LPCSTR)lp), &s);
             if (!cx) cx = s.cx;
             if (!cy) cy = s.cy;
-        } else if (kind == DST_ICON) {
-            if (!cx) cx = 32;
-            if (!cy) cy = 32;
         } else if (kind == DST_BITMAP) {
             BITMAP b;
             if (GetObjectA((HBITMAP)lp, sizeof b, &b)) {

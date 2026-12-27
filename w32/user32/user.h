@@ -424,6 +424,7 @@ void display_change(int w, int h, int bpp, int send, int centre);
 void cursors_back(void);              /* res.c: the system's own shapes again */
 void icons_end(DWORD pid);           /* res.c: a process ended */
 HICON icon_small_of(HICON big);     /* res.c: the 16x16 of a resource icon */
+void icon_size(HICON h, int *cx, int *cy);
 void draw_stock_icon(HDC dc, int x, int y, int id);   /* IDI_* at 32x32 */
 /* USER's own words in the user's language (lang.c); lang 0: the user's */
 enum { UI_OK, UI_CANCEL, UI_ABORT, UI_RETRY, UI_IGNORE, UI_YES, UI_NO, UI_ERROR, UI_CLOSE_BUTTON,

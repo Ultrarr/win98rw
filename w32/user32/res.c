@@ -89,12 +89,215 @@ static const BYTE *padded(const BYTE *p, DWORD have, DWORD need, BYTE **tmp)
     return *tmp;
 }
 
+/* ---------------------------------------------------------------- pictures */
+
+/* What a copy is made as (measured on Windows 98 SE, docs/testing/win32.md
+ * "Icons and pictures"): AS_MONO: 1 bit; AS_IS: 1 bit stays 1 bit, the
+ * screen's depth gives a device bitmap, any other depth a DIB section of
+ * the same depth; AS_DIB: a DIB section, with 24 bits for all above 8. */
+enum { AS_MONO, AS_IS, AS_DIB };
+
+struct dib { BITMAPINFOHEADER h; RGBQUAD c[256]; };
+
+/* rows y to y + h of b as a bottom-up DIB of bpp bits (mem_free) */
+static BYTE *dib_of(HBITMAP b, const BITMAP *bm, int y, int h, int bpp, struct dib *bi)
+{
+    memset(bi, 0, sizeof *bi);
+    bi->h.biSize = sizeof bi->h;
+    bi->h.biWidth = bm->bmWidth;
+    bi->h.biHeight = bm->bmHeight;
+    bi->h.biPlanes = 1;
+    bi->h.biBitCount = (WORD)bpp;
+    DWORD row = dib_row(bm->bmWidth, h, bpp);
+    BYTE *p = row ? mem_alloc(row * (DWORD)h) : NULL;
+    if (!p)
+        return NULL;
+    HDC dc = GetDC(NULL);
+    int n = GetDIBits(dc, b, (UINT)(bm->bmHeight - y - h), (UINT)h, p, (BITMAPINFO *)bi, DIB_RGB_COLORS);
+    ReleaseDC(NULL, dc);
+    if (n)
+        return p;
+    mem_free(p);
+    return NULL;
+}
+
+/* rows y to y + h of b in 1 bit: a 1-bit picture's own bits, whatever its
+ * colours; of a deeper one white is what is bright, green counting twice */
+static HBITMAP mono_of(HBITMAP b, const BITMAP *bm, int y, int h)
+{
+    int one = bm->bmBitsPixel * bm->bmPlanes == 1, w = bm->bmWidth, out = ((w + 15) / 16) * 2;
+    struct dib bi;
+    BYTE *p = dib_of(b, bm, y, h, one ? 1 : 24, &bi), *q = p ? mem_alloc((DWORD)(out * h)) : NULL;
+    HBITMAP r = NULL;
+    if (q) {
+        int row = (int)dib_row(w, h, one ? 1 : 24);
+        for (int i = 0; i < h; i++) {
+            const BYTE *s = p + (h - 1 - i) * row;
+            BYTE *d = q + i * out;
+            if (one)
+                memcpy(d, s, (unsigned)(w + 7) / 8);
+            else
+                for (int x = 0; x < w; x++, s += 3)
+                    if (s[0] + 2 * s[1] + s[2] >= 512)
+                        d[x / 8] |= (BYTE)(0x80 >> (x & 7));
+        }
+        r = CreateBitmap(w, h, 1, 1, q);
+    }
+    mem_free(p);
+    mem_free(q);
+    return r;
+}
+
+/* rows y to y + sh of src at the size of b, as Windows sizes pictures of
+ * more than 8 bits: half the size is the mean of 2 by 2 pixels, else each
+ * pixel is between its neighbours, the edges staying the edges. To less
+ * than half Windows only picks pixels; here it is halved first. */
+static void smooth(HBITMAP b, int w, int h, HBITMAP src, const BITMAP *bm, int y, int sh)
+{
+    struct dib bi;
+    int sw = bm->bmWidth, row = (int)dib_row(sw, sh, 24), out = (int)dib_row(w, h, 24);
+    BYTE *p = dib_of(src, bm, y, sh, 24, &bi), *q = p && out ? mem_alloc((DWORD)(out * h)) : NULL;
+    for (; q && sw >= 2 * w && sh >= 2 * h; sw /= 2, sh /= 2)
+        for (int i = 0; i < sh / 2; i++) {
+            const BYTE *a = p + 2 * i * row;
+            BYTE *d = p + i * row;
+            for (int x = 0; x < sw / 2; x++, a += 3)
+                for (int c = 0; c < 3; c++, a++)
+                    *d++ = (BYTE)((a[0] + a[3] + a[row] + a[row + 3]) >> 2);
+        }
+    for (int i = 0; q && i < h; i++) {
+        int at = h > 1 ? i * (sh - 1) % (h - 1) * 256 / (h - 1) : 0;
+        const BYTE *a = p + (h > 1 ? i * (sh - 1) / (h - 1) : 0) * row, *n = at ? a + row : a;
+        BYTE *d = q + i * out;
+        for (int x = 0; x < w; x++, d += 3) {
+            int k = w > 1 ? x * (sw - 1) / (w - 1) : 0, f = w > 1 ? x * (sw - 1) % (w - 1) * 256 / (w - 1) : 0;
+            const BYTE *l = a + 3 * k, *m = n + 3 * k;
+            int next = f ? 3 : 0;
+            for (int c = 0; c < 3; c++) {
+                int u = (l[c] * (256 - f) + l[c + next] * f) >> 8, v = (m[c] * (256 - f) + m[c + next] * f) >> 8;
+                d[c] = (BYTE)((u * (256 - at) + v * at) >> 8);
+            }
+        }
+    }
+    if (q) {
+        bi.h.biWidth = w;
+        bi.h.biHeight = h;
+        bi.h.biSizeImage = 0;
+        HDC dc = GetDC(NULL);
+        SetDIBits(dc, b, 0, (UINT)h, q, (BITMAPINFO *)&bi, DIB_RGB_COLORS);
+        ReleaseDC(NULL, dc);
+    }
+    mem_free(p);
+    mem_free(q);
+}
+
+/* s, its rows from sy on, sw by sh, onto w by h of the bitmap d from dy on */
+static void onto(HBITMAP d, int dy, int w, int h, HBITMAP s, int sy, int sw, int sh, int mode)
+{
+    HDC sd = CreateCompatibleDC(NULL), dd = CreateCompatibleDC(NULL);
+    HGDIOBJ os = SelectObject(sd, s), od = SelectObject(dd, d);
+    SetStretchBltMode(dd, mode);
+    StretchBlt(dd, 0, dy, w, h, sd, 0, sy, sw, sh, SRCCOPY);    /* or BitBlt, at the same size */
+    SelectObject(sd, os);
+    SelectObject(dd, od);
+    DeleteDC(sd);
+    DeleteDC(dd);
+}
+
+/* a new bitmap: rows y to y + sh of src at the size w by h */
+static HBITMAP picture(HBITMAP src, int y, int sh, int w, int h, int as)
+{
+    BITMAP bm;
+    if (!src || !GetObjectA(src, sizeof bm, &bm) || w <= 0 || h <= 0 || sh <= 0)
+        return NULL;
+    int bpp = bm.bmBitsPixel * bm.bmPlanes, same = w == bm.bmWidth && h == sh;
+    if (as == AS_IS && bpp == 1)
+        as = AS_MONO;
+    if (as == AS_MONO && same)
+        return mono_of(src, &bm, y, sh);
+    if (as == AS_MONO) {
+        /* 1 bit: its bits, then the size, where black wins; else the size first */
+        HBITMAP t = bpp == 1 ? mono_of(src, &bm, y, sh) : picture(src, y, sh, w, h, AS_DIB), b = NULL;
+        if (!t)
+            return NULL;
+        if (bpp != 1 && GetObjectA(t, sizeof bm, &bm))
+            b = mono_of(t, &bm, 0, h);
+        else if (bpp == 1 && (b = CreateBitmap(w, h, 1, 1, NULL)) != NULL)
+            onto(b, 0, w, h, t, 0, bm.bmWidth, sh, BLACKONWHITE);
+        DeleteObject(t);
+        return b;
+    }
+    HDC dc = GetDC(NULL);
+    HBITMAP b;
+    if (as == AS_IS && bpp == GetDeviceCaps(dc, BITSPIXEL) * GetDeviceCaps(dc, PLANES))
+        b = CreateCompatibleBitmap(dc, w, h);
+    else {
+        struct dib bi;
+        void *to;
+        if (bpp <= 8) {                 /* its colours, by one of its rows */
+            BYTE *p = dib_of(src, &bm, 0, 1, bpp, &bi);
+            mem_free(p);
+        } else
+            memset(&bi, 0, sizeof bi);
+        bi.h.biSize = sizeof bi.h;
+        bi.h.biWidth = w;
+        bi.h.biHeight = h;
+        bi.h.biPlanes = 1;
+        bi.h.biBitCount = (WORD)(bpp <= 8 ? bpp : as == AS_DIB || bpp == 24 ? 24 : bpp);
+        bi.h.biCompression = BI_RGB;
+        bi.h.biSizeImage = 0;
+        b = CreateDIBSection(dc, (BITMAPINFO *)&bi, DIB_RGB_COLORS, &to, NULL, 0);
+    }
+    ReleaseDC(NULL, dc);
+    if (b && !same && bpp > 8)
+        smooth(b, w, h, src, &bm, y, sh);
+    else if (b)
+        onto(b, 0, w, h, src, y, bm.bmWidth, sh, COLORONCOLOR);
+    return b;
+}
+
+/* LoadImage: the bitmap just made as f and the size asked for want it */
+static HBITMAP sized(HBITMAP b, UINT f, int cx, int cy)
+{
+    BITMAP bm;
+    if (!b || !GetObjectA(b, sizeof bm, &bm))
+        return b;
+    int w = cx > 0 ? cx : bm.bmWidth, h = cy > 0 ? cy : bm.bmHeight, dib = (f & LR_CREATEDIBSECTION) != 0;
+    int mono = (f & LR_MONOCHROME) && !dib;
+    if (w == bm.bmWidth && h == bm.bmHeight && !mono)
+        return b;
+    HBITMAP r = picture(b, 0, bm.bmHeight, w, h, mono ? AS_MONO : dib && bm.bmBitsPixel != 32 ? AS_DIB : AS_IS);
+    DeleteObject(b);
+    return r;
+}
+
+/* LoadImage's LR_LOADTRANSPARENT (the first pixel's colour becomes the
+ * window's) and LR_LOADMAP3DCOLORS (three greys, the 3D colours) */
+static void map_colors(RGBQUAD *c, int bpp, BYTE first, UINT f)
+{
+    static const struct { BYTE grey, to; } map[3] = { { 128, COLOR_3DSHADOW }, { 192, COLOR_3DFACE }, { 223, COLOR_3DLIGHT } };
+    int n = 1 << bpp;
+    for (int i = 0; i < n && (f & LR_LOADMAP3DCOLORS); i++)
+        for (int k = 0; k < 3; k++)
+            if (c[i].rgbRed == map[k].grey && c[i].rgbGreen == map[k].grey && c[i].rgbBlue == map[k].grey) {
+                COLORREF to = syscolor(map[k].to);
+                c[i] = (RGBQUAD){ GetBValue(to), GetGValue(to), GetRValue(to), 0 };
+                break;
+            }
+    if (f & LR_LOADTRANSPARENT) {
+        COLORREF to = syscolor((f & LR_LOADMAP3DCOLORS) ? COLOR_3DFACE : COLOR_WINDOW);
+        c[first >> (8 - bpp)] = (RGBQUAD){ GetBValue(to), GetGValue(to), GetRValue(to), 0 };
+    }
+}
+
 /* a packed DIB (header, colours, bits) of size bytes to a bitmap. The
  * header is a BITMAPINFOHEADER, one of the longer ones, which start like
  * it, or OS/2's BITMAPCOREHEADER with 3-byte colours; it is not trusted:
- * the DIB may come from any file. */
-static HBITMAP packed_dib(const void *dib, DWORD size, int dibsection)
+ * the DIB may come from any file. bits_at: where the bits are (0: after the
+ * colours). f and cx, cy are LoadImage's. */
+static HBITMAP packed_dib(const void *dib, DWORD size, DWORD bits_at, UINT f, int cx, int cy)
 {
+    int dibsection = (f & LR_CREATEDIBSECTION) != 0;
     const BYTE *p = dib;
     struct { BITMAPINFOHEADER h; RGBQUAD c[256]; } bi;
     if (size < sizeof(BITMAPCOREHEADER))
@@ -115,7 +318,7 @@ static HBITMAP packed_dib(const void *dib, DWORD size, int dibsection)
             bi.c[i].rgbGreen = p[at + 1];
             bi.c[i].rgbRed = p[at + 2];
         }
-    } else if (hs >= sizeof bi.h && hs <= size) {
+    } else if ((hs == 40 || hs == 52 || hs == 56 || hs == 64 || hs == 108 || hs == 124) && hs <= size) {
         memcpy(&bi.h, p, sizeof bi.h);
         int n = dib_colors(&bi.h);
         /* the longer headers have the three masks inside */
@@ -134,6 +337,8 @@ static HBITMAP packed_dib(const void *dib, DWORD size, int dibsection)
     DWORD row = dib_row(bi.h.biWidth, h, bi.h.biBitCount);
     if (!row)
         return NULL;
+    if (bits_at > at && bits_at < size)
+        at = bits_at;
     int rle = bi.h.biCompression == BI_RLE8 || bi.h.biCompression == BI_RLE4;
     if (rle && (!bi.h.biSizeImage || bi.h.biSizeImage > size - at))
         bi.h.biSizeImage = size - at;   /* where the decoder stops */
@@ -141,6 +346,8 @@ static HBITMAP packed_dib(const void *dib, DWORD size, int dibsection)
     const BYTE *bits = padded(p + at, size - at, rle ? bi.h.biSizeImage : row * (DWORD)h, &tmp);
     if (!bits)
         return NULL;
+    if (bi.h.biBitCount <= 8 && !rle)
+        map_colors(bi.c, bi.h.biBitCount, bits[0], f);
     HDC dc = GetDC(NULL);
     HBITMAP b;
     if (dibsection) {
@@ -159,30 +366,46 @@ static HBITMAP packed_dib(const void *dib, DWORD size, int dibsection)
         b = CreateDIBitmap(dc, &bi.h, CBM_INIT, bits, (const BITMAPINFO *)&bi, DIB_RGB_COLORS);
     ReleaseDC(NULL, dc);
     mem_free(tmp);
-    return b;
+    return sized(b, f, cx, cy);
 }
 
-static HBITMAP res_bitmap(HINSTANCE h, HRSRC r, int dibsection)
+static HBITMAP res_bitmap(HINSTANCE h, HRSRC r, UINT f, int cx, int cy)
 {
     const void *p = r ? LoadResource(h, r) : NULL;
-    return p ? packed_dib(p, SizeofResource(h, r), dibsection) : NULL;
+    return p ? packed_dib(p, SizeofResource(h, r), 0, f, cx, cy) : NULL;
 }
 
 /* no module: OBM_* system bitmaps, none yet */
 EXPORT HBITMAP WINAPI LoadBitmapA(HINSTANCE h, LPCSTR name)
 {
-    return res_bitmap(h, h ? FindResourceA(h, name, (LPCSTR)RT_BITMAP) : NULL, 0);
+    return res_bitmap(h, h ? FindResourceA(h, name, (LPCSTR)RT_BITMAP) : NULL, 0, 0, 0);
 }
 
 EXPORT HBITMAP WINAPI LoadBitmapW(HINSTANCE h, LPCWSTR name)
 {
-    return res_bitmap(h, h ? FindResourceW(h, name, (LPCWSTR)RT_BITMAP) : NULL, 0);
+    return res_bitmap(h, h ? FindResourceW(h, name, (LPCWSTR)RT_BITMAP) : NULL, 0, 0, 0);
 }
 
-/* a whole file in memory (freed with mem_free) */
+static int name_alone(LPCSTR s)
+{
+    while (*s && *s != '\\' && *s != '/' && *s != ':')
+        s++;
+    return !*s;
+}
+
+/* a whole file in memory (freed with mem_free). A name alone is looked for
+ * like a program: in the Windows directories and on the PATH too. */
 static BYTE *read_file(LPCSTR name, DWORD *size)
 {
+    char found[MAX_PATH];
+    DWORD was = GetLastError();
     HANDLE f = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE && name_alone(name) &&
+        (DWORD)(SearchPathA(NULL, name, NULL, sizeof found, found, NULL) - 1) < sizeof found - 1) {
+        f = CreateFileA(found, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+        if (f != INVALID_HANDLE_VALUE)
+            SetLastError(was);
+    }
     if (f == INVALID_HANDLE_VALUE)
         return NULL;
     DWORD n = GetFileSize(f, NULL), got = 0;
@@ -201,7 +424,11 @@ static BYTE *read_file(LPCSTR name, DWORD *size)
 /* inst and id: the resource it was loaded from (0: made some other way).
  * pid: the process whose own module (EXE or private DLL) it came from; it
  * goes when that process ends. 0: a system DLL's or made by a program. */
-/* cbits: a cursor's 32x32 AND and XOR masks for GDI32 (W98RW_GdiCursorShape);
+/* mask: 1 bit, the AND mask; color: the picture. An icon of 1 bit has no
+ * color: its mask is twice as high, the XOR mask below the AND one, as in
+ * Windows. rw: the width of the resource's picture it was scaled from.
+ * cbits: a cursor's 32x32 AND and XOR masks for GDI32
+ * (W98RW_GdiCursorShape), made when the pointer first shows it;
  * ani: an animated cursor's steps (the icon itself is its first frame) */
 #define ANI_MAX 64
 struct ani {
@@ -211,7 +438,7 @@ struct ani {
     u8 frame[ANI_MAX];                  /* each step's frame */
     WORD ms[ANI_MAX];                   /* and how long it shows */
 };
-struct icon { int used, shared, w, h, hx, hy, cursor; HBITMAP color, mask; HINSTANCE inst; u32 id; DWORD pid; u8 *cbits; struct ani *ani; };
+struct icon { int used, shared, w, h, hx, hy, cursor, rw; HBITMAP color, mask; HINSTANCE inst; u32 id; DWORD pid; u8 *cbits; struct ani *ani; };
 #define MAX_ICONS 8192                  /* the handles are below 6A000h */
 #define ICON_BASE 0x62000u
 #define STOCK_BASE 0x61000u
@@ -229,7 +456,8 @@ static void ani_free(struct ani *a)
 /* what an icon holds goes; its place in the table stays taken */
 static void icon_free(struct icon *ic)
 {
-    DeleteObject(ic->color);
+    if (ic->color)
+        DeleteObject(ic->color);
     DeleteObject(ic->mask);
     mem_free(ic->cbits);
     ani_free(ic->ani);
@@ -244,25 +472,58 @@ static struct icon *I(HICON h)
 }
 static int stock_id(HICON h) { return (u32)h >= STOCK_BASE && (u32)h < ICON_BASE ? 0x7000 + ((u32)h & 0xFFF) : 0; }
 
+/* color: NULL for an icon of 1 bit, whose mask then has both halves */
 static HICON new_icon(HBITMAP color, HBITMAP mask, int w, int h, int cursor, int hx, int hy)
 {
     u32 i = 0;
-    while (i < icon_tab.cap && icons[i].used)
+    while (mask && i < icon_tab.cap && icons[i].used)
         i++;
-    if (i < icon_tab.cap || dyntab_grow(&icon_tab, i + 1)) {
-        struct icon x = { 1, 0, w, h, hx, hy, cursor, gdi_share(color), gdi_share(mask), NULL, 0, 0, NULL, NULL };
+    if (mask && (i < icon_tab.cap || dyntab_grow(&icon_tab, i + 1))) {
+        struct icon x = { 1, 0, w, h, hx, hy, cursor, w, color ? gdi_share(color) : NULL, gdi_share(mask), NULL, 0, 0, NULL, NULL };
         icons[i] = x;
         return handle_of(&icons[i]);
     }
-    DeleteObject(color);
-    DeleteObject(mask);
+    if (color)
+        DeleteObject(color);
+    if (mask)
+        DeleteObject(mask);
     return NULL;
+}
+
+/* one mask above the other; both go */
+static HBITMAP both_masks(HBITMAP a, HBITMAP x, int w, int h)
+{
+    HBITMAP b = a && x ? CreateBitmap(w, 2 * h, 1, 1, NULL) : NULL;
+    if (b) {
+        onto(b, 0, w, h, a, 0, w, h, COLORONCOLOR);
+        onto(b, h, w, h, x, 0, w, h, COLORONCOLOR);
+    }
+    if (a)
+        DeleteObject(a);
+    if (x)
+        DeleteObject(x);
+    return b;
+}
+
+/* an icon like ic at another size, or in 1 bit */
+static HICON icon_like(struct icon *ic, int w, int h, int mono, int cursor, int hx, int hy)
+{
+    HBITMAP a = picture(ic->mask, 0, ic->h, w, h, AS_MONO), x;
+    if (ic->color && !mono) {
+        if (!(x = picture(ic->color, 0, ic->h, w, h, AS_IS))) {
+            DeleteObject(a);
+            return NULL;
+        }
+        return new_icon(x, a, w, h, cursor, hx, hy);
+    }
+    x = ic->color ? picture(ic->color, 0, ic->h, w, h, AS_MONO) : picture(ic->mask, ic->h, ic->h, w, h, AS_MONO);
+    return new_icon(NULL, both_masks(a, x, w, h), w, h, cursor, hx, hy);
 }
 
 EXPORT HICON WINAPI CreateIconFromResourceEx(PBYTE bits, DWORD size, BOOL icon, DWORD ver, int cx, int cy, UINT f)
 {
     int hx = 0, hy = 0;
-    if (!bits || size < 44)
+    if (!bits || size < 44 || ver < 0x20000)
         return NULL;
     if (!icon) {
         hx = ((WORD *)bits)[0];
@@ -283,54 +544,53 @@ EXPORT HICON WINAPI CreateIconFromResourceEx(PBYTE bits, DWORD size, BOOL icon, 
     if (!xorb)
         return NULL;
     const BYTE *andb = xorb + masks;
-    struct { BITMAPINFOHEADER h; RGBQUAD c[256]; } bi;
+    struct dib bi;
     memcpy(&bi, bh, bh->biSize + nc * 4);
     bi.h.biHeight = h;
     bi.h.biSizeImage = 0;
     struct { BITMAPINFOHEADER h; RGBQUAD c[2]; } mi = { { sizeof(BITMAPINFOHEADER), w, h, 1, 1, BI_RGB, 0, 0, 0, 2, 0 },
                                                         { { 0, 0, 0, 0 }, { 255, 255, 255, 0 } } };
+    /* black and white in this order: an icon of 1 bit; other colours, the
+     * screen's depth */
+    int mono = bh->biBitCount == 1 && nc == 2 && !(*(DWORD *)&bi.c[0] & 0xFFFFFF) && (*(DWORD *)&bi.c[1] & 0xFFFFFF) == 0xFFFFFF;
     HDC dc = GetDC(NULL);
-    HBITMAP color = CreateDIBitmap(dc, &bi.h, CBM_INIT, xorb, (BITMAPINFO *)&bi, DIB_RGB_COLORS);
-    HBITMAP mask = CreateDIBitmap(dc, &mi.h, CBM_INIT, andb, (BITMAPINFO *)&mi, DIB_RGB_COLORS);
+    HBITMAP color = mono ? CreateBitmap(w, h, 1, 1, NULL)
+                         : CreateDIBitmap(dc, &bi.h, CBM_INIT, xorb, (BITMAPINFO *)&bi, DIB_RGB_COLORS);
+    HBITMAP mask = CreateBitmap(w, h, 1, 1, NULL);
+    if (mono && color)
+        SetDIBits(dc, color, 0, (UINT)h, xorb, (BITMAPINFO *)&mi, DIB_RGB_COLORS);
+    if (mask)
+        SetDIBits(dc, mask, 0, (UINT)h, andb, (BITMAPINFO *)&mi, DIB_RGB_COLORS);
     ReleaseDC(NULL, dc);
+    mem_free(tmp);
     if (!color || !mask) {
-        DeleteObject(color);
-        DeleteObject(mask);
-        mem_free(tmp);
+        if (color)
+            DeleteObject(color);
+        if (mask)
+            DeleteObject(mask);
         return NULL;
     }
-    HICON r = new_icon(color, mask, w, h, !icon, hx, hy);
-    struct icon *ic = I(r);
-    if (ic && !icon && (ic->cbits = mem_alloc(256))) {
-        /* GDI32's pointer: 1 bit, 32x32 at most, top down; a colour
-         * cursor's pixels are black or white by their brightness */
-        int bpp = bh->biBitCount, xs = ((w * bpp + 31) / 32) * 4, as = ((w + 31) / 32) * 4;
-        const RGBQUAD *pal = (const RGBQUAD *)(bits + bh->biSize);
-        for (int y = 0; y < 32; y++)
-            for (int x = 0; x < 32; x++) {
-                u8 bit = (u8)(0x80 >> (x & 7));
-                if (x >= w || y >= h) {
-                    ic->cbits[y * 4 + x / 8] |= bit;
-                    continue;
-                }
-                const BYTE *xr = xorb + (h - 1 - y) * xs, *ar = andb + (h - 1 - y) * as;
-                int on;
-                if (bpp == 1 || bpp == 4 || bpp == 8) {
-                    int v = bpp == 1 ? (xr[x / 8] >> (7 - (x & 7))) & 1
-                          : bpp == 4 ? (xr[x / 2] >> ((x & 1) ? 0 : 4)) & 15 : xr[x];
-                    RGBQUAD c = v < nc ? pal[v] : (RGBQUAD){ 0, 0, 0, 0 };
-                    on = c.rgbRed + c.rgbGreen + c.rgbBlue >= 384;
-                } else {
-                    const BYTE *p = xr + x * (bpp / 8);
-                    on = bpp >= 24 ? p[0] + p[1] + p[2] >= 384 : (*(const WORD *)p & 0x7FFF) >= 0x4000;
-                }
-                if ((ar[x / 8] >> (7 - (x & 7))) & 1)
-                    ic->cbits[y * 4 + x / 8] |= bit;
-                if (on)
-                    ic->cbits[128 + y * 4 + x / 8] |= bit;
-            }
+    int tw = cx > 0 ? cx : (f & LR_DEFAULTSIZE) ? 32 : w, th = cy > 0 ? cy : (f & LR_DEFAULTSIZE) ? 32 : h;
+    if (!mono && (f & LR_MONOCHROME)) {
+        HBITMAP x = picture(color, 0, h, w, h, AS_MONO);
+        DeleteObject(color);
+        color = x;
+        mono = 1;
     }
-    mem_free(tmp);
+    HICON r = mono ? new_icon(NULL, both_masks(mask, color, w, h), w, h, !icon, hx, hy)
+                   : new_icon(color, mask, w, h, !icon, hx, hy);
+    if (r && (tw != w || th != h)) {    /* the hot spot goes with the picture, to the nearest */
+        HICON s = icon_like(I(r), tw, th, 0, !icon, (2 * hx * tw + w) / (2 * w), (2 * hy * th + h) / (2 * h));
+        icon_free(I(r));
+        I(r)->used = 0;
+        r = s;
+    }
+    struct icon *ic = I(r);
+    if (ic) {
+        ic->rw = w;
+        if (f & LR_SHARED)
+            ic->shared = 1, ic->pid = ME();
+    }
     return r;
 }
 
@@ -378,18 +638,18 @@ EXPORT int WINAPI LookupIconIdFromDirectory(PBYTE dir, BOOL icon) { return Looku
 /* an icon or a cursor from a module, shared: loading it twice gives the same handle */
 static HICON load_image(HINSTANCE inst, LPCSTR name, int cx, int cy, int shared, int cursor)
 {
+    if (!cx) cx = 32;
+    if (!cy) cy = 32;
     /* every program's EXE is at the same address: its icons are its own */
     DWORD pid = IS_PRIVATE(inst) ? ME() : 0;
     if (shared && IS_INTRESOURCE(name))
         for (u32 i = 0; i < icon_tab.cap; i++)
             if (icons[i].used && icons[i].shared && icons[i].inst == inst && icons[i].id == (u32)name &&
-                icons[i].pid == pid && icons[i].cursor == cursor && icons[i].w == (cx ? cx : 32))
+                icons[i].pid == pid && icons[i].cursor == cursor && icons[i].w == cx)
                 return handle_of(&icons[i]);
     HICON h = NULL;
-    DWORD was = GetLastError();
+    DWORD was = GetLastError();         /* what there is none of is no error */
     HRSRC r = cursor ? FindResourceA(inst, name, (LPCSTR)RT_ANICURSOR) : NULL;   /* an animated one first */
-    if (cursor && !r)
-        SetLastError(was);              /* that there is none is no error */
     if (r) {
         BYTE *a = LoadResource(inst, r);
         h = a ? ani_load(a, SizeofResource(inst, r)) : NULL;
@@ -403,6 +663,7 @@ static HICON load_image(HINSTANCE inst, LPCSTR name, int cx, int cy, int shared,
         h = p ? CreateIconFromResourceEx(p, SizeofResource(inst, r), !cursor, 0x30000, cx, cy, 0) : NULL;
     }
     struct icon *ic = I(h);
+    SetLastError(was);
     if (ic && IS_INTRESOURCE(name)) {
         ic->shared = shared;
         ic->inst = inst;
@@ -443,14 +704,14 @@ static struct icon *stock_icon(int id, int size)
 
 /* an icon loaded from a resource, again at another size: what Windows
  * draws on title bars and task buttons from a program's 32x32 icon. The
- * same icon if there is no better image (or the module is another
+ * same icon if there is no image of that size (or the module is another
  * process's). */
 static struct icon *icon_at_size(struct icon *ic, int cx, int cy)
 {
     if (!ic->id || ic->cursor || (ic->w == cx && ic->h == cy) || (ic->pid && ic->pid != ME()))
         return ic;
     struct icon *o = I(load_icon(ic->inst, MAKEINTRESOURCEA(ic->id), cx, cy, 1));
-    return o && o->w == cx ? o : ic;
+    return o && o->rw == cx ? o : ic;
 }
 
 /* RegisterClass: the small icon of a class that names only a big one */
@@ -466,7 +727,7 @@ HICON icon_small_of(HICON big)
 EXPORT HICON WINAPI LoadIconA(HINSTANCE h, LPCSTR name)
 {
     if (!h)
-        return (HICON)(STOCK_BASE + (IS_INTRESOURCE(name) ? (u32)name & 0xFFF : 0xF00));
+        return (u32)name >= 0x7F00 && (u32)name <= 0x7F05 ? (HICON)(STOCK_BASE + ((u32)name & 0xFFF)) : NULL;
     return load_icon(h, name, 32, 32, 1);
 }
 
@@ -485,37 +746,40 @@ EXPORT HICON WINAPI LoadIconW(HINSTANCE h, LPCWSTR name)
     return LoadIconA(h, res_name(name, a, sizeof a));
 }
 
-/* a .ICO file: like a group, with file offsets instead of ids */
-static HICON ico_file(LPCSTR name, int cx, int cy)
+/* a .ICO file (a .CUR one is the same but for its hot spots): like a
+ * group, with file offsets instead of ids */
+static HICON ico_file(LPCSTR name, int cx, int cy, UINT f)
 {
     DWORD size;
-    BYTE *f = read_file(name, &size);
-    if (!f)
+    BYTE *p = read_file(name, &size);
+    if (!p)
         return NULL;
     HICON h = NULL;
-    const WORD *d = (const WORD *)f;
-    if (size >= 6 && d[1] == 1 && 6u + d[2] * 16u <= size) {
+    const WORD *d = (const WORD *)p;
+    if (size >= 6 && (d[1] == 1 || d[1] == 2) && 6u + d[2] * 16u <= size) {
         /* rewrite the 16-byte entries as 14-byte group entries numbered 0.. */
         BYTE *g = mem_alloc(6 + d[2] * 14);
         if (g)
-            memcpy(g, f, 6);
+            memcpy(g, p, 6);
         for (int i = 0; g && i < d[2]; i++) {
-            memcpy(g + 6 + i * 14, f + 6 + i * 16, 12);
+            memcpy(g + 6 + i * 14, p + 6 + i * 16, 12);
+            if (d[1] == 2)
+                *(DWORD *)(g + 6 + i * 14 + 4) = 0;
             *(WORD *)(g + 6 + i * 14 + 12) = (WORD)i;
         }
         int i = g ? LookupIconIdFromDirectoryEx(g, TRUE, cx, cy, 0) : -1;
         mem_free(g);
         if (i >= 0) {
-            DWORD len = *(DWORD *)(f + 6 + i * 16 + 8), off = *(DWORD *)(f + 6 + i * 16 + 12);
+            DWORD len = *(DWORD *)(p + 6 + i * 16 + 8), off = *(DWORD *)(p + 6 + i * 16 + 12);
             if (off < size && len <= size - off)
-                h = CreateIconFromResourceEx(f + off, len, TRUE, 0x30000, cx, cy, 0);
+                h = CreateIconFromResourceEx(p + off, len, TRUE, 0x30000, cx, cy, f & (LR_MONOCHROME | LR_SHARED));
         }
     }
-    mem_free(f);
+    mem_free(p);
     return h;
 }
 
-static HCURSOR cur_file(LPCSTR name);
+static HCURSOR cur_file(LPCSTR name, int cx, int cy, UINT f);
 
 EXPORT HANDLE WINAPI LoadImageA(HINSTANCE h, LPCSTR name, UINT type, int cx, int cy, UINT f)
 {
@@ -523,30 +787,31 @@ EXPORT HANDLE WINAPI LoadImageA(HINSTANCE h, LPCSTR name, UINT type, int cx, int
         file_ahead(DLL_WAITS(), name, 0, AHEAD_WHOLE);
     if (type == IMAGE_BITMAP) {
         if (!(f & LR_LOADFROMFILE))
-            return res_bitmap(h, h ? FindResourceA(h, name, (LPCSTR)RT_BITMAP) : NULL, (f & LR_CREATEDIBSECTION) != 0);
+            return res_bitmap(h, h ? FindResourceA(h, name, (LPCSTR)RT_BITMAP) : NULL, f, cx, cy);
         DWORD size;
         BYTE *p = read_file(name, &size);
         HBITMAP b = NULL;
         if (p && size > 14 && p[0] == 'B' && p[1] == 'M')
-            b = packed_dib(p + 14, size - 14, (f & LR_CREATEDIBSECTION) != 0);
+            b = packed_dib(p + 14, size - 14, *(DWORD *)(p + 10) - 14, f, cx, cy);
         mem_free(p);
         return b;
     }
-    if (type == IMAGE_ICON) {
-        if ((f & LR_DEFAULTSIZE) && !cx) cx = 32;
-        if ((f & LR_DEFAULTSIZE) && !cy) cy = 32;
-        if (f & LR_LOADFROMFILE)
-            return ico_file(name, cx, cy);
-        if (!h)
-            return LoadIconA(NULL, name);
-        return load_icon(h, name, cx ? cx : 32, cy ? cy : 32, (f & LR_SHARED) != 0);
+    if (type != IMAGE_ICON && type != IMAGE_CURSOR)
+        return NULL;
+    if ((f & LR_DEFAULTSIZE) && !cx) cx = 32;
+    if ((f & LR_DEFAULTSIZE) && !cy) cy = 32;
+    if (f & LR_LOADFROMFILE)
+        return type == IMAGE_ICON ? ico_file(name, cx, cy, f) : cur_file(name, cx, cy, f);
+    HICON r = type == IMAGE_CURSOR ? h ? load_image(h, name, cx, cy, (f & LR_SHARED) != 0, 1) : LoadCursorA(NULL, name)
+            : h ? load_icon(h, name, cx, cy, (f & LR_SHARED) != 0) : LoadIconA(NULL, name);
+    if (r && (f & LR_MONOCHROME) && I(r) && I(r)->color) {
+        struct icon *ic = I(r);
+        HICON m = icon_like(ic, ic->w, ic->h, 1, ic->cursor, ic->hx, ic->hy);
+        if (!ic->shared)
+            DestroyIcon(r);
+        r = m;
     }
-    if (type == IMAGE_CURSOR) {
-        if (f & LR_LOADFROMFILE)
-            return cur_file(name);
-        return LoadCursorA(h, name);
-    }
-    return NULL;
+    return r;
 }
 
 EXPORT HANDLE WINAPI LoadImageW(HINSTANCE h, LPCWSTR name, UINT type, int cx, int cy, UINT f)
@@ -555,30 +820,40 @@ EXPORT HANDLE WINAPI LoadImageW(HINSTANCE h, LPCWSTR name, UINT type, int cx, in
     return LoadImageA(h, res_name(name, a, sizeof a), type, cx, cy, f);
 }
 
-/* a copy of part of a bitmap in the screen format */
-static HBITMAP copy_part(HBITMAP src, int y, int w, int h)
-{
-    HDC dc = GetDC(NULL), s = CreateCompatibleDC(dc), d = CreateCompatibleDC(dc);
-    HBITMAP b = CreateCompatibleBitmap(dc, w, h);
-    HGDIOBJ os = SelectObject(s, src), od = SelectObject(d, b);
-    BitBlt(d, 0, 0, w, h, s, 0, y, SRCCOPY);
-    SelectObject(s, os);
-    SelectObject(d, od);
-    DeleteDC(s);
-    DeleteDC(d);
-    ReleaseDC(NULL, dc);
-    return b;
-}
-
 EXPORT HICON WINAPI CreateIconIndirect(ICONINFO *ii)
 {
-    BITMAP bm;
-    if (!ii || !ii->hbmMask || !GetObjectA(ii->hbmMask, sizeof bm, &bm))
+    BITMAP mb, cb;
+    if (!ii || !ii->hbmMask || !GetObjectA(ii->hbmMask, sizeof mb, &mb))
         return NULL;
-    int w = bm.bmWidth, h = ii->hbmColor ? bm.bmHeight : bm.bmHeight / 2;
-    HBITMAP color = ii->hbmColor ? copy_part(ii->hbmColor, 0, w, h) : copy_part(ii->hbmMask, h, w, h);
-    HBITMAP mask = copy_part(ii->hbmMask, 0, w, h);
-    return new_icon(color, mask, w, h, !ii->fIcon, ii->xHotspot, ii->yHotspot);
+    int cur = !ii->fIcon, hx = (int)ii->xHotspot, hy = (int)ii->yHotspot;
+    if (!ii->hbmColor) {                /* both masks in one bitmap */
+        int w = mb.bmWidth, h = mb.bmHeight / 2;
+        if (mb.bmBitsPixel * mb.bmPlanes == 1)
+            return new_icon(NULL, picture(ii->hbmMask, 0, mb.bmHeight, w, mb.bmHeight, AS_MONO), w, h, cur, hx, hy);
+        return new_icon(picture(ii->hbmMask, h, h, w, h, AS_IS), picture(ii->hbmMask, 0, h, w, h, AS_MONO), w, h, cur, hx, hy);
+    }
+    if (!GetObjectA(ii->hbmColor, sizeof cb, &cb))
+        return NULL;
+    /* the icon has the colour's size; of the mask what is there */
+    int w = cb.bmWidth, h = cb.bmHeight;
+    HBITMAP mask = picture(ii->hbmMask, 0, mb.bmHeight, mb.bmWidth, mb.bmHeight, AS_MONO);
+    if (mask && (mb.bmWidth != w || mb.bmHeight != h)) {
+        HBITMAP m = CreateBitmap(w, h, 1, 1, NULL);
+        if (m)
+            onto(m, 0, mb.bmWidth < w ? mb.bmWidth : w, mb.bmHeight < h ? mb.bmHeight : h, mask, 0,
+                 mb.bmWidth < w ? mb.bmWidth : w, mb.bmHeight < h ? mb.bmHeight : h, COLORONCOLOR);
+        DeleteObject(mask);
+        mask = m;
+    }
+    HBITMAP color = picture(ii->hbmColor, 0, h, w, h, AS_IS);
+    if (cb.bmBitsPixel * cb.bmPlanes == 1)
+        return new_icon(NULL, both_masks(mask, color, w, h), w, h, cur, hx, hy);
+    if (!color) {
+        if (mask)
+            DeleteObject(mask);
+        return NULL;
+    }
+    return new_icon(color, mask, w, h, cur, hx, hy);
 }
 
 EXPORT HICON WINAPI CreateIcon(HINSTANCE inst, int w, int h, BYTE planes, BYTE bpp, const BYTE *andb, const BYTE *xorb)
@@ -592,39 +867,54 @@ EXPORT HICON WINAPI CreateIcon(HINSTANCE inst, int w, int h, BYTE planes, BYTE b
 
 EXPORT HICON WINAPI CopyIcon(HICON h)
 {
-    struct icon *ic = I(h);
-    if (!ic)
-        return h;
-    return new_icon(copy_part(ic->color, 0, ic->w, ic->h), copy_part(ic->mask, 0, ic->w, ic->h), ic->w, ic->h,
-                    ic->cursor, ic->hx, ic->hy);
+    struct icon *ic = stock_id(h) ? stock_icon(stock_id(h), 32) : I(h);
+    return ic ? icon_like(ic, ic->w, ic->h, 0, ic->cursor, ic->hx, ic->hy) : NULL;
 }
 
+static HCURSOR sys_cursor(u32 id);
+
+/* A system icon is not destroyed (FALSE), a shared one stays (TRUE), and
+ * what is no icon is no error. The pointer shown can go: the arrow is in
+ * its place. */
 EXPORT BOOL WINAPI DestroyIcon(HICON h)
 {
     struct icon *ic = I(h);
     if (!ic)
-        return stock_id(h) != 0;
+        return h && !stock_id(h);
     if (ic->shared)
-        return TRUE;                    /* LoadIcon's icons live as long as the program */
+        return ic->inst != USER_INST;   /* LoadIcon's icons live as long as the program */
+    int shown = h == GetCursor();
     icon_free(ic);
     ic->used = 0;
+    if (shown) {
+        cursor_lost(h);
+        SetCursor(sys_cursor(32512));
+    }
     return TRUE;
+}
+
+/* DrawState draws an icon at its own size, whatever it is asked for */
+void icon_size(HICON h, int *cx, int *cy)
+{
+    struct icon *ic = I(h);
+    *cx = ic ? ic->w : 32;
+    *cy = ic ? ic->h : 32;
 }
 
 EXPORT BOOL WINAPI GetIconInfo(HICON h, ICONINFO *ii)
 {
-    struct icon *ic = I(h);
+    struct icon *ic = stock_id(h) ? stock_icon(stock_id(h), 32) : I(h);
+    if (!ic || !ii)
+        return FALSE;
     memset(ii, 0, sizeof *ii);
-    ii->fIcon = TRUE;
-    if (!ic && stock_id(h))
-        ic = stock_icon(stock_id(h), 32);
-    if (!ic)
-        return stock_id(h) != 0;
     ii->fIcon = !ic->cursor;
     ii->xHotspot = ic->cursor ? (DWORD)ic->hx : (DWORD)ic->w / 2;
     ii->yHotspot = ic->cursor ? (DWORD)ic->hy : (DWORD)ic->h / 2;
-    ii->hbmColor = copy_part(ic->color, 0, ic->w, ic->h);
-    ii->hbmMask = copy_part(ic->mask, 0, ic->w, ic->h);
+    BITMAP m;
+    if (GetObjectA(ic->mask, sizeof m, &m))
+        ii->hbmMask = picture(ic->mask, 0, m.bmHeight, m.bmWidth, m.bmHeight, AS_MONO);
+    if (ic->color)
+        ii->hbmColor = picture(ic->color, 0, ic->h, ic->w, ic->h, AS_IS);
     return TRUE;
 }
 
@@ -640,12 +930,14 @@ EXPORT_TURN BOOL WINAPI DrawIconEx(HDC dc, int x, int y, HICON h, int cx, int cy
     int w = ic ? ic->w : 32, ht = ic ? ic->h : 32;
     if (!cx) cx = (f & DI_DEFAULTSIZE) ? 32 : w;
     if (!cy) cy = (f & DI_DEFAULTSIZE) ? 32 : ht;
+    if (bg)
+        f |= DI_NORMAL;                 /* the brush: the whole icon always */
+    else if (!(f & DI_NORMAL))
+        return TRUE;                    /* neither the mask nor the image */
     if (ic && (cx != w || cy != ht)) {
         ic = icon_at_size(ic, cx, cy);
         w = ic->w, ht = ic->h;
     }
-    if (!(f & DI_NORMAL))
-        f |= DI_NORMAL;
     HDC tgt = dc;
     HDC off = NULL;
     HBITMAP ob = NULL;
@@ -666,19 +958,27 @@ EXPORT_TURN BOOL WINAPI DrawIconEx(HDC dc, int x, int y, HICON h, int cx, int cy
         draw_icon_looked = 1;
         draw_icon = GDI_PROC("GdiDrawIcon");
     }
-    if (ic && !off && (f & DI_NORMAL) == DI_NORMAL && cx == w && cy == ht && draw_icon &&
+    if (ic && ic->color && !off && (f & DI_NORMAL) == DI_NORMAL && cx == w && cy == ht && draw_icon &&
         draw_icon(tgt, tx, ty, ic->color, ic->mask))
         return TRUE;
     if (ic) {
         HDC m = CreateCompatibleDC(dc);
         HGDIOBJ o = SelectObject(m, ic->mask);
-        /* made smaller it loses lines; the DC's own way (ANDed together) is for text */
-        int mode = SetStretchBltMode(tgt, COLORONCOLOR);
+        /* made smaller it loses lines; the DC's own way (ANDed together) is
+         * for text and, in Windows, for an icon of 1 bit */
+        int mode = SetStretchBltMode(tgt, ic->color ? COLORONCOLOR : BLACKONWHITE);
+        COLORREF text = GetTextColor(tgt), back = GetBkColor(tgt);
+        int own = text != RGB(0, 0, 0) || back != RGB(255, 255, 255);
+        if (own)                        /* what the bits of a mask become */
+            SetTextColor(tgt, RGB(0, 0, 0)), SetBkColor(tgt, RGB(255, 255, 255));
         if (f & DI_MASK)
             StretchBlt(tgt, tx, ty, cx, cy, m, 0, 0, w, ht, (f & DI_IMAGE) ? SRCAND : SRCCOPY);
-        SelectObject(m, ic->color);
+        if (ic->color)
+            SelectObject(m, ic->color);
         if (f & DI_IMAGE)
-            StretchBlt(tgt, tx, ty, cx, cy, m, 0, 0, w, ht, (f & DI_MASK) ? SRCINVERT : SRCCOPY);
+            StretchBlt(tgt, tx, ty, cx, cy, m, 0, ic->color ? 0 : ht, w, ht, (f & DI_MASK) ? SRCINVERT : SRCCOPY);
+        if (own)
+            SetTextColor(tgt, text), SetBkColor(tgt, back);
         SetStretchBltMode(tgt, mode);
         SelectObject(m, o);
         DeleteDC(m);
@@ -693,29 +993,48 @@ EXPORT_TURN BOOL WINAPI DrawIconEx(HDC dc, int x, int y, HICON h, int cx, int cy
     return TRUE;
 }
 
+/* always the system's icon size, whatever the icon's */
 EXPORT_TURN BOOL WINAPI DrawIcon(HDC dc, int x, int y, HICON h)
 {
     USER_TURN;
-    return DrawIconEx(dc, x, y, h, 0, 0, 0, NULL, DI_NORMAL);
+    return DrawIconEx(dc, x, y, h, 0, 0, 0, NULL, DI_NORMAL | DI_DEFAULTSIZE);
 }
 
 EXPORT HANDLE WINAPI CopyImage(HANDLE h, UINT type, int cx, int cy, UINT f)
 {
+    HANDLE r = NULL;
     if (type == IMAGE_ICON || type == IMAGE_CURSOR) {
-        /* at another size: the resource's image of that size when the
-         * icon came from one (this process's module), else the same image */
-        struct icon *ic = I(h);
-        if (ic && cx > 0 && cy > 0 && (cx != ic->w || cy != ic->h))
-            h = handle_of(icon_at_size(ic, cx, cy));
-        return CopyIcon(h);
-    }
-    if (type == IMAGE_BITMAP) {
-        BITMAP bm;
-        if (!GetObjectA(h, sizeof bm, &bm))
+        struct icon *ic = stock_id(h) ? stock_icon(stock_id(h), cx ? cx : 32) : I(h);
+        if (!ic)
             return NULL;
-        return copy_part(h, 0, bm.bmWidth, bm.bmHeight);
+        int w = cx > 0 ? cx : (f & LR_DEFAULTSIZE) ? 32 : ic->w, ht = cy > 0 ? cy : (f & LR_DEFAULTSIZE) ? 32 : ic->h;
+        int mono = (f & LR_MONOCHROME) && ic->color, cur = type == IMAGE_CURSOR, hx = ic->hx, hy = ic->hy;
+        if (!mono && w == ic->w && ht == ic->h) {
+            if ((f & LR_COPYRETURNORG) && ic->cursor == cur)
+                return h;
+            if (!ic->cursor)
+                hx = w / 2, hy = ht / 2;
+        } else {
+            /* at another size the resource's image of that size, when it
+             * came from one of this process's. It is an icon then, not a
+             * cursor, as in Windows 98 SE. */
+            if (w != ic->w || ht != ic->h)
+                ic = icon_at_size(ic, w, ht);
+            cur = 0;
+        }
+        r = icon_like(ic, w, ht, mono, cur, hx, hy);
+        if (r && (f & LR_COPYDELETEORG))
+            DestroyIcon(h);
+    } else if (type == IMAGE_BITMAP) {
+        BITMAP bm;
+        if (!h || !GetObjectA(h, sizeof bm, &bm))
+            return NULL;
+        r = picture(h, 0, bm.bmHeight, cx > 0 ? cx : bm.bmWidth, cy > 0 ? cy : bm.bmHeight,
+                    (f & LR_CREATEDIBSECTION) ? AS_DIB : (f & LR_MONOCHROME) ? AS_MONO : AS_IS);
+        if (r && (f & LR_COPYDELETEORG))
+            DeleteObject(h);
     }
-    return NULL;
+    return r;
 }
 
 /* --------------------------------------------------------- the system icons */
@@ -802,19 +1121,20 @@ void draw_stock_icon(HDC dc, int x, int y, int id)
 /* ----------------------------------------------------------------- cursors */
 
 /* LoadCursor(NULL, IDC_*): USER32's resources (user32.rc), with the ids
- * Windows gives them; an unknown one gives the arrow */
+ * Windows gives them; one of those with no picture here gives the arrow */
 static HCURSOR sys_cursor(u32 id)
 {
+    if (id < 32512 || id > 32651)
+        return NULL;
     HCURSOR h = load_image(USER_INST, MAKEINTRESOURCEA(id), 32, 32, 1, 1);
-    return h ? h : id != 32512 ? load_image(USER_INST, MAKEINTRESOURCEA(32512), 32, 32, 1, 1) : NULL;
+    return h ? h : id >= 32631 ? load_image(USER_INST, MAKEINTRESOURCEA(32512), 32, 32, 1, 1) : NULL;
 }
 
 EXPORT HCURSOR WINAPI LoadCursorA(HINSTANCE h, LPCSTR name)
 {
     if (!h)
-        return sys_cursor(IS_INTRESOURCE(name) ? (u32)name & 0xFFFF : 32512);
-    HCURSOR c = load_image(h, name, 32, 32, 1, 1);
-    return c ? c : sys_cursor(32512);   /* as before: programs get at least the arrow */
+        return IS_INTRESOURCE(name) ? sys_cursor((u32)name) : NULL;
+    return load_image(h, name, 32, 32, 1, 1);
 }
 
 EXPORT HCURSOR WINAPI LoadCursorW(HINSTANCE h, LPCWSTR name)
@@ -823,8 +1143,9 @@ EXPORT HCURSOR WINAPI LoadCursorW(HINSTANCE h, LPCWSTR name)
     return LoadCursorA(h, res_name(name, a, sizeof a));
 }
 
-/* a cursor from the bytes of a .CUR file (or a .ICO one: hot spot 0, 0) */
-static HCURSOR cur_data(const BYTE *c, DWORD size)
+/* a cursor from the bytes of a .CUR file (or a .ICO one, whose planes and
+ * bits are taken for the hot spot, as in Windows) */
+static HCURSOR cur_data(const BYTE *c, DWORD size, int cx, int cy, UINT f)
 {
     const WORD *d = (const WORD *)c;
     if (!c || size < 22 || (d[1] != 1 && d[1] != 2) || !d[2])
@@ -834,12 +1155,42 @@ static HCURSOR cur_data(const BYTE *c, DWORD size)
     BYTE *r = off < size && len <= size - off ? mem_alloc(len + 4) : NULL;
     if (!r)
         return NULL;
-    *(WORD *)r = d[1] == 2 ? *(WORD *)(c + 10) : 0;
-    *(WORD *)(r + 2) = d[1] == 2 ? *(WORD *)(c + 12) : 0;
+    *(DWORD *)r = *(DWORD *)(c + 10);
     memcpy(r + 4, c + off, len);
-    HCURSOR h = CreateIconFromResourceEx(r, len + 4, FALSE, 0x30000, 0, 0, 0);
+    HCURSOR h = CreateIconFromResourceEx(r, len + 4, FALSE, 0x30000, cx, cy, f & (LR_MONOCHROME | LR_SHARED));
     mem_free(r);
     return h;
+}
+
+/* the pointer's shape for GDI32: 1 bit, 32x32 from the top left corner, and
+ * outside a smaller cursor nothing; colours become black or white */
+static u8 *cursor_bits(struct icon *ic)
+{
+    if (ic->cbits)
+        return ic->cbits;
+    HBITMAP x = ic->color ? picture(ic->color, 0, ic->h, ic->w, ic->h, AS_MONO) : NULL;
+    int row = ((ic->w + 15) / 16) * 2, n = row * ic->h;
+    u8 *m = mem_alloc((unsigned)n * 2), *to = mem_alloc(256);
+    if (m && to) {
+        GetBitmapBits(ic->mask, ic->color ? n : 2 * n, m);
+        if (x)
+            GetBitmapBits(x, n, m + n);
+        for (int y = 0; y < 32; y++)
+            for (int k = 0; k < 32; k++) {
+                u8 bit = (u8)(0x80 >> (k & 7));
+                int in = k < ic->w && y < ic->h;
+                if (!in || m[y * row + k / 8] & bit)
+                    to[y * 4 + k / 8] |= bit;
+                if (in && m[n + y * row + k / 8] & bit)
+                    to[128 + y * 4 + k / 8] |= bit;
+            }
+        ic->cbits = to;
+    } else
+        mem_free(to);
+    mem_free(m);
+    if (x)
+        DeleteObject(x);
+    return ic->cbits;
 }
 
 /* an animated cursor: a RIFF "ACON" file (or RT_ANICURSOR resource) with
@@ -885,9 +1236,9 @@ static HCURSOR ani_load(const BYTE *f, DWORD size)
     HCURSOR first = NULL;
     int ok[ANI_MAX];
     for (DWORD i = 0; i < nf; i++) {
-        HCURSOR h = cur_data(fr[i], flen[i]);
+        HCURSOR h = cur_data(fr[i], flen[i], 0, 0, 0);
         struct icon *ic = I(h);
-        ok[i] = ic && ic->cbits && a->bits;
+        ok[i] = ic && a->bits && cursor_bits(ic);
         if (ok[i]) {
             memcpy(a->bits + i * 256, ic->cbits, 256);
             a->hx[i] = (short)ic->hx;
@@ -926,18 +1277,18 @@ static HCURSOR ani_load(const BYTE *f, DWORD size)
 }
 
 /* a .CUR file, or an animated .ANI one */
-static HCURSOR cur_file(LPCSTR name)
+static HCURSOR cur_file(LPCSTR name, int cx, int cy, UINT f)
 {
     DWORD size;
-    BYTE *f = read_file(name, &size);
-    if (!f)
+    BYTE *p = read_file(name, &size);
+    if (!p)
         return NULL;
-    HCURSOR h = size >= 12 && !memcmp(f, "RIFF", 4) ? ani_load(f, size) : cur_data(f, size);
-    mem_free(f);
+    HCURSOR h = size >= 12 && !memcmp(p, "RIFF", 4) ? ani_load(p, size) : cur_data(p, size, cx, cy, f);
+    mem_free(p);
     return h;
 }
 
-EXPORT HCURSOR WINAPI LoadCursorFromFileA(LPCSTR name) { return cur_file(name); }
+EXPORT HCURSOR WINAPI LoadCursorFromFileA(LPCSTR name) { return cur_file(name, 0, 0, 0); }
 
 /* the pointer, for every process (USER32 is one copy): GDI32 draws it.
  * An animated one moves to its next step whenever a thread looks for
@@ -965,7 +1316,7 @@ static void cursor_show(struct icon *ic)
     if (a) {
         int k = a->frame[cur_step];
         gdi_cursor_shape(a->bits + k * 256, a->bits + k * 256 + 128, a->hx[k], a->hy[k]);
-    } else if (ic && ic->cbits)
+    } else if (ic && cursor_bits(ic))
         gdi_cursor_shape(ic->cbits, ic->cbits + 128, ic->hx, ic->hy);
     else
         gdi_cursor_shape(NULL, NULL, 0, 0);
@@ -988,6 +1339,8 @@ EXPORT HCURSOR WINAPI SetCursor(HCURSOR c)
         else if (c == fb_start && cur_cursor == fb_start && !fb_shown)
             c = fb_arrow;
     }
+    if (c && !I(c) && !stock_id(c))
+        return NULL;                    /* no cursor: nothing changes */
     HCURSOR o = cur_cursor;
     if (c == o && !cur_none == !!c)
         return o;
@@ -1014,11 +1367,12 @@ EXPORT HCURSOR WINAPI SetCursor(HCURSOR c)
  * says TRUE and changes nothing), and 32649 to 32651. */
 static void cursor_put(struct icon *ic, struct icon *from)
 {
-    HBITMAP color = copy_part(from->color, 0, from->w, from->h), mask = copy_part(from->mask, 0, from->w, from->h);
-    u8 *bits = from->cbits ? mem_alloc(256) : NULL;
+    int mh = from->color ? from->h : 2 * from->h;
+    HBITMAP color = from->color ? picture(from->color, 0, from->h, from->w, from->h, AS_IS) : NULL;
+    HBITMAP mask = picture(from->mask, 0, mh, from->w, mh, AS_MONO);
     struct ani *a = NULL;
-    if (bits)
-        memcpy(bits, from->cbits, 256);
+    if (!mask)
+        return;
     if (from->ani && (a = mem_alloc(sizeof *a)) != NULL) {
         *a = *from->ani;
         a->bits = mem_alloc((unsigned)a->frames * 256);
@@ -1030,9 +1384,11 @@ static void cursor_put(struct icon *ic, struct icon *from)
         }
     }
     icon_free(ic);
-    ic->color = gdi_share(color);
+    ic->color = color ? gdi_share(color) : NULL;
     ic->mask = gdi_share(mask);
-    ic->cbits = bits;
+    ic->cbits = NULL;
+    ic->w = from->w;
+    ic->h = from->h;
     ic->ani = a;
     ic->hx = from->hx;
     ic->hy = from->hy;
@@ -1049,7 +1405,7 @@ EXPORT BOOL WINAPI SetSystemCursor(HCURSOR c, DWORD id)
     if (!from || !((id >= 32512 && id <= 32516) || id == 32641 || (id >= 32649 && id <= 32651)))
         return FALSE;
     struct icon *ic = id == 32641 ? NULL : I(sys_cursor(id));
-    if (ic && ic != from && (from->cbits || from->ani))     /* an icon has no pointer's shape: TRUE and no change */
+    if (ic && ic != from && from->cursor)     /* an icon has no pointer's shape: TRUE and no change */
         cursor_put(ic, from);
     return TRUE;
 }
@@ -1112,20 +1468,7 @@ EXPORT HCURSOR WINAPI CreateCursor(HINSTANCE inst, int x, int y, int w, int h, c
     HCURSOR r = CreateIconIndirect(&ii);
     DeleteObject(mask);
     DeleteObject(color);
-    struct icon *ic = I(r);
-    if (ic && (ic->cbits = mem_alloc(256))) {
-        int stride = ((w + 15) / 16) * 2;
-        for (int yy = 0; yy < 32; yy++)
-            for (int xx = 0; xx < 32; xx++) {
-                u8 bit = (u8)(0x80 >> (xx & 7));
-                int in = xx < w && yy < h;
-                if (!in || ((const u8 *)a)[yy * stride + xx / 8] & bit)
-                    ic->cbits[yy * 4 + xx / 8] |= bit;
-                if (in && ((const u8 *)b)[yy * stride + xx / 8] & bit)
-                    ic->cbits[128 + yy * 4 + xx / 8] |= bit;
-            }
-    }
     return r;
 }
 
-EXPORT BOOL WINAPI DestroyCursor(HCURSOR c) { return c == cur_cursor ? FALSE : DestroyIcon(c); }
+EXPORT BOOL WINAPI DestroyCursor(HCURSOR c) { return DestroyIcon(c); }

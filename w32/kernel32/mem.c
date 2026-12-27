@@ -1250,14 +1250,16 @@ EXPORT HGLOBAL WINAPI GlobalAlloc(UINT f, SIZE_T n) { MAKE_ROOM(n); return heap_
 EXPORT HGLOBAL WINAPI GlobalFree(HGLOBAL p) { return HeapFree(GetProcessHeap(), 0, p) ? NULL : p; }
 EXPORT LPVOID WINAPI GlobalLock(HGLOBAL p) { return p; }
 EXPORT BOOL WINAPI GlobalUnlock(HGLOBAL p) { (void)p; return TRUE; }
-EXPORT SIZE_T WINAPI GlobalSize(HGLOBAL p) { return HeapSize(GetProcessHeap(), 0, p); }
+/* of what is no block it is 0 */
+static SIZE_T block_size(void *p) { SIZE_T n = HeapSize(GetProcessHeap(), 0, p); return n == (SIZE_T)-1 ? 0 : n; }
+EXPORT SIZE_T WINAPI GlobalSize(HGLOBAL p) { return block_size(p); }
 /* GMEM_MODIFY / LMEM_MODIFY change the flags only: the block stays */
 EXPORT HGLOBAL WINAPI GlobalReAlloc(HGLOBAL p, SIZE_T n, UINT f) { if (f & GMEM_MODIFY) return p; MAKE_ROOM(n); return heap_resize(own_heap(), ZEROINIT(f), p, n, K32_WAITS() != 0); }
 EXPORT HLOCAL WINAPI LocalAlloc(UINT f, SIZE_T n) { MAKE_ROOM(n); return heap_get(own_heap(), ZEROINIT(f), n, 0, K32_WAITS() != 0); }
 EXPORT HLOCAL WINAPI LocalFree(HLOCAL p) { return HeapFree(GetProcessHeap(), 0, p) ? NULL : p; }
 EXPORT LPVOID WINAPI LocalLock(HLOCAL p) { return p; }
 EXPORT BOOL WINAPI LocalUnlock(HLOCAL p) { (void)p; return TRUE; }
-EXPORT SIZE_T WINAPI LocalSize(HLOCAL p) { return HeapSize(GetProcessHeap(), 0, p); }
+EXPORT SIZE_T WINAPI LocalSize(HLOCAL p) { return block_size(p); }
 EXPORT HLOCAL WINAPI LocalReAlloc(HLOCAL p, SIZE_T n, UINT f) { if (f & LMEM_MODIFY) return p; MAKE_ROOM(n); return heap_resize(own_heap(), ZEROINIT(f), p, n, K32_WAITS() != 0); }
 
 #define STATUS_PARTS 1000           /* programs that change the FAT all the time start the count again */
