@@ -1474,6 +1474,9 @@ Cirrus driver. Now KERNEL32 passes the data through ordinary
 memory ([disk.md](cleanroom/disk.md#8-win32-programs-the-vendor-api-420h-42fh)). `HALTEST /T`,
 `/V` and `/B` check it.
 
+With the change, the same recorded match on QEMU's Cirrus card shows the city in all 12 frames
+taken between second 2 and second 24, as on SE, and it stays whole after an explosion.
+
 ### Worms Armageddon on Rage Pro PCI
 
 The installed copy of Worms Armageddon 3.6.22.1 ran from C:\GAMES\WA
