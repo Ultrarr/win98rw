@@ -32,7 +32,7 @@ setup program where it has one.
 | Need for Speed Porsche 3.0 | [PMMX Rage Pro](#porsche-full-quick-race), profile, full race, replay and exit | B13 | [3D initialisation](#other-startup-failures) on 486 |
 | StarCraft 1.00, Brood War 1.05 and 1.16.1 | [setup of both, custom games, a campaign briefing, save, load, exit and restart](#starcraft-and-brood-war), compared with Windows 98 SE | the character directory made with a trailing `\`, background palettes, `TAPI32.DLL`, the installer's colours, text and directory tree (B15) | multiplayer is not checked |
 | Diablo 1.08 | setup, [Tristram, dungeon level 1 and exit](#installed-games-on-qemu), [save, load and restart](#diablo-restart-on-qemu) | #197, shared mapping lifetime (B10), [menu, pointer and drives](#diablo-against-windows-98-se) (#721) | multiplayer not tried |
-| Worms Armageddon 3.6 | menus, a quick match to its end, exit and restart in QEMU and on the [86Box Rage Pro PCI](#worms-armageddon-on-rage-pro-pci) | #197, #206, the dialog template font, the taskbar after a full-screen exit (#479), colours through the driver's SetPalette (#481), BltFast(WAIT) on a busy BASE blitter (#484) | the intro stage stays black (QEMU) |
+| Worms Armageddon 3.6 | menus, a quick match to its end, exit and restart in QEMU and on the [86Box Rage Pro PCI](#worms-armageddon-on-rage-pro-pci) | #197, #206, the dialog template font, the taskbar after a full-screen exit (#479), colours through the driver's SetPalette (#481), BltFast(WAIT) on a busy BASE blitter (#484), [the city behind the land](#the-city-of-worms-armageddon) (#870) | the intro stage stays black (QEMU) |
 | Jazz Jackrabbit 2 | [level change, exit and restart](#level-transition-and-restart) in QEMU and on the 86Box Rage Pro PCI with ATIR3 (HAL enabled or disabled) | keep activation after the splash closes, share the Win16 log and handle an unreadable FOURCC list on restart | |
 | Fallout (`FALLOUTW.EXE`) | setup, the movies with sound, menu, a new game; menu and play again on the 86Box S3 Trio64V2/DX and GD5429 with their Windows 98 drivers after the [surface changes](testing/s3.md#kinds-and-formats-of-surfaces-overlays) | #201 | |
 | Quake II 3.24 | InstallShield 5 setup from the CD, the software renderer at 640x480 in 8 bpp, DirectSound, the time demo; menu and play again on the 86Box S3 Trio64V2/DX and GD5429 with their Windows 98 drivers after the [surface changes](testing/s3.md#kinds-and-formats-of-surfaces-overlays); [OpenGL on five cards](#quake-ii-with-opengl) | #203, #205 | |
@@ -1458,6 +1458,21 @@ reads the existing hardware levels at startup.
 Esc and Enter returned to the score page. Esc through the menu
 and credits restored the desktop. The launcher logged exit 0
 and the SB16 output fell silent in all four runs.
+
+### The city of Worms Armageddon
+
+In a recorded match on QEMU's Cirrus card with SE's `CIRRUSMM.DRV`, Windows 98 SE shows a
+city behind the land. win98rw showed the plain sky, or a few rows of coloured dots from
+whatever was in video memory before. The game keeps the city in a 640x157 surface in video
+memory, which it locks and fills once.
+
+`ReadFile` failed with error 998 when its buffer was video memory, and `WriteFile` too.
+win98rw maps the frame buffer at F0000000h, where the kernel took no
+buffer from a program. A probe that reads and writes 100 to 100,480 bytes in such a surface
+passes on SE and failed on win98rw for every size, with `CIRRUSMM.DRV` and with win98rw's own
+Cirrus driver. Now KERNEL32 passes the data through ordinary
+memory ([disk.md](cleanroom/disk.md#8-win32-programs-the-vendor-api-420h-42fh)). `HALTEST /T`,
+`/V` and `/B` check it.
 
 ### Worms Armageddon on Rage Pro PCI
 
