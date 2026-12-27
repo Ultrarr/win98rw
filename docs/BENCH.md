@@ -5770,6 +5770,11 @@ The other pairs take as long as before, within 2%. Each of the three went pixel 
 - **Pixels** are main's: 380,000 random calls (blits, stretches, DIB calls, shapes, text, regions on bitmaps of all depths) and 56,000 of the two DIB calls,
   screens of 8, 16, 24 and 32 bits.
 
+Since [#894](https://github.com/Ultrarr/win98rw/pull/894) a DIB of 4 bits takes half as long at 8 bits (the same probe, 27 December 2026, whole, main `77bbbf7` and the change, ms): 45 and 22 at 8 bits,
+42 and 27 at 16, 72 and 52 at 24, 72 and 57 at 32. Four pixels of 8 bits are one "or" of two table entries, four of 24 bits three dwords.
+`-icount` counts instructions. On the [86Box GD5429](testing/gd5429.md#one-bit-patterns-and-repeated-fills), a 486 with
+the time of its memory and bus, whole DIBs of 4 to 32 bits take 53 to 103% of SE's time at 8 to 24 bits, so SE's fewer instructions gain nothing there.
+
 ### Lines of an EDIT control
 
 A multi-line EDIT control broke its whole text into lines again after every

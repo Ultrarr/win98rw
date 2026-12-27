@@ -1027,6 +1027,13 @@ operations would set the byte that GDI32 keeps 0. The rules:
   64, two and one pixel values. Where the brushes differ in the 64 pixels at offset 78 alone, as with CIRRUSMM.DRV,
   it writes the pixels of all others there itself; otherwise the driver makes each one, and the log says `the display driver makes each pattern itself`.
   The brushes of the last eight patterns are kept until the mode or the palette changes.
+- **One-bit patterns** ([#894](https://github.com/Ultrarr/win98rw/pull/894)). For a BITMAP of one bit a pixel the DIB engine's brush has flag 4 in its first byte, the
+  8 rows at offset 14 (the first byte of each 4) and pixels at 78. CIRRUSMM.DRV then lets the chip expand the bits, with the text colour of the DRAWMODE (offset 8) for
+  a 0 and its background colour (offset 4) for a 1. The colours in the brush do not matter. GDI32 has the driver make two such brushes once in a mode. If they have the flag and
+  differ in rows and pixels alone, it writes the rows of every pattern of two pixel values at 8 and 16 bpp itself, puts the two values into the DRAWMODE and
+  the pixels at 78, for the engine. The first one that is drawn with PATCOPY or PATINVERT is read back (up to 8×8 pixels). If it is wrong, GDI32 goes on with pixels
+  and the log says `one-bit patterns at 16 bpp: wrong by the chip`. W16HOST's own DIB engine makes such brushes too.
+- **The last fill again** needs no new look at the brush: `drv_again` repeats the call with another rectangle, as long as no brush was made and no mode set since.
 - **A new pattern at the old address.** V2000.DRV takes a pattern brush at the address of the last one
   for the same brush, whatever its pixels are now. So GDI32 never writes a new pattern where the last one was: it changes to a spare brush.
 - **Greys and colours at 24 bpp.** A chip that fills bytes (GD5429) can fill a pixel of three equal bytes only,
@@ -1096,7 +1103,8 @@ pixel wide or none and a solid or 8×8 brush or none, in all 16 raster operation
 - At 16 bpp the same driver draws the outline of a rectangle in the low byte of the pen's colour alone
   (2121h for 0421h). GDI32 reads the first outline of a mode back whose colour shows that, and draws all outlines
   itself if it is wrong. The S3's are right.
-- A driver that leaves them to the engine is not asked any more after four in a row, as for lines.
+- A driver that leaves them to the engine is not asked any more after four in a row, as for lines. A `Rectangle` in R2_COPYPEN with a pen of
+  one pixel is then [fills](#fills-through-the-driver): the inside and four sides or, up to 4,096 bytes, the whole in the pen's colour and the inside on it.
 - On the S3 the pictures are SE's, also the corners of a rectangle in XOR and NOT, which the CPU's
   loop drew once and the chip draws twice. Other round rectangles stay in GDI32.
 - Those are cut into rectangles there: rows with the same columns are one, so the middle of a `RoundRect` is one fill of

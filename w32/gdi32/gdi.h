@@ -132,6 +132,8 @@ int drv_can_shape(int kind);
  * number and pixels (drv_tile) or neither; 0: draw it yourself */
 int drv_shape(struct surf *s, int kind, const RECT *clip, const RECT *box, const u32 *pen, const u32 *solid, u32 look, const u8 *px, int rop2);
 int drv_fill(struct surf *s, const RECT *r, u32 v, u32 code);   /* 0: draw it yourself */
+extern u32 drv_fills;                  /* the number of the last drv_fill or drv_tile */
+int drv_again(const RECT *r, u32 n);   /* it once more, in r; 0: draw it yourself */
 int drv_tile_known(u32 look);           /* has the driver a brush for a pattern with this number (struct brush_fill)? */
 int drv_tile(const RECT *r, u32 look, const u8 *px, u32 code);  /* px: its pixels, NULL if it is known */
 int drv_can_copy(u32 code);     /* ask it for a ROP3 of a surface's pixels and others of the same surface? */

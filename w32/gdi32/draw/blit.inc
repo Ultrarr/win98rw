@@ -496,9 +496,10 @@ static void map_rows_op(u8 *q, int dp, int bpp, const u8 *p, int sp, int n, int 
 }
 
 /* The two pixels of a byte of 4-bit indexes, packed as they go to a surface of
- * bypp bytes a pixel: 2 bytes for each of the 256, or 4, or (24 and 32 bits) 8.
+ * bypp bytes a pixel: 4 bytes for each of the 256, or (24 and 32 bits) 8. At 8
+ * bits the second 256 have them as the upper word: four pixels are one "or".
  * The last one is kept: a picture's rows come one by one. */
-static const void *pair_table(int bypp, const u32 *map)
+static const u32 *pair_table(int bypp, const u32 *map)
 {
     static struct { int bypp; u32 map[16], t[256 * 2]; } kept;
     if (kept.bypp == bypp && !memcmp(kept.map, map, sizeof kept.map))
@@ -506,10 +507,13 @@ static const void *pair_table(int bypp, const u32 *map)
     kept.bypp = bypp;
     memcpy(kept.map, map, sizeof kept.map);
     u8 *t = (u8 *)kept.t;
-    const int step = bypp == 3 ? 8 : 2 * bypp;
+    const int step = bypp > 2 ? 8 : 4;
+    memset(t, 0, sizeof kept.t);
     for (int i = 0; i < 256; i++, t += step) {
         pack_put(t, 0, bypp, map[i >> 4]);
         pack_put(t, 1, bypp, map[i & 15]);
+        if (bypp == 1)
+            kept.t[256 + i] = kept.t[i] << 16;
     }
     return kept.t;
 }
@@ -517,28 +521,57 @@ static const void *pair_table(int bypp, const u32 *map)
 /* n pixels of 4 bits from column sx of the row p on, by map, packed from q on */
 static __attribute__((noinline)) void pair_row(u8 *q, int bypp, const u8 *p, int sx, int n, const u32 *map)
 {
-    const void *t = pair_table(bypp, map);
+    const u32 *t = pair_table(bypp, map);
     p += sx >> 1;
     if (sx & 1 && n > 0) {
         pack_put(q, 0, bypp, map[*p++ & 15]);
         q += bypp, n--;
     }
+    dword_ *o = (dword_ *)q;
     if (bypp == 1) {
-        for (; n >= 4; n -= 4, p += 2, q += 4)
-            *(dword_ *)q = ((const u16 *)t)[p[0]] | (u32)((const u16 *)t)[p[1]] << 16;
+#define FOUR(K) o[K] = t[p[2 * (K)]] | t[256 + p[2 * (K) + 1]]
+        for (; n >= 16; n -= 16, p += 8, o += 4) {
+            FOUR(0);
+            FOUR(1);
+            FOUR(2);
+            FOUR(3);
+        }
+        for (; n >= 4; n -= 4, p += 2, o++)
+            FOUR(0);
+#undef FOUR
     } else if (bypp == 2) {
-        for (; n >= 2; n -= 2, p++, q += 4)
-            *(dword_ *)q = ((const u32 *)t)[*p];
+        for (; n >= 8; n -= 8, p += 4, o += 4) {
+            o[0] = t[p[0]];
+            o[1] = t[p[1]];
+            o[2] = t[p[2]];
+            o[3] = t[p[3]];
+        }
+        for (; n >= 2; n -= 2, p++, o++)
+            *o = t[*p];
+    } else if (bypp == 3) {
+        for (; n >= 4; n -= 4, p += 2, o += 3) {
+            const u32 *two = t + 2 * p[0];
+            o[0] = two[0];
+            u32 w = two[1];
+            two = t + 2 * p[1];
+            u32 v = two[0];
+            o[1] = w | v << 16;
+            o[2] = v >> 16 | two[1] << 16;
+        }
+        if (n >= 2) {
+            const u32 *two = t + 2 * *p++;
+            o[0] = two[0];
+            *(u16 *)(o + 1) = (u16)two[1];
+            o = (dword_ *)((u8 *)o + 6), n -= 2;
+        }
     } else {
-        for (; n >= 2; n -= 2, p++, q += 2 * bypp) {
-            const u32 *two = (const u32 *)t + 2 * *p;
-            *(dword_ *)q = two[0];
-            if (bypp == 3)
-                *(u16 *)(q + 4) = (u16)two[1];
-            else
-                *(dword_ *)(q + 4) = two[1];
+        for (; n >= 2; n -= 2, p++, o += 2) {
+            const u32 *two = t + 2 * *p;
+            o[0] = two[0];
+            o[1] = two[1];
         }
     }
+    q = (u8 *)o;
     for (int i = 0; i < n; i++)
         pack_put(q, i, bypp, map[i & 1 ? p[i >> 1] & 15 : p[i >> 1] >> 4]);
 }
