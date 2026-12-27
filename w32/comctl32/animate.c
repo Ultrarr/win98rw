@@ -13,9 +13,10 @@
  * thread the program's message queue stays empty between its own
  * messages, so its idle-time work runs while the clip plays (Half-Life's
  * menu starts a game from MFC's idle handler under its animated logo);
- * ACS_TRANSPARENT lets the brush the parent gives for WM_CTLCOLORSTATIC
- * show where a frame has the clip's background colour (that of the first
- * pixel of frame 0); the brush may be a pattern. Written
+ * ACS_TRANSPARENT, looked at when the clip is opened, gives the clip's
+ * background colour (that of the first pixel of frame 0) the background
+ * colour that the parent sets for WM_CTLCOLORSTATIC, if the clip says how
+ * many colours it has (docs/testing/win32.md). Written
  * from the Platform SDK documentation of the control and the AVI RIFF
  * file format (avih, strf, movi, the 00db/00dc frame chunks).
  *
@@ -37,7 +38,8 @@ struct an {
     u8 *pix;                    /* the current picture (8 bits or the frame as stored) */
     int cur, from, to, left;    /* left: plays still to go, -1 for ever */
     int playing;
-    u8 tcolor;                  /* ACS_TRANSPARENT: frame 0's top left pixel */
+    int clear;                  /* ACS_TRANSPARENT when it was opened */
+    RGBQUAD back;               /* frame 0's top left pixel */
     /* playback without ACS_TIMER: the thread and what it shares with
      * the window's thread, all under cs */
     CRITICAL_SECTION cs;
@@ -62,7 +64,7 @@ static void an_close(struct an *a)
     a->len = a->ncolors = a->w = a->h = a->stride = a->usec = a->nframes = a->cap = 0;
     a->cur = a->from = a->to = a->left = 0;
     a->playing = 0;
-    a->tcolor = 0;
+    a->clear = 0;
     memset(&a->bi, 0, sizeof a->bi);
     a->gen++;
 }
@@ -219,7 +221,8 @@ static int an_open(HWND h, struct an *a, HINSTANCE inst, LPCSTR name, int wide)
         a->usec = 66666;
     a->cur = 0;
     decode(a, 0);
-    a->tcolor = a->pix[b->biHeight > 0 ? (a->h - 1) * a->stride : 0];
+    a->clear = (cc_style(h) & ACS_TRANSPARENT) && b->biBitCount == 8 && b->biClrUsed;
+    a->back = a->bi.pal[a->pix[b->biHeight > 0 ? (a->h - 1) * a->stride : 0]];
     a->bi.h.biCompression = BI_RGB;     /* what pix holds */
     a->bi.h.biSizeImage = 0;
     if (!(cc_style(h) & ACS_CENTER))
@@ -264,56 +267,6 @@ static void seek(struct an *a, int i)
         decode(a, (u32)(a->cur = i));
 }
 
-/* ACS_TRANSPARENT: the pixels in the colour of the clip's first pixel
- * (top left of frame 0) let the parent's WM_CTLCOLORSTATIC brush show,
- * which may be a pattern (Half-Life's menu gives its background picture).
- * The window is filled with the brush in memory, the other pixels go
- * over it through a mask, and the result is copied in one go. */
-static int paint_transparent(struct an *a, HDC dc, const RECT *r, HBRUSH bk, int x, int y)
-{
-    int cw = r->right, ch = r->bottom, w = (int)a->w, ht = (int)a->h;
-    if (cw <= 0 || ch <= 0)
-        return 1;
-    u32 mstride = ((a->w + 31) / 32) * 4;
-    struct { BITMAPINFOHEADER h; RGBQUAD pal[2]; } mi = { { sizeof(BITMAPINFOHEADER), w, a->bi.h.biHeight, 1, 1, BI_RGB, 0, 0, 0, 2, 0 },
-                                                          { { 0, 0, 0, 0 }, { 255, 255, 255, 0 } } };
-    u8 *mask = mem_alloc(mstride * a->h);
-    HDC fin = CreateCompatibleDC(dc), mdc = CreateCompatibleDC(dc), pdc = CreateCompatibleDC(dc);
-    HBITMAP fb = CreateCompatibleBitmap(dc, cw, ch), mb = CreateBitmap(w, ht, 1, 1, NULL), pb = CreateCompatibleBitmap(dc, w, ht);
-    int ok = mask && fin && mdc && pdc && fb && mb && pb;
-    if (ok) {
-        u8 t = a->tcolor;
-        for (u32 j = 0; j < a->h; j++)
-            for (u32 i = 0; i < a->w; i++)
-                if (a->pix[j * a->stride + i] == t)
-                    mask[j * mstride + i / 8] |= (u8)(0x80 >> (i & 7));
-        struct bi8 bi = a->bi;
-        if (t < bi.h.biClrUsed)                         /* black where the brush shows */
-            bi.pal[t].rgbRed = bi.pal[t].rgbGreen = bi.pal[t].rgbBlue = 0;
-        HGDIOBJ of = SelectObject(fin, fb), om = SelectObject(mdc, mb), op = SelectObject(pdc, pb);
-        RECT all = { 0, 0, cw, ch };
-        FillRect(fin, &all, bk);
-        SetDIBitsToDevice(mdc, 0, 0, a->w, a->h, 0, 0, 0, a->h, mask, (BITMAPINFO *)&mi, DIB_RGB_COLORS);
-        SetDIBitsToDevice(pdc, 0, 0, a->w, a->h, 0, 0, 0, a->h, a->pix, (BITMAPINFO *)&bi, DIB_RGB_COLORS);
-        SetTextColor(fin, RGB(0, 0, 0));
-        SetBkColor(fin, RGB(255, 255, 255));
-        BitBlt(fin, x, y, w, ht, mdc, 0, 0, SRCAND);    /* clears the frame's own pixels */
-        BitBlt(fin, x, y, w, ht, pdc, 0, 0, SRCPAINT);
-        BitBlt(dc, 0, 0, cw, ch, fin, 0, 0, SRCCOPY);
-        SelectObject(fin, of);
-        SelectObject(mdc, om);
-        SelectObject(pdc, op);
-    }
-    if (fb) DeleteObject(fb);
-    if (mb) DeleteObject(mb);
-    if (pb) DeleteObject(pb);
-    if (fin) DeleteDC(fin);
-    if (mdc) DeleteDC(mdc);
-    if (pdc) DeleteDC(pdc);
-    mem_free(mask);
-    return ok;
-}
-
 /* the brush comes from the parent, which may be busy on another thread:
  * it is asked for before the lock is taken */
 static HBRUSH background(HWND h, HDC dc)
@@ -336,11 +289,19 @@ static void paint(HWND h, struct an *a, HDC dc, HBRUSH bk)
         x = (r.right - (int)a->w) / 2;
         y = (r.bottom - (int)a->h) / 2;
     }
-    if (!(cc_style(h) & ACS_TRANSPARENT) || a->bi.h.biBitCount != 8 || !a->bi.h.biClrUsed ||
-        !paint_transparent(a, dc, &r, bk, x, y)) {
-        FillRect(dc, &r, bk);
-        SetDIBitsToDevice(dc, x, y, a->w, a->h, 0, 0, 0, a->h, a->pix, (BITMAPINFO *)&a->bi, DIB_RGB_COLORS);
+    struct bi8 bi = a->bi;
+    COLORREF to = GetBkColor(dc);
+    for (u32 i = 0; a->clear && i < bi.h.biClrUsed; i++) {
+        RGBQUAD *c = &bi.pal[i];
+        if (c->rgbRed == a->back.rgbRed && c->rgbGreen == a->back.rgbGreen && c->rgbBlue == a->back.rgbBlue) {
+            c->rgbRed = GetRValue(to);
+            c->rgbGreen = GetGValue(to);
+            c->rgbBlue = GetBValue(to);
+        }
     }
+    if (x > 0 || y > 0 || x + (int)a->w < r.right || y + (int)a->h < r.bottom)
+        FillRect(dc, &r, bk);
+    SetDIBitsToDevice(dc, x, y, a->w, a->h, 0, 0, 0, a->h, a->pix, (BITMAPINFO *)&bi, DIB_RGB_COLORS);
 }
 
 /* the next frame to show, or -1 when the last play has ended; under cs */

@@ -271,6 +271,20 @@ desktop (the palette applies the ramp) and DXTEST /W at 16 bpp (both
 methods fail, as does GDI). See [primary gamma without a driver
 ramp](../directx/ddraw.md#gamma-control).
 
+### Changing the mode
+
+What SE's `ChangeDisplaySettings` does with a `DEVMODE` that is not
+filled in, tried while a temporary 320×240 was on; GUITEST check 98 keeps
+the first:
+
+- A `dmSize` under 120 gives `DISP_CHANGE_BADMODE` with all flags, and the
+  mode stays. 3dfx's OpenGL driver sends such an empty structure after
+  Half-Life has set its own mode.
+- What `dmFields` leaves out, and a value of 0, comes from the desktop's
+  mode, not from the temporary one. The size counts only when both the
+  width and the height are given.
+- A null pointer goes back to the desktop's mode.
+
 ### Comparing pens with Windows 98
 
 `build/PENPROBE.EXE` (`make images`) draws 277 cases of styled and wide

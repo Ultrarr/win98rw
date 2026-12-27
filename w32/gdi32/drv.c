@@ -831,9 +831,17 @@ static u8 *primary_bits(u32 bytes)
 
 /* DirectDraw's start moves the window through which the CPU sees the tiled
  * screen of the 3dfx cards. The driver writes the new address into its
- * PDEVICE, where the DIB engine reads it at each call. */
-static void follow_primary(void)
+ * PDEVICE, where the DIB engine reads it at each call. Asking for the
+ * selector's base goes to the kernel, too slow for each escape (3dfx's
+ * OpenGL): only for an address not seen yet, or with again. */
+static void follow_primary(int again)
 {
+    static u32 seen_sel = ~0u, seen_off;
+    u32 sel = *(const u16 *)(pdev_mem + DE_BITSSEL), off = *(const u32 *)(pdev_mem + DE_BITSOFF);
+    if (!again && sel == seen_sel && off == seen_off)
+        return;
+    seen_sel = sel;
+    seen_off = off;
     u8 *bits = drv_on ? primary_bits((u32)(screen.pitch * screen.h)) : NULL;
     if (!bits || bits == screen.bits)
         return;
@@ -1208,8 +1216,12 @@ EXPORT int WINAPI W98RW_GdiEscape16(int code, u32 pi, u32 po)
     if (!drv_on || !fn_control)
         return 0;
     drv_sync();
-    u16 a[7] = { FAR16(pdev), (u16)code, FAR16(pi), FAR16(po) };
-    return (short)drv16(fn_control, a, 7);
+    /* lpOutput, lpInput, wFunction, lpDevice */
+    u32 a[4] = { words(0, lo(po)), words(hi(po), lo(pi)), words(hi(pi), code), pdev };
+    in_call++;
+    u32 r = call_args(fn_control, a, 4, 1);
+    in_call--;
+    return (short)r;
 }
 
 /* Win32 buffers use a block the driver can reach, up to 4 KiB each way.
@@ -1253,14 +1265,14 @@ static void esc_trace(int code, int n, const u32 *in, int no, const u32 *out, in
            iv[2], iv[3], iv[4], iv[5], no, r, ov[0], ov[1], ov[2], ov[3], ov[4], ov[5]);
 }
 
-/* Control takes no counts and may read and write past ours: this much
- * after the buffers is cleared too */
-#define ESC_SLACK 1024
+/* Control takes no counts and may read and write past ours, a path's
+ * length at the most: this much more of the caller's memory goes along */
+#define ESC_SLACK 264
 int drv_escape(int code, int n, const void *in, int no, void *out)
 {
     static u8 *buf;
     static u32 buf16;
-    static int in_used = ESC_MAX, out_used = ESC_MAX;   /* the last call's, not cleared yet */
+    static int in_used, out_used;   /* the last calls' bytes, not cleared yet */
     if (!fn_control || n < 0 || n > ESC_MAX || no < 0 || no > ESC_MAX)
         return 0;
     if (!buf) {
@@ -1269,24 +1281,29 @@ int drv_escape(int code, int n, const void *in, int no, void *out)
     }
     if (code == 3075 /* DCICOMMAND: DirectDraw */)
         drv_dev_ddraw();
-    memset(buf, 0, (u32)imax(in_used, imin(n + ESC_SLACK, ESC_MAX)));
-    memset(buf + ESC_MAX, 0, (u32)imax(out_used, imin(no + ESC_SLACK, ESC_MAX)));
-    in_used = imin(n + ESC_SLACK, ESC_MAX);
-    out_used = imin(no + ESC_SLACK, ESC_MAX);
     /* SE lets Control read on in the caller's memory: Rendition's
      * VeriteGL passes 4 for a number with a program's name behind it. As
-     * much more as can be read. */
+     * much more as can be read. Only the last call's bytes that this one
+     * does not cover are cleared: 3dfx's OpenGL sends hundreds of escapes
+     * for each frame. */
+    int nin = 0, nout = 0;
     if (in) {
-        int all = imin(n + ESC_SLACK, ESC_MAX);
-        while (all > n && IsBadReadPtr(in, (UINT)all))
-            all = imax(n, (int)(((u32)in + (u32)all - 1) & ~0xFFFu) - (int)(u32)in);
-        memcpy(buf, in, (u32)all);
+        nin = imin(n + ESC_SLACK, ESC_MAX);
+        while (nin > n && IsBadReadPtr(in, (UINT)nin))
+            nin = imax(n, (int)(((u32)in + (u32)nin - 1) & ~0xFFFu) - (int)(u32)in);
+        memcpy(buf, in, (u32)nin);
     }
+    if (in_used > nin)
+        memset(buf + nin, 0, (u32)(in_used - nin));
+    in_used = nin;
     if (out && no)
-        memcpy(buf + ESC_MAX, out, (u32)no);
+        memcpy(buf + ESC_MAX, out, (u32)(nout = no));
+    if (out_used > nout)
+        memset(buf + ESC_MAX + nout, 0, (u32)(out_used - nout));
+    out_used = nout;
     u32 pi = in ? buf16 : 0, po = out ? buf16 + ESC_MAX : 0;
     int r = W98RW_GdiEscape16(code, pi, po);
-    follow_primary();
+    follow_primary(code == 3075);
     if (out && no)
         memcpy(out, buf + ESC_MAX, (u32)no);
     esc_trace(code, n, in, no, out, r);

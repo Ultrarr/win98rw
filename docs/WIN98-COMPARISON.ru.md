@@ -415,7 +415,8 @@ Sound Blaster 16 на обеих системах 126,0 против 130,2, на
   других видеокарт и на ноутбуках проверок ещё не было.
 - OpenGL работает через [драйвер OpenGL видеокарты](cleanroom/opengl.md), как в Windows 98.
   На Rage Pro, Rage 128, Savage4, Banshee и Voodoo 3 в 86Box проверены
-  [Quake II](GAMES.md#quake-ii-with-opengl) и своя проба. Есть `GLU32.DLL` и
+  [Quake II](GAMES.md#quake-ii-with-opengl) и своя проба, на первых трёх и Voodoo 3 ещё
+  [Half-Life и Unreal Gold](GAMES.md#half-life-and-unreal-gold-with-opengl). Есть `GLU32.DLL` и
   [объёмные шрифты](cleanroom/opengl.md#outlines), те же, что в SE. Без такого драйвера
   рисует [программный OpenGL](cleanroom/opengl-software.md): те же форматы, ответы и картинки,
   что в SE, заливка в несколько раз быстрее; пустые кадры на экранах 8 и 24 бита медленнее.
