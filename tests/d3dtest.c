@@ -2687,6 +2687,8 @@ done:
     IDirectDraw7_Release(dd);
 }
 
+#include "d3dtest/rules.inc"
+
 void __stdcall start(void)
 {
     test_start();
@@ -2717,6 +2719,7 @@ void __stdcall start(void)
         t_dx7_more();
         t_state_blocks();
         t_dx3_5_6();
+        t_rules();
         t_software_buffers();
         /* Windows 98 lists no Ramp device from DirectX 6 on and its RGB device does not look up the 8-bit palette */
         if (on_w98rw)

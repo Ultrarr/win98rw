@@ -19,6 +19,8 @@ extern HINSTANCE cc_inst;
 LRESULT cc_notify(HWND h, UINT code, NMHDR *nm);
 HWND cc_parent(HWND h);                 /* parent, or owner when top-level */
 BOOL cc_notifyformat(HWND h);           /* WM_NOTIFYFORMAT query at create */
+BOOL cc_created(HWND h, HWND p);        /* the same of p, then WM_QUERYUISTATE */
+void cc_key_used(HWND h);               /* a key was used: the parent shall show the focus (WM_CHANGEUISTATE) */
 HFONT cc_font(void);                    /* the dialog font */
 HGDIOBJ cc_share(HGDIOBJ h);            /* h, kept for all processes: it does not go with this one */
 static inline HFONT cc_use(HFONT f) { return f ? f : cc_font(); }      /* WM_SETFONT's, or that one */

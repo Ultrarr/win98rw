@@ -18,6 +18,19 @@ float *transform_ptr(struct dc_state *s, DWORD w)
     return NULL;
 }
 
+static void set_identity(float *m)
+{
+    memset(m, 0, 64);
+    m[0] = m[5] = m[10] = m[15] = 1;
+}
+
+float (*all_worlds(struct dc_state *s))[16]
+{
+    if (!s->worlds && (s->worlds = mem_alloc(256 * sizeof *s->worlds)) != NULL)
+        for (int i = 0; i < 256; i++)
+            set_identity(s->worlds[i]);
+    return s->worlds;
+}
 
 void dc_record_rs(struct dc_dev *d, DWORD s, DWORD v)
 {
@@ -45,8 +58,23 @@ static inline void changed(struct dc_dev *d, DWORD what, DWORD *mask, DWORD bits
     d->changes.what |= what;
 }
 
+/* D3DTS_WORLDMATRIX(4) and on: programs may set them, and get them back */
+static __attribute__((noinline)) void set_far_world(struct dc_dev *d, DWORD i, const float *m)
+{
+    float (*w)[16] = i < 256 ? all_worlds(target(d)) : NULL;
+    if (!w)
+        return;
+    memcpy(w[i], m, 64);
+    if (d->recording)
+        d->recording->m.worlds[i / 32] |= 1u << (i % 32);
+}
+
 void dc_set_transform(struct dc_dev *d, DWORD w, const float *m)
 {
+    if (w >= DCT_WORLDS) {
+        set_far_world(d, w - DCT_WORLDS, m);
+        return;
+    }
     float *p = transform_ptr(target(d), w);
     if (!p)
         return;
@@ -58,7 +86,20 @@ void dc_set_transform(struct dc_dev *d, DWORD w, const float *m)
     changed(d, CH_TRANSFORM, &d->changes.transform, 1u << w);
 }
 
-const float *dc_get_transform(struct dc_dev *d, DWORD w) { return transform_ptr(&d->st, w); }
+const float *dc_get_transform(struct dc_dev *d, DWORD w)
+{
+    static const float identity[16] = { [0] = 1, [5] = 1, [10] = 1, [15] = 1 };
+    if (w >= DCT_WORLDS)
+        return d->st.worlds && w < DCT_WORLDS + 256 ? d->st.worlds[w - DCT_WORLDS] : identity;
+    return transform_ptr(&d->st, w);
+}
+
+void dc_set_vs_handle(struct dc_dev *d, DWORD h)
+{
+    target(d)->vs_handle = h;
+    if (d->recording)
+        d->recording->m.vs_handle = 1;
+}
 
 static struct dc_light *light_slot(struct dc_state *s, DWORD i, int grow)
 {
@@ -144,9 +185,7 @@ HRESULT dc_get_light_enable(struct dc_dev *d, DWORD i, BOOL *on)
     struct dc_light *s = light_slot(&d->st, i, 0);
     if (!s || !s->set)
         return DC_INVALIDCALL;
-    *on = s->on ? 128 : 0;              /* what the reference runtime returns */
-    if (d->ver == 9 && s->on)
-        *on = TRUE;
+    *on = s->on ? 128 : 0;              /* as Direct3D 8 and 9 on Windows return */
     return DC_OK;
 }
 
@@ -217,8 +256,11 @@ void dc_set_stream(struct dc_dev *d, DWORD n, void *vb, DWORD offset, DWORD stri
     s->soffset[n] = offset;
     s->stride[n] = stride;
     if (d->recording)
-        d->recording->m.streams = 1;
+        d->recording->m.streams |= 1u << n;
 }
+
+/* what SetStreamSource without a buffer leaves in Direct3D 8 */
+DWORD dc_stream_stride(struct dc_dev *d, DWORD n) { return target(d)->stride[n]; }
 
 void dc_set_indices(struct dc_dev *d, void *ib, int base)
 {
@@ -314,8 +356,13 @@ HRESULT dc_set_vsc(struct dc_dev *d, int kind, DWORD reg, const void *v, DWORD c
     if (!p)
         return DC_INVALIDCALL;
     memcpy(p, v, size);
-    if (d->recording)
-        *(kind ? &d->recording->m.vsc_ib : &d->recording->m.vsc_f) = 1;
+    if (d->recording) {
+        struct dc_mask *m = &d->recording->m;
+        DWORD *bits = kind == 0 ? m->vsc_f : kind == 1 ? &m->vsc_i : &m->vsc_b;
+        for (DWORD i = reg; i < reg + count; i++)
+            bits[i / 32] |= 1u << (i % 32);
+        m->vsc = 1;
+    }
     return DC_OK;
 }
 
@@ -341,6 +388,8 @@ void state_release(struct dc_dev *d, struct dc_state *s)
     mem_free(s->lights);
     s->lights = NULL;
     s->nlights = 0;
+    mem_free(s->worlds);
+    s->worlds = NULL;
 }
 
 void dc_release_all(struct dc_dev *d)
@@ -393,6 +442,9 @@ void dc_defaults(struct dc_dev *d)
         r[RS_NORMALDEGREE] = 1;
         r[RS_MINTESSELLATIONLEVEL] = F1;
         r[RS_MAXTESSELLATIONLEVEL] = F1;
+        r[RS_ADAPTIVETESS_Z] = F1;
+        r[RS_CCW_STENCILFAIL] = r[RS_CCW_STENCILZFAIL] = r[RS_CCW_STENCILPASS] = 1;
+        r[RS_CCW_STENCILFUNC] = 8;
         r[RS_COLORWRITEENABLE1] = r[RS_COLORWRITEENABLE2] = r[RS_COLORWRITEENABLE3] = 15;
         r[RS_BLENDFACTOR] = 0xFFFFFFFF;
         r[RS_SRCBLENDALPHA] = 2;
@@ -419,11 +471,11 @@ void dc_defaults(struct dc_dev *d)
     }
     for (DWORD w = 0; w < 16; w++) {
         float *m = transform_ptr(&d->st, w);
-        if (!m)
-            continue;
-        memset(m, 0, 64);
-        m[0] = m[5] = m[10] = m[15] = 1;
+        if (m)
+            set_identity(m);
     }
+    mem_free(d->st.worlds);
+    d->st.worlds = NULL;
     memset(d->st.material, 0, sizeof d->st.material);
     memset(d->st.clip, 0, sizeof d->st.clip);
     mem_free(d->st.lights);
@@ -442,6 +494,7 @@ void dc_defaults(struct dc_dev *d)
     hold(d, &d->st.ib, NULL);
     d->st.base_vertex = 0;
     d->st.fvf = 0;
+    d->st.vs_handle = 0;
     set_decl(&d->st.decl, NULL);
     set_vs(&d->st.vs, NULL);
     memset(&d->st.vsc, 0, sizeof d->st.vsc);

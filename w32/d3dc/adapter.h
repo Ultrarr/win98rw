@@ -96,6 +96,25 @@ static int full_screen_fmt(DWORD f)
     return 0;
 }
 
+static DWORD display_for_back(DWORD back)
+{
+    if (back == D3DFMT_A8R8G8B8)
+        return D3DFMT_X8R8G8B8;
+    if (back == D3DFMT_A1R5G5B5)
+        return D3DFMT_X1R5G5B5;
+    return back;
+}
+
+/* the mode a full-screen device asks for exists */
+int mode_exists(const D3DPRESENT_PARAMETERS *pp)
+{
+    DWORD f = display_for_back(pp->BackBufferFormat);
+    for (UINT i = 0, n = load_modes(); i < n; i++)
+        if (modes[i].w == pp->BackBufferWidth && modes[i].h == pp->BackBufferHeight && mode_serves(&modes[i], f))
+            return 1;
+    return 0;
+}
+
 /* a device of this display format can be created, full screen or in a window */
 static int adapter_fmt(DWORD f)
 {
@@ -120,15 +139,6 @@ static HRESULT WINAPI d_GetAdapterDisplayMode(D3DIface *This, UINT a, D3DDISPLAY
     if (!be_desktop(&m))
         return D3DERR_NOTAVAILABLE;
     return copy_mode(out, &m);
-}
-
-static DWORD display_for_back(DWORD back)
-{
-    if (back == D3DFMT_A8R8G8B8)
-        return D3DFMT_X8R8G8B8;
-    if (back == D3DFMT_A1R5G5B5)
-        return D3DFMT_X1R5G5B5;
-    return back;
 }
 
 static int back_ok(DWORD disp, DWORD back)
@@ -161,6 +171,14 @@ int depth_ok(DWORD fmt)
     return !f->stencil || (be_get_caps(&c) && c.stencil_caps);
 }
 
+/* Our rasterizer has them. A video card's come later: they need its own
+ * memory (docs/directx/d3d8.md). */
+int cubes_drawn(void)
+{
+    struct be_caps c;
+    return be_get_caps(&c) && !c.hal;
+}
+
 /* CheckDeviceFormat for a surface or a texture */
 static HRESULT check_format(DWORD usage, D3DRESOURCETYPE rt, D3DFORMAT fmt)
 {
@@ -174,6 +192,10 @@ static HRESULT check_format(DWORD usage, D3DRESOURCETYPE rt, D3DFORMAT fmt)
         if (usage & D3DUSAGE_RENDERTARGET)
             return f->flags & FI_TARGET ? D3D_OK : D3DERR_NOTAVAILABLE;
         return f->flags & (FI_TEXTURE | FI_TARGET) ? D3D_OK : D3DERR_NOTAVAILABLE;
+    case D3DRTYPE_CUBETEXTURE:
+        if (!cubes_drawn())
+            return D3DERR_NOTAVAILABLE;
+        /* fall through */
     case D3DRTYPE_TEXTURE:
         if (fmt == D3DFMT_P8)
             return D3DERR_NOTAVAILABLE;
@@ -224,6 +246,8 @@ int get_caps(DX(D3DCAPS) *o)
                                D3DPTEXTURECAPS_SQUAREONLY | D3DPTEXTURECAPS_TEXREPEATNOTSCALEDBYSIZE |
                                D3DPTEXTURECAPS_NONPOW2CONDITIONAL | D3DPTEXTURECAPS_PROJECTED)) |
                      D3DPTEXTURECAPS_MIPMAP;
+    if (!c.hal)                         /* DirectDraw takes no other sizes */
+        o->TextureCaps |= D3DPTEXTURECAPS_CUBEMAP | D3DPTEXTURECAPS_CUBEMAP_POW2 | D3DPTEXTURECAPS_MIPCUBEMAP;
     o->TextureAddressCaps = c.addr & 0x3F;
     o->LineCaps = D3DLINECAPS_TEXTURE | D3DLINECAPS_ZTEST | D3DLINECAPS_BLEND | D3DLINECAPS_ALPHACMP |
                   D3DLINECAPS_FOG;
@@ -257,6 +281,8 @@ int get_caps(DX(D3DCAPS) *o)
     o->Caps2 |= D3DCAPS2_CANRENDERWINDOWED;
     o->RasterCaps |= c.raster & (D3DPRASTERCAPS_PAT | D3DPRASTERCAPS_ANTIALIASEDGES | D3DPRASTERCAPS_ZBIAS);
     o->TextureFilterCaps = c.filter & 0x07FF0700;
+    if (!c.hal)
+        o->CubeTextureFilterCaps = o->TextureFilterCaps;
     o->StencilCaps = c.stencil_caps;
     o->VertexShaderVersion = D3DVS_VERSION(1, 1);
     o->MaxVertexShaderConst = 96;
@@ -266,6 +292,8 @@ int get_caps(DX(D3DCAPS) *o)
     if (c.raster & 0x4000)              /* DX7 ZBIAS: DEPTHBIAS goes to it */
         o->RasterCaps |= D3DPRASTERCAPS_DEPTHBIAS;
     o->TextureFilterCaps = c.filter & 0x07030700;
+    if (!c.hal)
+        o->CubeTextureFilterCaps = o->TextureFilterCaps;
     o->StencilCaps = c.stencil_caps & 0xFF;
     o->VertexShaderVersion = D3DVS_VERSION(2, 0);
     o->MaxVertexShaderConst = VS_CONSTS;
@@ -331,7 +359,11 @@ HRESULT pp_to_params(D3DPRESENT_PARAMETERS *pp, HWND focus, DWORD flags, struct 
     if (!p->hwnd)
         return D3DERR_INVALIDCALL;
     if (pp->BackBufferCount > 3 || pp->MultiSampleType != D3DMULTISAMPLE_NONE ||
-        pp->SwapEffect < D3DSWAPEFFECT_DISCARD || pp->SwapEffect > LAST_SWAPEFFECT)
+        pp->SwapEffect < D3DSWAPEFFECT_DISCARD || pp->SwapEffect > LAST_SWAPEFFECT ||
+        (pp->SwapEffect >= D3DSWAPEFFECT_COPY && pp->BackBufferCount > 1))
+        return D3DERR_INVALIDCALL;
+    DWORD iv = pp->PP_INTERVAL;
+    if (!pp->Windowed && iv != D3DPRESENT_INTERVAL_IMMEDIATE && (iv > D3DPRESENT_INTERVAL_FOUR || (iv & (iv - 1))))
         return D3DERR_INVALIDCALL;
     if (p->windowed) {
         struct be_mode m;

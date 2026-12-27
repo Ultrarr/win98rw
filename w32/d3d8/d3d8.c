@@ -36,6 +36,8 @@ static HRESULT WINAPI d_CheckDeviceFormat(IDirect3D8 *This, UINT a, D3DDEVTYPE t
 {
     if (a)
         return D3DERR_INVALIDCALL;
+    if (disp == D3DFMT_UNKNOWN || rt == D3DRTYPE_VERTEXBUFFER || rt == D3DRTYPE_INDEXBUFFER)
+        return D3DERR_INVALIDCALL;
     if (t != D3DDEVTYPE_HAL || !adapter_fmt(disp))
         return D3DERR_NOTAVAILABLE;
     return check_format(usage, rt, fmt);
@@ -60,24 +62,69 @@ EXPORT IDirect3D8 *WINAPI Direct3DCreate8(UINT sdk)
     return new_d3d(sdk);
 }
 
+/* D3DX asks these before it creates a shader. The text goes to the
+ * program, which frees it with HeapFree; without `ret` it is empty. */
+static HRESULT validated(const char *problem, BOOL ret, char **err)
+{
+    if (err) {
+        const char *s = ret && problem ? problem : "";
+        *err = HeapAlloc(GetProcessHeap(), 0, (SIZE_T)lstrlenA(s) + 1);
+        if (*err)
+            lstrcpyA(*err, s);
+    }
+    return problem ? E_FAIL : S_OK;
+}
+
+/* the input registers that a declaration's D3DVSD_REG tokens load */
+static DWORD declared(const DWORD *t)
+{
+    DWORD regs = 0;
+    for (int i = 0; i < 4096 && t[i] != 0xFFFFFFFF; i++)
+        switch (t[i] >> 29) {
+        case 2:                         /* data of a stream, or a gap in it */
+            if (!(t[i] & 0x10000000))
+                regs |= 1u << (t[i] & 31);
+            break;
+        case 4:                         /* constants */
+            i += (int)((t[i] >> 25) & 15) * 4;
+            break;
+        case 5:                         /* an extension */
+            i += (int)((t[i] >> 24) & 31);
+            break;
+        }
+    return regs;
+}
+
 EXPORT HRESULT WINAPI ValidateVertexShader(const DWORD *code, const DWORD *decl, const D3DCAPS8 *caps, BOOL ret,
                                            char **err)
 {
     struct dc_vs vs;
+    const char *why = NULL;
     memset(&vs, 0, sizeof vs);
-    if (err)
-        *err = NULL;
-    if (!code || vs_create(&vs, code, 0xFFFE0101, NULL))
-        return E_FAIL;
+    if (!code)
+        return validated("no vertex shader code", ret, err);
+    if (caps && caps->VertexShaderVersion < code[0])
+        return validated("the device's vertex shader version is lower", ret, err);
+    if (vs_create(&vs, code, 0xFFFE0101, &why))
+        return validated(why ? why : "invalid vertex shader", ret, err);
+    if (decl && (vs.in_read & ~declared(decl)))
+        why = "the shader reads a register that the declaration does not load";
+    else if (caps && vs.consts > (int)caps->MaxVertexShaderConst)
+        why = "the shader uses more constants than the device has";
     vs_free(&vs);
-    return S_OK;
+    return validated(why, ret, err);
 }
 
+/* We have no pixel shaders to check the instructions with: the version decides. */
 EXPORT HRESULT WINAPI ValidatePixelShader(const DWORD *code, const D3DCAPS8 *caps, BOOL ret, char **err)
 {
-    if (err)
-        *err = NULL;
-    return E_FAIL;
+    if (!code)
+        return E_FAIL;                  /* and no text */
+    if (code[0] < D3DPS_VERSION(1, 0) || code[0] > D3DPS_VERSION(1, 4))
+        return validated("unknown pixel shader version", ret, err);
+    if (caps && caps->PixelShaderVersion < code[0])
+        return validated("the device's pixel shader version is lower", ret, err);
+    return validated(NULL, ret, err);
 }
 
 EXPORT void WINAPI DebugSetMute(void) { }

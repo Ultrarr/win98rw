@@ -44,6 +44,7 @@ int snd_load(void)
     snd.format = (void *)GetProcAddress(m, "W98RW_SndFormat");
     snd.unlock = (void *)GetProcAddress(m, "W98RW_SndUnlock");
     snd.lock = snd.unlock ? (void *)GetProcAddress(m, "W98RW_SndLock") : NULL;
+    snd.buf = (void *)GetProcAddress(m, "W98RW_SndBuf");
     snd.ahead = (void *)GetProcAddress(m, "W98RW_SndAhead");
     if (!snd.supports || !snd.name || !snd.close || !snd.played || !snd.ring || !snd.pause)
         snd.open = NULL;
@@ -95,6 +96,7 @@ static void close_card(struct dsdev *d)
         return;
     mix_run(0);
     snd.close();
+    hw_forget();
     card.ring = NULL;
 }
 
@@ -148,8 +150,11 @@ static ULONG dev_drop(struct dsdev *d, LONG *count)
     if (InterlockedDecrement(&d->all) > 0)
         return (ULONG)r;
     /* the buffers the program still holds stop working (DSERR_BUFFERLOST) */
-    for (struct dsbuf *b = d->bufs; b; b = b->next)
+    for (struct dsbuf *b = d->bufs; b; b = b->next) {
+        if (b->hw)
+            hw_stop(b);
         b->playing = 0;
+    }
     close_card(d);
     if (d->primary && d->primary->ref <= 0)
         free_buf(d->primary);           /* which frees d when no buffer is left */
@@ -177,6 +182,19 @@ static ULONG WINAPI du_release(void *self)
 }
 static const void *const devunk_vt[] = { du_qi, du_addref, du_release };
 
+/* A new object has these too, before it has a primary buffer: its 3D buffers
+ * are placed without one. */
+static void listener_defaults(struct dsdev *d)
+{
+    memset(&d->lis, 0, sizeof d->lis);
+    d->lis.dwSize = sizeof d->lis;
+    d->lis.flDistanceFactor = DS3D_DEFAULTDISTANCEFACTOR;
+    d->lis.flRolloffFactor = DS3D_DEFAULTROLLOFFFACTOR;
+    d->lis.flDopplerFactor = DS3D_DEFAULTDOPPLERFACTOR;
+    d->lis.vOrientFront.z = 1;
+    d->lis.vOrientTop.y = 1;
+}
+
 static HRESULT WINAPI d_create(void *self, LPCDSBUFFERDESC desc, LPLPDIRECTSOUNDBUFFER out, IUnknown *outer)
 {
     LOCKED;
@@ -197,12 +215,7 @@ static HRESULT WINAPI d_create(void *self, LPCDSBUFFERDESC desc, LPLPDIRECTSOUND
                 return DSERR_OUTOFMEMORY;
             d->primary->primary = 1;
             d->primary->frame = card.pfmt.nBlockAlign;
-            d->lis.dwSize = sizeof d->lis;
-            d->lis.flDistanceFactor = DS3D_DEFAULTDISTANCEFACTOR;
-            d->lis.flRolloffFactor = DS3D_DEFAULTROLLOFFFACTOR;
-            d->lis.flDopplerFactor = DS3D_DEFAULTDOPPLERFACTOR;
-            d->lis.vOrientFront.z = 1;
-            d->lis.vOrientTop.y = 1;
+            listener_defaults(d);
         } else {
             InterlockedIncrement(&d->primary->ref);
             d->primary->flags |= fl & (DSBCAPS_CTRLVOLUME | DSBCAPS_CTRLPAN | DSBCAPS_CTRL3D);
@@ -220,8 +233,8 @@ static HRESULT WINAPI d_create(void *self, LPCDSBUFFERDESC desc, LPLPDIRECTSOUND
      * interfaces take both (the pan then adds to the 3D position) */
     if ((fl & DSBCAPS_CTRL3D) && d->is8 && ((fl & DSBCAPS_CTRLPAN) || f->nChannels != 1))
         return DSERR_INVALIDPARAM;
-    if (fl & DSBCAPS_LOCHARDWARE)
-        return DSERR_INVALIDCALL;       /* no hardware secondary buffers */
+    if ((fl & DSBCAPS_LOCHARDWARE) && (fl & DSBCAPS_LOCSOFTWARE))
+        return DSERR_INVALIDPARAM;
     if (desc->dwSize == sizeof(DSBUFFERDESC1) && d->is8)
         return DSERR_INVALIDPARAM;
     /* effects: a format they take (our choice: PCM of 8 or 16 bits or
@@ -232,21 +245,17 @@ static HRESULT WINAPI d_create(void *self, LPCDSBUFFERDESC desc, LPLPDIRECTSOUND
         if ((u64)desc->dwBufferBytes * 1000 < (u64)f->nAvgBytesPerSec * DSBSIZE_FX_MIN)
             return DSERR_BUFFERTOOSMALL;
     }
-    struct dsbuf *b = new_buf(d, fl);
+    struct dsbuf *b = new_buf(d, fl & ~(DWORD)DSBCAPS_LOCHARDWARE);
     if (!b)
         return DSERR_OUTOFMEMORY;
     b->data = mem_alloc(sizeof *b->data);
     u32 frame = f->nBlockAlign, size = (desc->dwBufferBytes + frame - 1) / frame * frame;    /* rounded up, as DirectSound does */
     if (!size)
         size = frame;
-    if (b->data)
-        b->data->mem = mem_alloc(size);
-    if (!b->data || !b->data->mem) {
+    if (!b->data) {
         count_drop(b, &b->ref);
         return DSERR_OUTOFMEMORY;
     }
-    if (f->wBitsPerSample == 8)
-        memset(b->data->mem, 0x80, size);
     b->data->ref = 1;
     b->data->size = size;
     memcpy(&b->fmt, f, 16);
@@ -259,6 +268,20 @@ static HRESULT WINAPI d_create(void *self, LPCDSBUFFERDESC desc, LPLPDIRECTSOUND
     b->frames = size / frame;
     b->freq = f->nSamplesPerSec;
     /* guid3DAlgorithm: any algorithm is ours */
+    if ((fl & DSBCAPS_LOCDEFER) || !hw_new(b, size)) {
+        if (fl & DSBCAPS_LOCHARDWARE)
+            e = (fl & DSBCAPS_CTRLPOSITIONNOTIFY) && hw_card() ? DSERR_CONTROLUNAVAIL : DSERR_INVALIDCALL;
+        else if (!(b->data->mem = mem_alloc(size)))
+            e = DSERR_OUTOFMEMORY;
+        if (e != DS_OK) {
+            count_drop(b, &b->ref);
+            return e;
+        }
+        if (f->wBitsPerSample == 8)
+            memset(b->data->mem, 0x80, size);
+    }
+    if (fl & DSBCAPS_CTRL3D)
+        buf_3d(b);
     *out = (LPDIRECTSOUNDBUFFER)b;
     return DS_OK;
 }
@@ -294,6 +317,7 @@ static HRESULT WINAPI d_getcaps(void *self, LPDSCAPS c)
     c->dwMinSecondarySampleRate = DSBFREQUENCY_MIN;
     c->dwMaxSecondarySampleRate = DSBFREQUENCY_MAX;
     c->dwPrimaryBuffers = 1;
+    hw_caps(c);
     return DS_OK;
 }
 
@@ -322,6 +346,10 @@ static HRESULT WINAPI d_duplicate(void *self, LPDIRECTSOUNDBUFFER src, LPLPDIREC
     b->vol = s->vol;
     b->pan = s->pan;
     b->p3d = s->p3d;
+    if (s->hw)
+        hw_dup(b);
+    if (b->flags & DSBCAPS_CTRL3D)
+        buf_3d(b);
     *out = (LPDIRECTSOUNDBUFFER)b;
     return DS_OK;
 }
@@ -430,6 +458,7 @@ static struct dsdev *new_dev(int is8)
         d->ref = 1;
         d->all = 1;
         d->is8 = (u8)is8;
+        listener_defaults(d);
         com_add();
         LOCKED;
         d->next = card.devs;

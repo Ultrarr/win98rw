@@ -256,8 +256,8 @@ there):
 ## Geometry
 
 - Matrices are row-major, as in D3D: `clip = v · World · View · Proj ·
-  F`, where F converts the DX3/5 viewport (`D3DVIEWPORT` with a scale or
-  `D3DVIEWPORT2` with a clip rectangle) into a common form.
+  F`, where F converts the DX3/5 viewport into a common form
+  ([what they answer](#answers-as-on-windows-98-se)).
 - Up to 8 lights in one pass, with no limit on how many are enabled
   (`dwMaxActiveLights` = 8 in the caps).
 - A draw goes through in parts of 64 vertices: positions and clip codes
@@ -415,6 +415,24 @@ there):
   We do not touch the FPU control word (our choice):
   round to nearest, as the program leaves it.
 
+### Cube maps
+
+Only the software rasterizer draws them, and only a cube map with all six faces. Direct3D 8 and 9
+offer them there ([d3d8.md](d3d8.md#cube-and-volume-textures)); the caps of Direct3D 7 do not
+name them yet.
+
+- Each face is converted like a texture of its own (`rast/cube.c`), with its levels. A changed face is
+  converted again, the others stay.
+- Such a stage needs three coordinates, a direction. The geometry keeps two for each stage, so the third ones
+  have an array beside the vertices (`tw`), which exists only while a stage has a cube map
+  (`geom_cubes`, `cube_vertices`). Without one a draw goes the old way.
+- The direction is linear over the triangle. `cube_span` (`tri.c`) finds the face of its longest component,
+  cuts the span where the face changes and divides at the ends of each piece. A piece has up to 16
+  pixels, fewer where the division bends u or v by more than a quarter of a texel. The pixel loops see
+  an ordinary texture. The level comes from how fast the point moves on the face.
+- A face ends at its edges: the stage's address modes do not count, and the filter does not reach over to the
+  next face (our choice, as on the cards of the time).
+
 ## Texture memory
 
 The software devices need no video memory for textures: a managed
@@ -440,6 +458,32 @@ dropped at any time and is rebuilt on the next use.
 - A hardware driver (stage DX-7) that keeps textures in video memory will
   need the runtime to make and fill its video memory copies; this is
   where that goes.
+
+## Answers as on Windows 98 SE
+
+Measured with `DDRULES.EXE` (`tools/ddrules`) on SE's software device, 27 December 2026.
+Wine's [`d3d` test](winetest.md#what-they-find-today) asks for much of it; D3DTEST (`tests/d3dtest/rules.inc`) checks it on both systems.
+
+- **Viewports.** `D3DVIEWPORT` and `D3DVIEWPORT2` are two sights of one viewport, and either can be read after the
+  other was set. `D3DVIEWPORT`'s depth range is not used: it is 0 to 1. Devices from version 2 on
+  refuse a viewport that goes past the target or has no clip rectangle or depth.
+- **`TransformVertices`** with `D3DTRANSFORM_CLIPPED` writes the point before the viewport and the clip code to `lpHOut` and
+  leaves the place of a vertex outside alone. With `UNCLIPPED` every vertex gets a place and there are no codes.
+  `drExtent` grows by the points, by two pixels more on each side, and stays in the viewport.
+- **`IDirect3DDevice7::SetViewport`** refuses a rectangle that goes past the target. `dvMaxZ` not above `dvMinZ` is taken as
+  `dvMinZ` + 0.001.
+- **Another render target** leaves the viewport alone, though it may now go past the target; what is drawn
+  is clipped to the target. SE leaves a `Clear` out then, ours clears the part inside.
+- **A refused render target** (`DDERR_INVALIDPIXELFORMAT`) still takes the place of the old one in the references and in
+  `GetRenderTarget`. Without `DDSCAPS_3DDEVICE` it is `DDERR_INVALIDCAPS` on a DirectX 7 device and nothing changes.
+- **`SetLight`** wants a range from 0 to the square root of the largest float (`D3DLIGHT_RANGE_MAX`) for every type. A spot light wants
+  attenuations not below 0 and 0 ≤ `dvTheta` ≤ `dvPhi` ≤ π. Direct3D 8 programs are not held to that: `be7.c` puts their
+  values into these ranges.
+- **Vertex buffers** report the caps they were made with. `dwSize` is neither read nor written. `D3DVBCAPS_OPTIMIZED` is
+  refused at creation.
+- **`IDirect3DTexture::Load`** copies the palette into the one that the texture has. A palettized source with a palette and a
+  texture without one: `DDERR_NOPALETTEATTACHED`. Another depth is `DDERR_UNSUPPORTED`, another size is stretched.
+- **Depth formats** of the software devices are 16 bits, and 24 with 8 of stencil; the Ramp device has 16 only.
 
 ## Our choices
 
@@ -778,7 +822,8 @@ DX6: `IDirect3DDevice3`, `Clear2`,
 target with a palette, for the Ramp and the RGB device (DX5
 interfaces): clear, a flat triangle, a colour that goes to the nearest
 entry, half-transparent white over black, and a red ambient light on a
-white material (grey on Ramp, red on RGB). Managed textures: the
+white material (grey on Ramp, red on RGB). The
+[answers to unusual arguments](#answers-as-on-windows-98-se). Managed textures: the
 creation rules, priority, `SetLOD` 0 to 2 and with `MAXMIPLEVEL`,
 `PreLoad`, `EvictManagedTextures`, and a budget of 1 KB with textures
 switched between draws and two at once. Then the

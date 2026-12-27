@@ -37,6 +37,8 @@ $(eval $(call probe,DEVPROBE,devprobe/devprobe,,advapi32))
 $(eval $(call probe,VMPROBE,vmprobe/vmprobe,,ddraw))
 # Direct3D through the display driver's HAL (docs/directx/d3d.md).
 $(eval $(call probe,D3DPROBE,d3dprobe/d3dprobe,,ddraw))
+# Answers of DirectDraw and Direct3D to unusual calls (docs/directx/winetest.md).
+$(eval $(call probe,DDRULES,ddrules/ddrules,,ddraw))
 # OpenGL through the display driver's client driver (docs/cleanroom/opengl.md).
 $(eval $(call probe,GLPROBE,glprobe/glprobe,,opengl32))
 # Focus and device windows of DirectDraw (docs/directx/ddraw.md).
@@ -78,6 +80,8 @@ $(eval $(call probe,STKPROBE,stkprobe/stkprobe,-mno-stack-arg-probe))
 $(eval $(call probe,WCLPROBE,wclprobe/wclprobe,,ddraw))
 # Deferred 3D settings and window focus of DirectSound (docs/testing/sound.md).
 $(eval $(call probe,DSPROBE,dsprobe/dsprobe,,dsound winmm))
+# A sound driver's own mixing buffers in DirectSound (docs/testing/sound.md).
+$(eval $(call probe,DSHWPROB,dshwprob/dshwprob,,dsound winmm))
 # What DirectSound and DirectMusic cost a game (docs/testing/sound.md).
 $(eval $(call probe,DSCOST,dscost/dscost,,dsound ole32 uuid winmm))
 # Primary gamma caps and results (docs/TESTING.md).
@@ -243,7 +247,7 @@ GUIPARTS := SENDTEST:sends TURNTEST:turns DEFERTST:defer EDITTEST:edits FIELDTST
 	CLICKTST:clicks WNDSTATE:states DRAWTEST:texts DLGTEST:dialogs LISTTEST:lists CCTEST:commctl \
 	LVTEST:listview TOOLKEYS:toolkeys CCEVENT:ccevents TABSIZES:tabsizes FRAMECTL:framectl \
 	SCROLBAR:scrollbar COMBOLK:combolook PARTEST:params UPDTEST:updates MOVETEST:moves SAVETEST:saves \
-	MDITEST:mdi PAINTTEST:paints TYPETEST:typing
+	MDITEST:mdi PAINTTEST:paints TYPETEST:typing SMALLCTL:smallctl
 $(foreach p,$(GUIPARTS),$(eval $(call console,$(word 1,$(subst :, ,$p)),tests/guitest/$(word 2,$(subst :, ,$p)).c,-DALONE)))
 
 # text as a whole string, on the screen and on bitmaps
@@ -405,6 +409,9 @@ $(eval $(call vxd,IOSTEST.VXD,IOSTEST,tests/iostest.asm,,,--dynamic))
 # DeviceIoControl from Win32 to a VxD (docs/cleanroom/dioc.md)
 $(eval $(call console,DIOCTEST,tests/dioctest.c))
 $(eval $(call vxd,DIOCTEST.VXD,DIOCTEST,tests/dioctest.asm,,,--dynamic))
+# DirectSound on a driver that mixes sound buffers itself, without a card
+$(eval $(call console,DSHWTEST,tests/dsdrv/dshwtest.c,,dsound winmm user32 advapi32))
+$(eval $(call vxd,DSDRV.VXD,DSDRV,tests/dsdrv/vxd.asm,tests/dsdrv/dsdrv.c,,--dynamic))
 # a file system driver for IFSMgr; IFSW32.EXE reads its files from Win32
 $(eval $(call vxd,IFSTEST.VXD,IFSTEST,tests/ifstest.asm,tests/ifstest.c))
 $(eval $(call crt,IFSW32,tests/ifsw32.c))

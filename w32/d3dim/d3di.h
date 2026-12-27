@@ -82,6 +82,7 @@ static inline int f2i(float f) { int i; __asm__("fistpl %0" : "=m"(i) : "t"(f) :
 float powf_(float x, float y);          /* x > 0 */
 float expf_(float x);
 int ifloor(float f);
+void mat_point(const D3DMATRIX *m, const float *p, float *o);
 void mat_mul(D3DMATRIX *d, const D3DMATRIX *a, const D3DMATRIX *b);   /* d = a * b (d may be a or b) */
 void mat_identity(D3DMATRIX *m);
 int mat_invert3(float out[3][3], const D3DMATRIX *m);                 /* inverse transpose of the 3x3 part */
@@ -128,6 +129,7 @@ struct d3d_driver {
 extern struct d3d_driver sw_rgb, sw_mmx, sw_ramp;
 void sw_init(void);                     /* rast/sw.c: before the first use */
 const struct d3d_driver *drv_find(REFCLSID guid, int ver);  /* NULL: no such device */
+HRESULT drv_missing(REFCLSID guid, int ver);                /* why */
 
 /* the render states the core and the drivers keep (D3DRENDERSTATE_* < this) */
 #define RS_MAX 256
@@ -237,11 +239,8 @@ struct viewport {
     struct d3d *d3d;
     struct device *dev;                 /* the device it was added to (no reference) */
     int set;                            /* SetViewport/SetViewport2 was called */
-    int v2;                             /* the last one was a D3DVIEWPORT2 */
-    union {                             /* the rectangle and the Z range are the same fields in both */
-        D3DVIEWPORT v1;
-        D3DVIEWPORT2 vp2;
-    };
+    D3DVIEWPORT2 vp2;                   /* what they gave, a D3DVIEWPORT as the clip volume that it means */
+    D3DVIEWPORT2 map;                   /* the last one that maps anything: what draws */
     DWORD bg_mat;                       /* background material handle */
     IUnknown *bg_depth;
     struct light *lights;
@@ -454,7 +453,8 @@ struct device {
     DWORD changed[2];                   /* the render states among them, by legacy_place */
     ULONG_PTR ctx;                      /* the driver's context */
     IUnknown *target;                   /* render target, the interface we hold */
-    IUnknown *asked;                    /* a target SetRenderTarget refused: held, and what GetRenderTarget answers */
+    IUnknown *asked;                    /* a target SetRenderTarget refused: held in the place of target, and what
+                                         * GetRenderTarget answers; target is NULL once it has gone */
     LPDDRAWI_DDRAWSURFACE_LCL rt, zb;
     IUnknown *zbuf;                     /* its attached z-buffer (no reference) */
     int in_scene;
@@ -553,6 +553,11 @@ struct device {
     int tl_screen;                      /* clipped vertices are on the screen, not in clip space */
     struct vsrc src;                    /* the program's vertices of the last draw (vsrc_at) */
     WORD *clipc;                        /* their clip codes (geom.c: C_*) */
+    /* The software device's stages with a cube map, a bit for each, want
+     * three coordinates. The third ones are here, for every vertex of tl
+     * and both stages; without a cube map nothing is. */
+    int cubes;
+    float (*tw)[2];
     DWORD tl_max;
     /* An execute buffer draws again and again from the same vertices in tl.
      * n: how many there are, 0 outside of Execute; outside: some of them lie
@@ -602,6 +607,14 @@ void dev_lights_from_viewport(struct device *d);
 void dev_make_current(struct device *d, struct viewport *v);    /* v becomes the current viewport */
 HRESULT dev_clear(struct device *d, DWORD n, const D3DRECT *r, DWORD flags, DWORD color, float z, DWORD stencil);
 void dev_set_viewport7(struct device *d, const D3DVIEWPORT7 *vp);
+/* The viewport reaches out of the target: SetRenderTarget keeps it, and
+ * before Direct3D 7 the program may ask for one. */
+static inline int viewport_over(const struct device *d)
+{
+    DWORD w = d->rt->lpGbl->wWidth, h = d->rt->lpGbl->wHeight;
+    return d->vp.dwX > w || d->vp.dwWidth > w - d->vp.dwX || d->vp.dwY > h || d->vp.dwHeight > h - d->vp.dwY;
+}
+RECT viewport_drawn(const struct device *d);        /* its part on the target */
 void dev_viewport_changed(struct device *d, struct viewport *v);
 
 /* pipe.c: state to the driver and drawing */
@@ -643,6 +656,8 @@ void geom_update(struct device *d);
  * lighting, fog and texture coordinates; geom_process does both */
 DWORD geom_transform(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *out, WORD *codes, int light);
 DWORD geom_draw(struct device *d, const struct vsrc *s, DWORD n, int light, DWORD always);
+/* the coordinates of the stages with cube maps, after geom_draw */
+void geom_cubes(struct device *d, const struct vsrc *s, DWORD n);
 void geom_shade(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *out, int light);
 DWORD geom_process(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *out, WORD *codes,
                    int light);
@@ -662,6 +677,11 @@ HRESULT light_create(struct d3d *d3d, IDirect3DLight **out);
 HRESULT vp_create(struct d3d *d3d, int ver, void **out);
 HRESULT vb_create(struct d3d *d3d, int ver, const D3DVERTEXBUFFERDESC *desc, DWORD flags, void **out);
 void vp_to7(struct viewport *v, D3DVIEWPORT7 *out);
+/* has a size and a depth: something can be seen through it */
+static inline int vp_maps(const D3DVIEWPORT2 *p)
+{
+    return p->dwWidth && p->dwHeight && p->dvClipWidth && p->dvClipHeight && p->dvMinZ != p->dvMaxZ;
+}
 
 /* d3d.c */
 /* the two descriptions of a device: the one of its kind is filled, the other has only its size */

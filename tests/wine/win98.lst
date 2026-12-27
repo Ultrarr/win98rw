@@ -1,11 +1,11 @@
-# Wine's conformance tests on Windows 98 (scripts/winetest-ref.sh): DirectX 2026-12-01, system DLLs 2026-12-11, those with parts left out since 2026-12-23
-DDRAW_T.EXE d3d 1 300
+# Wine's conformance tests on Windows 98 (scripts/winetest-ref.sh): DirectX 2026-12-01 (ddraw 2026-12-27), system DLLs 2026-12-11, those with parts left out since 2026-12-23; user32 dde 2026-12-27
+DDRAW_T.EXE d3d 0 300
 DDRAW_T.EXE ddraw1 crash 300
 DDRAW_T.EXE ddraw2 crash 300
 DDRAW_T.EXE ddraw4 crash 300
 DDRAW_T.EXE ddraw7 crash 300
 DDRAW_T.EXE ddrawmodes 0 300
-DDRAW_T.EXE dsurface 4 300
+DDRAW_T.EXE dsurface 5 300
 DDRAW_T.EXE refcount 0 300
 DDRAW_T.EXE visual 0 300
 DSOUND_T.EXE capture 0 120
@@ -61,7 +61,7 @@ USER32_T.EXE clipboard timeout 300
 USER32_T.EXE combo 57 300
 USER32_T.EXE cursoricon timeout 300
 USER32_T.EXE dce 11 300
-USER32_T.EXE dde 0 300
+USER32_T.EXE dde 129 300
 USER32_T.EXE dialog 27 300
 USER32_T.EXE edit 38 300
 USER32_T.EXE generated 0 300

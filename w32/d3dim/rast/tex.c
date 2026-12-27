@@ -142,10 +142,10 @@ static int convert(LPDDRAWI_DDRAWSURFACE_LCL l, LPDDRAWI_DDRAWSURFACE_LCL top, i
     return 1;
 }
 
-struct swtex *tex_get(struct swsurf *s, int usekey)
+struct swtex *tex_get(struct swsurf *s, int usekey) { return tex_convert(&s->tex, s->lcl, usekey); }
+
+struct swtex *tex_convert(struct swtex *t, LPDDRAWI_DDRAWSURFACE_LCL l, int usekey)
 {
-    struct swtex *t = &s->tex;
-    LPDDRAWI_DDRAWSURFACE_LCL l = s->lcl;
     int keyed = usekey && (l->dwFlags & DDRAWISURF_HASCKEYSRCBLT) != 0;
     /* the chain as it is now */
     LPDDRAWI_DDRAWSURFACE_LCL chain[MAXLEV];

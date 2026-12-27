@@ -113,28 +113,34 @@ EXPORT BOOL WINAPI IntersectRect(RECT *d, const RECT *a, const RECT *b) { return
 EXPORT BOOL WINAPI UnionRect(RECT *d, const RECT *a, const RECT *b) { rc_union(d, a, b); return !rc_empty(d); }
 EXPORT BOOL WINAPI SubtractRect(RECT *d, const RECT *a, const RECT *b)
 {
-    RECT x;
-    *d = *a;
-    if (!rc_and(&x, a, b))
-        return !rc_empty(d);
-    if (x.top == a->top && x.bottom == a->bottom) {
-        if (x.left == a->left) d->left = x.right;
-        else if (x.right == a->right) d->right = x.left;
-    } else if (x.left == a->left && x.right == a->right) {
-        if (x.top == a->top) d->top = x.bottom;
-        else if (x.bottom == a->bottom) d->bottom = x.top;
+    RECT x, r = *a;                     /* d may be a or b */
+    if (rc_and(&x, a, b)) {
+        int high = x.top == r.top && x.bottom == r.bottom, wide = x.left == r.left && x.right == r.right;
+        if (high && wide)
+            rc_set(&r, 0, 0, 0, 0);
+        else if (high) {
+            if (x.left == r.left) r.left = x.right;
+            else if (x.right == r.right) r.right = x.left;
+        } else if (wide) {
+            if (x.top == r.top) r.top = x.bottom;
+            else if (x.bottom == r.bottom) r.bottom = x.top;
+        }
     }
+    *d = r;
     return !rc_empty(d);
 }
 
 /* --------------------------------------------------------------- drawing */
 
+/* a brush, or a system colour + 1 */
 static HBRUSH real_brush(HBRUSH b)
 {
-    if ((u32)b && (u32)b <= 31)
+    if ((u32)b && (u32)b <= COLOR_GRADIENTINACTIVECAPTION + 1)
         return sysbrush((int)(u32)b - 1);
     return b;
 }
+
+/* What is no brush leaves the one selected in the DC (W98RW_GdiFill does the same). */
 
 EXPORT_TURN int WINAPI FillRect(HDC dc, const RECT *r, HBRUSH b)
 {
@@ -142,16 +148,17 @@ EXPORT_TURN int WINAPI FillRect(HDC dc, const RECT *r, HBRUSH b)
     b = real_brush(b);
     if (gdi_fill)
         return gdi_fill(dc, r, b);
-    HBRUSH o = SelectObject(dc, b);
+    HBRUSH o = GetObjectType(b) == OBJ_BRUSH ? SelectObject(dc, b) : NULL;
     PatBlt(dc, r->left, r->top, rc_w(r), rc_h(r), PATCOPY);
-    SelectObject(dc, o);
+    if (o)
+        SelectObject(dc, o);
     return 1;
 }
 
 FRAME_CODE EXPORT_TURN int WINAPI FrameRect(HDC dc, const RECT *r, HBRUSH b)
 {
     USER_TURN;
-    if (rc_empty(r))
+    if (rc_empty(r) || GetObjectType(b) != OBJ_BRUSH)
         return 0;
     RECT e[4];
     rc_set(&e[0], r->left, r->top, r->right, r->top + 1);

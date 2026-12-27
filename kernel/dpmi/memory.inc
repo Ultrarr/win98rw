@@ -202,6 +202,8 @@ static COLD int mem_alloc_at(u32 size, u32 want, int committed, u32 *lin)
  * the frames belong to the block and are freed with it. Returns the
  * linear address of phys, 0 if there is no room. */
 static u32 map_shared(u32 phys, u32 size, u32 cache, int own);
+/* the same with memory of a VxD's at lin, whose pages may lie anywhere */
+static u32 map_vxd(u32 lin, u32 size);
 
 /* the system client's (kdrv.c runs for it), whichever VM runs */
 u32 dpmi_map_shared(u32 phys, u32 size, u32 cache, int own)
@@ -211,6 +213,15 @@ u32 dpmi_map_shared(u32 phys, u32 size, u32 cache, int own)
     u32 lin = map_shared(phys, size, cache, own);
     H = keep;
     return lin;
+}
+
+u32 dpmi_map_vxd(u32 lin, u32 size)
+{
+    struct dpmi_host *keep = H;
+    H = &host0;
+    u32 at = map_vxd(lin, size);
+    H = keep;
+    return at;
 }
 
 /* the pages from phys on, writable, at lin; 0: no memory for the page tables */
@@ -234,6 +245,26 @@ static u32 map_shared(u32 phys, u32 size, u32 cache, int own)
         return 0;
     H->blocks[b] = (struct blk){ .lin = lin, .size = size, .npages = npages, .used = 1,
                                 .phys_map = !own, .pinned = (u8)own, .as = AS_SHARED };
+    return lin + off;
+}
+
+static u32 map_vxd(u32 from, u32 size)
+{
+    u32 off = from & 0xFFF, npages = PAGES(off + size);
+    int b = block_new();
+    u32 lin = b < 0 || !size ? 0 : shared_take(npages);
+    if (!lin)
+        return 0;
+    for (u32 p = 0; p < npages; p++) {
+        u32 phys = mm_lin_to_phys((from & ~0xFFFu) + p * 4096);
+        if (phys == ~0u || !map_phys(lin + p * 4096, phys, 1, 0)) {
+            while (p)
+                mm_unmap(lin + --p * 4096);
+            return 0;
+        }
+    }
+    H->blocks[b] = (struct blk){ .lin = lin, .size = size, .npages = npages, .used = 1,
+                                .phys_map = 1, .as = AS_SHARED };
     return lin + off;
 }
 

@@ -49,10 +49,34 @@ LRESULT cc_notify(HWND h, UINT code, NMHDR *nm)
 
 /* Asks the parent whether it wants ANSI or Unicode notifications, as every
  * control does while it is being created. TRUE = Unicode. */
-BOOL cc_notifyformat(HWND h)
+static BOOL wants_unicode(HWND h, HWND p)
 {
-    HWND p = cc_parent(h);
     return p && SendMessageA(p, WM_NOTIFYFORMAT, (WPARAM)h, NF_QUERY) == NFR_UNICODE;
+}
+
+BOOL cc_notifyformat(HWND h) { return wants_unicode(h, cc_parent(h)); }
+
+#ifndef WM_CHANGEUISTATE
+#define WM_CHANGEUISTATE 0x127
+#define WM_QUERYUISTATE 0x129
+#define UIS_CLEAR 2
+#define UISF_HIDEFOCUS 1
+#endif
+
+/* Nothing in Windows 98 hides the focus, so the answer does not matter; the
+ * parents get the messages there all the same. */
+BOOL cc_created(HWND h, HWND p)
+{
+    BOOL unicode = wants_unicode(h, p);
+    if (p)
+        SendMessageA(p, WM_QUERYUISTATE, 0, 0);
+    return unicode;
+}
+
+void cc_key_used(HWND h)
+{
+    if (DATA(h))
+        SendMessageA(cc_parent(h), WM_CHANGEUISTATE, MAKEWPARAM(UIS_CLEAR, UISF_HIDEFOCUS), 0);
 }
 
 HGDIOBJ cc_share(HGDIOBJ h)

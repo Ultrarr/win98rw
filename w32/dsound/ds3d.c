@@ -11,12 +11,14 @@ static float fsqrt(float x)
     return r;
 }
 
-/* Distance and direction to gains (our model, cheaper than the original
- * one): beyond the minimum distance the gain falls as
- * 1 / (1 + rolloff * (distance / min - 1)), up to the maximum distance;
+/* Distance and direction to gains: beyond the minimum distance the gain falls
+ * as 1 / (1 + rolloff * (distance / min - 1)), up to the maximum distance;
  * the side the sound is on (along the listener's right axis) takes the
- * other channel down. No Doppler, cones or HRTF yet. */
-void buf_3d(struct dsbuf *b)
+ * other channel down. The numbers are those heard from Windows 98 SE
+ * (docs/testing/sound.md "3D levels"): its mixer plays a 3D sound at 0.57 of
+ * a plain one's level and takes the far side down more steeply than
+ * a card's driver. No Doppler, cones or HRTF yet. */
+static void gains_3d(struct dsbuf *b)
 {
     const DS3DBUFFER *s = &b->p3d;
     const DS3DLISTENER *l = &b->dev->lis;
@@ -46,9 +48,22 @@ void buf_3d(struct dsbuf *b)
         side = len > 0 ? x / len : 0;
     else if (rl > 0 && len > 0)
         side = (x * rx + y * ry + z * rz) / (rl * len);
-    float gl = side > 0 ? 1 - side : 1, gr = side < 0 ? 1 + side : 1;
+    float other = side > 0 ? 1 - side : 1 + side;
+    if (other < 0)
+        other = 0;
+    if (!b->hw) {
+        other *= fsqrt(other);
+        g *= 0.57f;
+    }
+    float gl = side > 0 ? other : 1, gr = side < 0 ? other : 1;
     b->g3l = (s32)(g * gl * 32768);
     b->g3r = (s32)(g * gr * 32768);
+}
+void buf_3d(struct dsbuf *b)
+{
+    gains_3d(b);
+    if (b->hw && b->playing)
+        hw_volume(b);
 }
 
 /* ------------------------------------------------- IDirectSound3DBuffer */

@@ -14,6 +14,7 @@ COMPONENTS = {
     "DSTEST": ("DirectSound", "tests/dstest.c", "sound"),
     "SNDTEST": ("WINMM", "tests/sndtest.c", "sound"),
     "SNDGAP": ("WINMM", "tests/sndgap.c", "sound"),
+    "DSHWTEST": ("DirectSound hardware buffers", "tests/dsdrv/dshwtest.c", "sound-native"),
     "RECTEST": ("Audio capture", "tests/rectest.c", "sound"),
     "DMTEST": ("DirectMusic", "tests/dmtest.c", ""),
     "DMKSTEST": ("WDM DirectMusic", "tests/dmkstest.c", ""),

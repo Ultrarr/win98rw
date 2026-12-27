@@ -43,11 +43,23 @@ static void set_targets(struct dev *d, struct surf *rt, struct surf *ds)
     d->ds = ds;
 }
 
+/* some calls change the device while a state block is being recorded */
+static struct dc_block *record_not(struct dc_dev *dc)
+{
+    struct dc_block *b = dc->recording;
+    dc->recording = NULL;
+    return b;
+}
+static void record_again(struct dc_dev *dc, struct dc_block *b) { dc->recording = b; }
+
+/* the whole of a new target */
 static void full_viewport(struct dev *d, const struct surf *rt)
 {
+    struct dc_block *b = record_not(&d->dc);
     dc_set_viewport(&d->dc, (const DWORD[6]){ 0, 0, rt->o.r.w, rt->o.r.h, 0, 0x3F800000 });
     if (D3D_VER == 9)
         dc_set_scissor(&d->dc, (const DWORD[4]){ 0, 0, rt->o.r.w, rt->o.r.h });
+    record_again(&d->dc, b);
 }
 
 static struct surf *implicit_surface(struct dev *d, struct surf **slot, be_surf *bs, DWORD fmt, DWORD usage)
@@ -75,6 +87,7 @@ static HRESULT implicit_surfaces(struct dev *d)
     d->back->swap = d->swap;
     d->swap->back = d->back;
     d->swap->pp = d->pp;
+    d->swap->pp.hDeviceWindow = d->dc.params.hwnd;
 #endif
     set_targets(d, d->back, depth);
     return D3D_OK;
@@ -99,11 +112,24 @@ static ULONG WINAPI Release(DeviceIface *This)
     mem_free(d->swap);
 #endif
     dc_free(&d->dc);
-    mem_free(d->back);
-    mem_free(d->depth);
+    for (int i = 0; i < 2; i++) {
+        struct surf *s = i ? d->depth : d->back;
+        if (s)
+            priv_clear(&s->o.priv);
+        mem_free(s);
+    }
     d->d3d->iface.lpVtbl->Release(&d->d3d->iface);
     mem_free(d);
     return 0;
+}
+
+/* Direct3D computes in single precision and leaves the FPU so, unless the
+ * program asked to keep its own setting */
+static void set_fpu(DWORD flags)
+{
+    WORD cw = 0x7F;
+    if (!(flags & D3DCREATE_FPU_PRESERVE))
+        __asm__ volatile("fldcw %0" : : "m"(cw));
 }
 
 HRESULT dev_create(struct d3d *d3d, HWND focus, DWORD flags, D3DPRESENT_PARAMETERS *pp, DeviceIface **out)
@@ -131,8 +157,9 @@ HRESULT dev_create(struct d3d *d3d, HWND focus, DWORD flags, D3DPRESENT_PARAMETE
     d->cp.DeviceType = D3DDEVTYPE_HAL;
     d->cp.hFocusWindow = focus;
     d->cp.BehaviorFlags = flags;
+    set_fpu(flags);
     d->pp = np;
-    *pp = np;
+    pp_written(pp, &np);
 #if D3D_VER == 9
     d->swvp = 1;
     hr = swap_create(d, &np, 1, &d->swap);
@@ -155,21 +182,29 @@ static HRESULT WINAPI Reset(DeviceIface *This, D3DPRESENT_PARAMETERS *pp)
     D3DPRESENT_PARAMETERS np = *pp;
     struct be_params p;
     HRESULT hr = pp_to_params(&np, d->cp.hFocusWindow, d->cp.BehaviorFlags, &p);
+    if (SUCCEEDED(hr) && !np.Windowed && !mode_exists(&np))
+        hr = D3DERR_INVALIDCALL;
+    d->lost = 1;
     if (FAILED(hr))
         return hr;
-    set_targets(d, NULL, NULL);
+    set_targets(d, d->back, d->depth);
     dc_release_all(&d->dc);
+    if (d->defaults || d->back->o.c.ref || (d->depth && d->depth->o.c.ref)) {
+        DCTRACE("Reset: %u objects in the default pool, %u references to the back buffer\n", (unsigned)d->defaults,
+                (unsigned)d->back->o.c.ref);
+        be_target(d->dc.be, d->back->o.r.surf, d->depth ? d->depth->o.r.surf : NULL);
+        return D3D_VER == 8 ? D3DERR_DEVICELOST : D3DERR_INVALIDCALL;
+    }
     hr = be_reset(d->dc.be, &p);
     if (FAILED(hr))
         return D3DERR_DEVICELOST;
     d->dc.params = p;
+    d->lost = 0;
+    set_fpu(d->cp.BehaviorFlags);
     d->pp = np;
-    *pp = np;
+    pp_written(pp, &np);
     d->dc.in_scene = 0;
     dc_defaults(&d->dc);
-#if D3D_VER == 8
-    d->cur_vs = 0;
-#endif
     return implicit_surfaces(d);
 }
 
@@ -180,7 +215,12 @@ static HRESULT WINAPI Present(DeviceIface *This, const RECT *src, const RECT *ds
 
 /* ----------------------------------------------------- the device itself */
 
-static HRESULT WINAPI TestCooperativeLevel(DeviceIface *This) { return be_coop(DEV(This)->dc.be); }
+static HRESULT WINAPI TestCooperativeLevel(DeviceIface *This)
+{
+    HRESULT hr = be_coop(DEV(This)->dc.be);
+    return SUCCEEDED(hr) && DEV(This)->lost ? D3DERR_DEVICENOTRESET : hr;
+}
+
 static UINT WINAPI GetAvailableTextureMem(DeviceIface *This) { return be_vidmem(DEV(This)->dc.be); }
 static HRESULT WINAPI GetDirect3D(DeviceIface *This, D3DIface **out)
 {
@@ -204,6 +244,15 @@ static HRESULT WINAPI GetCreationParameters(DeviceIface *This, D3DDEVICE_CREATIO
         return D3DERR_INVALIDCALL;
     *p = DEV(This)->cp;
     return D3D_OK;
+}
+
+/* ours, and the system's, whose WM_MOUSEMOVE the program gets */
+static void move_cursor(struct dev *d, int x, int y)
+{
+    POINT p;
+    dc_move_cursor(&d->dc, x, y);
+    if (GetCursorPos(&p) && (p.x != x || p.y != y))
+        SetCursorPos(x, y);
 }
 
 static WINBOOL WINAPI ShowCursor_(DeviceIface *This, WINBOOL show)
@@ -316,6 +365,8 @@ static int transform_index(D3DTRANSFORMSTATETYPE t)
         return DCT_TEX0 + (t - D3DTS_TEXTURE0);
     if (t >= 256 && t <= 259)
         return t - 256;
+    if (t >= 260 && t <= 511)
+        return DCT_WORLDS + t - 256;
     return -1;
 }
 
@@ -350,19 +401,25 @@ static HRESULT WINAPI MultiplyTransform(DeviceIface *This, D3DTRANSFORMSTATETYPE
         return D3DERR_INVALIDCALL;
     if (w < 0)
         return D3D_OK;
-    const float *a = dc_get_transform(&DEV(This)->dc, (DWORD)w), *b = &m->_11;
+    const float *a = dc_get_transform(&DEV(This)->dc, (DWORD)w), *n = &m->_11;
     float o[16];
+    struct dc_block *b = record_not(&DEV(This)->dc);
     for (int i = 0; i < 4; i++)
         for (int j = 0; j < 4; j++)
-            o[i * 4 + j] = a[i * 4] * b[j] + a[i * 4 + 1] * b[4 + j] + a[i * 4 + 2] * b[8 + j] + a[i * 4 + 3] * b[12 + j];
+            o[i * 4 + j] = a[i * 4] * n[j] + a[i * 4 + 1] * n[4 + j] + a[i * 4 + 2] * n[8 + j] + a[i * 4 + 3] * n[12 + j];
     dc_set_transform(&DEV(This)->dc, (DWORD)w, o);
+    record_again(&DEV(This)->dc, b);
     return D3D_OK;
 }
 
 static HRESULT WINAPI SetViewport(DeviceIface *This, const DX(D3DVIEWPORT) *v)
 {
     struct dev *d = DEV(This);
-    if (!v || !d->rt || !v->Width || !v->Height)
+    if (!v || !d->rt)
+        return D3DERR_INVALIDCALL;
+    if (D3D_VER == 9)                   /* takes any; the back end gets what is inside the target */
+        return dc_hr(dc_set_viewport(&d->dc, (const DWORD *)v));
+    if (!v->Width || !v->Height)
         return D3DERR_INVALIDCALL;
     const struct dc_res *rt = &d->rt->o.r;
     if (v->X > rt->w || v->Width > rt->w - v->X || v->Y > rt->h || v->Height > rt->h - v->Y)
@@ -422,6 +479,8 @@ static HRESULT WINAPI GetLightEnable(DeviceIface *This, DWORD i, WINBOOL *on)
 
 static HRESULT WINAPI SetClipPlane(DeviceIface *This, DWORD i, const float *p)
 {
+    if (D3D_VER == 9 && i >= 6)
+        i = 5;                          /* Windows gives the last one */
     if (!p || i >= 6)
         return D3DERR_INVALIDCALL;
     dc_set_clip(&DEV(This)->dc, i, p);
@@ -430,6 +489,8 @@ static HRESULT WINAPI SetClipPlane(DeviceIface *This, DWORD i, const float *p)
 
 static HRESULT WINAPI GetClipPlane(DeviceIface *This, DWORD i, float *p)
 {
+    if (D3D_VER == 9 && i >= 6)
+        i = 5;
     if (!p || i >= 6)
         return D3DERR_INVALIDCALL;
     memcpy(p, DEV(This)->dc.st.clip[i], sizeof DEV(This)->dc.st.clip[i]);
@@ -508,7 +569,9 @@ static HRESULT WINAPI DrawPrimitiveUP(DeviceIface *This, D3DPRIMITIVETYPE pt, UI
 {
     struct dev *d = DEV(This);
     HRESULT hr = dc_draw_up(&d->dc, pt, n, v, stride);
+    struct dc_block *b = record_not(&d->dc);
     dc_set_stream(&d->dc, 0, NULL, 0, 0);   /* as the documentation says */
+    record_again(&d->dc, b);
     return dc_draw_result(__func__, hr);
 }
 
@@ -519,8 +582,10 @@ static HRESULT WINAPI DrawIndexedPrimitiveUP(DeviceIface *This, D3DPRIMITIVETYPE
     if (f != D3DFMT_INDEX16 && f != D3DFMT_INDEX32)
         return D3DERR_INVALIDCALL;
     HRESULT hr = dc_draw_indexed_up(&d->dc, pt, minv, nv, n, idx, f == D3DFMT_INDEX32, v, stride);
+    struct dc_block *b = record_not(&d->dc);
     dc_set_stream(&d->dc, 0, NULL, 0, 0);
     dc_set_indices(&d->dc, NULL, 0);
+    record_again(&d->dc, b);
     return dc_draw_result(__func__, hr);
 }
 

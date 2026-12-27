@@ -16,6 +16,9 @@ typedef DX(IDirect3D) D3DIface;
 typedef DX(IDirect3DDevice) DeviceIface;
 typedef DX(IDirect3DSurface) SurfaceIface;
 typedef DX(IDirect3DTexture) TextureIface;
+typedef DX(IDirect3DCubeTexture) CubeIface;
+typedef DX(IDirect3DVolumeTexture) VolumeTextureIface;
+typedef DX(IDirect3DVolume) VolumeIface;
 typedef DX(IDirect3DVertexBuffer) VertexBufferIface;
 typedef DX(IDirect3DIndexBuffer) IndexBufferIface;
 typedef DX(IDirect3DSwapChain) SwapChainIface;
@@ -55,7 +58,22 @@ struct tex {
     struct obj o;
     DWORD shown;                /* levels the program sees (1 with AUTOGENMIPMAP) */
     DWORD autogen;              /* D3D9: the filter (D3DTEXTUREFILTERTYPE) */
-    struct surf levels[];       /* owned by the texture */
+    DWORD faces;                /* 1, or 6 of a cube map */
+    struct surf levels[];       /* owned by the texture; of a cube map all levels of a face, then the next face */
+};
+
+/* A level of a volume texture. The device cannot draw with one, so they
+ * are plain memory (D3DPOOL_SCRATCH). */
+struct vol {
+    struct obj o;
+    struct obj *container;
+    DWORD depth;
+};
+
+struct voltex {                 /* begins like struct tex */
+    struct obj o;
+    DWORD shown, autogen;
+    struct vol levels[];
 };
 
 struct swap {
@@ -64,6 +82,18 @@ struct swap {
     D3DPRESENT_PARAMETERS pp;
     int implicit;               /* D3D9, the device's own: lives as long as the device */
 };
+
+/* what the program finds in its parameters afterwards: Direct3D 8 does not
+ * tell the size that it took from the window */
+static inline void pp_written(D3DPRESENT_PARAMETERS *pp, const D3DPRESENT_PARAMETERS *np)
+{
+    UINT w = pp->BackBufferWidth, h = pp->BackBufferHeight;
+    *pp = *np;
+    if (D3D_VER == 8) {
+        pp->BackBufferWidth = w;
+        pp->BackBufferHeight = h;
+    }
+}
 
 struct dev {
     DeviceIface iface;
@@ -75,10 +105,11 @@ struct dev {
     struct surf *back, *depth;  /* implicit */
     struct surf *rt, *ds;       /* current (bound) */
     DX(D3DCLIPSTATUS) clipstatus;
+    LONG defaults;              /* objects in D3DPOOL_DEFAULT: Reset fails while there are any */
+    int lost;                   /* a Reset failed: nothing but another one helps */
 #if D3D_VER == 8
     struct shader *shaders;     /* vertex shader handles: index = handle >> 1 */
     DWORD nshaders;
-    DWORD cur_vs;
     float psc[8][4];
 #else
     struct swap *swap;          /* the implicit swap chain */
@@ -96,6 +127,9 @@ extern const DX_VTBL(IDirect3D) d3d_vt;
 extern const DX_VTBL(IDirect3DDevice) dev_vt;
 extern const DX_VTBL(IDirect3DSurface) surf_vt;
 extern const DX_VTBL(IDirect3DTexture) tex_vt;
+extern const DX_VTBL(IDirect3DCubeTexture) cube_vt;
+extern const DX_VTBL(IDirect3DVolumeTexture) voltex_vt;
+extern const DX_VTBL(IDirect3DVolume) vol_vt;
 extern const DX_VTBL(IDirect3DVertexBuffer) vb_vt;
 extern const DX_VTBL(IDirect3DIndexBuffer) ib_vt;
 extern const DX_VTBL(IDirect3DSwapChain) swap_vt;
@@ -103,6 +137,8 @@ extern const DX_VTBL(IDirect3DSwapChain) swap_vt;
 /* adapter.h */
 int get_caps(DX(D3DCAPS) *c);
 int depth_ok(DWORD fmt);
+int cubes_drawn(void);         /* the device has cube maps: the software one */
+int mode_exists(const D3DPRESENT_PARAMETERS *pp);
 HRESULT pp_to_params(D3DPRESENT_PARAMETERS *pp, HWND focus, DWORD flags, struct be_params *p);
 
 /* device.h */
@@ -123,6 +159,11 @@ void surf_set(struct surf *s, be_surf *bs, DWORD w, DWORD h, DWORD fmt, DWORD us
 HRESULT surf_create(struct dev *d, DWORD w, DWORD h, DWORD fmt, int kind, DWORD usage, DWORD pool, SurfaceIface **out);
 HRESULT tex_create(struct dev *d, UINT w, UINT h, UINT levels, DWORD usage, D3DFORMAT fmt, D3DPOOL pool,
                    TextureIface **out);
+HRESULT cube_create(struct dev *d, UINT edge, UINT levels, DWORD usage, D3DFORMAT fmt, D3DPOOL pool, CubeIface **out);
+HRESULT voltex_create(struct dev *d, UINT w, UINT h, UINT depth, UINT levels, DWORD usage, D3DFORMAT fmt, D3DPOOL pool,
+                      VolumeTextureIface **out);
+/* UpdateTexture: the levels that both have; least: how many of the source are enough */
+HRESULT tex_update(struct tex *s, struct tex *t, DWORD least);
 HRESULT buf_create(struct dev *d, int index, UINT len, DWORD usage, DWORD fvf_or_fmt, D3DPOOL pool, void **out);
 HRESULT swap_create(struct dev *d, D3DPRESENT_PARAMETERS *pp, int implicit, struct swap **out);
 

@@ -32,6 +32,7 @@ void pipe_free(struct device *d)
 {
     mem_free(d->cmd);
     mem_free(d->tl);
+    mem_free(d->tw);
     mem_free(d->vout);
     mem_free(d->batch);
     mem_free(d->clipc);
@@ -241,7 +242,7 @@ HRESULT pipe_flush(struct device *d, const void *verts, DWORD fvf, DWORD nverts)
  * command after each flush, even for a list larger than CMD_MAX. */
 HRESULT pipe_clear(struct device *d, DWORD n, const D3DRECT *r, DWORD flags, DWORD color, float z, DWORD stencil)
 {
-    RECT vpr = { (LONG)d->vp.dwX, (LONG)d->vp.dwY, (LONG)(d->vp.dwX + d->vp.dwWidth), (LONG)(d->vp.dwY + d->vp.dwHeight) };
+    RECT vpr = viewport_drawn(d);
     D3DRECT whole = { { vpr.left }, { vpr.top }, { vpr.right }, { vpr.bottom } };
     if (!n || !r) {
         n = 1;

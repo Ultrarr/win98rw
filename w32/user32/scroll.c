@@ -202,8 +202,24 @@ static void paint_geo(struct wnd *w, int bar, HDC dc, struct geo *g, int ox, int
         arrow_button(dc, &a1, g->vert ? 0 : 2, !(f & ESB_DISABLE_LTUP), pp == SB_LINEUP);
         arrow_button(dc, &a2, g->vert ? 1 : 3, !(f & ESB_DISABLE_RTDN), pp == SB_LINEDOWN);
     }
-    if (g->thumb)
-        draw_button_face(dc, &th, 0, 0);
+    if (!g->thumb)
+        return;
+    /* a thumb that only got shorter needs its new end, two lines, and not
+     * the other three sides and the face again */
+    if (moved && moved[0] == g->t0 && moved[1] > g->t1 && g->t1 - g->t0 >= 4 && rc_w(&th) >= 4 && rc_h(&th) >= 4) {
+        RECT in = th, out = th;
+        if (g->vert) {
+            out.top = th.bottom - 1;
+            rc_set(&in, th.left + 1, th.bottom - 2, th.right - 1, th.bottom - 1);
+        } else {
+            out.left = th.right - 1;
+            rc_set(&in, th.right - 2, th.top + 1, th.right - 1, th.bottom - 1);
+        }
+        FillRect(dc, &in, sysbrush(COLOR_BTNSHADOW));
+        FillRect(dc, &out, sysbrush(COLOR_3DDKSHADOW));
+        return;
+    }
+    draw_button_face(dc, &th, 0, 0);
 }
 
 /* only: SetScrollInfo's, which draws no more of a window's bar than has

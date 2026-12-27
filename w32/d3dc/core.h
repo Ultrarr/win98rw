@@ -21,8 +21,11 @@ enum {
     RS_POINTSCALE_C = 160, RS_MULTISAMPLEANTIALIAS = 161, RS_MULTISAMPLEMASK = 162, RS_PATCHEDGESTYLE = 163,
     RS_PATCHSEGMENTS = 164, RS_POINTSIZE_MAX = 166, RS_INDEXEDVERTEXBLENDENABLE = 167,
     RS_COLORWRITEENABLE = 168, RS_TWEENFACTOR = 170, RS_BLENDOP = 171, RS_POSITIONDEGREE = 172,
-    RS_NORMALDEGREE = 173, RS_SCISSORTESTENABLE = 174, RS_MINTESSELLATIONLEVEL = 178,
-    RS_MAXTESSELLATIONLEVEL = 179, RS_COLORWRITEENABLE1 = 190, RS_COLORWRITEENABLE2 = 191,
+    RS_NORMALDEGREE = 173, RS_SCISSORTESTENABLE = 174, RS_SLOPESCALEDEPTHBIAS = 175,
+    RS_ANTIALIASEDLINEENABLE = 176, RS_MINTESSELLATIONLEVEL = 178, RS_MAXTESSELLATIONLEVEL = 179,
+    RS_ADAPTIVETESS_X = 180, RS_ADAPTIVETESS_Y = 181, RS_ADAPTIVETESS_Z = 182, RS_ADAPTIVETESS_W = 183,
+    RS_ENABLEADAPTIVETESSELLATION = 184, RS_TWOSIDEDSTENCILMODE = 185, RS_CCW_STENCILFAIL = 186,
+    RS_CCW_STENCILZFAIL = 187, RS_CCW_STENCILPASS = 188, RS_CCW_STENCILFUNC = 189, RS_COLORWRITEENABLE1 = 190, RS_COLORWRITEENABLE2 = 191,
     RS_COLORWRITEENABLE3 = 192, RS_BLENDFACTOR = 193, RS_SRGBWRITEENABLE = 194, RS_DEPTHBIAS = 195,
     RS_WRAP8 = 198, RS_SEPARATEALPHABLENDENABLE = 206, RS_SRCBLENDALPHA = 207, RS_DESTBLENDALPHA = 208,
     RS_BLENDOPALPHA = 209,
@@ -44,6 +47,7 @@ static inline float as_f(DWORD v) { union { DWORD u; float f; } x; x.u = v; retu
 
 /* state.c */
 float *transform_ptr(struct dc_state *s, DWORD which);          /* NULL: no such one */
+float (*all_worlds(struct dc_state *s))[16];                    /* s->worlds, made when there is none; NULL: no memory */
 /* the device's state, or that of the block being recorded */
 static inline struct dc_state *target(struct dc_dev *d) { return d->recording ? &d->recording->s : &d->st; }
 void hold(struct dc_dev *d, void **slot, void *obj);            /* a slot of the state with a reference */

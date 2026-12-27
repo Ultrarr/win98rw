@@ -44,7 +44,7 @@ static DWORD prim_count(D3DPRIMITIVETYPE pt, DWORD nv)
 
 int pipe_tl_reserve(struct device *d, DWORD n)
 {
-    if (n <= d->tl_max)
+    if (n <= d->tl_max && (!d->cubes || d->tw))
         return 1;
     DWORD m = n + 1024;
     struct tlv *t = mem_grow(d->tl, d->tl_max * sizeof *t, m * sizeof *t);
@@ -55,6 +55,12 @@ int pipe_tl_reserve(struct device *d, DWORD n)
     if (!c)
         return 0;
     d->clipc = c;
+    if (d->cubes || d->tw) {
+        float (*w)[2] = mem_grow(d->tw, d->tw ? d->tl_max * sizeof *w : 0, m * sizeof *w);
+        if (!w)
+            return 0;
+        d->tw = w;
+    }
     d->tl_max = m;
     return 1;
 }
@@ -456,6 +462,30 @@ static int clip_polygon(struct device *d, const DWORD v[3], struct tlv *poly)
     return n;
 }
 
+/* What clipping makes of the third coordinates, too: it goes by the
+ * positions alone, so with them in place of the first ones it does the
+ * same again. */
+static void clip_cubes(struct device *d, const DWORD *v, int nv, DWORD base, int n)
+{
+    struct tlv in[3], out[POLY_MAX], *p[3];
+    WORD codes[3];
+    for (int i = 0; i < nv; i++) {
+        in[i] = d->tl[v[i]];
+        in[i].u0 = d->tw[v[i]][0];
+        in[i].v0 = d->tw[v[i]][1];
+        p[i] = &in[i];
+        codes[i] = d->clipc[v[i]];
+    }
+    if (nv == 3)
+        geom_clip_tri(d, p, codes, out, POLY_MAX);
+    else
+        geom_clip_line(d, p[0], p[1], codes[0], codes[1], out, &n);
+    for (int i = 0; i < n; i++) {
+        d->tw[base + (DWORD)i][0] = out[i].u0;
+        d->tw[base + (DWORD)i][1] = out[i].v0;
+    }
+}
+
 /* the same as triangles of new vertices at the end of d->tl */
 static DWORD clip_tri(struct device *d, DWORD v[3], DWORD *ntl, WORD *out)
 {
@@ -464,6 +494,8 @@ static DWORD clip_tri(struct device *d, DWORD v[3], DWORD *ntl, WORD *out)
     if (n < 3 || *ntl + (DWORD)n > 65535 || !pipe_tl_reserve(d, *ntl + (DWORD)n))
         return 0;
     DWORD base = *ntl;
+    if (d->cubes)
+        clip_cubes(d, v, 3, base, n);
     for (int i = 0; i < n; i++) {
         d->tl[base + i] = poly[i];
         d->clipc[base + i] = 0;
@@ -586,11 +618,38 @@ static const void *vertices_out(struct device *d, DWORD nv)
     return d->kept.base = d->vout;
 }
 
+/* d->tl with three numbers in each coordinate set, in d->vout */
+#define CUBE_FVF (TLV_FVF | D3DFVF_TEXCOORDSIZE3(0) | D3DFVF_TEXCOORDSIZE3(1))
+struct cube_vertex { DWORD head[6]; float t0[3], t1[3]; };
+static const void *cube_vertices(struct device *d, DWORD nv)
+{
+    DWORD size = nv * sizeof(struct cube_vertex);
+    if (size > d->vout_max) {
+        BYTE *p = mem_grow(d->vout, 0, size + 32768);
+        if (!p)
+            return NULL;
+        d->vout = p;
+        d->vout_max = size + 32768;
+    }
+    struct cube_vertex *o = (struct cube_vertex *)d->vout;
+    for (DWORD i = 0; i < nv; i++, o++) {
+        const struct tlv *t = &d->tl[i];
+        memcpy(o->head, t, sizeof o->head);
+        o->t0[0] = t->u0; o->t0[1] = t->v0; o->t0[2] = d->tw[i][0];
+        o->t1[0] = t->u1; o->t1[1] = t->v1; o->t1[2] = d->tw[i][1];
+    }
+    return d->vout;
+}
+
 static HRESULT draw_ours(struct device *d, D3DPRIMITIVETYPE pt, const WORD *idx, DWORD np, DWORD nv)
 {
     if (d->drv->display) {
         const void *v = vertices_out(d, nv);
         return v ? draw_whole(d, pt, idx, np, v, d->vout_fvf, nv) : DDERR_OUTOFMEMORY;
+    }
+    if (d->cubes) {
+        const void *v = cube_vertices(d, nv);
+        return v ? draw_indexed(d, pt, idx, np, v, CUBE_FVF, nv) : DDERR_OUTOFMEMORY;
     }
     return draw_indexed(d, pt, idx, np, d->tl, TLV_FVF, nv);
 }
@@ -722,6 +781,8 @@ static HRESULT draw_tlv(struct device *d, D3DPRIMITIVETYPE pt, DWORD nv, const W
                 geom_clip_line(d, &d->tl[v[0]], &d->tl[v[1]], ca, cb, o, &n);
                 if (n != 2 || ntl + 2 > 65535)
                     continue;
+                if (d->cubes)
+                    clip_cubes(d, v, 2, ntl, 2);
                 d->tl[ntl] = o[0];
                 d->tl[ntl + 1] = o[1];
                 v[0] = ntl;
@@ -776,7 +837,7 @@ int targets_lost(struct device *d)
 {
     if (d->sound.rt == d->rt && d->sound.zb == d->zb && d->sound.changes == dd_changes->moved)
         return 0;
-    if (dd_lost(d->rt) || (d->zb && dd_lost(d->zb)))
+    if (!d->target || dd_lost(d->rt) || (d->zb && dd_lost(d->zb)))
         return 1;
     d->sound.rt = d->rt;
     d->sound.zb = d->zb;
@@ -805,15 +866,19 @@ static void copy_tl(struct device *d, const struct vsrc *s, DWORD nv)
         t->specular = s->specular ? *(const DWORD *)(s->specular + i * s->specular_s) : 0xFF000000;
         plain_uv(t, s, i);
     }
+    for (DWORD i = 0; d->cubes && i < nv; i++)
+        for (int k = 0; k < 2; k++)
+            d->tw[i][k] = k < s->ntex && s->tex_dim[k] > 2 ? ((const float *)(s->tex[k] + i * s->tex_s[k]))[2] : 0;
 }
 
 /* Mostly every vertex is inside: that shows without the FPU. *r: what they
  * are clipped at, *depth: at the near and far planes too. */
 static int all_inside(const struct device *d, const void *pos, DWORD nv, DWORD size, struct rectf *r, int *depth)
 {
-    if (!geom_guard(d, r))
-        *r = (struct rectf){ (float)d->vp.dwX, (float)d->vp.dwY, (float)(d->vp.dwX + d->vp.dwWidth),
-                             (float)(d->vp.dwY + d->vp.dwHeight) };
+    if (!geom_guard(d, r)) {
+        RECT on = viewport_drawn(d);
+        *r = (struct rectf){ (float)on.left, (float)on.top, (float)on.right, (float)on.bottom };
+    }
     *depth = d->zb && d->rs[D3DRENDERSTATE_ZENABLE];
     int x0 = r->left > 0 ? bits(r->left) : 0, y0 = r->top > 0 ? bits(r->top) : 0, x1 = bits(r->right), y1 = bits(r->bottom);
     int z1 = *depth ? 0x3F7FFFFF : 0x7F800000;
@@ -1083,6 +1148,11 @@ HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, struct vsrc *s, DWORD n
                 if (!v)
                     return DDERR_OUTOFMEMORY;
                 vsrc_from_fvf(&t, d->vout_fvf, v, 0);
+            } else if (d->cubes) {
+                const void *v = cube_vertices(d, nv);
+                if (!v)
+                    return DDERR_OUTOFMEMORY;
+                vsrc_from_fvf(&t, CUBE_FVF, v, 0);
             } else {
                 vsrc_from_fvf(&t, TLV_FVF, d->tl, 0);
             }
@@ -1103,6 +1173,8 @@ HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, struct vsrc *s, DWORD n
         light = (s->fvf & D3DFVF_NORMAL) && !(flags & D3DDP_DONOTLIGHT);
     if (geom_draw(d, s, nv, light, flags & D3DDP_DONOTCLIP) && !(flags & D3DDP_DONOTCLIP))
         return D3D_OK;                              /* all outside one plane */
+    if (d->cubes)
+        geom_cubes(d, s, nv);
     if (flags & D3DDP_DONOTCLIP || !d->rs[D3DRENDERSTATE_CLIPPING])
         memset(d->clipc, 0, nv * sizeof *d->clipc);
     int all_ = (d->drv->caps.dwFVFCaps & D3DFVFCAPS_DONOTSTRIPELEMENTS) != 0;

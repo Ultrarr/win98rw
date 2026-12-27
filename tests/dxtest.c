@@ -131,6 +131,7 @@ static void fill(IDirectDrawSurface *s, RECT *r, DWORD c)
 #include "dxtest/palette.inc"
 #include "dxtest/framerate.inc"
 #include "dxtest/vram.inc"
+#include "dxtest/rules.inc"
 /* -------------------------------------------------------------- the demo */
 
 static void demo(IDirectDraw *dd)
@@ -535,6 +536,8 @@ void __stdcall start(void)
     if (on_w98rw)
         t_emulation();
     t_objects();
+    t_driver_names();
+    t_cubes();
     HR(DirectDrawCreate(NULL, &dd, NULL), DD_OK);
     DDSURFACEDESC d;
     memset(&d, 0, sizeof d);

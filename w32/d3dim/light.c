@@ -99,13 +99,11 @@ static int texout_setup(struct device *d, const struct vsrc *s, struct texout to
     return need;
 }
 
-/* the coordinates of stage st for vertex k: from its set or generated,
- * through the texture matrix; projected ones are divided here, per
- * vertex (our choice: our vertices carry two coordinates) */
-static void texout_vertex(const struct texout *o, const struct vsrc *s, DWORD k, const float pc[3], const float nn[3],
-                          int local, float *u, float *v)
+/* the coordinates of stage st for vertex k, from its set or generated */
+static inline __attribute__((always_inline)) void texout_in(const struct texout *o, const struct vsrc *s, DWORD k, const float pc[3],
+                                                            const float nn[3], int local, float in[4])
 {
-    float in[4] = { 0, 0, 0, 0 };
+    in[0] = in[1] = in[2] = in[3] = 0;
     if (o->gen == D3DTSS_TCI_CAMERASPACEPOSITION) {
         in[0] = pc[0]; in[1] = pc[1]; in[2] = pc[2]; in[3] = 1;
     } else if (o->gen == D3DTSS_TCI_CAMERASPACENORMAL) {
@@ -127,14 +125,28 @@ static void texout_vertex(const struct texout *o, const struct vsrc *s, DWORD k,
         if (dim < 4)
             in[dim] = 1;                /* the element after the last is 1 (2D: u v 1 0) */
     }
+}
+
+static inline __attribute__((always_inline)) void texout_by(const struct texout *o, const float in[4], float r[4])
+{
+    for (int j = 0; j < 4; j++)
+        r[j] = in[0] * o->m[0][j] + in[1] * o->m[1][j] + in[2] * o->m[2][j] + in[3] * o->m[3][j];
+}
+
+/* both of them, through the texture matrix; projected ones are divided
+ * here, per vertex (our choice: our vertices carry two coordinates) */
+static void texout_vertex(const struct texout *o, const struct vsrc *s, DWORD k, const float pc[3], const float nn[3],
+                          int local, float *u, float *v)
+{
+    float in[4];
+    texout_in(o, s, k, pc, nn, local, in);
     if (!o->m) {
         *u = in[0];
         *v = in[1];
         return;
     }
     float r[4];
-    for (int j = 0; j < 4; j++)
-        r[j] = in[0] * o->m[0][j] + in[1] * o->m[1][j] + in[2] * o->m[2][j] + in[3] * o->m[3][j];
+    texout_by(o, in, r);
     *u = r[0];
     *v = o->count > 1 ? r[1] : 0;
     if (o->proj && o->count > 1) {
@@ -960,6 +972,42 @@ static void to_view(const struct device *d, const struct vsrc *s, DWORD first, D
             to_length(o->unit, o->n, 1);
         }
     }
+}
+
+/* Three coordinates for the stages with cube maps: a direction, so a
+ * projection by the fourth one changes nothing. */
+static void cubes_single(struct device *d, const struct vsrc *s, DWORD n)
+{
+    static const float none[3];
+    const struct shading *q = &d->shade;
+    struct in_view o[AT_ONCE];
+    if (!d->normals && q->tneed)
+        normals_update(d);
+    for (DWORD k = 0; k < n; k++) {
+        const struct in_view *v = &o[k % AT_ONCE];
+        if (q->tneed && v == o)
+            to_view(d, s, k, n - k < AT_ONCE ? n - k : AT_ONCE, o, 1);
+        for (int st = 0; st < 2; st++) {
+            const struct texout *to = &q->to[st];
+            d->tw[k][st] = 0;
+            if (!(d->cubes >> st & 1))
+                continue;
+            float in[4], r[4], *uv = st ? &d->tl[k].u1 : &d->tl[k].u0;
+            texout_in(to, s, k, q->tneed ? v->pos : none, q->tneed ? v->unit : none, q->hi.local, in);
+            if (to->m)
+                texout_by(to, in, r);
+            int have = to->m ? to->count : 3;
+            for (int j = 0; j < 3; j++)
+                *(j < 2 ? &uv[j] : &d->tw[k][st]) = j < have ? (to->m ? r : in)[j] : 0;
+        }
+    }
+}
+
+void geom_cubes(struct device *d, const struct vsrc *s, DWORD n)
+{
+    WORD cw = fpu_single();
+    cubes_single(d, s, n);
+    fpu_back(cw);
 }
 
 static void shading_from_states(struct device *d, const struct vsrc *s, int light)

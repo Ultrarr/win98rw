@@ -192,7 +192,8 @@ int be_get_caps(struct be_caps *c)
 /* what the rasterizer draws into: it reads what it drew, so not from the card */
 #define TARGET_CAPS (DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE | DDSCAPS_SYSTEMMEMORY)
 
-static IDirectDrawSurface7 *mk_surf(IDirectDraw7 *dd, DWORD w, DWORD h, DWORD fmt, DWORD caps, int levels, HRESULT *hr)
+static IDirectDrawSurface7 *mk_surf2(IDirectDraw7 *dd, DWORD w, DWORD h, DWORD fmt, DWORD caps, DWORD caps2, int levels,
+                                     HRESULT *hr)
 {
     DDSURFACEDESC2 d;
     init_desc(&d);
@@ -200,6 +201,7 @@ static IDirectDrawSurface7 *mk_surf(IDirectDraw7 *dd, DWORD w, DWORD h, DWORD fm
     d.dwWidth = w;
     d.dwHeight = h;
     d.ddsCaps.dwCaps = caps;
+    d.ddsCaps.dwCaps2 = caps2;
     if (levels > 1) {
         d.dwFlags |= DDSD_MIPMAPCOUNT;
         d.dwMipMapCount = (DWORD)levels;
@@ -209,6 +211,11 @@ static IDirectDrawSurface7 *mk_surf(IDirectDraw7 *dd, DWORD w, DWORD h, DWORD fm
     IDirectDrawSurface7 *s = NULL;
     *hr = IDirectDraw7_CreateSurface(dd, &d, &s, NULL);
     return SUCCEEDED(*hr) ? s : NULL;
+}
+
+static IDirectDrawSurface7 *mk_surf(IDirectDraw7 *dd, DWORD w, DWORD h, DWORD fmt, DWORD caps, int levels, HRESULT *hr)
+{
+    return mk_surf2(dd, w, h, fmt, caps, 0, levels, hr);
 }
 
 HRESULT map_hr(HRESULT hr)
@@ -493,15 +500,31 @@ be_surf *be_surf_create(struct be *b, DWORD w, DWORD h, DWORD fmt, int kind, int
 
 void be_surf_release(be_surf *s) { if (s) IDirectDrawSurface7_Release((IDirectDrawSurface7 *)s); }
 
-be_surf *be_next_mip(be_surf *s)
+be_surf *be_cube_create(struct be *b, DWORD edge, DWORD fmt, int kind, int levels, HRESULT *hr)
 {
-    DDSCAPS2 caps = { DDSCAPS_TEXTURE | DDSCAPS_MIPMAP, 0, 0, { 0 } };
-    IDirectDrawSurface7 *next = NULL;
-    if (FAILED(IDirectDrawSurface7_GetAttachedSurface((IDirectDrawSurface7 *)s, &caps, &next)) || !next)
-        return NULL;
-    IDirectDrawSurface7_Release(next);  /* the chain keeps it */
-    return next;
+    HRESULT r;
+    DWORD caps = DDSCAPS_TEXTURE | DDSCAPS_COMPLEX | DDSCAPS_SYSTEMMEMORY | (kind == BE_TEXTURE_RT ? DDSCAPS_3DDEVICE : 0);
+    be_surf *s = mk_surf2(b->dd, edge, edge, fmt, caps, DDSCAPS2_CUBEMAP | DDSCAPS2_CUBEMAP_ALLFACES, levels, &r);
+    *hr = s ? DC_OK : map_hr(r);
+    return s;
 }
+
+static be_surf *attached(be_surf *s, DWORD caps, DWORD caps2)
+{
+    DDSCAPS2 want = { caps, caps2, 0, { 0 } };
+    IDirectDrawSurface7 *a = NULL;
+    if (FAILED(IDirectDrawSurface7_GetAttachedSurface((IDirectDrawSurface7 *)s, &want, &a)) || !a)
+        return NULL;
+    IDirectDrawSurface7_Release(a);     /* the first surface keeps it */
+    return a;
+}
+
+be_surf *be_cube_face(be_surf *root, int face)
+{
+    return face ? attached(root, DDSCAPS_TEXTURE, DDSCAPS2_CUBEMAP_POSITIVEX << face) : root;
+}
+
+be_surf *be_next_mip(be_surf *s) { return attached(s, DDSCAPS_TEXTURE | DDSCAPS_MIPMAP, DDSCAPS2_MIPMAPSUBLEVEL); }
 
 HRESULT be_lock(be_surf *s, const RECT *r, int readonly, void **bits, int *pitch)
 {
@@ -557,13 +580,43 @@ void be_transform(struct be *b, DWORD t, const float *m)
 {
     IDirect3DDevice7_SetTransform(b->dev, (D3DTRANSFORMSTATETYPE)t, (D3DMATRIX *)m);
 }
-HRESULT be_light(struct be *b, DWORD i, const void *l)
+static float in_range(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+/* Direct3D 7 refuses what these versions take: any range for a directional
+ * light, any attenuation and angles for a spot. */
+HRESULT be_light(struct be *b, DWORD i, const void *light)
 {
-    return map_hr(IDirect3DDevice7_SetLight(b->dev, i, (D3DLIGHT7 *)l));
+    D3DLIGHT7 l = *(const D3DLIGHT7 *)light;
+    if (l.dltType == D3DLIGHT_DIRECTIONAL)
+        l.dvRange = 0;
+    if (l.dltType == D3DLIGHT_SPOT) {
+        l.dvAttenuation0 = in_range(l.dvAttenuation0, 0, 1e30f);
+        l.dvAttenuation1 = in_range(l.dvAttenuation1, 0, 1e30f);
+        l.dvAttenuation2 = in_range(l.dvAttenuation2, 0, 1e30f);
+        l.dvPhi = in_range(l.dvPhi, 0, 3.14159265f);
+        l.dvTheta = in_range(l.dvTheta, 0, l.dvPhi);
+    }
+    return map_hr(IDirect3DDevice7_SetLight(b->dev, i, &l));
 }
 HRESULT be_light_enable(struct be *b, DWORD i, int on) { return map_hr(IDirect3DDevice7_LightEnable(b->dev, i, on)); }
 void be_material(struct be *b, const void *m) { IDirect3DDevice7_SetMaterial(b->dev, (D3DMATERIAL7 *)m); }
-void be_viewport(struct be *b, const DWORD *vp) { IDirect3DDevice7_SetViewport(b->dev, (D3DVIEWPORT7 *)vp); }
+/* Direct3D 9 takes viewports that leave the target, DirectX 7 none */
+void be_viewport(struct be *b, const DWORD *vp)
+{
+    D3DVIEWPORT7 v;
+    RECT all;
+    memcpy(&v, vp, sizeof v);
+    if (surf_fmt(b->rt, &all)) {
+        DWORD w = (DWORD)all.right, h = (DWORD)all.bottom;
+        if (v.dwX >= w || v.dwY >= h || !v.dwWidth || !v.dwHeight)
+            return;
+        if (v.dwWidth > w - v.dwX)
+            v.dwWidth = w - v.dwX;
+        if (v.dwHeight > h - v.dwY)
+            v.dwHeight = h - v.dwY;
+    }
+    IDirect3DDevice7_SetViewport(b->dev, &v);
+}
 void be_clip_plane(struct be *b, DWORD i, const float *p) { IDirect3DDevice7_SetClipPlane(b->dev, i, (float *)p); }
 HRESULT be_texture(struct be *b, DWORD stage, be_surf *t)
 {
