@@ -664,6 +664,7 @@ int dpmi_pm_callback_addr(u32 i, u16 *sel, u32 *off);
 u32 dpmi_sel_base(u16 sel);
 void *dpmi_pm_output(struct regs *r, u32 bytes); /* 16-bit PM API ES:DI */
 u32 dpmi_map_shared(u32 phys, u32 size, u32 cache, int own);   /* 0 if no room */
+u32 dpmi_map_vxd(u32 lin, u32 size);                       /* the same with memory of a VxD */
 int dpmi_unmap_shared(u32 lin);
 /* VMM's LDT selector services (_Allocate_LDT_Selector and friends) */
 u16 dpmi_vxd_ldt_alloc(u64 desc, u32 count, int specific);
