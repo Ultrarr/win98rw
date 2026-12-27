@@ -14,7 +14,6 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "surf.h"
 
-static const void *const *vts[SF_NIF];
 
 int surf_slot_of_ddver(int ver) { return ver == 7 ? SF7 : ver == 4 ? SF4 : SF1; }
 
@@ -27,7 +26,7 @@ struct surface *surf_from(void *iface, int *slot)
         offsetof(struct surface, i1), offsetof(struct surface, i2), offsetof(struct surface, i3),
         offsetof(struct surface, i4), offsetof(struct surface, i7) };
     for (int i = 0; i < SF_NIF; i++)
-        if (vt == vts[i]) {
+        if (vt == surf_vts[i]) {
             if (slot)
                 *slot = i;
             return (struct surface *)((BYTE *)iface - off[i]);
@@ -52,16 +51,7 @@ void *surf_give(struct surface *s, int slot)
     return surf_iface(s, slot);
 }
 
-int surf_is_lost(struct surface *s)
-{
-    if (!s->dd)
-        return 1;
-    if (s->lost || ((s->in_vram || s->nonlocal || s->is_primary) && s->gen != mode_gen))
-        return 1;
-    /* a back buffer goes with its primary (SE, FSPROBE: both lost after
-     * Alt+Tab and after leaving exclusive mode in another mode) */
-    return s->root && s->root != s && s->root->is_primary && surf_is_lost(s->root);
-}
+int surf_is_lost(struct surface *s) { return surf_lost(s); }
 
 struct surface *surf_primary(void)
 {
@@ -278,7 +268,9 @@ void caps_mem(struct surface *s)
         s->lcl.ddsCaps.dwCaps = *c;
         return;
     }
-    int screen = s->is_primary && dd_creation != DDCREATE_EMULATIONONLY && !(*c & DDSCAPS_SYSTEMMEMORY);
+    /* The page at the start of the frame buffer has in_vram 0. After a Flip
+     * it is the back buffer's, and the chip has to go on drawing there. */
+    int screen = (s->is_primary || gdi_page(s)) && dd_creation != DDCREATE_EMULATIONONLY && !(*c & DDSCAPS_SYSTEMMEMORY);
     DWORD real = s->in_vram || screen ? DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM : DDSCAPS_SYSTEMMEMORY;
     *c = (*c & ~mem) | (s->vram_caps ? DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM : real);
     /* the driver's view is where the memory really is: no chip blits on
@@ -293,11 +285,11 @@ static struct surface *surf_new(struct ddraw *dd, int ver)
     struct surface *s = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *s);
     if (!s)
         return NULL;
-    s->i1.lpVtbl = (void *)vts[SF1];
-    s->i2.lpVtbl = (void *)vts[SF2];
-    s->i3.lpVtbl = (void *)vts[SF3];
-    s->i4.lpVtbl = (void *)vts[SF4];
-    s->i7.lpVtbl = (void *)vts[SF7];
+    s->i1.lpVtbl = (void *)surf_vts[SF1];
+    s->i2.lpVtbl = (void *)surf_vts[SF2];
+    s->i3.lpVtbl = (void *)surf_vts[SF3];
+    s->i4.lpVtbl = (void *)surf_vts[SF4];
+    s->i7.lpVtbl = (void *)surf_vts[SF7];
     s->gamma.lpVtbl = (void *)gamma_vt;
     s->dd = dd;
     s->version = ver;
@@ -1481,4 +1473,4 @@ static const void *const svt7[] = { S_COMMON, s_GetDDInterface, s_PageLock, s_Pa
                                     s_SetPrivateData, s_GetPrivateData, s_FreePrivateData,
                                     s_GetUniquenessValue, s_ChangeUniquenessValue,
                                     s_SetPriority, s_GetPriority, s_SetLOD, s_GetLOD };
-static const void *const *vts[SF_NIF] = { svt1, svt2, svt3, svt4, svt7 };
+const void *const *const surf_vts[SF_NIF] = { svt1, svt2, svt3, svt4, svt7 };

@@ -63,6 +63,13 @@ static void t_flip(IDirectDraw *dd, int backs)
     CHECK(px(f, 5, 5, bytes) == 2, "after a flip the front shows %u", (unsigned)px(f, 5, 5, bytes));
     if (b2 && (d.ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY))
         CHECK(px(b, 5, 5, bytes) == 3 && px(b2, 5, 5, bytes) == 1, "the chain turns");
+    /* The page that was on the screen is in video memory as the back
+     * buffer too (Worms Armageddon's log on Windows 98 SE), or no chip
+     * draws every other frame. */
+    DWORD mem = d.ddsCaps.dwCaps & (DDSCAPS_VIDEOMEMORY | DDSCAPS_SYSTEMMEMORY);
+    HR(IDirectDrawSurface_GetSurfaceDesc(b, &d), DD_OK);
+    CHECK((d.ddsCaps.dwCaps & (DDSCAPS_VIDEOMEMORY | DDSCAPS_SYSTEMMEMORY)) == mem,
+          "the back buffer's caps after a flip are %x", (unsigned)d.ddsCaps.dwCaps);
     HR(IDirectDrawSurface_Flip(b, NULL, DDFLIP_WAIT), DDERR_NOTFLIPPABLE);
     HR(IDirectDrawSurface_Flip(f, NULL, DDFLIP_WAIT), DD_OK);
     CHECK(px(f, 5, 5, bytes) == (backs > 1 ? 3u : (d.ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY) ? 1u : 2u),

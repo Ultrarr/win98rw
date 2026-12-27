@@ -25,7 +25,7 @@ static HANDLE out;
 static HWND win;
 static IDirectDraw *dd;
 static IDirectDraw2 *dd2;
-static IDirectDrawSurface *pri, *back, *sys, *sys2, *keyed, *vid, *vkeyed;
+static IDirectDrawSurface *pri, *back, *sys, *sys2, *keyed, *vid, *vkeyed, *strip;
 static IDirectDrawPalette *pal;
 static PALETTEENTRY colours[256];
 static int width, height, bits;
@@ -155,6 +155,45 @@ static void get_dc(IDirectDrawSurface *s) { HDC dc; hr = IDirectDrawSurface_GetD
 static void dc_sys(void) { get_dc(sys); }
 static void dc_back(void) { get_dc(back); }
 
+static void blt_status(void) { hr = IDirectDrawSurface_GetBltStatus(back, DDGBS_ISBLTDONE); }
+static void lock_vid(void) { lock(strip, NULL, DDLOCK_WAIT); }
+
+/* a frame of a match in Worms Armageddon, put together from its log: the
+ * sky from a strip that it fills again for every 32 rows, then the land in
+ * tiles; the game shows no pointer */
+static int hidden;
+static void still(void)
+{
+    hr = IDirectDrawSurface_GetBltStatus(back, DDGBS_ISBLTDONE);
+    hr = IDirectDrawSurface_GetBltStatus(pri, DDGBS_ISBLTDONE);
+}
+static void worms(void)
+{
+    RECT sky = { 0, 0, 64, 32 }, land = { 0, 0, 64, 58 };
+    DWORD i, n;
+    if (!hidden)
+        hidden = 1, ShowCursor(FALSE);
+    IDirectDrawSurface_IsLost(pri);
+    IDirectDrawSurface_IsLost(back);
+    for (n = 0; n < 15; n++) {
+        still();
+        lock_vid();
+        for (i = 0; i < 10; i++)
+            hr = IDirectDrawSurface_BltFast(back, i * 64, n * 32, strip, &sky, DDBLTFAST_WAIT);
+    }
+    for (n = 0; n < 2; n++) {
+        still();
+        get_desc();
+        still();
+        lock_back();
+        IDirectDrawSurface_IsLost(pri);
+    }
+    for (n = 0; n < 90; n++)
+        hr = IDirectDrawSurface_BltFast(back, n % 10 * 64, n / 10 * 48, vkeyed, &land,
+                                        DDBLTFAST_WAIT | DDBLTFAST_SRCCOLORKEY);
+    flip();
+}
+
 static IDirectDrawSurface *surface(int w, int h, DWORD caps)
 {
     DDSURFACEDESC d;
@@ -188,6 +227,7 @@ static const struct row {
     { "GetCaps", get_caps },
     { "GetSurfaceDesc", get_desc },
     { "GetPixelFormat", get_format },
+    { "GetBltStatus", blt_status },
     { "GetAttachedSurface+Release", get_attached },
     { "QueryInterface+Release", query },
     { "GetVerticalBlankStatus", blank_status },
@@ -199,6 +239,7 @@ static const struct row {
     { "Lock+Unlock primary", lock_pri },
     { "Lock+Unlock primary, a part", lock_pri_part },
     { "Lock+Unlock back", lock_back },
+    { "Lock+Unlock video 640x32", lock_vid, 0, 0, VIDEO },
     { "Lock+Unlock system", lock_sys },
     { "Lock+Unlock system NOSYSLOCK", lock_sys_open },
     { "BltFast system>primary screen", sys_pri },
@@ -247,6 +288,7 @@ static const struct row {
     { "CreateSurface+Release system 24x24", make_sys },
     { "CreateSurface+Release system screen", make_big },
     { "CreateSurface+Release video 24x24", make_vid, 0, 0, VIDEO },
+    { "a frame of Worms, 640x480", worms, 640, 480, VIDEO },    /* the last: it hides the pointer */
 };
 
 static int has(const char *s, const char *part)
@@ -342,6 +384,7 @@ static void mode(void)
     keyed = surface(width, height, DDSCAPS_SYSTEMMEMORY);
     vid = surface(64, 64, DDSCAPS_VIDEOMEMORY);
     vkeyed = surface(64, 64, DDSCAPS_VIDEOMEMORY);
+    strip = surface(640, 32, DDSCAPS_VIDEOMEMORY);
     paint(sys, 0);
     paint(keyed, 1);
     paint(vid, 0);
@@ -360,7 +403,7 @@ static void mode(void)
     put(line);
     LONGLONG empty = measure(none);
     for (const struct row *r = rows; r < rows + sizeof rows / sizeof *rows; r++) {
-        if (!has(r->name, only) || ((r->needs & VIDEO) && (!vid || !vkeyed)) || ((r->needs & PALETTE) && !pal))
+        if (!has(r->name, only) || ((r->needs & VIDEO) && (!vid || !vkeyed || !strip)) || ((r->needs & PALETTE) && !pal))
             continue;
         bw = r->w ? r->w : width;
         bh = r->h ? r->h : height;
@@ -374,7 +417,9 @@ static void mode(void)
             wsprintfA(line, " (%08lx)\r\n", hr);
         put(hr ? line : "\r\n");
     }
-    drop(&vkeyed); drop(&vid); drop(&keyed); drop(&sys2); drop(&sys); drop(&back); drop(&pri);
+    if (hidden)
+        hidden = 0, ShowCursor(TRUE);
+    drop(&strip); drop(&vkeyed); drop(&vid); drop(&keyed); drop(&sys2); drop(&sys); drop(&back); drop(&pri);
     if (pal)
         IDirectDrawPalette_Release(pal);
 }

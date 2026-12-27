@@ -10,19 +10,7 @@ static HRESULT hal_blt(struct surface *d, const RECT *dr, struct surface *s, con
                        DWORD flags, const DDBLTFX *fx)
 {
     DDHAL_BLTDATA b;
-    memset(&b, 0, sizeof b);
-    b.lpDD = &dd_gbl;
-    b.lpDDDestSurface = &d->lcl;
-    b.rDest = rectl(dr);
-    if (s) {
-        b.lpDDSrcSurface = &s->lcl;
-        b.rSrc = rectl(sr);
-    }
-    b.dwFlags = flags;
-    if (fx)
-        b.bltFX = *fx;
-    b.rOrigDest = b.rDest;
-    b.rOrigSrc = b.rSrc;
+    blt_packet(&b, d, dr, s, sr, flags, fx);
     ddrv->surf.Blt(&b);
     return b.ddRVal;
 }
@@ -49,6 +37,32 @@ static int cards_reach(const struct surface *s)
     return s && (s->in_vram || s->is_primary || s->client_mem || (s->lcl.ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY));
 }
 
+/* GDI's pointer is off the part of the screen that a copy touches */
+static inline int pointer_hold(const struct surface *d, const RECT *dr, const struct surface *s, const RECT *sr)
+{
+    int to = gdi_page(d), from = gdi_page(s);
+    if (to || from)
+        hel_pointer(to && from ? NULL : to ? dr : sr);
+    return to || from;
+}
+
+/* after a copy or fill, whose result is hr */
+static inline HRESULT finish(struct surface *d, const RECT *dr, HRESULT hr, int held, int how)
+{
+    if (SUCCEEDED(hr)) {
+        d->copy_mask = 0;
+        TOUCH(d);
+        SHOWN(d, dr);
+        if (d->ovl_on)
+            ovl_changed(d, 0);
+    }
+    if (held)
+        hel_pointer_back();
+    if (dd_fps && SUCCEEDED(hr))
+        fps_updated(d, dr, how);
+    return hr;
+}
+
 static HRESULT do_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT *sr,
                       DWORD flags, const DDBLTFX *fx, struct clip_iter *clips)
 {
@@ -68,9 +82,7 @@ static HRESULT do_blt(struct surface *d, const RECT *dr, struct surface *s, cons
         keys = blt_keys(d, s, flags, fx);
     }
     HRESULT hr;
-    int to = gdi_page(d), from = gdi_page(s);
-    if (to || from)
-        hel_pointer(to && from ? NULL : to ? dr : sr);
+    int held = pointer_hold(d, dr, s, sr);
     /* No driver draws into system memory, and a single hardware
      * comparison cannot represent a colour range. */
     if (ddrv == &hel || !(d->lcl.ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY) || clips ||
@@ -80,18 +92,7 @@ static HRESULT do_blt(struct surface *d, const RECT *dr, struct surface *s, cons
         hr = hel_blt(d, dr, s, sr, flags, fx, keys, clips);
     } else
         hr = hal_blt(d, dr, s, sr, flags, fx);
-    if (SUCCEEDED(hr)) {
-        d->copy_mask = 0;
-        TOUCH(d);
-        SHOWN(d, dr);
-        if (d->ovl_on)
-            ovl_changed(d, 0);
-    }
-    if (to || from)
-        hel_pointer_back();
-    if (dd_fps && SUCCEEDED(hr))
-        fps_updated(d, dr, s ? FPS_DRAWN : FPS_CLEARED);
-    return hr;
+    return finish(d, dr, hr, held, s ? FPS_DRAWN : FPS_CLEARED);
 }
 
 /* The GDI pixel converters understand these packed RGB layouts. */
@@ -265,8 +266,8 @@ HRESULT WINAPI s_Blt(void *This, RECT *drect, void *src_iface, RECT *srect, DWOR
 HRESULT WINAPI s_BltFast(void *This, DWORD x, DWORD y, void *src_iface, RECT *srect, DWORD trans)
 {
     DD_LOCK();
-    struct surface *d = surf_from(This, NULL);
-    struct surface *s = surf_from(src_iface, NULL);
+    struct surface *d = surf_quick(This);
+    struct surface *s = surf_quick(src_iface);
     ALIVE(d);
     if (!s)
         return DDERR_INVALIDPARAMS;
@@ -274,14 +275,14 @@ HRESULT WINAPI s_BltFast(void *This, DWORD x, DWORD y, void *src_iface, RECT *sr
         return DDERR_SURFACELOST;
     if (trans & ~(DDBLTFAST_SRCCOLORKEY | DDBLTFAST_DESTCOLORKEY | DDBLTFAST_WAIT | DDBLTFAST_DONOTWAIT))
         return DDERR_INVALIDPARAMS;
-    if (surf_is_lost(d) || surf_is_lost(s))
+    if (surf_lost(d) || surf_lost(s))
         return DDERR_SURFACELOST;
     if (d->locked || d->dc || s->locked || s->dc)
         return DDERR_SURFACEBUSY;
     d3d_sync(d);
     d3d_sync(s);
-    if (!dxt_converts(d, s) &&
-        (!same_format(&d->desc.ddpfPixelFormat, &s->desc.ddpfPixelFormat) || d->desc.ddpfPixelFormat.dwRGBBitCount < 8))
+    if ((!same_format(&d->desc.ddpfPixelFormat, &s->desc.ddpfPixelFormat) || d->desc.ddpfPixelFormat.dwRGBBitCount < 8) &&
+        !dxt_converts(d, s))
         return DDERR_UNSUPPORTED;
     RECT sr = srect ? *srect : whole(s);
     if (!rect_ok(&sr, s))
@@ -321,6 +322,16 @@ HRESULT WINAPI s_BltFast(void *This, DWORD x, DWORD y, void *src_iface, RECT *sr
             fx.ddckDestColorkey = d->desc.ddckCKDestBlt;
             return do_blt(d, &dr, s, &sr, (flags & ~DDBLT_KEYDEST) | DDBLT_KEYDESTOVERRIDE, &fx, NULL);
         }
+    }
+    /* Games that keep their pictures in video memory make a hundred or
+     * more of these a frame (Worms Armageddon). */
+    if ((d->lcl.ddsCaps.dwCaps & s->lcl.ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY) && native_copies(s, flags)) {
+        int held = pointer_hold(d, &dr, s, &sr);
+        HRESULT hr;
+        if (native_copy(d, &dr, s, &sr, flags, &hr))
+            return finish(d, &dr, hr, held, FPS_DRAWN);
+        if (held)
+            hel_pointer_back();
     }
     return do_blt(d, &dr, s, &sr, flags, NULL, NULL);
 }

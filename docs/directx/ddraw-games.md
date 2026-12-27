@@ -48,8 +48,8 @@ No call in these logs failed, apart from Half-Life's probe and Worms'
 video memory requests above. Jazz 2
 asked for Direct3D 2 and got it after the logger fix described
 [below](#the-logger-and-direct3d). None of the thirteen used a clipper, an overlay, gamma or colour controls, GetDC on a surface,
-a destination colour key, a key range, or a copy between two video memory
-surfaces.
+a destination colour key or a key range, and only Worms copies between
+video memory surfaces.
 
 ## Games without a call log yet
 
@@ -266,8 +266,8 @@ changes of that day, and on its own chip driver. Microseconds a call, 640x480,
 | BltFast keyed system to system 13x17 | 13.5 | 23.8 | 10.6 | 10.6 |
 | BltFast keyed system to back 64x64 | 215 | 268 | 212 | 210 |
 | BltFast keyed system to back 32x32 | 67.5 | 78.2 | 63.0 | 61.0 |
-| BltFast video to back 64x32 | 6.2 | 8.9 | 8.2 | 9.6 |
-| BltFast keyed video to back 64x32 | 6.5 | 9.6 | 8.9 | 10.1 |
+| BltFast video to back 64x32 ([since](#a-frame-of-worms-armageddon)) | 6.2 | 8.9 | 6.0 | 8.3 |
+| BltFast keyed video to back 64x32 (the same) | 6.5 | 9.6 | 6.6 | 8.8 |
 | Blt system to back twice the size, screen | 1,313 | 1,027 | 1,031 | 1,029 |
 | Blt system to back 4/3 the size, screen | 2,644 | 23,319 | 5,153 | 5,150 |
 | Blt COLORFILL back screen | 7.0 | 7.6 | 7.2 | 7.8 |
@@ -302,11 +302,11 @@ What was slow, and why:
 - *Every Blt* into system memory filled a driver's packet and unpacked it
   again. No driver draws there, so it now goes straight to the HEL.
 
-Behind SE by more than a tenth are still blits inside video memory (about
-2 µs a call, the checks around the driver's own work), SetColorKey,
+Behind SE by more than a tenth are still SetColorKey,
 GetDisplayMode, `IDirectDraw::AddRef`, a stretch, a Lock of the screen
 under a visible pointer, and the creation of a system memory surface of
 less than 64 KiB, which is cleared at once (320x200x8: 168 against 80 µs).
+On our own chip driver blits inside video memory are, by a third.
 
 On a 486 without MMX (QEMU `486,tsc=on`, `shift=5`, our chip driver, 32 ns an
 instruction), microseconds a call:
@@ -319,7 +319,7 @@ instruction), microseconds a call:
 | BltFast system to system 8x8 | 35.9 | 31.1 | 36.2 | 29.7 |
 | BltFast keyed system to back 64x64 | 881 | 666 | 1,174 | 921 |
 | BltFast keyed system to back 13x17 | 104 | 98.9 | 115 | 111 |
-| BltFast video to back 64x32 | 25.6 | 38.9 | 25.1 | 39.2 |
+| BltFast video to back 64x32 (27 December) | 25.6 | 33.6 | 25.1 | 33.9 |
 | Blt system to back twice the size, screen | 15,239 | 22,741 | 25,085 | 25,108 |
 | Blt system to back 4/3 the size, screen | 10,829 | 30,765 | 10,824 | 61,571 |
 
@@ -330,9 +330,6 @@ What is left was weighed against the call logs above and stays as it is:
 - *Stretches.* No logged `Blt` changes the size of a picture (74,157 copies
   with `Blt` in Jazz 2, Dune Runner and Fallout). SE's speed on a
   486 is one instruction a pixel, which needs code made for each stretch.
-- *Copies inside video memory.* Only Worms makes them. On SE it copies 36
-  times a frame from all its surfaces, so 2 µs a call are at most 0.07 ms of
-  a frame on the P-MMX, and 13 µs are at most 0.5 ms on the 486.
 - *Lock under a visible pointer* with a hosted driver: 37 µs, once for each
   Lock of the screen. It needs the pointer in the card's hardware.
 
@@ -352,6 +349,34 @@ desktop's mode was in system memory and after the first flip the page
 at the start of video memory was taken for system memory. Through VBE
 4F07h (QEMU std VGA) a flip costs 25 µs. See
 [page flips](ddraw.md#page-flips).
+
+### A frame of Worms Armageddon
+
+One recorded match (`WA.EXE /play`, 78 s, QEMU `-icount shift=3`, no sound,
+SE's Cirrus driver on both) ran at 141 to 142 frames a second on win98rw and
+at 153.7 on SE on 27 December 2026, 0.57 ms a frame behind. The table's first
+version left copies inside video memory alone, with 36 of them a frame. That
+was the average with the menus. A frame of the match has 150 to 260: the
+sky goes from one 640x32 strip, locked and filled again 15 times, in tiles
+of 64x32, and the land in keyed tiles of 64x58. DDCOST's last row makes
+such a frame, without the game's own work. Milliseconds a frame, 640x480x8:
+
+| | Windows 98 SE | win98rw before | now |
+|---|---|---|---|
+| P-MMX, SE's Cirrus driver | 1.71 | 2.16 | 1.69 |
+| P-MMX, our chip driver | | 4.57 | 2.22 |
+| 486 (`shift=5`), our chip driver (SE: its Cirrus driver) | 6.84 | not measured | 8.97 |
+
+- SE's driver executes the same number of instructions for the row on both systems. The difference
+  was in DDRAW: 685 instructions a copy here, about 470 on SE. `BltFast` between two surfaces of video memory now goes to the driver's Blt without the
+  packet being filled, read and changed on the way.
+- With our own chip driver the processor drew every other frame. The page at
+  the start of the frame buffer counted as system memory while it was the
+  back buffer, and the program read that from its caps as well. SE's log has
+  video memory in every frame. `DXTEST` checks the caps after a flip.
+
+The game itself was not run again yet, and that recording lacked the
+city in the background, which adds two large keyed copies a frame.
 
 ## The logger and Direct3D
 

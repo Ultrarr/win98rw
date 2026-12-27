@@ -9,10 +9,11 @@ Windows 98 SE on the same QEMU profile
 
 It goes full screen in each mode (640x480x8, 640x480x16 and 320x200x8 without
 arguments) with a primary, one back buffer, and surfaces in system and video
-memory, and times 65 calls with `QueryPerformanceCounter`: the small ones
+memory, and times 68 calls with `QueryPerformanceCounter`: the small ones
 (IsLost, GetSurfaceDesc, the retrace), Lock and Unlock, plain and keyed
 BltFast in the sizes of the games' logs, Blt with stretching and colour fills,
-Flip, palettes, colour keys, GetDC and the creation of surfaces. A call is
+Flip, palettes, colour keys, GetDC and the creation of surfaces. The last row
+is [a frame of a match in Worms Armageddon](../../docs/directx/ddraw-games.md#a-frame-of-worms-armageddon). A call is
 repeated for 10 ms three times and the fastest round counts. `=TEXT` leaves
 only the rows whose name has TEXT in it; it is the last argument and may have
 spaces.

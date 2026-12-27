@@ -36,12 +36,14 @@ void dd_sync(void)
         acc->sync();
 }
 
-/* the surface's offset in the card's memory, 0 if it is not there */
+/* The surface's offset in the card's memory, 0 if it is not there. The page
+ * at the start of the frame buffer has in_vram 0 whether it is in front or,
+ * after a Flip, the back buffer; the chip draws on it like on the others. */
 static int vram_off(LPDDRAWI_DDRAWSURFACE_LCL l, DWORD *off)
 {
     struct surface *s = of_lcl(l);
     BYTE *p = (BYTE *)l->lpGbl->fpVidMem;
-    if (!s->in_vram || p < acc->vram || p >= acc->vram + acc->vram_size)
+    if ((!s->in_vram && p != disp.fb) || p < acc->vram || p >= acc->vram + acc->vram_size)
         return 0;
     *off = (DWORD)(p - acc->vram);
     return 1;
@@ -54,10 +56,14 @@ static DWORD PASCAL chip_Blt(LPDDHAL_BLTDATA d)
     int bypp = pf_bytes(&ds->desc.ddpfPixelFormat);
     LONG dpitch = d->lpDDDestSurface->lpGbl->lPitch;
     int dw = d->rDest.right - d->rDest.left, dh = d->rDest.bottom - d->rDest.top;
+    int fill = (f & (DDBLT_COLORFILL | DDBLT_DEPTHFILL)) != 0;
+    /* the source first: most copies come from system memory */
+    if (!fill && (!d->lpDDSrcSurface || !vram_off(d->lpDDSrcSurface, &soff)))
+        goto cpu;
     if (dw <= 0 || dh <= 0 || !vram_off(d->lpDDDestSurface, &doff) || dpitch <= 0)
         goto cpu;
     doff += (DWORD)d->rDest.top * (DWORD)dpitch + (DWORD)d->rDest.left * (DWORD)bypp;
-    if (f & (DDBLT_COLORFILL | DDBLT_DEPTHFILL)) {
+    if (fill) {
         DWORD c = (f & DDBLT_COLORFILL) ? d->bltFX.dwFillColor : d->bltFX.dwFillDepth;
         if (acc->fill(doff, (DWORD)dpitch, bypp, dw, dh, c)) {
             hal_fills++;
@@ -68,13 +74,12 @@ static DWORD PASCAL chip_Blt(LPDDHAL_BLTDATA d)
     }
     if ((f & DDBLT_ROP) && d->bltFX.dwROP != SRCCOPY)
         goto cpu;
-    if ((f & (DDBLT_KEYDEST | DDBLT_KEYDESTOVERRIDE)) || ((f & DDBLT_DDFX) && d->bltFX.dwDDFX) ||
-        !d->lpDDSrcSurface)
+    if ((f & (DDBLT_KEYDEST | DDBLT_KEYDESTOVERRIDE)) || ((f & DDBLT_DDFX) && d->bltFX.dwDDFX))
         goto cpu;
     if (d->rSrc.right - d->rSrc.left != dw || d->rSrc.bottom - d->rSrc.top != dh)
         goto cpu;                       /* stretching */
     LONG spitch = d->lpDDSrcSurface->lpGbl->lPitch;
-    if (!vram_off(d->lpDDSrcSurface, &soff) || spitch <= 0)
+    if (spitch <= 0)
         goto cpu;
     soff += (DWORD)d->rSrc.top * (DWORD)spitch + (DWORD)d->rSrc.left * (DWORD)bypp;
     DWORD flags = 0, key = 0;

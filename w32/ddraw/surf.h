@@ -31,6 +31,28 @@ static inline void pointer_release(struct surface *s)
     s->pointer_off = 0;
 }
 
+/* surf_from and surf_is_lost for the calls that a game makes for every
+ * sprite: the first interface, which most ask for, without a search */
+extern const void *const *const surf_vts[SF_NIF];
+static inline struct surface *surf_quick(void *iface)
+{
+    if (iface && *(const void **)iface == surf_vts[SF1])
+        return (struct surface *)((BYTE *)iface - offsetof(struct surface, i1));
+    return surf_from(iface, NULL);
+}
+
+static inline int lost_itself(const struct surface *s)
+{
+    return !s->dd || s->lost || ((s->in_vram || s->nonlocal || s->is_primary) && s->gen != mode_gen);
+}
+
+static inline int surf_lost(const struct surface *s)
+{
+    /* a back buffer goes with its primary (SE, FSPROBE: both lost after
+     * Alt+Tab and after leaving exclusive mode in another mode) */
+    return lost_itself(s) || (s->root && s->root != s && s->root->is_primary && lost_itself(s->root));
+}
+
 static inline RECT whole(const struct surface *s) { return (RECT){ 0, 0, (LONG)s->desc.dwWidth, (LONG)s->desc.dwHeight }; }
 
 static inline int rect_ok(const RECT *r, struct surface *s)
