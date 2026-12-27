@@ -64,7 +64,8 @@ DrawPrimitives2, and observed behaviour. No Microsoft code was looked at
   |  ContextCreate/Destroy, DrawPrimitives2, ValidateTextureStageState,
   |  CreateSurfaceEx, DestroySurface
  software rasterizer (rast/): sw.c DP2 parsing and state validation,
-    tri.c triangles, tex.c textures, span.c pixel loops
+    tri.c triangles (W98GL.DLL's too), num.c its arithmetic,
+    tex.c textures, span.c pixel loops
 ```
 
 The diagram shows the software path shared by RGB, MMX and Ramp.

@@ -27,6 +27,7 @@ COMPONENTS = {
     "SERTEST": ("Serial", "tests/sertest.c", "serial"),
     "SERDOS": ("Serial", "tests/serdos.asm", "serial"),
     "GLTEST": ("OpenGL", "tests/gltest.c", "opengl"),
+    "GLSOFT": ("OpenGL in software", "tests/glsoft.c", "opengl"),
     "D3DTEST": ("Direct3D", "tests/d3dtest.c", "d3d"),
     "D3D8TEST": ("Direct3D 8", "tests/d3d8test.c", "d3d"),
     "D3D9TEST": ("Direct3D 9", "tests/d3d9test.c", "d3d"),

@@ -61,8 +61,8 @@ static void CALLBACK new_table(const struct gl_table *t)
 
 EXPORT HGLRC WINAPI wglCreateLayerContext(HDC dc, int layer)
 {
-    int f = window_format(dc);
-    const struct icd *icd = f ? icd_get(dc) : NULL;
+    int f = window_format(dc), number = f;
+    const struct icd *icd = f ? icd_of_format(dc, &number) : NULL;
     if (!icd) {
         fail(GetObjectType(dc) ? ERROR_INVALID_PIXEL_FORMAT : ERROR_INVALID_HANDLE);
         return NULL;
@@ -71,7 +71,7 @@ EXPORT HGLRC WINAPI wglCreateLayerContext(HDC dc, int layer)
         fail(ERROR_INVALID_PARAMETER);
         return NULL;
     }
-    DWORD drv = icd->CreateLayerContext ? icd->CreateLayerContext(dc, layer) : icd->CreateContext(dc);
+    DWORD drv = icd->CreateContextFormat ? icd->CreateContextFormat(dc, number) : icd->CreateLayerContext ? icd->CreateLayerContext(dc, layer) : icd->CreateContext(dc);
     if (!drv)
         return NULL;
     HGLRC h = NULL;
@@ -212,7 +212,7 @@ EXPORT BOOL WINAPI wglShareLists(HGLRC a, HGLRC b)
     struct context *x, *y;
     if (!two(a, b, &x, &y))
         return fail(ERROR_INVALID_HANDLE);
-    if (x == y || !x->icd->ShareLists)  /* the same twice: drivers hang */
+    if (x == y || x->icd != y->icd || !x->icd->ShareLists)      /* the same twice: drivers hang */
         return fail(ERROR_INVALID_PARAMETER);
     return x->icd->ShareLists(x->drv, y->drv);
 }
@@ -222,7 +222,7 @@ EXPORT BOOL WINAPI wglCopyContext(HGLRC from, HGLRC to, UINT mask)
     struct context *x, *y;
     if (!two(from, to, &x, &y) || y->thread)
         return fail(ERROR_INVALID_HANDLE);
-    if (x == y || !x->icd->CopyContext)
+    if (x == y || x->icd != y->icd || !x->icd->CopyContext)
         return fail(ERROR_INVALID_PARAMETER);
     return x->icd->CopyContext(x->drv, y->drv, mask);
 }
@@ -255,7 +255,8 @@ static __attribute__((noinline)) const struct icd *swap_driver(HDC dc, BOOL *r)
         *r = TRUE;
         return NULL;
     }
-    const struct icd *icd = window_format(dc) ? icd_get(dc) : NULL;
+    int f = window_format(dc);
+    const struct icd *icd = f ? icd_of_format(dc, &f) : NULL;
     if (!icd) {
         *r = fail(ERROR_INVALID_HANDLE);
         return NULL;
@@ -315,7 +316,7 @@ static const struct icd *layer_driver(HDC dc, int f, int layer)
     if (!wglDescribePixelFormat(dc, f, sizeof d, &d))
         return NULL;
     if ((layer > 0 && layer <= (d.bReserved & 15)) || (layer < 0 && -layer <= d.bReserved >> 4))
-        return icd_get(dc);
+        return icd_of_format(dc, &f);
     fail(ERROR_INVALID_PARAMETER);
     return NULL;
 }

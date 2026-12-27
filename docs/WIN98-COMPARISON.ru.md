@@ -417,8 +417,9 @@ Sound Blaster 16 на обеих системах 126,0 против 130,2, на
   На Rage Pro, Rage 128, Savage4, Banshee и Voodoo 3 в 86Box проверены
   [Quake II](GAMES.md#quake-ii-with-opengl) и своя проба, на первых трёх и Voodoo 3 ещё
   [Half-Life и Unreal Gold](GAMES.md#half-life-and-unreal-gold-with-opengl). Есть `GLU32.DLL` и
-  [объёмные шрифты](cleanroom/opengl.md#outlines), те же, что в SE. Программного OpenGL для карт
-  без такого драйвера нет.
+  [объёмные шрифты](cleanroom/opengl.md#outlines), те же, что в SE. Без такого драйвера
+  рисует [программный OpenGL](cleanroom/opengl-software.md): те же форматы, ответы и картинки,
+  что в SE, заливка в несколько раз быстрее; пустые кадры на экранах 8 и 24 бита медленнее.
 - В 86Box прошли проверки [ATI Rage Pro PCI и AGP, LT Pro AGP и XL PCI](plan/display.md#c-rage-and-agp),
   [S3 Trio64V2/DX и Cirrus GD5429](plan/display.md#e-other-display-drivers).
   [Свободная видеопамять S3](testing/s3.md#free-video-memory-as-on-windows-98-se-e02)

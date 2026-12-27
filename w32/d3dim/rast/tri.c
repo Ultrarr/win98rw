@@ -185,6 +185,12 @@ static void prepare(struct swctx *c, struct setup *S, const struct rv *v[3], con
         use_fog = 0;                            /* no fog on these vertices */
         S->mask &= ~(1u << AF);
     }
+    /* a colour that is the same everywhere needs no planes */
+    for (int k = AR; k <= AA; k++) {
+        float v0 = S->a[0][k];
+        if (v0 == S->a[1][k] && v0 == S->a[2][k] && v0 >= 0 && v0 <= 255)
+            S->mask &= ~(1u << k);
+    }
     S->fn = c->fast && (use_spec || use_fog) ? span_generic : c->span;
     if (S->fn == c->span && c->span_white) {
         /* texture times white is the texture: the shorter loop */
@@ -426,6 +432,15 @@ static int planes(struct setup *S, const struct rv *p[3])
         S->fdx[k] = S->fdy[k] = 0;
         S->v0[k] = S->a[0][k];
     }
+    for (int k = AR; k <= AA; k++) {            /* one colour (prepare) */
+        if (S->mask & (1u << k))
+            continue;
+        S->dx[k] = S->dy[k] = S->dxs[k] = S->dys[k] = 0;
+        S->fdx[k] = S->fdy[k] = 0;
+        S->v0[k] = S->a[0][k];
+        S->bs[k] = S->a[0][k] * 65536.0f + 32768.0f;
+        S->safe |= 1u << k;
+    }
     for (unsigned mm = S->mask; mm; mm &= mm - 1) {
         int k = __builtin_ctz(mm);
         float a0 = S->a[0][k], a1 = S->a[1][k], a2 = S->a[2][k];
@@ -647,7 +662,7 @@ static void rows_init(struct swctx *c, const struct setup *S, struct rows *R, co
     for (int k = AZ; k <= AA; k++) {
         R->fdx[k] = S->fdx[k];
         R->fdy[k] = S->fdy[k];
-        R->base[k] = 0;
+        R->base[k] = k == AZ ? 0 : (DWORD)f2i(S->bs[k]);
     }
     for (unsigned mm = am; mm; mm &= mm - 1) {
         int k = __builtin_ctz(mm);
@@ -773,7 +788,12 @@ static int gtri_draw(struct swctx *c, const struct rv *v[3], const struct rv *fl
         if (fbits(a0[k]) > FB_255 || fbits(a1[k]) > FB_255 || fbits(a2[k]) > FB_255)
             return 0;
     float dx[4], dy[4];
+    int same = 0;                               /* values that no vertex changes: a bit each */
     for (int k = 0; k < 4; k++) {
+        if (fbits(a0[k]) == fbits(a1[k]) && fbits(a0[k]) == fbits(a2[k])) {
+            same |= 1 << k;
+            continue;
+        }
         float d1 = a1[k] - a0[k], d2 = a2[k] - a0[k];
         dx[k] = (d1 * y20 - d2 * y10) * inv;
         dy[k] = (d2 * x10 - d1 * x20) * inv;
@@ -794,7 +814,13 @@ static int gtri_draw(struct swctx *c, const struct rv *v[3], const struct rv *fl
     int fdx[4], fdy[4];
     for (int k = 0; k < 4; k++) {
         float sc = k ? 65536.0f : Z_ONE;
-        float bs = a0[k] * sc + (k ? 32768.0f : 0.0f), dxs = dx[k] * sc, dys = dy[k] * sc;
+        float bs = a0[k] * sc + (k ? 32768.0f : 0.0f);
+        if (same >> k & 1) {
+            fdx[k] = fdy[k] = 0;
+            base[k] = (DWORD)f2i(bs);
+            continue;
+        }
+        float dxs = dx[k] * sc, dys = dy[k] * sc;
         fdx[k] = f2i(dxs);
         fdy[k] = f2i(dys);
         base[k] = (DWORD)f2i(bs + fx * dxs + fy * dys) - (DWORD)(ax * fdx[k]);
