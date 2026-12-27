@@ -225,6 +225,10 @@ HRESULT WINAPI s_SetPalette(void *This, IDirectDrawPalette *pi)
         return DDERR_INVALIDPARAMS;
     if (surf_is_lost(s))
         return DDERR_SURFACELOST;
+    /* the top level has it for all, says the DirectX 7 interface alone
+     * (DDRULES, palettes) */
+    if (slot == SF7 && (s->desc.ddsCaps.dwCaps2 & DDSCAPS2_MIPMAPSUBLEVEL))
+        return DDERR_NOTONMIPMAPSUBLEVEL;
     if (!p && !s->pal)
         return DDERR_NOPALETTEATTACHED;
     if (s->desc.ddpfPixelFormat.dwRGBBitCount > 8 || (s->desc.ddpfPixelFormat.dwFlags & DDPF_FOURCC))

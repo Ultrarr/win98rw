@@ -175,7 +175,7 @@ HRESULT dev_create(struct d3d *d3d, int ver, IUnknown *d3d_iface, REFCLSID guid,
 {
     const struct d3d_driver *drv = drv_find(guid, ver);
     if (!drv)
-        return ver == 7 ? DDERR_INVALIDPARAMS : DDERR_INVALIDDIRECTDRAWGUID;
+        return drv_missing(guid, ver);
     LPDDRAWI_DDRAWSURFACE_LCL rt = dd_lcl(surf);
     if (!rt)
         return DDERR_INVALIDPARAMS;
@@ -246,11 +246,22 @@ HRESULT dev_create(struct d3d *d3d, int ver, IUnknown *d3d_iface, REFCLSID guid,
 }
 
 /* A state block has no reference to its textures, as on Windows 98. One
- * that goes away leaves no texture in the block. */
+ * that goes away leaves no texture in the block. Nor has the device one to
+ * its target after SetRenderTarget refused another: when that goes, there
+ * is nothing to draw on. */
 void dev_surface_gone(LPDDRAWI_DDRAWSURFACE_LCL lcl)
 {
-    for (struct device *d = devices; d; d = d->next)
+    static DDRAWI_DDRAWSURFACE_GBL gbl;
+    static DDRAWI_DDRAWSURFACE_MORE more;
+    static DDRAWI_DDRAWSURFACE_LCL none = { .lpGbl = &gbl, .lpSurfMore = &more };
+    for (struct device *d = devices; d; d = d->next) {
         blocks_forget_texture(d, lcl);
+        if (d->asked && d->rt == lcl) {
+            d->rt = &none;
+            d->target = d->zbuf = NULL;
+            d->zb = NULL;
+        }
+    }
 }
 
 void dev_forget_handle(DWORD h)
@@ -308,9 +319,7 @@ static void dev_destroy(struct device *d)
     mem_free(d->matrices);
     mem_free(d->beg_v);
     mem_free(d->beg_i);
-    IUnknown_Release(d->target);
-    if (d->asked)
-        IUnknown_Release(d->asked);
+    IUnknown_Release(d->asked ? d->asked : d->target);
     IUnknown_Release(d->d3d_iface);
     mem_free(d);
 }
@@ -436,7 +445,7 @@ static HRESULT WINAPI d_BeginScene(void *This)
     struct device *d = DEV(This);
     if (d->in_scene)
         return D3DERR_SCENE_IN_SCENE;
-    if (dd_lost(d->rt))
+    if (!d->target || dd_lost(d->rt))
         return DDERR_SURFACELOST;
     if (d->drv->display) {
         HRESULT hr = hal_scene(d, D3DHAL_SCENE_CAPTURE_START);
@@ -471,18 +480,17 @@ static HRESULT set_target(struct device *d, IUnknown *surf)
     if (!l)
         return DDERR_INVALIDPARAMS;
     if (!target_ok(l, d->ver)) {
-        /* Windows takes the reference all the same and GetRenderTarget
+        if (d->ver == 7 && !(l->ddsCaps.dwCaps & DDSCAPS_3DDEVICE))
+            return DDERR_INVALIDCAPS;   /* the target stays */
+        /* Windows exchanges the references all the same and GetRenderTarget
          * answers the surface (a program releases it as often as Wine's
-         * test does); drawing stays on the last good target */
+         * test does); drawing stays on the last good target, while it lives */
         IUnknown_AddRef(surf);
-        if (d->asked)
-            IUnknown_Release(d->asked);
+        IUnknown_Release(d->asked ? d->asked : d->target);
         d->asked = surf;
+        if (d->target)
+            tex_handle(d->rt);          /* so that dev_surface_gone hears of it */
         return DDERR_INVALIDPIXELFORMAT;
-    }
-    if (d->asked) {
-        IUnknown_Release(d->asked);
-        d->asked = NULL;
     }
     if (d->drv->display) {
         HRESULT hr = hal_target_ok(d->drv, l, NULL);
@@ -490,6 +498,7 @@ static HRESULT set_target(struct device *d, IUnknown *surf)
             return hr;
     }
     pipe_flush(d, NULL, 0, 0);
+    int over = viewport_over(d);
     /* an execute-buffer driver draws to the target of its context */
     int again = d->legacy && l != d->rt;
     if (again && d->in_scene)
@@ -497,9 +506,11 @@ static HRESULT set_target(struct device *d, IUnknown *surf)
     if (again)
         context_destroy(d);
     IUnknown_AddRef(surf);
-    IUnknown_Release(d->target);
+    IUnknown *old = d->asked ? d->asked : d->target;
+    d->asked = NULL;
     d->target = surf;
     d->rt = l;
+    IUnknown_Release(old);
     find_zbuffer(d);
     if (again) {
         HRESULT hr = context_create(d);
@@ -518,8 +529,11 @@ static HRESULT set_target(struct device *d, IUnknown *surf)
         d->sent_rt = t.hRenderTarget;
         d->sent_zb = t.hZBuffer;
     }
-    if (d->ver == 7)
-        whole_target(d);
+    /* the viewport stays, as on SE: a program that wants another says so */
+    if (d->ver == 7 || over || viewport_over(d)) {
+        D3DVIEWPORT7 vp = d->vp;
+        dev_set_viewport7(d, &vp);
+    }
     return pipe_flush(d, NULL, 0, 0);
 }
 
