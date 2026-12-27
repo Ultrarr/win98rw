@@ -44,7 +44,7 @@ struct hdr {
     BOOL unicode;
 };
 
-#define GRIP 3
+#define GRIP 8                  /* the pixels on each side of a divider that belong to it */
 #define HDI_ALL_V1 (HDI_WIDTH | HDI_TEXT | HDI_FORMAT | HDI_LPARAM | HDI_BITMAP)
 #define HDI_KNOWN (HDI_ALL_V1 | HDI_IMAGE | HDI_DI_SETITEM | HDI_ORDER | HDI_FILTER)
 
@@ -74,39 +74,38 @@ static void item_rect(HWND h, struct hdr *d, int i, RECT *r)
     r->bottom = c.bottom;
 }
 
-/* hit: item index, *div set when on the right divider of that item */
-static int hit(HWND h, struct hdr *d, int x, int y, int *div)
+/* hit: item index; *div is set when on the divider at the right end of that
+ * item, to HHT_ONDIVOPEN when the item has no width and would be opened. An
+ * item gives a quarter of its width at most to the dividers at its ends. */
+static int hit(struct hdr *d, int x, UINT *div)
 {
-    (void)h; (void)y;
     *div = 0;
-    int left = -d->scroll;
+    int left = -d->scroll, before = -1, open = 0;       /* the item at the left end */
     for (int p = 0; p < d->n; p++) {
-        int i = d->ord[p];
-        int right = left + d->it[i].cx;
-        if (x >= right - GRIP && x <= right + GRIP) {
-            /* a divider: the last of several zero-width items at one place */
-            int q = p;
-            while (q + 1 < d->n && d->it[d->ord[q + 1]].cx == 0)
-                q++;
-            *div = 1;
-            return d->ord[q];
-        }
-        if (x >= left && x < right)
+        int i = d->ord[p], w = d->it[i].cx, grip = imin(GRIP, w / 4);
+        if (w && x >= left && x < left + w) {
+            if (before >= 0 && x < left + grip) {
+                *div = open && x > left ? HHT_ONDIVOPEN : HHT_ONDIVIDER;
+                return before;
+            }
+            if (x >= left + w - grip)
+                *div = HHT_ONDIVIDER;
             return i;
-        left = right;
+        }
+        left += w;
+        before = i;
+        open = !w;
     }
-    return -1;
+    if (before < 0 || x < left || x >= left + GRIP)
+        return -1;
+    *div = open && x > left ? HHT_ONDIVOPEN : HHT_ONDIVIDER;
+    return before;
 }
 
 static HFONT font_of(struct hdr *d) { return d->font ? d->font : (HFONT)GetStockObject(SYSTEM_FONT); }
 
-static int height(HWND h, struct hdr *d)
-{
-    int ht = cc_font_height(h, font_of(d), NULL) + 4;
-    if (cc_style(h) & WS_BORDER)
-        ht += 2 * GetSystemMetrics(SM_CYBORDER);
-    return ht;
-}
+/* whatever the borders */
+static int height(HWND h, struct hdr *d) { return cc_font_height(h, font_of(d), NULL) + 4; }
 
 /* -------------------------------------------------------------- notify */
 
@@ -386,6 +385,21 @@ static BOOL delete_item(HWND h, struct hdr *d, int i)
     return TRUE;
 }
 
+/* A new width is drawn before the parent hears of it, and once more later. */
+static void changed(HWND h, struct hdr *d, int i, HDITEMA *hi, int seen)
+{
+    int width = (hi->mask & HDI_WIDTH) != 0;
+    if (seen || width)
+        InvalidateRect(h, NULL, TRUE);
+    if (width)
+        UpdateWindow(h);
+    if (DATA(h) != d)
+        return;
+    hnotify(h, d, HDN_ITEMCHANGEDA, i, 0, hi);
+    if (width)
+        InvalidateRect(h, NULL, FALSE);
+}
+
 static BOOL set_item_msg(HWND h, struct hdr *d, int i, const HDITEMA *hi, int wide)
 {
     if (!hi || i < 0 || i >= d->n)
@@ -399,12 +413,13 @@ static BOOL set_item_msg(HWND h, struct hdr *d, int i, const HDITEMA *hi, int wi
         return FALSE;
     }
     set_item(&d->it[i], hi, wide);
+    int seen = (hi->mask & (HDI_TEXT | HDI_FORMAT | HDI_BITMAP | HDI_IMAGE)) != 0;
     if ((hi->mask & HDI_ORDER) && hi->iOrder >= 0 && hi->iOrder < d->n) {
+        seen |= d->ord[hi->iOrder] != i;
         move_to(d, i, hi->iOrder);
         cc_event(EVENT_OBJECT_REORDER, h, 0);
     }
-    InvalidateRect(h, NULL, TRUE);
-    hnotify(h, d, HDN_ITEMCHANGEDA, i, 0, &copy);
+    changed(h, d, i, &copy, seen);
     mem_free(atext);
     return TRUE;
 }
@@ -418,8 +433,7 @@ static int change_width(HWND h, struct hdr *d, int i, int cx)
     if (hnotify(h, d, HDN_ITEMCHANGINGA, i, 0, &hi))
         return 0;
     d->it[i].cx = hi.cxy;
-    InvalidateRect(h, NULL, TRUE);
-    hnotify(h, d, HDN_ITEMCHANGEDA, i, 0, &hi);
+    changed(h, d, i, &hi, 0);
     return 1;
 }
 
@@ -488,7 +502,7 @@ LRESULT WINAPI header_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         SET_DATA(h, d);
         return DefWindowProcA(h, m, wp, lp);
     case WM_CREATE:
-        d->unicode = cc_notifyformat(h);
+        d->unicode = cc_created(h, cc_parent(h));
         return 0;
     case WM_NOTIFYFORMAT:
         if (lp == NF_REQUERY)
@@ -508,25 +522,25 @@ LRESULT WINAPI header_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_ERASEBKGND:
         return 1;
     case WM_SETFONT:
-        d->font = (HFONT)wp;
-        if (lp)
-            InvalidateRect(h, NULL, TRUE);
+        d->font = (HFONT)wp;        /* drawn with it the next time, whatever lp says */
         return 0;
     case WM_GETFONT:
         return (LRESULT)d->font;
     case WM_SETCURSOR: {
         POINT p;
-        int div;
+        UINT div;
         GetCursorPos(&p);
         ScreenToClient(h, &p);
-        if (d->track >= 0 || (hit(h, d, p.x, p.y, &div) >= 0 && div)) {
+        if (d->track >= 0 || (hit(d, p.x, &div) >= 0 && div)) {
             SetCursor(LoadCursorA(NULL, IDC_SIZEWE));
             return TRUE;
         }
         break;
     }
     case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: {
-        int x = GET_X_LPARAM_(lp), div, i = hit(h, d, x, GET_Y_LPARAM_(lp), &div);
+        int x = GET_X_LPARAM_(lp);
+        UINT div;
+        int i = hit(d, x, &div);
         if (i < 0)
             return 0;
         if (div) {
@@ -673,7 +687,7 @@ LRESULT WINAPI header_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         l->pwpos->y = l->prc->top;
         l->pwpos->cx = l->prc->right - l->prc->left;
         l->pwpos->cy = ht;
-        l->pwpos->flags = ht ? SWP_NOZORDER : SWP_NOZORDER | SWP_HIDEWINDOW;
+        l->pwpos->flags = SWP_NOZORDER | SWP_NOACTIVATE;
         l->prc->top += ht;
         return TRUE;
     }
@@ -686,7 +700,7 @@ LRESULT WINAPI header_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         HDHITTESTINFO *hi = (HDHITTESTINFO *)lp;
         if (!hi)
             return -1;
-        int div;
+        UINT div;
         RECT c;
         GetClientRect(h, &c);
         hi->flags = 0;
@@ -701,12 +715,11 @@ LRESULT WINAPI header_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             hi->flags |= HHT_TORIGHT;
         if (hi->flags)
             return -1;
-        hi->iItem = hit(h, d, hi->pt.x, hi->pt.y, &div);
-        hi->flags = hi->iItem < 0 ? HHT_NOWHERE : div ? HHT_ONDIVIDER : HHT_ONHEADER;
+        hi->iItem = hit(d, hi->pt.x, &div);
+        hi->flags = hi->iItem < 0 ? HHT_NOWHERE : div ? div : HHT_ONHEADER;
         return hi->iItem;
     }
     case HDM_SETIMAGELIST:
-        InvalidateRect(h, NULL, TRUE);
         return (LRESULT)cc_swap(d->il, (HIMAGELIST)lp);
     case HDM_GETIMAGELIST:
         return (LRESULT)d->il;

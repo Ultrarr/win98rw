@@ -440,10 +440,6 @@ static void all_looks(void)
     };
     static const int thick[] = { 13, 16, 17, 24 };
     static const int held_at[] = { 5, 20, 75, 95 };
-    int index[PAINTS];
-    COLORREF was[PAINTS];
-    for (int i = 0; i < PAINTS; i++)
-        was[i] = GetSysColor(index[i] = paints[i].index);
     for (int way = 0; way < (int)(sizeof ways / sizeof ways[0]); way++) {
         set_paints(ways[way][0], ways[way][1]);
         for (int own = 0; own < 2; own++)
@@ -475,6 +471,48 @@ static void all_looks(void)
                 looks(own, v, 70, 16, 100, 0, 50, 0, drags, 3);
             }
     }
+}
+
+/* the bar of a list that gets longer and shorter again: each time only
+ * what has changed is drawn */
+static void growing(void)
+{
+    static const struct { int max, page, pos; } to[] = {
+        { 11, 10, 0 }, { 12, 10, 0 }, { 13, 10, 0 }, { 16, 10, 0 }, { 40, 10, 0 }, { 41, 10, 0 }, { 200, 10, 0 }, { 30, 10, 0 }, { 14, 10, 0 },
+        { 30, 10, 20 }, { 60, 10, 20 }, { 60, 10, 5 }, { 60, 6, 5 }, { 60, 20, 5 }, { 30, 10, 0 }, { 60, 5, 0 }, { 60, 0, 0 }, { 5, 10, 0 }, { 25, 10, 0 },
+    };
+    for (int way = 0; way < 2; way++) {
+        set_paints(RGB(255, 255, way ? 255 : 0), way ? RGB(255, 255, 255) : RGB(128, 128, 0));
+        for (int k = 0; k < 8; k++) {
+            int own = k & 1, v = k >> 1 & 1, len = k & 4 ? 60 : 100, kind = kind_of(own, v);
+            HWND h = own ? CreateWindowExA(WS_EX_TOPMOST, "BARPARENT", "", WS_POPUP | WS_VISIBLE | (v ? WS_VSCROLL : WS_HSCROLL), 70, 90,
+                                           v ? 60 : len, v ? len : 60, NULL, NULL, GetModuleHandleA(NULL), NULL)
+                         : CreateWindowExA(0, "SCROLLBAR", "", WS_CHILD | WS_VISIBLE | (v ? SBS_VERT : SBS_HORZ), 70, 70, v ? 16 : len, v ? len : 16,
+                                           parent, NULL, GetModuleHandleA(NULL), NULL);
+            UpdateWindow(h);
+            for (int i = 0; i < (int)(sizeof to / sizeof to[0]); i++) {
+                SCROLLINFO s = { sizeof s, SIF_ALL | SIF_DISABLENOSCROLL, 0, to[i].max, (UINT)to[i].page, to[i].pos, 0 };
+                RECT r;
+                SetScrollInfo(h, kind, &s, TRUE);
+                UpdateWindow(h);        /* the arrows of a control that is disabled now */
+                bar_place(h, kind, &r);
+                P4("%d of %d, %d to %d: ", k, way, i, to[i].max);
+                picture(h, &r);
+                end_rec();
+            }
+            DestroyWindow(h);
+        }
+    }
+}
+
+/* f changes the colours of the system */
+static void in_colours(void (*f)(void))
+{
+    int index[PAINTS];
+    COLORREF was[PAINTS];
+    for (int i = 0; i < PAINTS; i++)
+        was[i] = GetSysColor(index[i] = paints[i].index);
+    f();
     SetSysColors(PAINTS, index, was);
     pump();
 }
@@ -735,8 +773,10 @@ void test_scrolbar(void)
         }
     group("holding an arrow or the track", 0x2C0BB774);
 
-    all_looks();
+    in_colours(all_looks);
     group("every pixel of a bar", 0xB0D464ED);
+    in_colours(growing);
+    group("the bar of a growing list", 0x9C60E6D3);
 
     /* last: destroying a window whose bar is dragged leaves Windows 98 unsound */
     for (int own = 0; own < 2; own++)

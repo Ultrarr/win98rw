@@ -130,4 +130,5 @@ only the pressed arrow does not end it. When the capture is released or taken by
   arrow is drawn raised, and a pressed track that is painted while the mouse is away comes out inverted, is normal when the mouse
   comes back and stays inverted after the button is up. win98rw always draws the present state.
 - When a program disables one arrow of a control while a part is held, Windows 98 does not grey it until the next painting. win98rw does at once.
+- `SetScrollInfo` of a `SCROLLBAR` control draws the track and the thumb on Windows 98; the arrows wait for `WM_PAINT`. win98rw draws them, too.
 - Buttons of 8 pixels or less, or in a bar 1 pixel thick, differ in a few pixels.
