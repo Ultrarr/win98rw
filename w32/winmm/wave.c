@@ -155,13 +155,36 @@ static void fill(struct wave *w)
 /* Takes the played headers off the queue; their callbacks come after.
  * Played means heard: a WDM driver holds what it was handed ahead of its
  * hardware (card_heard). */
+static u32 heard;                        /* card_heard at the last look */
 static u32 complete(struct wave *w, WAVEHDR **done)
 {
-    u32 n = 0, heard = w->head ? card_heard() : 0;
+    u32 n = 0;
+    if (w->head)
+        heard = card_heard();
     while (w->head && w->head != w->cur && w->head != w->loop && n < WAVE_DONE &&
            (int)(heard - w->head->reserved) >= 0)
         done[n++] = wave_pop(w);
     return n;
+}
+
+/* The next header that will have been played, or the ring that wants more
+ * sound or silence. A device that is open with nothing left to play needs
+ * nobody once the whole ring is silent (WDM: it plays on what it was handed). */
+u32 wave_next(void)
+{
+    struct wave *w = open_w;
+    if (!w || w->pid != me() || w->paused)
+        return NEVER;
+    if (!w->head && card.drv != &wdm_drv && (int)(card.silenced - card.written - playing.ring_size) >= 0)
+        return NEVER;
+    u32 ms = ring_look(&playing);
+    if (w->head && w->head != w->cur && w->head != w->loop) {
+        int left = (int)(w->head->reserved - heard);
+        u32 t = left <= 0 ? 1 : (u32)((u64)(u32)left * 1000 / (w->hw.rate * w->hw_frame)) + 1;
+        if (t < ms)
+            ms = t;
+    }
+    return ms;
 }
 
 void wave_pump(void)
@@ -332,7 +355,7 @@ EXPORT MMRESULT WINAPI waveOutOpen(LPHWAVEOUT ph, UINT id, LPCWAVEFORMATEX f, DW
     w->step = (u32)((u64)app.rate * 0x10000 / hw.rate);
     open_w = w;
     *ph = (HWAVEOUT)w;
-    pump_soon();
+    pump_later();                       /* the thread starts with the first header */
     notify(flags, cb, inst, (HANDLE)w, WOM_OPEN, 0, 0);
     return MMSYSERR_NOERROR;
 }
@@ -403,8 +426,8 @@ EXPORT MMRESULT WINAPI waveOutWrite(HWAVEOUT h, LPWAVEHDR p, UINT n)
         w->cur = p;
         w->cur_off = 0;
     }
-    pump_soon();
     wave_pump();
+    pump_soon();
     return MMSYSERR_NOERROR;
 }
 
@@ -426,6 +449,7 @@ EXPORT MMRESULT WINAPI waveOutRestart(HWAVEOUT h)
     card_pause(0);
     w->paused = 0;
     wave_pump();
+    pump_soon();
     return MMSYSERR_NOERROR;
 }
 

@@ -547,6 +547,16 @@ u32 card_heard(void)
     return playing.done - a;
 }
 
+/* The ring of an open stream may go on alone for a quarter of its length. A driver
+ * that is handed pieces ahead of its hardware runs dry sooner: WDM holds
+ * three of 20 ms, a 16-bit driver 4 to 8 of 20 or 40 ms. */
+u32 ring_look(const struct stream *s)
+{
+    u32 ms = (u32)((u64)(s->ring_size / 4) * 1000 / (s->hw.rate * pcm_frame(&s->hw)));
+    u32 most = card.drv == &wdm_drv ? 10 : card.drv == &drv16_drv ? 20 : 1000;
+    return ms < 1 ? 1 : ms < most ? ms : most;
+}
+
 int card_scale(u8 *d, const u8 *src, u32 nb, u8 hw_vol, u8 hw_mute)
 {
     u32 g[2];
