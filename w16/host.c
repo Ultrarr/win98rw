@@ -807,46 +807,56 @@ EXPORT u32 WINAPI W16_CallProc(segptr fn, const u16 *args, int nwords, struct w1
  * registers do not matter. When nobody has the Win16 lock and the globals
  * are this thread's from its last call, taking it is a few stores: no other
  * thread runs while one is in the shared DLLs, only once 16-bit code does. */
+static __attribute__((always_inline)) inline u32 quick_call(segptr fn, const u32 *args, int n, int skip)
+{
+    u32 r, saved = sp_top, sp = (saved & ~3u) - 4 - 4 * (u32)n;
+    if (__builtin_expect(sp < 0x800 || sp > saved, 0)) {
+        w16_log("16-bit stack exhausted");
+        return 0;
+    }
+    u32 *st = (u32 *)(cur_lin + sp + 4);
+    do { *st++ = *args++; } while (--n);
+    sp += (u32)skip * 2;
+    *(u32 *)(cur_lin + sp) = SEGPTR(thunk_sel, QUICKSTUB);
+    sp_top = sp;
+    r = w16_quick_asm(OFFOF(fn), SELOF(fn), cur_ss, sp);
+    sp_top = saved;
+    return r;
+}
+
+static __attribute__((noinline)) u32 locked_call(segptr fn, const u32 *args, int n, int skip)
+{
+    if (init())
+        return 0;
+    w16_lock();
+    u32 r = quick_call(fn, args, n, skip);
+    w16_unlock();
+    return r;
+}
+
 EXPORT u32 WINAPI W16_CallArgs(segptr fn, const u32 *args, int n, int skip)
 {
     DWORD me;
     __asm__ volatile("movl %%fs:%c1, %0" : "=r"(me) : "i"(W98RW_TEB_TID));
-    int quick = lock_ready && !lock_depth && !lock16.OwningThread && ctx_tid == me && int21_pid == ctx_pid;
-    if (quick) {
-        lock16.OwningThread = (HANDLE)me;
-        lock16.RecursionCount = 1;
-        lock16.LockCount = 0;
-        lock_owner = me;
-        lock_depth = 1;
-    } else {
-        if (init())
-            return 0;
-        w16_lock();
-    }
-    u32 r = 0, saved = sp_top, sp = (saved & ~3u) - 4 - 4 * (u32)n;
-    if (sp < 0x800 || sp > saved) {
-        w16_log("16-bit stack exhausted");
-    } else {
-        u32 *st = (u32 *)(cur_lin + sp + 4);
-        int left = n;
-        __asm__ volatile("rep movsl" : "+D"(st), "+S"(args), "+c"(left) :: "memory");
-        sp += (u32)skip * 2;
-        *(u32 *)(cur_lin + sp) = SEGPTR(thunk_sel, QUICKSTUB);
-        sp_top = sp;
-        r = w16_quick_asm(OFFOF(fn), SELOF(fn), cur_ss, sp);
-        sp_top = saved;
-    }
+    if (__builtin_expect(!lock_ready || lock_depth || lock16.OwningThread || ctx_tid != me || int21_pid != ctx_pid, 0))
+        return locked_call(fn, args, n, skip);
+    lock16.OwningThread = (HANDLE)me;
+    lock16.RecursionCount = 1;
+    lock16.LockCount = 0;
+    lock_owner = me;
+    lock_depth = 1;
+    u32 r = quick_call(fn, args, n, skip);
     /* somebody may have waited in the meantime, but nothing is handed over:
      * a waiting thread asks again */
-    if (quick && lock_depth == 1) {
-        lock_depth = 0;
-        lock_owner = 0;
-        lock16.RecursionCount = 0;
-        lock16.OwningThread = NULL;
-        lock16.LockCount = -1;
-    } else {
+    if (__builtin_expect(lock_depth != 1, 0)) {
         w16_unlock();
+        return r;
     }
+    lock_depth = 0;
+    lock_owner = 0;
+    lock16.RecursionCount = 0;
+    lock16.OwningThread = NULL;
+    lock16.LockCount = -1;
     return r;
 }
 

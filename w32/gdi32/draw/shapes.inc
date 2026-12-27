@@ -307,6 +307,28 @@ static void shape_over(struct dc *d, const RECT *q)
     gdi_over(d, &r);
 }
 
+/* so many bytes under an outline are quicker filled twice than its four sides
+ * one by one, and nobody sees the first colour */
+#define TWICE_BYTES 4096
+
+/* Whether the display driver's fills do for the inside of a rectangle; the
+ * pen's colour v goes first all over a small one, and *all says so */
+static int inside_driver(struct dc *d, const RECT *q, const struct brush_fill *f, u32 v, int *all)
+{
+    const int plain = !f->pattern && !f->dither;
+    if (!on_chip(d->s) || (!plain && !d->s->is_screen) || f->empty || f->gaps || !drv_can(0xF0, plain ? drv_plain(f->solid) : 1))
+        return 0;
+    const RECT in = { q->left + 1, q->top + 1, q->right - 1, q->bottom - 1 };
+    *all = drv_can(0xF0, drv_plain(v)) && (q->right - q->left) * (d->s->bpp / 8) <= TWICE_BYTES / (q->bottom - q->top);
+    if (*all)
+        fill_rect(d, q, v, R2_COPYPEN);
+    if (plain)
+        fill_rect(d, &in, f->solid, R2_COPYPEN);
+    else
+        fill_brush(d, &in, f, 0xF0, NULL);
+    return 1;
+}
+
 EXPORT_TURN BOOL WINAPI Rectangle(HDC h, int l, int t, int r, int b)
 {
     GDI_TURN;
@@ -325,7 +347,13 @@ EXPORT_TURN BOOL WINAPI Rectangle(HDC h, int l, int t, int r, int b)
     struct pen *p = cur_pen(d);
     if (shape_driver(d, DRV_RECTANGLE, &q, p && p->style != PS_NULL ? p : NULL, &f))
         return TRUE;
-    begin(d);
+    /* one pixel of one colour: its sides are fills too */
+    const int sides = p && p->style == PS_SOLID && d->rop2 == R2_COPYPEN && R - L > 2 && B - T > 2 && pen_width(d, p) <= 1;
+    int all = 0, done = sides && inside_driver(d, &q, &f, dc_color(d, p->color), &all);
+    if (all)
+        return TRUE;
+    if (!done)
+        begin(d);
     int vx0, vy0, vx1, vy1;
     gdi_vis_box(d, &vx0, &vy0, &vx1, &vy1);
     struct turns go;
@@ -334,13 +362,19 @@ EXPORT_TURN BOOL WINAPI Rectangle(HDC h, int l, int t, int r, int b)
         inside(&go, &f, L, T, R - 1, B - 1);
         return TRUE;
     }
-    inside(&go, &f, L + 1, T + 1, R - 1, B - 1);
+    if (!done)
+        inside(&go, &f, L + 1, T + 1, R - 1, B - 1);
     d = go.d;
     p = d ? cur_pen(d) : NULL;
     if (!p)
         return TRUE;
     L += go.ox; R += go.ox;
     T += go.oy; B += go.oy;
+    if (sides) {
+        const RECT side[4] = { { L, T, R, T + 1 }, { L, B - 1, R, B }, { L, T + 1, L + 1, B - 1 }, { R - 1, T + 1, R, B - 1 } };
+        fill_rects(d, side, 4, dc_color(d, p->color), R2_COPYPEN);
+        return TRUE;
+    }
     gdi_vis_box(d, &vx0, &vy0, &vx1, &vy1);
     int w = pen_width(d, p);
     if (w > 1) {
@@ -916,7 +950,8 @@ EXPORT_TURN BOOL WINAPI Polygon(HDC h, const POINT *pt, int n)
 EXPORT_TURN BOOL WINAPI PatBlt(HDC h, int x, int y, int w, int hh, DWORD rop)
 {
     GDI_TURN;
-    struct part part = { 0 };
+    struct part part;
+    part.rows = part.more = 0;
 again:;
     struct dc *d = dc_get(h);
     if (!d)
@@ -926,6 +961,8 @@ again:;
     if (hh < 0) { y += hh; hh = -hh; }
     RECT r;
     lrect(d, &r, x, y, x + w, y + hh);
+    if (fill_again(d, &r, d->brush, rop >> 16 & 0xFF))
+        return TRUE;
     brush_rect(d, &r, d->brush, rop, turn_ && !d->mf ? &part : NULL);
     if (part.more && part_turn(&part, h, NULL, NULL))
         goto again;
@@ -946,7 +983,8 @@ EXPORT BOOL WINAPI W98RW_GdiFill(HDC h, const RECT *rc, HBRUSH b)
     RECT r;
     lrect(d, &r, rc->left, rc->top, rc->right, rc->bottom);
     rc_order(&r);
-    brush_rect(d, &r, b, PATCOPY, NULL);
+    if (!fill_again(d, &r, b, 0xF0))
+        brush_rect(d, &r, b, PATCOPY, NULL);
     return TRUE;
 }
 

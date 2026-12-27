@@ -63,6 +63,8 @@ struct drawmode {
 
 #define BR_SOLID 0x01               /* dp*BrushFlags COLORSOLID */
 #define BR_MONOSOLID 0x02
+#define BR_PATTERNMONO 0x04         /* a one-bit pattern: bit 0 is the DRAWMODE's text colour, 1 its background */
+#define BR_MONOVALID 0x08           /* mono holds its bits, a row in the first of 4 bytes */
 #define LS_NOLINE 5
 
 /* ------------------------------------------------------------- surfaces */
@@ -589,13 +591,17 @@ static u32 realize(segptr dev, s16 style, segptr in, segptr out)
                     memcpy(row(&bs, y), row(&ps, y), (u32)bpr);
                 break;
             }
+            if (ps.bpp == 1)
+                b->flags = BR_PATTERNMONO | BR_MONOVALID;
             for (int y = 0; y < 8 && y < ps.h; y++)
                 for (int x = 0; x < 8 && x < ps.w; x++) {
                     u32 v = getpx(&ps, x, y);
-                    if (ps.bpp == 1)
+                    if (ps.bpp == 1) {
+                        b->mono[y * 4] |= (u8)(v ? 0x80 >> x : 0);
                         v = v ? b->bg : b->fg;
-                    else if (ps.bpp != s.bpp)
+                    } else if (ps.bpp != s.bpp) {
                         v = rgb_to_phys(&s, phys_to_rgb(&ps, v));
+                    }
                     putpx(&bs, x, y, v);
                 }
             break;

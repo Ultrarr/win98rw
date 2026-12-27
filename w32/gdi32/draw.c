@@ -1361,6 +1361,56 @@ static void brush_row(struct dc *d, const struct brush_fill *f, const struct rop
 
 static void fill_brush(struct dc *d, const RECT *rc, const struct brush_fill *f, u32 code, struct part *part);
 static int tile_quick(struct dc *d, const RECT *rc, HBRUSH hb, u32 code);
+static int tile_fits(const RECT *x);
+
+/* What the last fill by the display driver came from. Charts, tables and
+ * selections make many alike, and to find the brush again takes longer
+ * than the chip's part. */
+static struct fill_key {
+    const struct dc *d;
+    HBRUSH hb;
+    u32 serial, code;
+    int tile;                       /* an 8 x 8 one: the rest matters too */
+    COLORREF text, bk;
+    int x, y;                       /* of the brush's origin on the screen */
+    u32 gen;                        /* the palette at 8 bits */
+    int nostatic;
+    u32 n;                          /* drv_fills */
+} filled;
+
+/* the brush's origin */
+static inline int fill_x(const struct dc *d, HBRUSH hb) { return d->org_x + (hb == d->brush ? d->sel_x : d->brush_x); }
+static inline int fill_y(const struct dc *d, HBRUSH hb) { return d->org_y + (hb == d->brush ? d->sel_y : d->brush_y); }
+
+static void fill_note(struct dc *d, HBRUSH hb, u32 code, int tile)
+{
+    const struct gobj *o = obj_get(hb, O_BRUSH);
+    filled.d = NULL;                    /* not so again */
+    if (!o || !d->s->is_screen)
+        return;
+    filled = (struct fill_key){ d, hb, o->serial, code, tile, d->text, d->bk, fill_x(d, hb), fill_y(d, hb),
+                                screen_pal_gen, pal_nostatic(), drv_fills };
+}
+
+/* 1: done. Before brush_rect, whose way is the long one. */
+static __attribute__((noinline)) int fill_again(struct dc *d, const RECT *rc, HBRUSH hb, u32 code)
+{
+    const struct gobj *o;
+    RECT x;
+    if (filled.d != d || filled.hb != hb || filled.code != code || d->eff.n != 1 || !d->s->is_screen ||
+        !(o = obj_get(hb, O_BRUSH)) || o->serial != filled.serial)
+        return 0;
+    if (d->s->bpp == 8 && (filled.gen != screen_pal_gen || filled.nostatic != pal_nostatic()))
+        return 0;
+    if (filled.tile && (filled.text != d->text || filled.bk != d->bk || filled.x != fill_x(d, hb) || filled.y != fill_y(d, hb)))
+        return 0;
+    if (!rc_and(&x, rc, &d->eff.r[0]) ||
+        (filled.tile ? !tile_fits(&x) : x.bottom - x.top < 4 && (x.right - x.left) * (x.bottom - x.top) < CHIP_PIXELS))
+        return 0;
+    gdi_over(d, rc);
+    gdi_chip(d->s);
+    return drv_again(&x, filled.n);
+}
 
 void brush_rect(struct dc *d, const RECT *rc, HBRUSH hb, DWORD rop, struct part *part)
 {
@@ -1372,8 +1422,10 @@ void brush_rect(struct dc *d, const RECT *rc, HBRUSH hb, DWORD rop, struct part 
     struct brush_fill f;
     const int no_source = !uses_src(code);
     if ((code == 0xF0 || (no_source && code != 0x55 && on_chip(d->s))) && brush_plain(d, hb, &f.solid)) {
-        if (fill_quick(d, rc, f.solid, code))
+        if (fill_quick(d, rc, f.solid, code)) {
+            fill_note(d, hb, code, 0);
             return;
+        }
         if (code == 0xF0) {
             fill_rect(d, rc, f.solid, R2_COPYPEN);
             return;
@@ -1387,8 +1439,10 @@ void brush_rect(struct dc *d, const RECT *rc, HBRUSH hb, DWORD rop, struct part 
         f.gaps = NULL;
         f.solid = 0;
     } else {
-        if (no_source && tile_quick(d, rc, hb, code))
+        if (no_source && tile_quick(d, rc, hb, code)) {
+            fill_note(d, hb, code, 1);
             return;
+        }
         prepare_brush(d, hb, &f);
     }
     fill_brush(d, rc, &f, code, part);
