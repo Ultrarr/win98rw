@@ -80,7 +80,7 @@ time formats and a silent play that ends after its length.
 ### Sound while the program sleeps
 
 A program may write its sound and then call one long `Sleep`. Until
-PR-NUM WINMM refilled the card's ring, finished headers and sent MIDI events
+#887 WINMM refilled the card's ring, finished headers and sent MIDI events
 only from the program's own WINMM calls and from KERNEL32's idle hook, which
 runs in the process that waits last. Next to any other program that waited
 or worked, nothing did it for the sleeper, and the ring (64 KiB, 0.37 s at
