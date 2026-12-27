@@ -54,10 +54,10 @@ void ansi_from(char *d, const WCHAR *s, unsigned n)
 
 /* Processes inside the pump now (callbacks may wait and let others run). */
 static DWORD in_pump[8];
-static u32 last_pump;
+static u32 last_look;                   /* when the pump ran or had nothing to do */
 static volatile u32 want;               /* some process has work */
 
-void pump_soon(void) { want = 1; }
+void pump_later(void) { want = 1; }
 
 void pump(void)
 {
@@ -72,7 +72,7 @@ void pump(void)
     if (slot == 8)
         return;
     in_pump[slot] = pid;
-    last_pump = now_ms();
+    last_look = now_ms();
     wave_pump();
     wavein_pump();
     sound_pump();
@@ -83,16 +83,31 @@ void pump(void)
     in_pump[slot] = 0;
 }
 
-static void WINAPI idle_hook(void)
-{
-    if (want && (wave_busy() || wavein_busy() || timers_busy() || sound_busy() || streams_busy() || midiin_busy()))
-        pump();
-}
-
 /* ------------------------------------------------ the callback thread */
 
 static u32 timer_next(DWORD pid);
 static int timer_fire(DWORD pid);
+static u32 timer_top;                   /* one past the highest slot ever allocated */
+
+static int busy(void)
+{
+    return wave_busy() || wavein_busy() || sound_busy() || streams_busy() || midiin_busy();
+}
+
+/* ms until this process's sound needs the pump: 1 or more, at most 1000 */
+static u32 sound_next(void)
+{
+    u32 best = 1000, t;
+    if ((t = wave_next()) < best)
+        best = t;
+    if ((t = wavein_next()) < best)
+        best = t;
+    if ((t = streams_next()) < best)
+        best = t;
+    if (midiin_busy() && best > 10)     /* the driver's interrupts say nothing to us */
+        best = 10;
+    return best;
+}
 
 /* CALLBACK_FUNCTION callbacks run on a thread of WINMM's own in the
  * program's process, as on Windows 98, never on whichever thread of the
@@ -102,8 +117,15 @@ static int timer_fire(DWORD pid);
  * the call and wakes the thread; the thread, at the highest priority,
  * makes the calls in order. A close waits until its own callback has
  * been made, so that the program's data is still there for it. Our own
- * callbacks (MCI, inside this DLL) are called at once. */
-#define CBQ_PROCS 8
+ * callbacks (MCI, inside this DLL) are called at once.
+ *
+ * The thread runs the pump as well, from the first sound of the process
+ * on: a program may start a sound and then only sleep, or wait in the
+ * shadow of one that takes the whole processor. It sleeps until a header
+ * will have been played, a quarter of the ring is free or an event of a MIDI
+ * stream is due (sound_next). The program's calls and waits pump too
+ * when that time has passed before the thread got to it. */
+#define CBQ_PROCS 32
 #define CBQ_LEN 128
 typedef void (CALLBACK *mmcb_t)(HANDLE, UINT, DWORD_PTR, DWORD_PTR, DWORD_PTR);
 static struct cbq {
@@ -111,8 +133,12 @@ static struct cbq {
     volatile u32 head, tail;            /* head: next to call, tail: next free */
     /* fin: the number (tail after it was queued) of the last entry of this
      * slot whose callback has returned */
-    struct { mmcb_t cb; HANDLE h; UINT msg; DWORD_PTR inst, p1, p2; UINT timer; volatile u32 fin; } q[CBQ_LEN];
+    struct cbe { mmcb_t cb; HANDLE h; UINT msg; DWORD_PTR inst, p1, p2; UINT timer; volatile u32 fin; } *q; /* stays with the slot */
+    u32 at;                             /* when the pump is due (now_ms) */
+    u32 until;                          /* asleep: when the thread wakes */
+    volatile u8 asleep, pumping;
 } cbqs[CBQ_PROCS];
+static u32 cbq_top;                     /* one past the highest slot ever used */
 
 extern IMAGE_DOS_HEADER __ImageBase;
 
@@ -170,6 +196,41 @@ __asm__(".text\n"
         "pop %ebp\n\t"
         "ret\n");
 
+static struct cbq *cbq_of(DWORD pid, int make);
+
+/* This process has something to play or record: its thread wakes in time. */
+void pump_soon(void)
+{
+    struct cbq *c = cbq_of(me(), 1);
+    want = 1;
+    if (!c)
+        return;                         /* the waits of the program pump */
+    c->at = now_ms() + sound_next();
+    if (c->asleep && (int)(c->until - c->at) > 0)
+        wake(c->tid);
+}
+
+/* KERNEL32: the program waits. The thread has everything in hand
+ * unless it is late, or does not exist. */
+static void WINAPI idle_hook(void)
+{
+    if (!want)
+        return;
+    struct cbq *c = cbq_of(me(), 0);
+    if (c) {
+        u32 now = now_ms();
+        if (((int)(now - c->at) < 0 && !midiin_busy() && (!timer_top || timer_next(c->pid))) ||
+            c->tid == GetCurrentThreadId()) {
+            last_look = now;
+            return;
+        }
+    }
+    if (busy() || timers_busy())
+        pump();
+    if (c)
+        c->at = now_ms() + sound_next();
+}
+
 static void cbq_run(struct cbq *c)
 {
     while (c->head != c->tail) {
@@ -194,23 +255,34 @@ static void cbq_run(struct cbq *c)
 static DWORD WINAPI cb_thread(LPVOID arg)
 {
     struct cbq *c = arg;
-    static DWORD (WINAPI *wait)(DWORD, DWORD, DWORD);
+    static DWORD (WINAPI *wait)(DWORD);
     if (!wait)
-        wait = (void *)kernel32("W98RW_WaitMessage");
+        wait = (void *)kernel32("W98RW_WaitWake");
     for (;;) {
         cbq_run(c);
+        if ((int)(now_ms() - c->at) >= 0) {
+            c->pumping = 1;             /* callbacks wait in the queue until the pump is done */
+            if (busy())
+                pump();
+            c->pumping = 0;
+            c->at = now_ms() + sound_next();
+        }
         u32 ms = timer_next(c->pid);
         if (!ms) {
             timer_pump();
             ms = 1;                     /* another thread may be firing them */
         }
-        /* a wake that came between the check and the wait is caught by
-         * the timeout at the latest */
+        int d = (int)(c->at - now_ms());
+        if (d < (int)ms)
+            ms = d < 1 ? 1 : (u32)d;
         if (c->head == c->tail) {
+            c->until = now_ms() + ms;
+            c->asleep = 1;
             if (wait)
-                wait(ms, 0, 0);
+                wait(ms);
             else
                 Sleep(1);
+            c->asleep = 0;
         }
     }
     return 0;
@@ -219,15 +291,19 @@ static DWORD WINAPI cb_thread(LPVOID arg)
 PROCESS_END static struct cbq *cbq_of(DWORD pid, int make)
 {
     struct cbq *free_ = NULL;
-    for (u32 i = 0; i < CBQ_PROCS; i++) {
+    for (u32 i = 0; i < cbq_top; i++) {
         if (cbqs[i].pid == pid)
             return &cbqs[i];
         if (!cbqs[i].pid && !free_)
             free_ = &cbqs[i];
     }
-    if (!make || !free_)
+    if (make && !free_ && cbq_top < CBQ_PROCS)
+        free_ = &cbqs[cbq_top++];
+    if (!make || !free_ || (!free_->q && !(free_->q = mem_alloc(CBQ_LEN * sizeof *free_->q))))
         return NULL;
     free_->head = free_->tail = 0;
+    free_->asleep = free_->pumping = 0;
+    free_->at = now_ms();
     for (u32 i = 0; i < CBQ_LEN; i++)
         free_->q[i].fin = 0;
     free_->pid = pid;
@@ -238,6 +314,9 @@ PROCESS_END static struct cbq *cbq_of(DWORD pid, int make)
         return NULL;
     }
     free_->tid = tid;
+    /* the thread is in our code for good: a program that loads WINMM, plays
+     * something and frees it must not take the code away */
+    LoadLibraryA("WINMM.DLL");
     SetThreadPriority(t, THREAD_PRIORITY_TIME_CRITICAL);
     ResumeThread(t);
     CloseHandle(t);
@@ -286,7 +365,7 @@ static int in_sync(void)
 static void call_queued(mmcb_t cb, HANDLE h, UINT msg, DWORD_PTR inst, DWORD_PTR p1, DWORD_PTR p2, UINT timer)
 {
     struct cbq *c = ours((DWORD_PTR)cb) ? NULL : cbq_of(me(), 1);
-    if (!c || GetCurrentThreadId() == c->tid) {
+    if (!c || (GetCurrentThreadId() == c->tid && (!c->pumping || c->tail - c->head >= CBQ_LEN))) {
         if (c)
             cbq_run(c);                 /* what was queued before goes first */
         cb_call(cb, h, msg, inst, p1, p2);
@@ -305,6 +384,8 @@ static void call_queued(mmcb_t cb, HANDLE h, UINT msg, DWORD_PTR inst, DWORD_PTR
     c->q[i].p2 = p2;
     c->q[i].timer = timer;
     u32 mine = ++c->tail;
+    if (c->tid == GetCurrentThreadId())
+        return;                         /* in its pump: right after that */
     wake(c->tid);
     /* opening and closing are done when the call returns, as on Windows:
      * the program sees its OPEN before waveOutOpen returns and nothing
@@ -352,7 +433,7 @@ EXPORT BOOL WINAPI DriverCallback(DWORD_PTR cb, DWORD flags, HDRVR dev, DWORD ms
 EXPORT DWORD WINAPI timeGetTime(void)
 {
     u32 t = now_ms();
-    if (want && t - last_pump >= 2)
+    if (want && t - last_look >= 2)
         idle_hook();
     return t;
 }
@@ -427,7 +508,6 @@ static struct mmtimer {
     DWORD_PTR user;
 } timers[MAX_TIMERS];
 static UINT next_id = 1;
-static u32 timer_top;                   /* one past the highest slot ever allocated */
 
 /* tells the kernel the shortest period wanted now, when it changed */
 PROCESS_END static void res_update(void)
@@ -475,7 +555,7 @@ EXPORT MMRESULT WINAPI timeSetEvent(UINT delay, UINT res, LPTIMECALLBACK fn, DWO
                 timer_top = i + 1;
             t->id = next_id++;
             res_update();
-            pump_soon();
+            pump_later();
             /* the callback thread times it (cb_thread) */
             struct cbq *c = cbq_of(t->pid, 1);
             if (c && c->tid != GetCurrentThreadId())
@@ -514,12 +594,10 @@ PROCESS_END void timers_process_end(DWORD pid)
 }
 
 /* Milliseconds until the next timer of process pid is due: 0 when one is
- * due now, at most 10 (the callback thread looks again by then anyway). */
+ * due now; at most 1000, or 10 while it has one. */
 static u32 timer_next(DWORD pid)
 {
-    if (!timer_top)
-        return 10;
-    u32 best = 10, now = now_ms();
+    u32 best = 1000, now = timer_top ? now_ms() : 0;
     for (u32 i = 0; i < timer_top; i++) {
         struct mmtimer *t = &timers[i];
         if (!t->id || t->pid != pid)
@@ -527,6 +605,8 @@ static u32 timer_next(DWORD pid)
         int d = (int)(t->due - now);
         if (d <= 0)
             return 0;
+        if (best > 10)
+            best = 10;
         if ((u32)d < best)
             best = d;
     }

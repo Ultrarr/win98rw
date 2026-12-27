@@ -607,6 +607,8 @@ void k32_reply(u32 tid)
  * invalidating its windows (0: all threads) */
 EXPORT DWORD WINAPI W98RW_WaitMessage(DWORD ms, DWORD how, DWORD seen) { return wait_seen(ms, 1 | how, seen); }
 EXPORT VOID WINAPI W98RW_Wake(DWORD tid) { k32_wake(tid); }
+/* the same without input: for ms or until W98RW_Wake (WINMM's thread) */
+EXPORT DWORD WINAPI W98RW_WaitWake(DWORD ms) { return wait_seen(ms, 0, 0); }
 /* the same for one thread, when a message came for it (k32_signal) */
 EXPORT VOID WINAPI W98RW_Signal(DWORD tid) { k32_signal(tid); }
 /* the active window is this thread's (0: there is none) */

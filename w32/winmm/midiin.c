@@ -51,7 +51,7 @@ void WINAPI midiin_from_driver(u16 hdev, u16 msg, u32 user, u32 p1, u32 p2)
     evq[i].p1 = p1;
     evq[i].p2 = p2;
     evq[i].ready = t + 1;
-    pump_soon();
+    pump_later();                       /* in whatever process the interrupt came */
 }
 
 static void deliver(struct min *m, int dev, UINT msg, u32 p1, u32 p2)
@@ -230,7 +230,10 @@ EXPORT MMRESULT WINAPI midiInAddBuffer(HMIDIIN h, LPMIDIHDR p, UINT n)
 EXPORT MMRESULT WINAPI midiInStart(HMIDIIN h)
 {
     struct min *m = mh(h);
-    return m ? (MMRESULT)n16_midiin_start(m->dev) : MMSYSERR_INVALHANDLE;
+    if (!m)
+        return MMSYSERR_INVALHANDLE;
+    pump_soon();
+    return (MMRESULT)n16_midiin_start(m->dev);
 }
 
 EXPORT MMRESULT WINAPI midiInStop(HMIDIIN h)

@@ -110,7 +110,7 @@ class Setup:
             medium = ['-device', 'piix3-usb-uhci', '-drive', f'if=none,id=u,format=raw,snapshot=on,file={t.iso}',
                       '-device', 'usb-storage,drive=u,bootindex=0']
         else:
-            medium = ['-drive', f'if=ide,index=2,media=cdrom,format=raw,readonly=on,file={t.iso}', '-boot', 'd']
+            medium = ['-drive', f'if=ide,index={os.environ.get("CDAT", 2)},media=cdrom,format=raw,readonly=on,file={t.iso}', '-boot', 'd']
         self.p = subprocess.Popen(
             [t.qemu, '-cpu', t.cpu, '-m', t.ram, '-display', 'none', '-no-reboot', '-nic', 'none', '-serial', 'none',
              '-monitor', f'unix:{mon},server,nowait', '-debugcon', f'file:{self.log}', '-drive',

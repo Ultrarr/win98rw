@@ -2,7 +2,7 @@
 # main run's Sound Blaster, the PC speaker, native and WDM drivers, recording.
 
 # sound.img runs SNDTEST, DSTEST and RECTEST twice (the second time AC'97
-# plays only 48 kHz) and DMTEST once, its synthesizer's notes on the codec,
+# plays only 48 kHz), SNDGAP and DMTEST once, DMTEST's synthesizer's notes on the codec,
 # its FM notes on the AdLib: the WSS codec of the OPL3-SA family (cs4231a;
 # its IRQ and DMA are found by playing) and AC'97 on an Intel ICH; with an
 # AdLib (OPL2 at 388h) for the FM synthesizer's notes, recorded to a file of
@@ -25,7 +25,7 @@ for snd in "${cards[@]}"; do
         # DRVINST wrote from TESTDRV.INF's LogConfig (configmg.md); W98RW /H
         # leaves the memory below 16 MiB out
         has 'configmg: ROOT.\*PNPB003.0000: I/O 220, IRQ 5, DMA 1 (registry)' 'DMTEST: PASS' 'DMTEST: FM notes played' \
-            'mm: no memory from 00f00000 to 16 MiB' 'ALL TESTS DONE'
+            'mm: no memory from 00f00000 to 16 MiB' 'SNDGAP: PASS' 'ALL TESTS DONE'
         tones "$wav" 1000:800 500:1000 750:800 440:800 440+1500:600 880:600 2000:900 1200:400 587:450 1837:450 1400:800
         tones "${wav%.wav}-fm.wav" 1047:800 660:500 740:500 784:700 880:700 1320:1000 587:450
         report "$name"
@@ -41,7 +41,7 @@ done
     boot 90 "$cpu" "$ram" "$log" -drive "$snap,file=$b/native.img"
     rc=$?
     has 'winmm: W16SND test wave (native)' 'SNDTEST: device W16SND test wave' 'SNDTEST: native MIDI device and mixer' \
-        'SNDTEST: PASS' 'MIDITEST: PASS' 'DSTEST: PASS' 'SNDTEST: MIDI-only card: PASS' 'ALL TESTS DONE'
+        'SNDTEST: PASS' 'MIDITEST: PASS' 'DSTEST: PASS' 'SNDGAP: PASS' 'SNDTEST: MIDI-only card: PASS' 'ALL TESTS DONE'
     report "native-$id"
 done
 
@@ -51,7 +51,7 @@ done
 # plays only square waves, so it records Beep and the MIDI notes; the
 # samples come back from the counts the kernel wrote to channel 2, which
 # sound.img's W98RW_PCSPKTAP puts in the log (scripts/pcspk2wav.py): the
-# first half second of each sound. Every sample is an interrupt here, 18643
+# first 0.64 s of each sound. Every sample is an interrupt here, 18643
 # a second. At the host's speed QEMU merges those that it is late for, so
 # on a busy host the sound falls behind the clock, which follows the RTC,
 # and DSTEST's checks of the two fail. Under -icount the timer keeps step
@@ -66,7 +66,7 @@ group sound && for m in $(machines 486:20 pentium3:64); do
     grep -av 'pcspk tap: [0-9a-f]*$' "$tap" > "$log"
     for t in 'SNDTEST: PASS' 'DSTEST: PASS' 'RECTEST: PASS' 'SNDTEST: speaker notes played' \
         'SNDTEST: MIDI stream and MCI sequencer played'; do times 2 "$t"; done
-    has 'ALL TESTS DONE' 'pcspk: silence, the carrier rests'
+    has 'SNDGAP: PASS' 'ALL TESTS DONE' 'pcspk: silence, the carrier rests'
     python3 "$root/scripts/pcspk2wav.py" "$tap" "${wav%.wav}-pwm.wav" >> "$log" 2>&1 || miss 'pcspk2wav failed'
     rm -f "$tap"
     tones "${wav%.wav}-pwm.wav" 1000:500 500:500 750:500 440:500 1250:200
@@ -95,7 +95,7 @@ group sound && for m in $(machines 486:20 pentium3:64); do
         'AC97WDM: WavePci loop: 0' 'PciLoop: stopped: .* 0 breaks' 'KSPOS: PASS' 'winmm: WDM Audio (wdm)' 'SNDTEST: PASS' \
         'winmm: WDM topology .*: volume nodes 7 0 -1 2 4, mute nodes 8 1 -1 3 5' 'AC97WDM: codec 18 = 1319' \
         'PORTCLS: FM synthesizer at 388' 'winmm: WDM MIDI .*FMSynth, pin 0, technology 4, 18 notes, volume node 1' \
-        'SNDTEST: FM notes played' 'SNDTEST: MIDI stream and MCI sequencer played' 'DSTEST: PASS' 'ALL TESTS DONE'
+        'SNDTEST: FM notes played' 'SNDTEST: MIDI stream and MCI sequencer played' 'DSTEST: PASS' 'SNDGAP: PASS' 'ALL TESTS DONE'
     tones "$wav" 1000:1200 500:800 750:400 440:400 440+1500:300 880:300 2000:450 1200:150 1400:400
     tones "${wav%.wav}-fm.wav" 1047:450 660:360 740:360 784:350 880:350 1320:450
     report "wdmsnd-$id"

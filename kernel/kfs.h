@@ -45,6 +45,8 @@ int ata_spin(u32 ms);               /* kio.c: the background request ended withi
 int ata_sync_busy(void);            /* a request the kernel waits for goes (not a background one) */
 void ata_quiesce(void);             /* the background request (if one goes) ends first */
 void ata_irq_start(void);           /* IRQ 14/15 become the kernel's (kfs_init) */
+int ata_shared(u32 ch);             /* channel ch has a disk and a CD-ROM drive, both ours */
+void ata_leave(u32 ch);             /* channel ch stays with the BIOS (kfsvol.c) */
 void ata_irq_give(u32 ch);          /* Windows 98's port driver takes channel ch (ios.c) */
 extern u32 ata_read_at;
 

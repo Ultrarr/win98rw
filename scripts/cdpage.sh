@@ -6,7 +6,7 @@
 # SE=IMAGE a copy of a disk with Windows 98 SE (its partition at sector 63).
 # The CD is made here. SEEK= (ms) and KIBPS= make it as slow as a real drive
 # (scripts/faultdisk.py; for T alone, the disc cannot be changed then).
-# B= picks the build, QCPU= and RAM= the machine (plain 486, 20 MiB),
+# CDAT=1 puts the drive on the disk's channel. B= picks the build, QCPU= and RAM= the machine (plain 486, 20 MiB),
 # SET="NAME=VALUE ..." W98RW_ switches without the prefix, KEEP=DIR keeps
 # the logs and the pictures of Windows 98's questions.
 set -uo pipefail
@@ -41,9 +41,9 @@ elif [[ $tests == *R* ]]; then
     cd="driver=raw,file.driver=blkdebug,file.config=$tmp/blkdebug,file.image.filename=$tmp/discs/a.iso"
 fi
 timed "$machine_cpu" "$machine_ram" '' "$log" -monitor "unix:$tmp/mon,server,nowait" \
-    -drive "$disk,index=0" -drive "$cd,if=ide,index=2,media=cdrom,readonly=on"
+    -drive "$disk,index=0" -drive "$cd,if=ide,index=${CDAT:-2},media=cdrom,readonly=on"
 until [[ -S $tmp/mon ]]; do sleep 0.1; done
-python3 "$root/tools/cdswap/cddrive.py" "$log" "$tmp/discs" "$tmp/mon" --qemu ide1-cd0 \
+python3 "$root/tools/cdswap/cddrive.py" "$log" "$tmp/discs" "$tmp/mon" --qemu "ide$(( ${CDAT:-2} / 2 ))-cd$(( ${CDAT:-2} % 2 ))" \
     --limit "${LIMIT:-600}" --stall "${STALL:-12}" > "$tmp/drive.log"
 code=$?
 printf 'CDPAGECFG %s cpu=%s ram=%s seek=%s kibps=%s set=%s\n' "${SE:+se}" "$machine_cpu" "$machine_ram" "${SEEK:-}" "${KIBPS:-}" "${SET:-}"

@@ -2,7 +2,7 @@
 # dll and crt (Win32), dosbin and dosc (DOS), vxd, ow (Open Watcom).
 
 # DOS test programs: tests/foo.asm -> FOO.COM
-TESTS := v86test xmstest emstest vcpitest arbtest pictest dpmitest nestprob ldtprob vmtest doswtest moustest gfxtest winxtest cliptest vxdtest doshang sbtest hdtest fslock ifsdos cddos lfndos fatdos serdos done
+TESTS := v86test xmstest emstest vcpitest arbtest pictest dpmitest nestprob ldtprob vmtest doswtest moustest gfxtest winxtest cliptest vxdtest doshang sbtest hdtest fslock ifsdos cddos cdport lfndos fatdos serdos done
 TESTCOMS := $(addprefix $(B)/,$(addsuffix .COM,$(shell echo $(TESTS) | tr a-z A-Z)))
 $(foreach p,$(join $(notdir $(TESTCOMS)),$(TESTS:%=:%)),$(eval $(call dosbin,$(word 1,$(subst :, ,$p)),tests/$(word 2,$(subst :, ,$p)).asm)))
 # ldtprob.asm as a Win16 program too
@@ -305,6 +305,8 @@ $(eval $(call console,FATVOL,tests/fatvol.c))
 $(eval $(call console,VOLSWAP,tools/volswap/volswap.c))
 # a CD-ROM through the kernel's ATAPI driver and ISO 9660 (kernel/isofs.c)
 $(eval $(call crt,CDW32,tests/cdw32.c,,winmm))
+# a disk and a CD-ROM drive on one IDE channel (scripts/cdshare.sh)
+$(eval $(call crt,CDSHARE,tests/cdshare.c))
 # the calls Winamp 2 and IrfanView need, on all the new DLLs
 $(eval $(call resource,apptest,tests/apptest.rc))
 $(eval $(call crt,APPTEST,tests/apptest.c tests/apptest/filedlg.c tests/apptest/colorfont.c tests/apptest/filedlg.h $(B)/apptest.res.o,-Wno-cast-function-type,\
@@ -317,6 +319,8 @@ $(eval $(call crt,REGTEST,tests/regtest.c,,advapi32))
 # --- Sound, input and video ------------------------------------------------
 $(eval $(call console,SNDTEST,tests/sndtest.c,,winmm))
 $(eval $(call console,DSTEST,tests/dstest.c,,dsound winmm))
+# sound that goes on while its program sleeps or another one takes the processor
+$(eval $(call console,SNDGAP,tests/sndgap.c,,winmm))
 # waveIn and DirectSound capture; /R records QEMU's input
 $(eval $(call console,RECTEST,tests/rectest.c,,dsound winmm))
 $(eval $(call console,DMTEST,tests/dmtest.c,,ole32 uuid winmm))

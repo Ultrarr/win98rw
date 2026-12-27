@@ -20,11 +20,11 @@ specified there.
   cylinder registers; IDENTIFY PACKET DEVICE (A1h) then gives 256 words:
   word 0 bits 15-14 = 2 (ATAPI), bits 12-8 = 5 (a CD-ROM device), the
   model in words 27-46.
-- Our choice: the kernel takes the CD-ROM drives of a channel that has
-  no disks; a channel with a disk and a CD-ROM drive stays with the BIOS
-  as before ([disk.md](disk.md)). It does not take a channel that
-  Windows 98's `ESDI_506.PDR` was loaded for (IOS, when that file is in
-  `SYSTEM\IOSUBSYS`).
+- Our choice: the kernel takes the CD-ROM drives of every channel, with a
+  disk [on the same one](disk.md#a-cd-rom-drive-on-the-disks-channel) or not.
+  It does not take a channel that Windows 98's `ESDI_506.PDR` was loaded for (IOS,
+  when that file is in `SYSTEM\IOSUBSYS`), which happens only on channels
+  without a disk of the kernel's.
 - A command: select the device, features 0 (PIO), the byte count limit
   in the cylinder registers, PACKET (A0h), wait for DRQ, write the 12
   command bytes as 6 words; then, while the drive sets DRQ, read the
@@ -255,7 +255,8 @@ it. VCDFSD owns the data both share and passes calls on to CDFS.
 VOLTRACK and CDFS in `SYSTEM\IOSUBSYS`, CDFS stays loaded, registers with
 VCDFSD and mounts the disc before the kernel's ISO 9660 FSD is asked. On
 the kernel's own ATAPI driver CDFS unloads and the kernel's FSD serves
-the drive, as it does without CDFS.VXD.
+the drive, as it does without CDFS.VXD. A drive on the channel of a disk
+always gets the kernel's.
 
 Sources: observation of Windows 98 SE and of the driver under win98rw (see
 [the comparison](#vcdfsd-comparison-g05)). The names "query", "mount",
