@@ -46,11 +46,9 @@ everything that is not a disk: program loading, PSPs, handles, devices.
   with 54-56 (the geometry in use, set by the BIOS with INITIALIZE DEVICE
   PARAMETERS), 49 bit 9 (LBA), 60-61 (LBA28 sectors), 83 bit 10 with
   100-103 (LBA48 sectors), 27-46 (model, byte-swapped).
-- Our choice: a channel with both a disk and an ATAPI device (a CD-ROM
-  drive) is left entirely to the BIOS and DOS, because a DOS CD-ROM
-  driver programs that channel's registers itself and two drivers must
-  not take turns on one channel. A channel with CD-ROM drives only is
-  the kernel's: [isofs.md](isofs.md) describes its ATAPI driver.
+- A disk and a CD-ROM drive on one channel are both the kernel's
+  ([isofs.md](isofs.md) describes the ATAPI driver) and take turns, since
+  one request goes at a time. See [below](#a-cd-rom-drive-on-the-disks-channel).
 - Interrupts: the drive raises INTRQ (IRQ 14 for the primary channel,
   15 for the secondary, the legacy assignment of compatibility mode) when
   it wants the host: in a PIO read when a block of data is ready (DRQ), in
@@ -89,6 +87,8 @@ everything that is not a disk: program loading, PSPs, handles, devices.
   A read or write is sent once more from the start of its command. If the
   drive is still busy 5 s after the reset, or silent a second time, the
   request fails. A FLUSH CACHE or an ATAPI packet fails after the reset.
+  For a silent CD-ROM drive only that drive is reset first, see
+  [below](#a-cd-rom-drive-on-the-disks-channel).
 - Our choice: who waits for a drive for more than a second with nothing
   else to run spins from then on instead of halting. QEMU's
   `-icount sleep=off` jumps over a HLT to the next timer tick. All 10 s
@@ -160,6 +160,37 @@ everything that is not a disk: program loading, PSPs, handles, devices.
 - Our choice: the PIT is read during polled requests (every 64 status
   polls), so the system clock keeps going while interrupts wait.
 
+### A CD-ROM drive on the disk's channel
+
+One cable for the disk and the CD-ROM drive is common in PCs with one IDE
+channel in use. Two drivers must not program one channel, so all of it is the
+kernel's or none of it. Which one it is, and the rest here, is our choice.
+
+- **The channel stays with the BIOS and DOS**, disks and all, and the log says why, when
+  - DOS has a CD-ROM driver (MSCDEX answers INT 2Fh AX=1500h with a drive
+    when W98RW starts; the loader asks): that driver programs the ports,
+  - one of its devices is an ATAPI device that is no CD-ROM drive (a ZIP
+    drive), which the kernel has no driver for,
+  - the BIOS has a hard disk that is [none of the kernel's](#which-bios-disk-is-which).
+    After a start from a CD (El Torito) that is the disk image on the CD: the BIOS
+    reads it from the CD-ROM drive through this channel.
+- **The ports are the kernel's.** A program in a DOS machine that looks for a
+  CD-ROM drive reads FFh from 1F0h-1F7h and 3F6h (170h-177h and 376h), as with no
+  drive there, and what it writes is dropped. INT 13h does not need them: the
+  kernel serves its disks from the cache.
+- **`ESDI_506.PDR`** is not offered such a channel ([ios.md](ios.md)).
+- **A CD that does not answer** must not cost the disk its request, nor get a command
+  meant for the disk. After 10 s the drive gets DEVICE RESET (08h), which ATA/ATAPI-4 has
+  for packet devices and which the other device does not see. If BSY and DRQ are
+  clear within 1 s the disk goes on as it was; else the whole channel is
+  reset as above. A read that ran in the background ([section 10](#10-waiting-for-the-disk-without-stopping-the-others))
+  is sent again there, up to three times in all; then the reads of the next second fail
+  without asking the drive. A caller that asked it itself would stop every program for another 10 s.
+- Someone who looks at the disk's requests also looks at the CD's: one of
+  the disk waits behind it.
+
+What SE does there, and how it was checked: [the test](../testing/win32.md#a-disk-and-a-cd-rom-drive-on-one-channel).
+
 ### Which BIOS disk is which
 
 The BIOS numbers its hard disks 80h, 81h, ... in an order of its own.
@@ -168,7 +199,8 @@ geometry (AH=08h) and passes a checksum of the sector to the kernel; the
 kernel reads sector 0 of each ATA disk and matches the checksums. Our
 choice: an ATA disk that matches no BIOS disk while a BIOS disk matches
 no ATA disk (a translating BIOS, a disk the BIOS hides) is not used, and
-its channel stays with the BIOS.
+its channel stays with the BIOS. So does every channel that a disk shares
+with a [CD-ROM drive](#a-cd-rom-drive-on-the-disks-channel).
 
 ## 3. The cache (`bcache.c`)
 

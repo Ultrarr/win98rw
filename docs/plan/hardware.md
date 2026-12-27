@@ -126,4 +126,5 @@ has been done.
 | C1X | ES1879 sound, NM2200 display, the battery program of its own Windows 98. |
 | Z505LE | [Transformation with SSE](../directx/d3d.md#transformation-and-lighting) on a Pentium III; Direct3D and OpenGL through the Rage Mobility driver; YMF744. |
 | C1VP, C1MW, Flybook | The P2 build on a Crusoe, then Direct3D and OpenGL on Rage Mobility and Radeon M6. |
+| any with a disk and a CD-ROM drive on one cable, a desktop PC too | [Both at once](../testing/win32.md#a-disk-and-a-cd-rom-drive-on-one-channel): the log has `ata: CD-ROM 0` and `ata0` on the same channel, copy a large folder from the CD and compare it, `CDSHARE` with a disc that has its `DATA.BIN`, an audio CD while files are copied, take the disc out during a copy. |
 | any with the port | A joystick, a USB stick, an audio CD in a real drive. |

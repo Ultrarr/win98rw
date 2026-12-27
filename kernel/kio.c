@@ -55,6 +55,13 @@ static u8 quick[3];                 /* a disk's / a CD's last four reads, the la
 #define Q_WRITE 2
 struct kio_run kio_missing;         /* what the probe found missing (n 0: nothing) */
 static struct kio_run failed;       /* the last read into a slot that failed (n 0: none) */
+/* A CD-ROM drive that gave a background read no answer at all (n times in
+ * a row) was reset. It is asked again, in the background too: a call that
+ * asks itself would hold everyone for another 10 s. After SILENT_TRIES the
+ * reads of the next SILENT_MS fail without asking (our choice). */
+static struct { u32 dev, n, at; } silent;
+#define SILENT_TRIES 3
+#define SILENT_MS 1000
 
 static u32 unit(u32 dev) { return dev >= KIO_CD ? 2048 : 512; }
 static u32 cap(u32 dev) { return dev >= KIO_CD ? 31 : KIO_SLOT_BYTES / 512; }   /* a CD command: 31 */
@@ -152,6 +159,14 @@ void kio_wake(void)
     sched_hint.alone = 0;           /* a thread waiting for it may run: KERNEL32 must not rest */
 }
 
+/* 1: a read of the CD-ROM drive fails without asking it */
+int kio_silent(u32 dev)
+{
+    if (silent.n >= SILENT_TRIES && silent.dev == dev && vtd_ms_seen() - silent.at > SILENT_MS)
+        silent.n = 0;
+    return silent.n >= SILENT_TRIES && silent.dev == dev;
+}
+
 /* ata.c: a background request ended (a read into a slot: result 0 ok) */
 void kio_ended(int read, int result, u32 began)
 {
@@ -160,6 +175,11 @@ void kio_ended(int read, int result, u32 began)
         struct slot *s = reading();
         if (s) {
             s->state = result ? S_FREE : S_READY;
+            if (s->dev >= KIO_CD) {
+                silent.n = result != -2 ? 0 : silent.dev == s->dev ? silent.n + 1 : 1;
+                silent.dev = s->dev;
+                silent.at = vtd_ms_seen();
+            }
             failed.dev = s->dev;
             failed.lba = s->lba;
             failed.n = result ? s->n : 0;
@@ -343,8 +363,11 @@ int kio_fetch(void)
         return 0;                   /* a USB disk: read as before */
     if (failed.n && failed.dev == kio_missing.dev && failed.lba == kio_missing.lba) {
         failed.n = 0;               /* once is enough: the call finds the error out itself, */
-        return 0;                   /* else it would be given up for this read for ever */
+        if (!silent.n || silent.n >= SILENT_TRIES || silent.dev != kio_missing.dev)
+            return 0;               /* else it would be given up for this read for ever */
     }
+    if (kio_silent(kio_missing.dev))
+        return 0;
     if (!reading()) {
         if (ata_idle() && start())
             return 0;               /* no interrupt on its channel: read as before */
