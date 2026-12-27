@@ -14,7 +14,7 @@ Keep the software paths and existing [optional modules](../BUILD.md#optional-dev
 as fallbacks. For a new chip, run its Windows 98 driver through the
 shared driver interfaces (DX-10). We can extend those interfaces and
 write [system drivers](../PLAN.md#decisions). The [first native 3D path](#dx-7-hardware-3d) works on an emulated
-Rage Pro. Broader driver coverage follows laptop validation.
+Rage Pro. [Ten cards and drivers](../cleanroom/d3dhal.md#cards-compared) were compared in 86Box (#835).
 
 | Stage | State | Left | Described in |
 |---|---|---|---|
@@ -26,7 +26,7 @@ Rage Pro. Broader driver coverage follows laptop validation.
 | DX-5 Existing 2D acceleration | Cirrus Logic, C&T HiQV, NeoMagic, ATI Mach64 and Radeon (#87, #102, #119–#122) | retain as fallback and compare with installed drivers on matching hardware | [hal.md](hal.md) |
 | DX-6 Direct3D 3–7 | done on the software rasterizer (RGB, MMX and Ramp devices) | MMX in more pixel loops | [d3d.md](d3d.md) |
 | DX-7 Hardware 3D | partial: ATI drivers with execute buffers and with DrawPrimitives2, equal to Windows 98 SE on a Rage Pro in 86Box | extend callback coverage after laptop validation | [DX-7](#dx-7-hardware-3d) |
-| DX-8 Direct3D 8 and 9 | done on the software rasterizer, with vertex shaders 1.1 and 2.0 | pixel shaders, cube and volume textures, an SSE path for shaders, hardware vertex processing (with DX-7), DX8 games on the laptops | [d3d8.md](d3d8.md) |
+| DX-8 Direct3D 8 and 9 | done on the software rasterizer, with vertex shaders 1.1 and 2.0, also with SSE (#861) | pixel shaders, cube and volume textures, hardware vertex processing (with DX-7), DX8 games on the laptops | [d3d8.md](d3d8.md) |
 | DX-9 the rest | Video for Windows, ACM, MCI AVI, DirectShow, MPEG-1, DirectMusic (first part) and retained mode done | DirectMusic bands, styles and wave tracks; MPEG audio layers I and III; what Egor's games need | [video.md](video.md), [dmusic.md](dmusic.md), [d3drm.md](d3drm.md) |
 | DX-10 native Windows 98 drivers | Cirrus, S3 and ATI have working paths on specific profiles. Native and WDM sound have separate checks | [Display tasks C–E](../plan/display.md) and [sound tasks F](../plan/directx.md#f-sound) | [Display checks](#display-driver-checks-in-86box) |
 

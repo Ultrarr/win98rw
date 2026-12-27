@@ -103,3 +103,24 @@ not yet tried on a laptop) or [by cable](../SERIAL.md). Nothing else writes
 to physical media or runs on a laptop unless Egor asks for it.
 Start with the main tier and record [manual results](../TESTING.md)
 per device. Extend [hardware 3D](directx.md#k-hardware-3d) to the laptops after validation.
+
+### Checks waiting for a laptop
+
+Collected while no laptop is at hand (27 December 2026 to 3 January 2027).
+On each machine take the numbers of its own Windows first, keep its
+original disk, and send `C:\W98RW.LOG` with every result. None of these
+has been done.
+
+| Where | Check |
+|---|---|
+| all, first | W98BENCH and W98BNCHX on the laptop's own Windows, then on win98rw from a CF card of 256 MB or more. No hibernation from that card: it writes over the end of the disk. |
+| all | Boot, desktop, two DOS windows, one Windows game, shutdown; the [PC speaker](../testing/sound.md#pc-speaker), [input latency](../testing/input.md), the disk under load. |
+| all | [Battery, standby, lid and the sleep key](../cleanroom/apm.md#7-on-real-hardware). |
+| 20CT | Text and windows through the GD7548. If they are garbled, `SET W98RW_ACCEL=0` and send the log. X-COM against Windows 95. |
+| 20CT, 70CT | A [memory card in the PCMCIA socket](../testing/pccard.md#on-a-laptop): put in, copy, take out. |
+| 20CT, 70CT | The [log by cable](../SERIAL.md); COM1 of the 20CT may be set to infrared in its setup. |
+| 70CT | Sound of the YMF711, display on the F65550, with our drivers and with those of its own Windows 98. |
+| C1X | ES1879 sound, NM2200 display, the battery program of its own Windows 98. |
+| Z505LE | [Transformation with SSE](../directx/d3d.md#transformation-and-lighting) on a Pentium III; Direct3D and OpenGL through the Rage Mobility driver; YMF744. |
+| C1VP, C1MW, Flybook | The P2 build on a Crusoe, then Direct3D and OpenGL on Rage Mobility and Radeon M6. |
+| any with the port | A joystick, a USB stick, an audio CD in a real drive. |
