@@ -8,6 +8,7 @@
  * FPU between the first MMX instruction and _mm_empty.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
+#ifdef __i686__         /* only the Pentium II build has it */
 #pragma GCC optimize("O2")
 #pragma GCC target("mmx,sse,fpmath=sse")
 #include "geom.h"
@@ -475,3 +476,4 @@ ENTRY void fog_sse(const BYTE *p, DWORD step, DWORD n, struct tlv *t, const floa
     _mm_empty();
     sse_back(was);
 }
+#endif

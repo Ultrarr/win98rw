@@ -88,7 +88,7 @@ struct vs_loops {
     DWORD (*enter)(void);       /* around all of this, or NULL */
     void (*leave)(DWORD);
 };
-extern const struct vs_loops vs_x87, vs_sse, *vs_loops;       /* vs_loops: the processor's (main.c) */
+extern const struct vs_loops vs_x87, vs_sse, *vs_loops;       /* vs_loops: the processor's (main.c); vs_sse: the Pentium II build */
 
 /* what a shader is made of when it runs (vscomp.c) */
 struct vs_step {

@@ -43,7 +43,8 @@ Rage Pro. Broader driver coverage follows laptop validation.
    image on the same QEMU profile (the "Against Windows 98" sections) and,
    for real speed, on the laptops.
 3. **CPU paths:** 486 (integer only for blits and mixing), Pentium (x87),
-   MMX (Pentium MMX, Crusoe), SSE (Pentium III, Pentium M). **No run-time
+   MMX (Pentium MMX, Crusoe), SSE (Pentium III, Pentium M; only in the
+   Pentium II build). **No run-time
    code generation**: the Crusoe's code morphing retranslates
    self-modifying code at a high cost, so the rasterizer and the shaders
    use precompiled specialised functions and an interpreter, not a JIT

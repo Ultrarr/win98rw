@@ -18,7 +18,7 @@ comma := ,
 #   CPU=pmmx  Pentium MMX (and AMD K6): Pentium scheduling, MMX guaranteed.
 #             Output in build/pmmx/.
 #   CPU=p2    Pentium II/III and Transmeta Crusoe: i686 with CMOV, FCMOV and
-#             FCOMI, MMX, no SSE. Output in build/p2/.
+#             FCOMI, MMX; SSE only after a check at run time. Output in build/p2/.
 # `make cpus` builds the images of all three.
 # W32PROBE.EXE (the benchmark probe) and the test programs stay i486
 # programs in every build, so that what measures and what checks the

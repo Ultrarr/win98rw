@@ -224,10 +224,13 @@ See [memory results](BENCH.md#optional-device-modules) and
   without the two variants left out above. Its value is the guarantee of MMX
   for hand-written code (blitters, mixer, rasterizer spans), which then
   need no fallback.
-- None of the builds requires SSE. DirectDraw
-  checks CPUID at runtime. With both MMX and SSE it uses `copy_sse` and
-  `fill_sse` for video memory (`prefetchnta`, `movntq`, `sfence`).
-  `W98RW_DDCPU=mmx` turns that path off.
+- None of the builds requires SSE, and only the Pentium II build contains it:
+  the Pentium II and the Crusoe have none, so CPUID decides at run time.
+  On a Pentium III or later DirectDraw uses `copy_sse` and `fill_sse` for
+  video memory (`prefetchnta`, `movntq`, `sfence`; `W98RW_DDCPU=mmx` turns
+  them off), and Direct3D transforms, lights and runs vertex shaders for four
+  vertices at a time (`W98RW_D3DCPU=pentium` turns that off). The other two
+  builds run on such a processor without SSE.
 
 ## The loader's check
 

@@ -75,7 +75,7 @@ sprites:
   `SET W98RW_VBEBANK=1` likewise forces the 64 KiB bank window of old
   VBE 1.2 cards on any card ([DOS windows there](gd5429.md#dos-windows)).
 - On the Pentium III and Pentium M laptops (VAIO Z505LE, Libretto U100,
-  tc1100): `W32RUN DXTEST` prints `SSE blitters` in its first lines and
+  tc1100), with the Pentium II build: `W32RUN DXTEST` prints `SSE blitters` in its first lines and
   speed lines at the end. Run it once more after `SET W98RW_DDCPU=mmx`
   and send both sets of speed lines: the SSE loops (non-temporal stores,
   `maskmovq` for sprites) should be at least as fast as the MMX ones.

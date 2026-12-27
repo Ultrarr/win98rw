@@ -90,9 +90,9 @@ The numeric ranges are the limits enforced by the Control Panel.
 | `IOS` | `ON`, `OFF` | kernel | Windows 98 IOS port drivers at start ([cleanroom/ios.md](cleanroom/ios.md)) |
 | `SWAPFILE` | path, `C:\pagefile.swap` | kernel | where the swap file is (a FAT drive of the kernel's IDE disks) |
 | `NOPNPBIOS` | `0`, `1` | DRVINST, CONTROL | finding drivers looks at PCI devices only |
-| `DDCPU` | `auto`, `486`, `pentium`, `mmx` | DDRAW | blitter choice (`mmx`: no SSE) ([directx/ddraw.md](directx/ddraw.md)) |
+| `DDCPU` | `auto`, `486`, `pentium`, `mmx` | DDRAW | blitter choice (`mmx`: no SSE, which only the Pentium II build has) ([directx/ddraw.md](directx/ddraw.md)) |
 | `DSCPU` | `auto`, `486`, `pentium` | DSOUND | the mixer's integer kernels on a CPU with MMX ([directx/dsound.md](directx/dsound.md)) |
-| `D3DCPU` | `auto`, `486`, `pentium`, `mmx` | D3DIM, D3D8, D3D9 | Direct3D's code for an older processor (`mmx`: no SSE) |
+| `D3DCPU` | `auto`, `486`, `pentium` | D3DIM, D3D8, D3D9 | Direct3D's code for an older processor (either: no SSE) |
 | `D3DSPAN` | `auto`, `generic` | D3DIM | no specialised pixel loops |
 | `DDOVERLAY` | `auto`, `soft` | DDRAW | overlays drawn by the CPU when the chip has none (tests) |
 | `USBCON` | `ON`, `OFF` | kernel | the kernel log on a USB serial adapter |
