@@ -209,6 +209,42 @@ static void edits(HWND parent, DWORD style, int cx, int cy)
     DestroyWindow(whole_text);
 }
 
+/* new text, EM_SCROLLCARET and the scroll messages are drawn at once, also
+ * while the program takes no messages (Unreal's log window) */
+static int ink(HWND ed, int top, int cy)
+{
+    HDC dc = GetDC(ed);
+    int n = 0;
+    for (int y = top; y < top + cy; y++)
+        for (int x = 0; x < 30; x++)
+            n += GetPixel(dc, x, y) == 0;
+    ReleaseDC(ed, dc);
+    return n;
+}
+
+static void at_once(HWND parent, int cy)
+{
+    HWND ed = CreateWindowExA(0, "EDIT", "", WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL, 0, 0, 120, 4 * cy,
+                              parent, NULL, GetModuleHandleA(NULL), NULL);
+    SendMessageA(ed, WM_SETFONT, (WPARAM)GetStockObject(ANSI_FIXED_FONT), 0);
+    UpdateWindow(ed);
+    int ok = 1;
+    for (int i = 0; i < 7; i++) {
+        const int n = GetWindowTextLengthA(ed);
+        SendMessageA(ed, EM_SETSEL, (WPARAM)n, n);
+        SendMessageA(ed, EM_REPLACESEL, 0, (LPARAM)"MMM\r\n");
+        SendMessageA(ed, EM_SCROLLCARET, 0, 0);
+        ok &= !GetUpdateRect(ed, NULL, FALSE) && ink(ed, (i < 3 ? i : 2) * cy, cy);
+    }
+    SendMessageA(ed, EM_LINESCROLL, 0, -2);
+    ok &= !GetUpdateRect(ed, NULL, FALSE) && ink(ed, 3 * cy, cy);
+    SendMessageA(ed, WM_VSCROLL, SB_PAGEDOWN, 0);
+    ok &= !GetUpdateRect(ed, NULL, FALSE) && !ink(ed, 3 * cy, cy);
+    DestroyWindow(ed);
+    if (!ok)
+        fail(301, "an edit control drawn at once");
+}
+
 void test_edits(HWND parent)
 {
     SIZE sz;
@@ -218,6 +254,7 @@ void test_edits(HWND parent)
     SelectObject(dc, of);
     ReleaseDC(parent, dc);
     blanks(parent, sz.cx * 12 + sz.cx * 2 / 3, sz.cy * 4 + sz.cy / 2);
+    at_once(parent, sz.cy);
     seed = 98;
     edits(parent, 0, sz.cx * 12 + sz.cx * 2 / 3, sz.cy * 4 + sz.cy / 2);
     edits(parent, 0, sz.cx * 30 + sz.cx * 2 / 3, sz.cy * 4 + sz.cy / 2);

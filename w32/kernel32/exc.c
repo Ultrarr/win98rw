@@ -363,8 +363,8 @@ static DWORD fpu_code(u16 sw, u16 cw)
 /* the host's entry: [ESP] 0, [ESP+4] the block */
 /* k32_probe_copy(dst, src, n): memcpy that reports a fault instead of
  * taking it: 0 copied, 1 a page of either side could not be touched. For
- * ReadProcessMemory and the IsBad*Ptr calls, which programs use to test
- * addresses (Windows Installer reads its own memory that way). A fault at
+ * ReadProcessMemory and IsBadStringPtr (programs test addresses with
+ * them; Windows Installer reads its own memory that way). A fault at
  * probe_copy_at goes on at probe_copy_fault, with the stack as it was. */
 int k32_probe_copy(void *dst, const void *src, u32 n);
 void probe_copy_at(void), probe_copy_fault(void);
@@ -388,6 +388,52 @@ __asm__(".text\n"
         "popl %edi\n\t"
         "popl %esi\n\t"
         "ret\n");
+
+/* IsBadReadPtr and IsBadWritePtr touch one byte of each page of the
+ * range; a fault at probe_read_at and the like goes on at
+ * probe_range_fault and answers TRUE. ATI's OpenGL driver asks for every
+ * vertex, so there is no more here than it takes. The write puts back
+ * the byte that is there. */
+void probe_read_at(void), probe_read_atn(void), probe_write_at(void), probe_write_atn(void), probe_range_fault(void);
+#define BAD_PTR(name, touch, at)                          \
+    EXPORT __attribute__((naked)) BOOL WINAPI name        \
+    {                                                     \
+        __asm__("movl 8(%esp), %ecx\n\t"                  \
+                "movl 4(%esp), %eax\n\t"                  \
+                "testl %ecx, %ecx\n\t"                    \
+                "jz 3f\n\t"                               \
+                "testl %eax, %eax\n\t"                    \
+                "jz _probe_range_fault\n\t"               \
+                "leal -1(%eax,%ecx), %edx\n\t"            \
+                "cmpl %eax, %edx\n\t"                     \
+                "jb _probe_range_fault\n\t"               \
+                ".globl " at ", " at "n\n"                \
+                at ":\n\t"                                \
+                touch "\n\t"                              \
+                "movl %eax, %ecx\n\t"                     \
+                "xorl %edx, %ecx\n\t"                     \
+                "cmpl $0xFFF, %ecx\n\t"                   \
+                "jbe 3f\n"                                \
+                "1:\n\t" /* the next page's first byte */ \
+                "orl $0xFFF, %eax\n\t"                    \
+                "incl %eax\n"                             \
+                at "n:\n\t"                               \
+                touch "\n\t"                              \
+                "movl %eax, %ecx\n\t"                     \
+                "xorl %edx, %ecx\n\t"                     \
+                "cmpl $0xFFF, %ecx\n\t"                   \
+                "ja 1b\n"                                 \
+                "3:\n\t"                                  \
+                "xorl %eax, %eax\n\t"                     \
+                "ret $8");                                \
+    }
+BAD_PTR(IsBadReadPtr(const VOID *p, UINT_PTR n), "cmpb $0, (%eax)", "_probe_read_at")
+BAD_PTR(IsBadWritePtr(LPVOID p, UINT_PTR n), "orb $0, (%eax)", "_probe_write_at")
+__asm__(".text\n"
+        ".globl _probe_range_fault\n"
+        "_probe_range_fault:\n\t"
+        "movl $1, %eax\n\t"
+        "ret $8\n");
 
 /* k32_probe_strlen(s, wide): the length of a string in characters, -1
  * if it runs into memory that cannot be read (the lstr calls answer such
@@ -420,9 +466,15 @@ __asm__(".text\n"
         "popl %edi\n\t"
         "ret\n");
 
+static int probing_range(u32 eip)
+{
+    return eip == (u32)probe_read_at || eip == (u32)probe_read_atn || eip == (u32)probe_write_at ||
+           eip == (u32)probe_write_atn;
+}
+
 static int probing(u32 eip)
 {
-    return eip == (u32)probe_copy_at || eip == (u32)probe_scan_at || eip == (u32)probe_scan_atw;
+    return eip == (u32)probe_copy_at || eip == (u32)probe_scan_at || eip == (u32)probe_scan_atw || probing_range(eip);
 }
 
 static void __attribute__((noreturn, used, cdecl)) exc_entry(struct exc_block *b);
@@ -531,6 +583,10 @@ static void __attribute__((noreturn, used, cdecl)) exc_entry(struct exc_block *b
     }
     if ((ctx.Eip == (u32)probe_scan_at || ctx.Eip == (u32)probe_scan_atw) && bad) {
         ctx.Eip = (u32)probe_scan_fault;
+        resume(&ctx);
+    }
+    if (probing_range(ctx.Eip) && bad) {
+        ctx.Eip = (u32)probe_range_fault;
         resume(&ctx);
     }
     dbg("k32: exception %x at %x\n", rec.ExceptionCode, ctx.Eip);

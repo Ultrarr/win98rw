@@ -605,6 +605,14 @@ static void test_depths(HWND w, int testmode)
     dm.dmPelsHeight = 45;
     if (ChangeDisplaySettingsA(&dm, CDS_TEST) != DISP_CHANGE_BADMODE)
         fail(98, "ChangeDisplaySettingsA of a mode the card lacks");
+    /* 3dfx's GLIDE sends an empty one while Half-Life has its own mode */
+    static DEVMODEA none;
+    HDC now = GetDC(NULL);
+    const int bpp = GetDeviceCaps(now, BITSPIXEL);
+    if (ChangeDisplaySettingsA(&none, 0) != DISP_CHANGE_BADMODE || GetDeviceCaps(now, BITSPIXEL) != bpp ||
+        GetSystemMetrics(SM_CXSCREEN) != sw)
+        fail(98, "ChangeDisplaySettingsA of an empty DEVMODE");
+    ReleaseDC(NULL, now);
     got_dispchange = 0;
     if (ChangeDisplaySettingsA(NULL, 0) != DISP_CHANGE_SUCCESSFUL)
         fail(99, "ChangeDisplaySettingsA(NULL) back to the registry's mode");
@@ -747,13 +755,16 @@ static void test_show_erase(HINSTANCE inst)
 
 /* SysAnimate32 with a run-length encoded clip: frames after the first
  * are decoded as RLE (delta frames over the picture before), and
- * ACS_TRANSPARENT shows the parent's WM_CTLCOLORSTATIC brush where the
- * frame has the colour of the clip's first pixel (Half-Life's menu logo) */
+ * ACS_TRANSPARENT shows the background colour the parent sets, not its
+ * brush, where the frame has the colour of the clip's first pixel, unless
+ * the clip does not say how many colours it has (Half-Life's menu logo) */
 static HBRUSH an_red;
 static LRESULT CALLBACK an_parent(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
-    if (m == WM_CTLCOLORSTATIC)
+    if (m == WM_CTLCOLORSTATIC) {
+        SetBkColor((HDC)wp, RGB(255, 0, 255));
         return (LRESULT)an_red;
+    }
     return DefWindowProcA(h, m, wp, lp);
 }
 
@@ -767,21 +778,23 @@ static int avi_chunk(BYTE *p, const char *id, const void *d, DWORD n)
 }
 
 /* a 4x2 clip of three frames, 100 ms each, in the temporary folder */
-static int anim_file(char *path)
+static int anim_file(char *path, int counted)
 {
     /* 4x2, bottom up: 0 = black, 1 = blue, 2 = green. Frame 0 all blue,
      * frame 1 one green pixel at (1, bottom), frame 2 two at the top left */
     static const BYTE f0[] = { 4, 1, 0, 0, 4, 1, 0, 1 }, f1[] = { 0, 2, 1, 0, 1, 2, 0, 1 }, f2[] = { 0, 0, 2, 2, 0, 1 };
-    struct { BITMAPINFOHEADER h; RGBQUAD c[3]; } fmt = { { sizeof(BITMAPINFOHEADER), 4, 2, 1, 8, BI_RLE8, 0, 0, 0, 3, 0 },
+    struct { BITMAPINFOHEADER h; RGBQUAD c[256]; } fmt = { { sizeof(BITMAPINFOHEADER), 4, 2, 1, 8, BI_RLE8, 0, 0, 0, 3, 0 },
                                                        { { 0, 0, 0, 0 }, { 255, 0, 0, 0 }, { 0, 255, 0, 0 } } };
-    BYTE avih[56] = { 0 }, file[512], movi[128], hdrl[256];
+    static BYTE avih[56], file[2048], movi[128], hdrl[1400], strl[1200];
+    const DWORD colours = sizeof fmt.h + (counted ? 3 : 256) * 4;
+    if (!counted)
+        fmt.h.biClrUsed = 0;
     put32(avih, 100000);
     int n = 0, m = 0;
     memcpy(hdrl, "hdrl", 4);
     n = 4 + avi_chunk(hdrl + 4, "avih", avih, sizeof avih);
-    BYTE strl[128];
     memcpy(strl, "strl", 4);
-    int sn = 4 + avi_chunk(strl + 4, "strf", &fmt, sizeof fmt);
+    int sn = 4 + avi_chunk(strl + 4, "strf", &fmt, colours);
     n += avi_chunk(hdrl + n, "LIST", strl, (DWORD)sn);
     memcpy(movi, "movi", 4);
     m = 4 + avi_chunk(movi + 4, "00db", f0, sizeof f0);
@@ -806,7 +819,7 @@ static int anim_file(char *path)
 static void test_animate(HINSTANCE inst)
 {
     char path[MAX_PATH];
-    int ok = anim_file(path);
+    int ok = anim_file(path, 1);
     HMODULE cc = LoadLibraryA("COMCTL32.DLL");
     void (WINAPI *init)(void) = cc ? (void (WINAPI *)(void))(void *)GetProcAddress(cc, "InitCommonControls") : NULL;
     if (init)
@@ -815,7 +828,8 @@ static void test_animate(HINSTANCE inst)
     WNDCLASSA wc = { 0, an_parent, 0, 0, inst, NULL, NULL, NULL, NULL, "GTANPAR" };
     RegisterClassA(&wc);
     HWND p = CreateWindowExA(WS_EX_TOPMOST, "GTANPAR", "", WS_POPUP | WS_VISIBLE, 0, 0, 40, 20, NULL, NULL, inst, NULL);
-    for (int tr = 0; ok && tr < 2; tr++) {
+    for (int tr = 0; ok && tr < 3; tr++) {   /* 2: transparent, no number of colours */
+        ok = anim_file(path, tr < 2);
         HWND a = CreateWindowExA(0, ANIMATE_CLASSA, "", WS_CHILD | WS_VISIBLE | (tr ? ACS_TRANSPARENT : 0), 0, 0, 4, 2, p, NULL, inst, NULL);
         ok &= a && SendMessageA(a, ACM_OPENA, 0, (LPARAM)path) && SendMessageA(a, ACM_PLAY, 1, MAKELONG(2, 2));
         SendMessageA(a, ACM_STOP, 0, 0);
@@ -824,7 +838,7 @@ static void test_animate(HINSTANCE inst)
         HDC dc = GetDC(a);
         COLORREF top0 = GetPixel(dc, 0, 0), top2 = GetPixel(dc, 2, 0), bot0 = GetPixel(dc, 0, 1), bot1 = GetPixel(dc, 1, 1);
         ReleaseDC(a, dc);
-        COLORREF blue = tr ? RGB(255, 0, 0) : RGB(0, 0, 255);
+        COLORREF blue = tr == 1 ? RGB(255, 0, 255) : RGB(0, 0, 255);
         ok &= top0 == RGB(0, 255, 0) && bot1 == RGB(0, 255, 0) && top2 == blue && bot0 == blue;
         DestroyWindow(a);
     }
@@ -844,7 +858,7 @@ static void test_animate(HINSTANCE inst)
 static void test_animate_thread(HINSTANCE inst)
 {
     char path[MAX_PATH];
-    int ok = anim_file(path);
+    int ok = anim_file(path, 1);
     an_red = CreateSolidBrush(RGB(255, 0, 0));
     WNDCLASSA wc = { 0, an_parent, 0, 0, inst, NULL, NULL, NULL, NULL, "GTANTHR" };
     RegisterClassA(&wc);
