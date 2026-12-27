@@ -402,6 +402,9 @@ struct vm {
     u16 wx_ret_cs, wx_ret_ip;   /* an INT 21h that reached DOS's handler returns here */
     u16 wx_len;                 /* bytes in wx_text */
     char wx_text[400];          /* program, arguments, folder, each ended by a zero */
+    /* a Win32 process runs its program (dosstd.c) */
+    struct dstd *std;           /* the standard handles and the exit code, or NULL */
+    u8 std_wait;                /* it waits for that process */
     /* INT 2Fh AX=1681h/1682h: a critical section (no switch to other VMs) */
     u8 crit;                    /* nesting count */
     u32 crit_at;                /* when it began (vtd_ms) */
@@ -434,6 +437,15 @@ int winx_int21(struct regs *r);           /* V86 INT 21h instruction */
 int winx_int21_entry(struct regs *r);     /* at DOS's handler, the IRET frame on the stack */
 u32 winx_api(struct vm *t, u32 fn, struct regs *r, uptr es_base, uptr ds_base, int pm);
 void winx_reset(struct vm *v);
+void winx_by_stub(struct regs *r);          /* at DOS's handler: the call is made again at an INT 21h instruction */
+/* dosstd.c: a DOS program's standard handles that are a Win32 process's */
+int dstd_int21(struct regs *r);             /* V86 INT 21h instruction */
+void dstd_int21_entry(struct regs *r);      /* at DOS's handler, the IRET frame on the stack */
+int dstd_redir(struct regs *r, u8 fn, u32 esdi, u32 dta, int *k);
+u32 dstd_api(u32 fn, struct regs *r);       /* INT 2Fh AX=D919h-D91Bh */
+void dstd_vm_gone(struct vm *v);
+void dstd_vendor_call(struct regs *r);      /* vendor API 490h-493h */
+void vm_text_start(struct vm *v, const u16 *cells, u32 cx, u32 cy);
 /* vmclip.c: the clipboard of DOS programs (INT 2Fh AX=17xxh) */
 int vmclip_call(struct regs *r, uptr es, u32 bx);
 void vmclip_vm_gone(struct vm *v);
@@ -591,7 +603,8 @@ struct sched_hint {
     volatile u32 cold;                      /* W98RW_COLD_BIT of the messages whose pages are known (cold.c), 0 while none had to go */
     volatile u32 removable;                 /* a file on a removable disk was written to: its close writes it out (kfs.c) */
     struct w98rw_clock clock;               /* the clock as vtd.c last read it: KERNEL32 goes on from there itself */
-    u8 rest[4096 - 28 - 64 - 28 - sizeof(struct w98rw_bankwin) - sizeof(struct w98rw_clock)];  /* the page holds nothing else */
+    volatile u32 dosstd;                    /* what DOS programs want of the processes that run them (dosstd.c) */
+    u8 rest[4092 - 28 - 64 - 28 - sizeof(struct w98rw_bankwin) - sizeof(struct w98rw_clock)];  /* the page holds nothing else */
 };
 #define HINT_LENT 1u                        /* the disk cache has borrowed memory (bcache.c) */
 #define HINT_SHORT 2u                       /* the swap file will soon be needed and is not made, or grow (swap.c) */

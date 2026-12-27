@@ -40,6 +40,7 @@ COMPONENTS = {
     "STKPROBE": ("KERNEL32", "tools/stkprobe/stkprobe.c", "exit"),
     "GDIEND": ("GDI32 / USER32", "tests/gdiend.c", "exit"),
     "STRTPROB": ("KERNEL32 / USER32", "tools/startprob/startprob.c", "start"),
+    "CONDOS": ("KERNEL32 / DOS windows", "tests/condos.c", "start"),
     "CONTEST": ("KERNEL32", "tests/contest.c", "kernel32"),
     "W16TEST": ("Win16", "tests/w16test.c", "w16"),
     "W32TEST": ("KERNEL32", "tests/w32test.c", "kernel32"),

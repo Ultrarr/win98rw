@@ -13,9 +13,8 @@
  *   - before that a DOS window whose program never ends (DOSHANG.COM) is
  *     ended from outside: a DOS machine it left would keep the handover off;
  *   - a DOS program without DPMI (XMSTEST.COM) runs without a handover,
- *     and with W98RW_DOSRUN=OFF or unset (the default) DPMITEST is refused
- *     DPMI in VM 1 (DRUNTEST is a console program: a GUI program's DOS
- *     program would run in a DOS window, see GUITEST).
+ *     and with W98RW_DOSRUN=OFF or unset (the default) DPMITEST runs next
+ *     to the desktop, in a DOS machine with DPMI of its own.
  * The switch times are reported. "DRUNTEST /T" writes to the debug
  * console; the exit code is the failed check, 0 = pass. "DRUNTEST /M"
  * only measures the three handovers of the desktop as it is (no memory of
@@ -215,10 +214,12 @@ void __stdcall start(void)
     handover("RAM", 0);
 
     SetEnvironmentVariableA("W98RW_DOSRUN", "OFF");
-    CHECK(run("DPMITEST.COM", in) != 0, "DPMITEST got DPMI with W98RW_DOSRUN=OFF");
+    code = run("DPMITEST.COM /T /D", in);
+    CHECK(code == 0, "DPMITEST failed with %lu with W98RW_DOSRUN=OFF", code);
     CHECK(in[6] == count0 + 3, "a handover with W98RW_DOSRUN=OFF");
     SetEnvironmentVariableA("W98RW_DOSRUN", NULL);  /* the default: off as well */
-    CHECK(run("DPMITEST.COM", in) != 0, "DPMITEST got DPMI with W98RW_DOSRUN unset");
+    code = run("DPMITEST.COM /T /D", in);
+    CHECK(code == 0, "DPMITEST failed with %lu with W98RW_DOSRUN unset", code);
     CHECK(in[6] == count0 + 3, "a handover with W98RW_DOSRUN unset (the default is off)");
 
     DestroyWindow(w);

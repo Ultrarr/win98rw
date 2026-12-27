@@ -199,7 +199,8 @@ EXPORT BOOL WINAPI W98RW_DosVmRequestFullScreen(DWORD vm)
 #define VM_IDS 16                   /* the kernel's ids are below (MAX_VMS) */
 static u32 vm_owner[VM_IDS];        /* the id of the process that created the VM, 0 none */
 
-EXPORT DWORD WINAPI W98RW_DosVmCreate(LPCSTR program, LPCSTR args)
+/* hosted: W98RW_DosVmRun's */
+static DWORD vm_create(LPCSTR program, LPCSTR args, int hosted)
 {
     char path[128];
     cwd_sync();                     /* the new machine starts in the caller's directory */
@@ -220,7 +221,7 @@ EXPORT DWORD WINAPI W98RW_DosVmCreate(LPCSTR program, LPCSTR args)
      * programs look the Windows folder up there), the system's variables
      * when a program started it (dos_window in start.c); one that does not
      * fit: W32RUN's */
-    enum { ENVMAX = 0x1000, HDR = 0x210 };
+    enum { ENVMAX = 0x1000, HDR = 0x270 };
     u32 envn = 0;
     char *es = GetEnvironmentStringsA();
     if (es) {
@@ -243,11 +244,12 @@ EXPORT DWORD WINAPI W98RW_DosVmCreate(LPCSTR program, LPCSTR args)
     if (es)
         FreeEnvironmentStringsA(es);
     memcpy(b, dosvm_stub, sizeof dosvm_stub);
-    enum { PATH = 0xE0, TAIL = 0x160, FCB = 0x1E0, PB = 0x1F0, KEEPW = 0x200, ENVP = 0x202,
-           SIZE = 0x204, MOVED = 0x100 };
+    enum { PATH = 0x140, TAIL = 0x1C0, FCB = 0x240, PB = 0x250, KEEPW = 0x260, ENVP = 0x262,
+           SIZE = 0x264, HOSTED = 0x266, MOVED = 0x100 };
     *(u16 *)(b + KEEPW) = (u16)((MOVED + blk) / 16 + 0x20);   /* and a 512-byte stack */
     *(u16 *)(b + ENVP) = envn ? (MOVED + HDR) / 16 : 0;
     *(u16 *)(b + SIZE) = (u16)blk;
+    *(u16 *)(b + HOSTED) = (u16)hosted;
     _Static_assert(sizeof dosvm_stub <= PATH, "dosvm.asm runs into its data");
     u16 o_tail = MOVED + TAIL, o_fcb = MOVED + FCB;
     /* the environment the stub gives back to W32RUN's PSP (the stub's
@@ -284,6 +286,31 @@ EXPORT DWORD WINAPI W98RW_DosVmCreate(LPCSTR program, LPCSTR args)
     if (vm < VM_IDS)
         vm_owner[vm] = cur->pid;
     return vm;
+}
+
+EXPORT DWORD WINAPI W98RW_DosVmCreate(LPCSTR program, LPCSTR args) { return vm_create(program, args, 0); }
+
+/* The same for the process that a program started to run a DOS program
+ * (dos_window in start.c): the program waits until W98RW_DosVmServe is
+ * called for the VM, and has this process's standard handles. While other
+ * DOS machines leave no room for one more, it waits for one to end. */
+#define ROOM_MS 15000                   /* our choice: so long */
+EXPORT DWORD WINAPI W98RW_DosVmRun(LPCSTR program, LPCSTR args)
+{
+    u32 vm, t0 = GetTickCount();
+    while (!(vm = vm_create(program, args, 1))) {
+        u32 n = 0;
+        if (d9(0xD903, 0, 0, 0, 0, NULL, NULL, &n, NULL) || (n & 0xFFFF) < 2 || GetTickCount() - t0 > ROOM_MS)
+            return 0;
+        Sleep(50);
+    }
+    return vm;
+}
+
+void dosvm_disown(u32 vm)
+{
+    if (vm < VM_IDS)
+        vm_owner[vm] = 0;
 }
 
 /* Process p ends (NULL: all do): the DOS VMs it created have no window any

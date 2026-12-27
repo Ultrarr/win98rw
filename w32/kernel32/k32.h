@@ -234,6 +234,8 @@ struct proc {
     DWORD si_left;              /* STARTF_* its windows have not used yet (W98RW_StartUse) */
     u8 con_title;               /* lpTitle names the console, if it is a console program */
     u8 console;                 /* its EXE is a console program */
+    u8 con_hide;                /* the console it is in was started hidden (start.c) */
+    u8 dos_con;                 /* DOSPRMPT for a console program's DOS program: DOSCON_* */
     u8 service;                 /* RegisterServiceProcess */
     u32 version;                /* the Windows its EXE is made for, major.minor (GetProcessVersion) */
     char cmdline[300];
@@ -263,6 +265,9 @@ struct proc {
     u8 dbg_started;             /* its debugger has had CREATE_PROCESS_DEBUG_EVENT */
     u32 kstack[256];            /* first steps of a new process */
 };
+#define DOSCON_CHILD 1              /* a console program started it: it has its standard handles */
+#define DOSCON_SHARED 2             /* ... and its console */
+#define DOSCON_HIDE 4               /* no window */
 extern struct dyntab proc_tab;
 #define procs ((struct proc *)proc_tab.base)
 extern struct proc *cwd_owner;      /* whose current directory DOS has now */
@@ -468,6 +473,7 @@ void nls_open_code(void);                   /* nls.c: the code the timer may int
 struct proc *proc_spawn(const char *path, const char *cmdline, const char *env, const STARTUPINFOA *si, BOOL inherit);
 u32 env_size(const char *env);          /* bytes of an environment block with its last 0 */
 u32 env_copy(char *dst, const char *env);       /* the same, copied */
+extern int spawn_std_dup;           /* the child gets handles of its own for all of them, files too */
 extern HANDLE spawn_std[3];         /* proc_spawn's std handles when spawn_std_set */
 extern int spawn_std_set;
 void proc_exit(u32 code) __attribute__((noreturn));
@@ -481,6 +487,8 @@ u64 k32_counts(void);               /* PIT counts since boot */
 void k32_yield(void);
 u32 k32_wait(u32 ms, int how);      /* until woken (0), ms passed or input (1) */
 #define WAIT_ABOUT W98RW_WAIT_ABOUT /* how: a time to look again, not one to keep */
+u32 k32_dosstd(void);
+void k32_wait_dosstd(u32 seen);     /* until a DOS program wants something (dosstd.c) */
 void k32_wake(u32 tid);             /* a thread in k32_wait goes on (0: all) */
 void k32_signal(u32 tid);           /* the same, and before the end of this thread's quantum if it may */
 void thread_signal(const struct thread *t);     /* the same with the thread at hand */
@@ -581,6 +589,7 @@ int wdm_ioctl_async(HANDLE h, DWORD code, LPVOID in, DWORD nin, LPVOID out, DWOR
                     LPOVERLAPPED o);
 int wdm_ioctl(HANDLE h, DWORD code, LPVOID in, DWORD nin, LPVOID out, DWORD nout, LPDWORD got);   /* -1: not a WDM device */
 int vxd_ioctl(HANDLE h, DWORD code, LPVOID in, DWORD nin, LPVOID out, DWORD nout, LPDWORD got, LPOVERLAPPED o);   /* -1: not a VxD */
+void dosvm_disown(u32 vm);
 void dosvm_proc_end(const struct proc *p);  /* dosvm.c: its DOS VMs; NULL: every process's */
 void api_proc_end(struct proc *p);  /* its handles and memory regions */
 
@@ -594,7 +603,11 @@ BOOL con_read_file(int obj, void *buf, DWORD n, DWORD *got);
 BOOL con_write_file(int obj, const void *buf, DWORD n, DWORD *put);
 void con_close(int obj);
 void con_exit(void);
-void con_display(int gui);                  /* the GUI takes or leaves the display */
+void con_display(int gui);
+DWORD WINAPI W98RW_DosVmScreen(DWORD vm, LPVOID buf, DWORD size);
+int con_desktop(void);              /* the desktop has the display */
+int con_lend(u16 *cells, u32 *cx, u32 *cy);    /* the console's 80 x 25 cells and cursor, 0: it is another size */
+void con_return(const u16 *was, u32 wx, u32 wy, const u16 *cells, u32 cx, u32 cy);                  /* the GUI takes or leaves the display */
 
 /* entry.S */
 void k32_exit_to_dos(u32 code) __attribute__((noreturn));

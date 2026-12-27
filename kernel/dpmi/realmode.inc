@@ -195,8 +195,10 @@ static void rm_call(struct regs *r, u32 fn)
     /* long file names (DJGPP's transfer buffer), times of files: done by the kernel */
     if (fn == 0x0300 && vec == 0x21 && ((r->eax & 0xFF00) == 0x7100 || (r->eax & 0xFF00) == 0x5700))
         lfn_int21_entry(r);
-    else if (fn == 0x0300 && vec == 0x21)
+    else if (fn == 0x0300 && vec == 0x21) {
         winx_int21_entry(r);        /* a Windows program from a DOS VM */
+        dstd_int21_entry(r);        /* a standard handle of a Win32 process */
+    }
 }
 
 /* ------------------------------------------------------- DOS memory */
