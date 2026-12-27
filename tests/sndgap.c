@@ -330,8 +330,8 @@ void __stdcall start(void)
         for (;;)
             Sleep(10);
     if (has(c, 'b'))
-        for (volatile unsigned n = 0;; n++)
-            ;
+        for (;;)
+            __asm__ volatile("");
     testmode = has(c, 't');
     measure = has(c, 'n');
     if (!waveOutGetNumDevs()) {
