@@ -191,7 +191,7 @@ static void prepare(struct swctx *c, struct setup *S, const struct rv *v[3], con
         if (v0 == S->a[1][k] && v0 == S->a[2][k] && v0 >= 0 && v0 <= 255)
             S->mask &= ~(1u << k);
     }
-    S->fn = c->fast && (use_spec || use_fog) ? span_generic : c->span;
+    S->fn = c->fast && !use_spec && !use_fog ? c->span : c->mixes ? c->mixes(c, use_spec, use_fog) : span_generic;
     if (S->fn == c->span && c->span_white) {
         /* texture times white is the texture: the shorter loop */
         int white = 1;

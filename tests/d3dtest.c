@@ -796,6 +796,111 @@ static void t_fourcc_texture(IDirectDraw7 *dd, IDirect3DDevice7 *dev, IDirectDra
     IDirectDrawSurface7_Release(t);
 }
 
+/* specular colour, fog, blend factors, depth comparisons and texture
+ * addresses together, on a texture times the vertex colour: each pixel
+ * against the plain arithmetic */
+static int chan(DWORD c, int k) { return (int)(c >> k * 8 & 255); }
+
+static int factor(DWORD f, int k, DWORD src, DWORD dst)
+{
+    switch (f) {
+    case D3DBLEND_ONE: return 255;
+    case D3DBLEND_SRCCOLOR: return chan(src, k);
+    case D3DBLEND_INVSRCCOLOR: return 255 - chan(src, k);
+    case D3DBLEND_SRCALPHA: return chan(src, 3);
+    case D3DBLEND_INVSRCALPHA: return 255 - chan(src, 3);
+    case D3DBLEND_DESTCOLOR: return chan(dst, k);
+    default: return 0;
+    }
+}
+
+static void t_mixed_states(IDirectDraw7 *dd, IDirect3DDevice7 *dev, IDirectDrawSurface7 *rt)
+{
+    enum { WRAP = D3DTADDRESS_WRAP, MIRROR = D3DTADDRESS_MIRROR, CLAMP = D3DTADDRESS_CLAMP };
+    static const struct { BYTE tex, spec, fog, sb, db, addr, zf, lin; } st[] = {
+        { 1, 1, 0, 0, 0, WRAP, D3DCMP_LESSEQUAL, 0 },
+        { 1, 0, 1, 0, 0, WRAP, D3DCMP_LESSEQUAL, 0 },
+        { 1, 1, 1, 0, 0, WRAP, D3DCMP_LESS, 0 },
+        { 1, 1, 1, 0, 0, WRAP, D3DCMP_LESSEQUAL, 1 },
+        { 0, 1, 1, 0, 0, WRAP, D3DCMP_LESSEQUAL, 0 },
+        { 1, 0, 0, 0, 0, MIRROR, D3DCMP_LESSEQUAL, 0 },
+        { 1, 0, 0, 0, 0, CLAMP, D3DCMP_LESSEQUAL, 0 },
+        { 1, 1, 0, 0, 0, MIRROR, D3DCMP_LESSEQUAL, 1 },
+        { 1, 0, 1, 0, 0, CLAMP, D3DCMP_NOTEQUAL, 1 },
+        { 1, 1, 1, D3DBLEND_SRCALPHA, D3DBLEND_INVSRCALPHA, WRAP, D3DCMP_LESSEQUAL, 0 },
+        { 1, 0, 1, D3DBLEND_ONE, D3DBLEND_ONE, WRAP, D3DCMP_LESSEQUAL, 0 },
+        { 1, 0, 0, D3DBLEND_SRCALPHA, D3DBLEND_ONE, WRAP, D3DCMP_LESSEQUAL, 0 },
+        { 1, 1, 0, D3DBLEND_ZERO, D3DBLEND_SRCCOLOR, WRAP, D3DCMP_LESSEQUAL, 0 },
+        { 1, 0, 0, D3DBLEND_DESTCOLOR, D3DBLEND_INVSRCCOLOR, WRAP, D3DCMP_LESSEQUAL, 1 },
+        { 1, 1, 0, 0, 0, WRAP, D3DCMP_NOTEQUAL, 0 },
+        { 1, 1, 1, 0, 0, WRAP, D3DCMP_GREATER, 0 },             /* hidden */
+    };
+    const DWORD left = 0x848284, right = 0xFF4100, dif = 0x80C0A060, spec = 0x60402010, fogc = 0x0000FF, back = 0x204060;
+    IDirectDrawSurface7 *t = mk7(dd, 8, 8, 16, DDSCAPS_TEXTURE);
+    LONG pitch;
+    BYTE *p = lock7(t, &pitch);
+    for (int y = 0; y < 8; y++)
+        for (int x = 0; x < 8; x++)
+            ((WORD *)(p + y * pitch))[x] = x < 4 ? 0x8410 : 0xFA00;
+    HR(IDirectDrawSurface7_Unlock(t, NULL), DD_OK);
+    rs(dev, D3DRENDERSTATE_FOGCOLOR, fogc);
+    tss(dev, 0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
+    for (int i = 0; i < (int)(sizeof st / sizeof *st); i++) {
+        struct tl v[6];
+        HR(IDirect3DDevice7_SetTexture(dev, 0, st[i].tex ? t : NULL), D3D_OK);
+        rs(dev, D3DRENDERSTATE_SPECULARENABLE, st[i].spec);
+        rs(dev, D3DRENDERSTATE_FOGENABLE, st[i].fog);
+        rs(dev, D3DRENDERSTATE_ALPHABLENDENABLE, st[i].sb != 0);
+        rs(dev, D3DRENDERSTATE_SRCBLEND, st[i].sb ? st[i].sb : D3DBLEND_ONE);
+        rs(dev, D3DRENDERSTATE_DESTBLEND, st[i].sb ? st[i].db : D3DBLEND_ZERO);
+        rs(dev, D3DRENDERSTATE_ZFUNC, st[i].zf);
+        tss(dev, 0, D3DTSS_ADDRESS, st[i].addr);
+        tss(dev, 0, D3DTSS_MAGFILTER, st[i].lin ? D3DTFG_LINEAR : D3DTFG_POINT);
+        tss(dev, 0, D3DTSS_MINFILTER, st[i].lin ? D3DTFN_LINEAR : D3DTFN_POINT);
+        clear(dev, back);
+        quad(v, 0, 0, 32, 32, 0.5f, dif);
+        for (int k = 0; k < 6; k++) {
+            v[k].s = spec;
+            v[k].u *= 2;
+        }
+        draw(dev, D3DPT_TRIANGLELIST, v, 6);
+        for (int x = 4; x < 32; x += 8) {       /* u = 1/4, 3/4, 5/4, 7/4: the middles of the halves */
+            int second = x > 16, rh = x == 12 || x == 28;
+            if (second && st[i].addr == MIRROR) rh = !rh;
+            if (second && st[i].addr == CLAMP) rh = 1;
+            DWORD tc = 0xFF000000 | (rh ? right : left), src = 0, want = 0;
+            for (int k = 0; k < 4; k++) {
+                int c = st[i].tex ? chan(tc, k) * chan(dif, k) / 255 : chan(dif, k);
+                if (st[i].spec && k < 3) c = c + chan(spec, k) > 255 ? 255 : c + chan(spec, k);
+                if (st[i].fog && k < 3) c = (c * chan(spec, 3) + chan(fogc, k) * (255 - chan(spec, 3))) / 255;
+                src |= (DWORD)c << k * 8;
+            }
+            for (int k = 0; k < 3; k++) {
+                int c = chan(src, k);
+                if (st[i].sb)
+                    c = (c * factor(st[i].sb, k, src, back) + chan(back, k) * factor(st[i].db, k, src, back)) / 255;
+                want |= (DWORD)(c > 255 ? 255 : c) << k * 8;
+            }
+            if (st[i].zf == D3DCMP_GREATER)
+                want = back;
+            DWORD got = rgb_at(rt, x, 20, 16);
+            CHECK(near_rgb(got, want, 10), "states %d: pixel %d is %06x, want %06x", i, x, (unsigned)got, (unsigned)want);
+        }
+    }
+    rs(dev, D3DRENDERSTATE_SPECULARENABLE, FALSE);
+    rs(dev, D3DRENDERSTATE_FOGENABLE, FALSE);
+    rs(dev, D3DRENDERSTATE_ALPHABLENDENABLE, FALSE);
+    rs(dev, D3DRENDERSTATE_SRCBLEND, D3DBLEND_ONE);
+    rs(dev, D3DRENDERSTATE_DESTBLEND, D3DBLEND_ZERO);
+    rs(dev, D3DRENDERSTATE_ZFUNC, D3DCMP_LESSEQUAL);
+    tss(dev, 0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+    tss(dev, 0, D3DTSS_ADDRESS, WRAP);
+    tss(dev, 0, D3DTSS_MAGFILTER, D3DTFG_POINT);
+    tss(dev, 0, D3DTSS_MINFILTER, D3DTFN_POINT);
+    HR(IDirect3DDevice7_SetTexture(dev, 0, NULL), D3D_OK);
+    IDirectDrawSurface7_Release(t);
+}
+
 static void t_dx7_more(void)
 {
     IDirectDraw7 *dd = NULL;
@@ -825,6 +930,7 @@ static void t_dx7_more(void)
     HR(IDirect3DDevice7_BeginScene(dev), D3D_OK);
     rs(dev, D3DRENDERSTATE_CULLMODE, D3DCULL_NONE);
     struct tl v[6];
+    t_mixed_states(dd, dev, rt);
 
     /* mipmaps: 16x16 red, 8x8 green, 4x4 blue */
     if (have_mip) {

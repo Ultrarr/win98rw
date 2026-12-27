@@ -12,12 +12,10 @@
  * point-sampled and a bilinear version; with MMX (the Pentium MMX and
  * Pentium II builds) the bilinear filter works on all four channels of a
  * texel at once, with the same arithmetic and results as the C version.
+ * Specular colour, fog and the rarer states go to mix.c.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
-#include "rast.h"
-#ifdef __MMX__
-#include <mmintrin.h>
-#endif
+#include "filter.h"
 
 /* ------------------------------------------------------------- helpers */
 
@@ -331,17 +329,19 @@ enum { BL_NONE, BL_ALPHA, BL_ADD, BL_TEST };    /* TEST: no blending, alpha test
 /* the bilinear filter of the fast loops: a wrapped power-of-two level;
  * the same arithmetic as tex_sample (9-bit weights, rounding down) */
 #ifdef __MMX__
-/* weight w and 256 - w in all four words */
-static __m64 wtab[256][2];
+__m64 wtab[257][2];
 
 static void wtab_init(void)
 {
-    for (int f = 0; f < 256; f++) {
+    for (int f = 0; f <= 256; f++) {
         wtab[f][0] = _mm_set1_pi16((short)f);
         wtab[f][1] = _mm_set1_pi16((short)(256 - f));
     }
     _mm_empty();
 }
+#else
+static void wtab_init(void) {}
+#endif
 
 static inline DWORD bilin(const DWORD *tx, int lw, int wm, int hm, int u, int v)
 {
@@ -349,32 +349,9 @@ static inline DWORD bilin(const DWORD *tx, int lw, int wm, int hm, int u, int v)
     DWORD x0 = ((DWORD)uu >> 16) & (DWORD)wm, x1 = (x0 + 1) & (DWORD)wm;
     DWORD y = (DWORD)vv >> 16;
     DWORD r0 = (y & (DWORD)hm) << lw, r1 = ((y + 1) & (DWORD)hm) << lw;
-    const __m64 *fx = wtab[(uu >> 8) & 255], *fy = wtab[(vv >> 8) & 255];
-    __m64 z = _mm_setzero_si64();
-    __m64 wx = fx[0], iwx = fx[1], wy = fy[0], iwy = fy[1];
-    __m64 a = _mm_unpacklo_pi8(_mm_cvtsi32_si64((int)tx[r0 + x0]), z);
-    __m64 b = _mm_unpacklo_pi8(_mm_cvtsi32_si64((int)tx[r0 + x1]), z);
-    __m64 c = _mm_unpacklo_pi8(_mm_cvtsi32_si64((int)tx[r1 + x0]), z);
-    __m64 d = _mm_unpacklo_pi8(_mm_cvtsi32_si64((int)tx[r1 + x1]), z);
-    /* products stay under 65536: words, added without carry out */
-    __m64 top = _mm_srli_pi16(_mm_add_pi16(_mm_mullo_pi16(a, iwx), _mm_mullo_pi16(b, wx)), 8);
-    __m64 bot = _mm_srli_pi16(_mm_add_pi16(_mm_mullo_pi16(c, iwx), _mm_mullo_pi16(d, wx)), 8);
-    __m64 r = _mm_srli_pi16(_mm_add_pi16(_mm_mullo_pi16(top, iwy), _mm_mullo_pi16(bot, wy)), 8);
-    return (DWORD)_mm_cvtsi64_si32(_mm_packs_pu16(r, z));
+    return px_pack(px_bilin(tx[r0 + x0], tx[r0 + x1], tx[r1 + x0], tx[r1 + x1], ((DWORD)uu >> 8) & 255,
+                            ((DWORD)vv >> 8) & 255));
 }
-#define BILIN_END() _mm_empty()
-#else
-static void wtab_init(void) {}
-static inline DWORD bilin(const DWORD *tx, int lw, int wm, int hm, int u, int v)
-{
-    int uu = u - 0x8000, vv = v - 0x8000;
-    DWORD x0 = ((DWORD)uu >> 16) & (DWORD)wm, x1 = (x0 + 1) & (DWORD)wm;
-    DWORD y = (DWORD)vv >> 16;
-    DWORD r0 = (y & (DWORD)hm) << lw, r1 = ((y + 1) & (DWORD)hm) << lw;
-    return lerp4(tx[r0 + x0], tx[r0 + x1], tx[r1 + x0], tx[r1 + x1], ((DWORD)uu >> 8) & 255, ((DWORD)vv >> 8) & 255);
-}
-#define BILIN_END() ((void)0)
-#endif
 
 #define FAST(NAME, TG, ZM, TX, BL, LN)                                                          \
 static void NAME(struct span *s)                                                                \
@@ -481,7 +458,7 @@ static void NAME(struct span *s)                                                
         if (TX) { u += du; v += dv; }                                                           \
     }                                                                                           \
     if (LN)                                                                                     \
-        BILIN_END();                                                                            \
+        PX_END();                                                                               \
 }
 
 #define FAST_BL(P, TG, ZM, TX, LN) \
@@ -685,10 +662,8 @@ static const span_fn gspan_table[3][3][2] = {
 
 /* -------------------------------------------------------------- choice */
 
-/* what an operation of stage 0 comes to: the texture, the vertex colour,
- * their product (fp_amode's values), or -1 for anything else */
-enum { SRC_TEX, SRC_DIF, SRC_BOTH };
-
+/* what an operation of stage 0 comes to (enum source, fp_amode's values),
+ * or -1 for anything else */
 static int op_source(DWORD o, DWORD a1, DWORD a2)
 {
 #define IS_DIF(x) ((x) == D3DTA_DIFFUSE || (x) == D3DTA_CURRENT)
@@ -701,65 +676,59 @@ static int op_source(DWORD o, DWORD a1, DWORD a2)
 #undef IS_DIF
 }
 
-/* what stage 0 does if it reduces to one of the fast forms; -1 if not */
-static int stage_form(struct swctx *c, int *amode, int *lin)
+/* what stage 0 does (enum source for colour and alpha); 0 if it is
+ * something else or there are more stages */
+static int stage_sources(const struct swctx *c, int *col, int *alpha)
 {
     const DWORD *t = c->tss[0];
-    if (c->nstages == 0)
-        return TX_NONE;
+    *col = *alpha = SRC_DIF;
+    if (c->nstages == 0 || (c->nstages == 1 && c->uses_tex[0] && !c->tex[0]))
+        return 1;                               /* a stage without its texture passes the colour on */
     if (c->nstages > 1)
+        return 0;
+    *col = op_source(t[D3DTSS_COLOROP], t[D3DTSS_COLORARG1], t[D3DTSS_COLORARG2]);
+    if (t[D3DTSS_ALPHAOP] != D3DTOP_DISABLE)
+        *alpha = op_source(t[D3DTSS_ALPHAOP], t[D3DTSS_ALPHAARG1], t[D3DTSS_ALPHAARG2]);
+    return *col >= 0 && *alpha >= 0;
+}
+
+/* the fast form of these sources (TX_*); -1 if there is none */
+static int stage_form(const struct swctx *c, int col, int alpha, int *lin)
+{
+    const DWORD *t = c->tss[0];
+    if (col == SRC_DIF)
+        return alpha == SRC_DIF ? TX_NONE : -1;
+    /* bilinear loops when both filters are linear */
+    if (!c->tex[0] || !c->tex[0]->pow2 || t[D3DTSS_ADDRESSU] != D3DTADDRESS_WRAP ||
+        t[D3DTSS_ADDRESSV] != D3DTADDRESS_WRAP || c->maglin[0] != c->minlin[0] || c->mip[0] == 2)
         return -1;
-    int col = op_source(t[D3DTSS_COLOROP], t[D3DTSS_COLORARG1], t[D3DTSS_COLORARG2]);
-    int alpha = t[D3DTSS_ALPHAOP] == D3DTOP_DISABLE
-                    ? SRC_DIF : op_source(t[D3DTSS_ALPHAOP], t[D3DTSS_ALPHAARG1], t[D3DTSS_ALPHAARG2]);
-    if (alpha < 0)
-        return -1;
-    if (c->tex[0]) {
-        /* bilinear loops when both filters are linear; one of each is the generic loop's */
-        if (!c->tex[0]->pow2 || t[D3DTSS_ADDRESSU] != D3DTADDRESS_WRAP || t[D3DTSS_ADDRESSV] != D3DTADDRESS_WRAP ||
-            c->maglin[0] != c->minlin[0] || c->mip[0] == 2)
-            return -1;
-        *lin = c->maglin[0];
-        *amode = alpha;
-        if (col == SRC_BOTH)
-            return TX_MOD;
-        if (col == SRC_TEX)
-            return TX_SEL;
-    } else if (c->uses_tex[0]) {
-        return TX_NONE;                         /* a stage without its texture passes the colour on */
-    }
-    return col == SRC_DIF && alpha == SRC_DIF ? TX_NONE : -1;
+    *lin = c->maglin[0];
+    return col == SRC_BOTH ? TX_MOD : TX_SEL;
 }
 
 void span_init(void) { wtab_init(); }
 
-/* the loop for the context's states, without specular and fog (the
- * triangle code uses the generic loop when a triangle needs them) */
-span_fn span_pick(struct swctx *c, int *fast)
+/* a short loop for the context's states, without specular colour and fog;
+ * NULL if there is none */
+static span_fn span_short(struct swctx *c, int col, int alpha)
 {
-    *fast = 0;
-    c->span_white = NULL;
-    c->gtri = NULL;
     int tg;
     if (c->t.is32) tg = TG_32;
     else if (c->t.is565) tg = TG_565;
     else if (c->t.is555) tg = TG_555;
     else if (c->t.is8) tg = TG_8;
-    else return span_generic;
+    else return NULL;
     if (c->stencil)
-        return span_generic;
+        return NULL;
     int zm;
     if (!c->z.bytes) zm = Z_NONE;
     else if (c->z.bytes == 2 && c->z.mask == 0xFFFF && c->ztest &&
              (c->rs[D3DRENDERSTATE_ZFUNC] == D3DCMP_LESSEQUAL || c->rs[D3DRENDERSTATE_ZFUNC] == D3DCMP_LESS))
         zm = c->zwrite ? Z_TW : Z_T;
-    else return span_generic;
-    int amode = 1, lin = 0;
-    int tx = stage_form(c, &amode, &lin);
+    else return NULL;
+    int lin = 0, tx = stage_form(c, col, alpha, &lin);
     if (tx < 0)
-        return span_generic;
-    if (tx == TX_NONE)
-        amode = 1;
+        return NULL;
     int amin = 0;
     if (c->atest) {
         DWORD ref = c->aref & 255;
@@ -767,9 +736,9 @@ span_fn span_pick(struct swctx *c, int *fast)
         else if (c->afunc == D3DCMP_GREATER) amin = (int)ref + 1;
         else if (c->afunc == D3DCMP_NOTEQUAL && !ref) amin = 1;
         else if (c->afunc == D3DCMP_ALWAYS) amin = 0;
-        else return span_generic;
+        else return NULL;
         if (amin > 255)
-            return span_generic;
+            return NULL;
     }
     int bl;
     DWORD sb = c->srcblend, db = c->dstblend;
@@ -777,15 +746,14 @@ span_fn span_pick(struct swctx *c, int *fast)
     else if ((sb == D3DBLEND_SRCALPHA && db == D3DBLEND_INVSRCALPHA) || sb == D3DBLEND_BOTHSRCALPHA) bl = BL_ALPHA;
     else if (sb == D3DBLEND_ONE && db == D3DBLEND_ONE) bl = BL_ADD;
     else if (sb == D3DBLEND_ONE && db == D3DBLEND_ZERO) bl = BL_NONE;
-    else return span_generic;
+    else return NULL;
     if (amin) {
         if (bl == BL_NONE) bl = BL_TEST;
-        else if (bl != BL_ALPHA) return span_generic;
+        else if (bl != BL_ALPHA) return NULL;
     }
     c->fp_zless = c->rs[D3DRENDERSTATE_ZFUNC] == D3DCMP_LESS;
-    c->fp_amode = amode;
+    c->fp_amode = alpha;
     c->fp_amin = amin;
-    *fast = 1;
 #if defined(__i386__)
     if (tx == TX_NONE && bl == BL_NONE && tg != TG_8) {
         if ((tg == TG_565 || tg == TG_555) && zm != Z_NONE)
@@ -795,7 +763,7 @@ span_fn span_pick(struct swctx *c, int *fast)
 #endif
     if (lin && tx != TX_NONE) {
         if (tg != TG_565 && tg != TG_32)
-            return span_generic;
+            return NULL;
         if (tx == TX_MOD)
             c->span_white = lin_table[tg == TG_32][zm][TX_SEL - 1][bl];
         return lin_table[tg == TG_32][zm][tx - 1][bl];
@@ -810,4 +778,27 @@ span_fn span_pick(struct swctx *c, int *fast)
     if (tx == TX_SEL && s16)
         return s16;
     return fast_table[tg][zm][tx][bl];
+}
+
+/* the loop for the context's states. fast: it has no specular colour and
+ * no fog, so a triangle with one of them takes another (tri.c) */
+span_fn span_pick(struct swctx *c, int *fast)
+{
+    int col, alpha;
+    span_fn fn = NULL;
+    c->mixes = NULL;
+    c->span_white = NULL;
+    c->gtri = NULL;
+    if (stage_sources(c, &col, &alpha)) {
+        c->mixes = mix_pick(c, col, alpha) ? mix_span : NULL;
+        fn = span_short(c, col, alpha);
+    }
+    *fast = fn != NULL;
+#ifdef __MMX__
+    /* on a 565 target with depth the MMX loop is the quicker one for a texture
+     * times the colour, with the same pixels (span_white: only such states) */
+    if (fn && c->span_white && c->mixes && mix_hot(c))
+        return mix_span(c, 0, 0);
+#endif
+    return fn ? fn : span_generic;
 }
