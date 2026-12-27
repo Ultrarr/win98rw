@@ -84,7 +84,7 @@ from a successful game run.
 | F02 | Done (#510) | [Against SE](../testing/sound.md#hd-audio-hdasys-on-qemu) the first HDA sound, positions and `WOM_DONE` follow the hardware. [WINMM conversion](../testing/sound.md#hd-audio-rate-conversion-and-underruns) covers 11025 Hz stereo playback. The half-speed 22.05 kHz recording and the early end in DSTEST 42 are [fixed](../testing/sound.md#hd-audio-clock-and-capture-speed) (#568): PortCls took one frame per interrupt, and the clock lost timer periods. The driver itself records only silence, on SE too. |
 | F03 | Done (#512) | Follow real input to `midiIn*`. Verify event times, buffers, stop, reset and close. [MIDI input](../testing/sound.md#midi-input-on-86box-f03) through a native driver's `midMessage` matches SE in MIDITEST (W16MID in CI; SE's SB16 driver on the 86Box bench with a scripted MIDI source). SE's SB16SND.DRV passes MIDITEST on win98rw too (open descriptor layout, `MHDR_INQUEUE`, VxD events after their interrupt). SBFM's FM device, left out then, is listed since #562. |
 | F04 | Done (#514) | Test `IMiniportDMus` and timestamped WDM events. Track [DirectMusic](../directx/dmusic.md) bands, styles and wave tracks separately as applications require them. [DirectMusic pins](../WDM.md#directmusic-pins) of an `IMiniportDMus` miniport work in PortCls (render sequenced by presentation time, capture, allocator, master clock); DMKSTEST checks them in CI through AC97WDM's loop miniport. Against SE with the same driver: render times, clock and state steps match. Left: SE's capture reads never complete with the loop miniport; DMUSIC.DLL does not list WDM DirectMusic ports; PortCls's DMusUART is not an `IMiniportDMus`. |
-| F05 | Done (#452, #460, #475) | [Mercenaries](#f05a-mercenaries) passes the menu check. [F05b](#f05b-focus-loss) covers sound, input and device release across mode changes and focus loss. |
+| F05 | Done (#452, #460, #475, #868) | [Mercenaries](#f05a-mercenaries) passes the menu check. [F05b](#f05b-focus-loss) covers sound, input and device release across mode changes and focus loss. |
 | F06 | Done (#515) | Time WINMM, the DirectSound mixer and PC speaker timer separately on the same scene, including a sound-off control. [Sound on the NFS II SE race](../BENCH.md#sound-on-the-race) by part, silent, PC speaker, SB16 and AC'97 on the Pentium MMX profile: sound costs 4.3 % of the unlocks on a card and 5.9 % on the speaker; about half is the system (DirectSound mixer 0.4–0.7 %, WINMM 0.3 %, the speaker's 18.6 kHz timer 1.1 %, thread switches and waits), half the game's own code. |
 | F07 | Done (#777) | [Deferred 3D settings](../directx/dsound.md#deferred-3d-settings-and-focus) wait for one `CommitDeferredSettings`. Return values, getters and the moment a setting is heard [match SE](../testing/sound.md#deferred-3d-settings-and-focus-against-windows-98-se) in every step of DSPROBE `/3`. DSTEST 100 checks getters and the mixed sound. |
 | F08 | Done (#777) | Default buffers go silent when a window of another thread or process is in front, `DSBCAPS_GLOBALFOCUS` ones do not, `DSBCAPS_STICKYFOCUS` ones only for another DirectSound object's window. Output, cursor, status and notifications [match SE](../testing/sound.md#deferred-3d-settings-and-focus-against-windows-98-se) (DSPROBE `/F`, `/G`; DSTEST 99). Several programs have DirectSound at once and are heard together, and a program that writes the primary takes the others' buffers, [as on SE](../testing/sound.md#two-programs-with-directsound-against-windows-98-se) (DSPROBE `/S`, `/T`; DSTEST 101; #809). Keep [F05b](#f05b-focus-loss) as the game control. |
@@ -113,6 +113,13 @@ own mode, and the colours the game realizes with GDI no longer reached
 the DAC. GDI's palette is now the screen's palette while GDI draws in
 DirectDraw's 8-bit mode ([GDI in DirectDraw's mode](../directx/ddraw.md#display)).
 Bisected on CI builds with QEMU `-vga std`; DXTEST `t_gdi_palette8`.
+
+Shifted menu: done 27 December 2026 (#868). With the mouse at the upper edge of
+the screen the game gives its window a menu bar and takes it away again. The
+client area moved by the bar's 19 lines and win98rw kept the pixels, so the
+menu stood 19 lines too high. The window's class has `CS_VREDRAW`, and
+Windows 98 SE then draws all of the client area again
+([rules](../testing/win32.md#windows-placed-in-a-batch)); MOVETEST, GUITEST check 220.
 
 ### F05b. Focus loss
 

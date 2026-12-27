@@ -1782,8 +1782,9 @@ or `run=` and require `DEFERTST: done`. [Results](../BENCH.md#enddeferwindowpos)
 GUITEST check 220 ([moves.c](../../tests/guitest/moves.c), alone `make build/MOVETEST.EXE`) records which pixels of a
 moved window go along: the messages with their regions, the update regions after the call, and the pixels before and
 after the painting. Each case runs as a batch, by `SetWindowPos` and by `MoveWindow`, with and without `WS_CLIPCHILDREN`,
-`WS_CLIPSIBLINGS` and `CS_HREDRAW | CS_VREDRAW`. The last group compares the picture of a hundred children. Its
-checksums are of Windows 98 SE, whose rules for a batch are:
+`WS_CLIPSIBLINGS` and `CS_HREDRAW | CS_VREDRAW`. Four groups change the client area with
+a menu bar, a title, scroll bars and the window's size, in classes with and without the two styles. The last group compares
+the picture of a hundred children. The checksums are of Windows 98 SE, whose rules for a batch are:
 
 - All windows go to their new places first, then their pixels are copied in the order of the batch. A pixel is not kept when
   an earlier window of the batch has put its own over it, nor where such a window was before.
@@ -2173,8 +2174,10 @@ Painting it:
 `SetWindowPos`:
 
 - A window that moves keeps its pixels where they could be seen before and after. One that changes its size, or its frame,
-  keeps the client area from the top left corner, with `CS_HREDRAW` or `CS_VREDRAW` nothing. What it had
-  covered is invalidated in the windows below.
+  keeps the client area from the top left corner. With `CS_HREDRAW` nothing is kept when the client area gets another
+  width, with `CS_VREDRAW` when it gets another height, also when the window keeps its size: `SetMenu`, a title or a
+  scroll bar that comes or goes. A window that grows by the scroll bar it gets keeps its pixels (MOVETEST). What it
+  had covered is invalidated in the windows below.
 - Frames and backgrounds are drawn before `WM_WINDOWPOSCHANGED`, with `SWP_DEFERERASE` later. A window that is shown gets
   the messages of its activation first.
 - A window that becomes active and is already the first visible one hears of no change of place, unless it has an owner or
@@ -2412,11 +2415,16 @@ GUITEST checks 294 and 295 ([pointers.c](../../tests/guitest/pointers.c)) hold w
   middle of the new screen, also when only the depth changes. When the mode is already set, it stays.
 - On the way back to the desktop (`RestoreDisplayMode`, `ChangeDisplaySettings(NULL, 0)`) and for a change without
   `CDS_FULLSCREEN` it stays, or moves to the edge when the screen got smaller.
+- Every one of these changes, also the release of the DirectDraw object, makes a `WM_SETCURSOR` and a `WM_MOUSEMOVE` for the
+  window under the pointer, although the mouse did not move (DXTEST `t_pointer`). The mode already set and `ShowCursor`
+  make none.
 - `ClipCursor` moves the pointer into the rectangle at once. `SetCursorPos`, the mouse and `mouse_event` keep it there, also
   where the rectangle reaches past the screen; without one they keep it on the screen. In an empty
   rectangle the right and bottom edges win. A real mode change ends the clip, the same mode again keeps it.
 
 `ClipCursor` returns 1. SE returns another nonzero number.
+Not copied: an object that went back to `DDSCL_NORMAL` in a mode it had set, and then asks for exclusive mode again,
+makes its window topmost at that first request on SE, here at the second.
 Wine's `user32:menu` test has two more places where SE fails less than we do. Both use an item with a bitmap
 number as its text buffer or a submenu that is destroyed.
 
@@ -2532,6 +2540,8 @@ GUITEST checks 2140-2146 ([titles.c](../../tests/guitest/titles.c)), measured on
 - `DefWindowProc` passes `WM_HELP` to the parent or the owner.
 - A visible window that is shown, hidden, moved or sized makes a `WM_MOUSEMOVE` at the pointer, so the window now under it
   sets its shape. A menu that opens under a still pointer selects nothing.
+- The line below a menu bar is black (`COLOR_WINDOWFRAME`) in a window with neither `WS_EX_WINDOWEDGE` nor
+  `WS_EX_CLIENTEDGE`, else it has the colour of the bar.
 
 Not copied: `WM_PARENTNOTIFY` and `WM_MOUSEACTIVATE` for a click in a child of the active window; 3DLIGHT of
 the inner edge has another grey in 16 colours and more (E0E0E0 on SE, C0C0C0 here).

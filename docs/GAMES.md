@@ -37,7 +37,7 @@ setup program where it has one.
 | Fallout (`FALLOUTW.EXE`) | setup, the movies with sound, menu, a new game; menu and play again on the 86Box S3 Trio64V2/DX and GD5429 with their Windows 98 drivers after the [surface changes](testing/s3.md#kinds-and-formats-of-surfaces-overlays) | #201 | |
 | Quake II 3.24 | InstallShield 5 setup from the CD, the software renderer at 640x480 in 8 bpp, DirectSound, the time demo; menu and play again on the 86Box S3 Trio64V2/DX and GD5429 with their Windows 98 drivers after the [surface changes](testing/s3.md#kinds-and-formats-of-surfaces-overlays); [OpenGL on five cards](#quake-ii-with-opengl) | #203, #205 | |
 | Dungeon Keeper (`KEEPER95.EXE`) | InstallShield 3 setup, intro, menu, [the map, level 1 and exit](#installed-games-on-qemu) | #211 | |
-| MechWarrior 2: Mercenaries | setup, Smacker intro, menu and Instant Action in the earlier run. [#438 recheck](directx/ddraw-games.md#next-tasks) reached the sim without a sound card | #214 | [SB16 menu stop](plan/directx.md#f05a-mercenaries) under investigation. Setup rates the CD-ROM drive below 2X but Next works. |
+| MechWarrior 2: Mercenaries | setup, Smacker intro, menu and Instant Action in the earlier run. [#438 recheck](directx/ddraw-games.md#next-tasks) reached the sim without a sound card | #214, [the menu bar at the upper edge](plan/directx.md#f05a-mercenaries) (#868) | [SB16 menu stop](plan/directx.md#f05a-mercenaries) under investigation. Setup rates the CD-ROM drive below 2X but Next works. |
 | Age of Wonders | InstallShield 5 setup, the launcher, the intro video (Indeo 3), menu, a campaign scenario | #215, #218 | |
 | Need for Speed II SE | intro, menu and race on the software renderer, including the 86Box GD5429 VLB with banked VBE and CIRRUSMM.DRV ([measurements](BENCH.md#nfs-ii-se-on-the-86box-gd5429)); intro, menu, race and exit on the 86Box Rage Pro PCI with ATIR3 and its HAL, the same DirectDraw calls as SE ([B09](directx/ddraw-games.md#need-for-speed-ii-se-and-iii-on-the-rage-pro-pci)); menu and play again on the 86Box S3 Trio64V2/DX and GD5429 with their Windows 98 drivers after the [surface changes](testing/s3.md#kinds-and-formats-of-surfaces-overlays) | #223, #244, #279, #280 | |
 | Need for Speed III | intro, menu, a race on the software renderer; menu, race and exit on the 86Box Rage Pro PCI with ATIR3 and its HAL, the same DirectDraw calls as SE ([B09](directx/ddraw-games.md#need-for-speed-ii-se-and-iii-on-the-rage-pro-pci)) | #223, #244 | [Direct3D on the Rage Pro PCI](#direct3d-games-on-the-rage-pro-pci) works; on SE the game asks for its CD when the machine has no CD-ROM drive (an empty drive will do); win98rw's mouse did not move in the 86Box run, the keyboard did |
@@ -232,6 +232,9 @@ What the game needed:
 
 - The arrow lay over the game: the pointer's shape is asked for again
   [after any visible window changes](testing/win32.md#title-buttons-and-help).
+- The settings window's arrow flickered in the menu and the levels after a film:
+  the shape is asked for again also when
+  [the desktop's mode comes back](testing/win32.md#the-pointer-and-mode-changes) (#868).
 - The settings window's "?" button, and with it presses on title buttons and
   F1 (the same section).
 - `INTRO.EXE` stopped at missing [Win16 functions](cleanroom/win16-thunks.md),

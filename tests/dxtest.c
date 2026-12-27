@@ -205,8 +205,14 @@ static int got_activateapp = -1;
 static IDirectDrawSurface *app_primary;
 static HRESULT app_restore = 1;
 static LPARAM display_change;           /* the last WM_DISPLAYCHANGE's size */
+static int no_pointer, asked_pointer;  /* the window takes the pointer away, as games do */
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
+    if (m == WM_SETCURSOR && no_pointer) {
+        asked_pointer++;
+        SetCursor(NULL);
+        return TRUE;
+    }
     if (m == WM_DISPLAYCHANGE && h == win) {
         display_change = lp;
         if (watch_display) {
@@ -224,6 +230,32 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             app_restore = IDirectDrawSurface_Restore(app_primary);
     }
     return DefWindowProcA(h, m, wp, lp);
+}
+
+/* The desktop's mode comes back: the window under the pointer is asked for
+ * its shape although nobody moved the mouse, as on Windows 98 SE (Tomb Raider
+ * II's arrow after its films). The pointer stays where it is. */
+static void t_pointer(IDirectDraw *dd, DWORD desk_bpp)
+{
+    POINT p = { 0, 0 }, was;
+    GetCursorPos(&was);
+    HR(IDirectDraw_SetDisplayMode(dd, 640, 480, desk_bpp == 16 ? 8 : 16), DD_OK);
+    no_pointer = 1;
+    pump();
+    SetCursorPos(100, 100);
+    pump();
+    SetCursorPos(101, 100);
+    pump();
+    int has_mouse = asked_pointer;
+    SetCursor(LoadCursorA(NULL, (LPCSTR)IDC_ARROW));
+    asked_pointer = 0;
+    HR(IDirectDraw_RestoreDisplayMode(dd), DD_OK);
+    pump();
+    GetCursorPos(&p);
+    CHECK(!has_mouse || (asked_pointer && !GetCursor()), "WM_SETCURSOR after RestoreDisplayMode: %d", asked_pointer);
+    CHECK(p.x == 101 && p.y == 100, "the pointer after RestoreDisplayMode: %d,%d", (int)p.x, (int)p.y);
+    no_pointer = 0;
+    SetCursorPos(was.x, was.y);
 }
 
 /* Alt+Tab out of full screen and back, with another thread's window taking
@@ -628,6 +660,8 @@ void __stdcall start(void)
     t_vram_heap(dd);
     t_speed(dd, 640, 480, 8);
     t_modex(dd);
+    if (has_640_16)
+        t_pointer(dd, desk_bpp);
 
     HR(IDirectDraw_RestoreDisplayMode(dd), DD_OK);
     HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);

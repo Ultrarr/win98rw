@@ -367,6 +367,95 @@ static void many(DWORD style)
     ReleaseDC(NULL, dc);
 }
 
+/* A window whose client area changes while the window stays where it is: a
+ * menu bar, a title or a scroll bar comes and goes. The upper half was drawn
+ * dark red and the lower half red; the runs of each colour down the middle,
+ * from the line under a menu bar on, show what went along. */
+static void column(void)
+{
+    HDC dc = GetDC(NULL);
+    char last = 0;
+    int from = 0;
+    int line = GetMenu(win[P]) != NULL;
+    POINT o = { 50, -line };
+    RECT r;
+    ClientToScreen(win[P], &o);
+    GetClientRect(win[P], &r);
+    for (int y = 0, all = r.bottom + line; y <= all; y++) {
+        COLORREF c = y < all ? GetPixel(dc, o.x, o.y + y) : CLR_INVALID;
+        char is = '?';
+        for (unsigned i = 0; i < sizeof inks / sizeof *inks; i++)
+            if (inks[i].c == c)
+                is = inks[i].is;
+        if (y == all || is != last) {
+            if (y) {
+                char t[3] = { ' ', last, 0 };
+                put(t);
+                P1("%d", y - from);
+            }
+            from = y;
+            last = is;
+        }
+    }
+    ReleaseDC(NULL, dc);
+}
+
+static void frame_change(const char *what, int step, int back)
+{
+    HWND h = win[P];
+    HMENU bar = CreateMenu();
+    RECT r;
+    AppendMenuA(bar, MF_STRING, 1, "File");
+    painted = 0;
+    for (int n = 0; n <= back; n++) {
+        static const DWORD part[8] = { 0, WS_CAPTION, WS_VSCROLL, WS_HSCROLL };
+        DWORD style = WS_POPUP | WS_VISIBLE | (n ? 0 : part[step]);
+        UINT f = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
+        HDC dc = GetDC(h);
+        GetClientRect(h, &r);
+        colour(dc, 0, 0, r.right, r.bottom / 2, inks[2].c);
+        colour(dc, 0, r.bottom / 2, r.right, r.bottom - r.bottom / 2, inks[3].c);
+        ReleaseDC(h, dc);
+        ValidateRect(h, NULL);
+        put(what);
+        put(n ? " goes:" : ":");
+        listening = 1;
+        if (step == 4)
+            SetMenu(h, n ? NULL : bar);
+        else if (step == 7) {           /* the scroll bar takes what the window grows by */
+            SetWindowLongA(h, GWL_STYLE, WS_POPUP | WS_VISIBLE | (n ? 0 : WS_HSCROLL));
+            SetWindowPos(h, NULL, 0, 0, 240, n ? 90 : 90 + GetSystemMetrics(SM_CYHSCROLL), f & ~SWP_NOSIZE);
+        } else if (step >= 5)
+            SetWindowPos(h, NULL, 0, 0, step == 5 ? 220 : 240, step == 6 ? 80 : 90, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        else {
+            SetWindowLongA(h, GWL_STYLE, (LONG)style);
+            SetWindowPos(h, NULL, 0, 0, 0, 0, f);
+        }
+        put(" |");
+        column();
+        put(" |");
+        UpdateWindow(h);
+        pump();
+        listening = 0;
+        end_rec();
+    }
+    SetMenu(h, NULL);
+    DestroyMenu(bar);
+}
+
+static void frames(void)
+{
+    static const char *const name[] = { "nothing", "title", "vertical bar", "horizontal bar", "menu", "narrower", "lower", "higher with a bar" };
+    for (int step = 0; step < 8; step++) {
+        unmake();
+        win[P] = CreateWindowExA(WS_EX_TOPMOST, cls, "", WS_POPUP | WS_VISIBLE, 100, 100, 240, 90, NULL, NULL, GetModuleHandleA(NULL), NULL);
+        pump();
+        UpdateWindow(win[P]);
+        pump();
+        frame_change(name[step], step, (step && step < 5) || step == 7);
+    }
+}
+
 void test_moves(void)
 {
     WNDCLASSA wc = { 0, move_proc, 0, 0, GetModuleHandleA(NULL), NULL, NULL, (HBRUSH)GetStockObject(WHITE_BRUSH), NULL, "MOVETEST" };
@@ -387,6 +476,20 @@ void test_moves(void)
         child_style = kinds[i].child;
         cases();
         group(kinds[i].name, kinds[i].sum);
+    }
+    static const struct { UINT style; const char *name; DWORD sum; } redraw[] = {
+        { 0, "another client area", 0x49BF8BBE }, { CS_HREDRAW, "the same, drawn when wider", 0x1C4345A6 },
+        { CS_VREDRAW, "the same, drawn when higher", 0x46C883C1 }, { CS_HREDRAW | CS_VREDRAW, "the same, drawn with either", 0x957C5240 },
+    };
+    unmake();
+    for (unsigned i = 0; i < sizeof redraw / sizeof *redraw; i++) {
+        wc.style = redraw[i].style;
+        wc.lpszClassName = cls = "MOVEFRAME";
+        RegisterClassA(&wc);
+        frames();
+        unmake();
+        UnregisterClassA("MOVEFRAME", wc.hInstance);
+        group(redraw[i].name, redraw[i].sum);
     }
     many(WS_CLIPCHILDREN);
     many(0);
