@@ -609,6 +609,9 @@ void dc_update(struct dc *d)
  * per message that paints). */
 #define DC_SPARE 4
 static struct dc *dc_spare[DC_SPARE];
+#define DC_RESTING 5                    /* window DCs that wait for the next GetDC (dc_rest) */
+static HDC resting[DC_RESTING];
+static int nresting;
 static int dc_nspare;
 
 static struct dc *dc_alloc(void)
@@ -716,7 +719,7 @@ EXPORT HDC WINAPI CreateDCA(LPCSTR drv, LPCSTR dev, LPCSTR out, const DEVMODEA *
     if (!name)
         return NULL;
     if (stricmp_(name, "\\\\.\\DISPLAY1") && (!drv || stricmp_(drv, "DISPLAY"))) {
-        if (drv && stricmp_(drv, "WINSPOOL"))
+        if (drv && stricmp_(drv, "WINSPOOL") && drv[0] != '\\')
             SetLastError(ERROR_FILE_NOT_FOUND);     /* no such driver */
         return NULL;
     }
@@ -745,20 +748,26 @@ EXPORT HDC WINAPI CreateCompatibleDC(HDC h)
     return n;
 }
 
-EXPORT_TURN BOOL WINAPI DeleteDC(HDC h)
+static void saves_free(struct dc *d)
 {
-    GDI_TURN;
+    while (d->save_next) {
+        struct dc *n = d->save_next;
+        d->save_next = n->save_next;
+        dc_free(n);
+    }
+}
+
+static BOOL dc_destroy(HDC h)
+{
     struct gobj *o = obj_get(h, O_DC);
     if (!o)
         return FALSE;
     struct dc *d = o->u.dc;
     if (d->mf)
         mf_dc_deleted(d);
-    while (d->save_next) {
-        struct dc *n = d->save_next;
-        d->save_next = n->save_next;
-        dc_free(n);
-    }
+    if (d->user == USER_RESTS)
+        nresting--;
+    saves_free(d);
     if (d->def_bitmap)
         obj_free(obj_get(d->def_bitmap, 0));
     dc_free(d);
@@ -766,15 +775,73 @@ EXPORT_TURN BOOL WINAPI DeleteDC(HDC h)
     return TRUE;
 }
 
+/* A window's DC that comes back is kept for the next GetDC, as Windows 98
+ * does: its handle stays a DC meanwhile, which shows nothing. No process
+ * owns it. */
+static BOOL dc_rest(HDC h)
+{
+    if (nresting >= DC_RESTING)
+        return dc_destroy(h);
+    struct gobj *o = obj_get(h, O_DC);
+    struct dc *d = o->u.dc;
+    saves_free(d);
+    path_free(d);
+    meta_free(d);
+    mem_free(d->part);
+    d->part = NULL;
+    memset(d, 0, __builtin_offsetof(struct dc, vis));
+    d->vis.n = d->clip.n = 0;
+    d->self = h;
+    d->s = &screen;
+    dc_defaults(d);
+    dc_update(d);
+    d->user = USER_RESTS;
+    o->pid = 0;
+    resting[nresting++] = h;
+    return TRUE;
+}
+
+EXPORT_TURN BOOL WINAPI DeleteDC(HDC h)
+{
+    GDI_TURN;
+    struct gobj *o = obj_get(h, O_DC);
+    switch (o ? o->u.dc->user : USER_NOT) {
+    case USER_NOT: return dc_destroy(h);
+    case USER_LENT: return dc_rest(h);
+    default: return TRUE;               /* GetDC's: nothing happens to it */
+    }
+}
+
 /* USER32: a DC on the screen with its visible region (screen coordinates)
- * and the position of its (0,0) */
+ * and the position of its (0,0). DeleteDC gives it back. */
 EXPORT HDC WINAPI W98RW_GdiScreenDC(HWND hwnd)
 {
-    HDC h = CreateDCA("DISPLAY", NULL, NULL, NULL);
-    struct dc *d = dc_get(h);
-    if (d)
-        d->hwnd = hwnd;
+    HDC h = nresting ? resting[--nresting] : CreateDCA("DISPLAY", NULL, NULL, NULL);
+    struct gobj *o = obj_get(h, O_DC);
+    if (!o)
+        return NULL;
+    o->u.dc->user = USER_LENT;
+    o->u.dc->hwnd = hwnd;
+    o->pid = GetCurrentProcessId();
     return h;
+}
+
+/* USER32: 1: a program gets this DC, so DeleteDC leaves it alone until it
+ * comes back (0). -1: the window or the class that keeps it is gone.
+ * FALSE: it was not a program's. */
+EXPORT BOOL WINAPI W98RW_GdiHoldDC(HDC h, int how)
+{
+    struct gobj *o = obj_get(h, O_DC);
+    if (!o)
+        return FALSE;
+    struct dc *d = o->u.dc;
+    if (how < 0)
+        return dc_destroy(h);
+    if (how) {
+        d->user = USER_HELD;
+        return TRUE;
+    }
+    return d->user == USER_HELD && dc_rest(h);
 }
 
 FRAME_CODE static void vis_part_cut(struct dc *d)
@@ -1128,7 +1195,7 @@ PROCESS_END_ENTRY EXPORT void WINAPI W98RW_ProcessEnd(DWORD pid)
         if (o->pid == pid) {
             if (!files)
                 mf_lose_file(o);
-            DeleteDC(I2H(i));
+            dc_destroy(I2H(i));
             continue;
         }
         struct gobj *b = o->type == O_MEMDC ? obj_get(o->u.dc->bitmap, O_BITMAP) : NULL;
@@ -2337,7 +2404,7 @@ EXPORT int WINAPI GetDeviceCaps(HDC h, int i)
         s = &screen;                    /* memory DCs report the display */
     switch (i) {
     case DRIVERVERSION: return 0x400;
-    case TECHNOLOGY: return d && d->mf ? DT_METAFILE : DT_RASDISPLAY;
+    case TECHNOLOGY: return DT_RASDISPLAY;     /* an enhanced metafile's too */
     case HORZSIZE: return s->w * 254 / 960;
     case VERTSIZE: return s->h * 254 / 960;
     case HORZRES: return s->w;
@@ -2360,10 +2427,7 @@ EXPORT int WINAPI GetDeviceCaps(HDC h, int i)
     case LOGPIXELSX: case LOGPIXELSY: return 96;
     case SIZEPALETTE: return s->bpp <= 8 ? 256 : 0;
     case NUMRESERVED: return s->bpp <= 8 ? 20 : 0;
-    case COLORRES: return s->bpp <= 8 ? 18 : 24;
-    case VREFRESH: return 60;
-    case DESKTOPHORZRES: return screen.w;
-    case DESKTOPVERTRES: return screen.h;
+    case COLORRES: return s->bpp <= 8 ? 18 : 0;     /* Windows 98 has VREFRESH and DESKTOPHORZRES 0 too */
     case BLTALIGNMENT: return 0;
     }
     return 0;

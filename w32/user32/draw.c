@@ -163,9 +163,9 @@ FRAME_CODE EXPORT_TURN int WINAPI FrameRect(HDC dc, const RECT *r, HBRUSH b)
     RECT e[4];
     rc_set(&e[0], r->left, r->top, r->right, r->top + 1);
     rc_set(&e[1], r->left, r->bottom - 1, r->right, r->bottom);
-    rc_set(&e[2], r->left, r->top, r->left + 1, r->bottom);
-    rc_set(&e[3], r->right - 1, r->top, r->right, r->bottom);
-    for (int i = 0; i < 4; i++)
+    rc_set(&e[2], r->left, r->top + 1, r->left + 1, r->bottom - 1);     /* without the corners */
+    rc_set(&e[3], r->right - 1, r->top + 1, r->right, r->bottom - 1);
+    for (int i = 0; i < (rc_h(r) > 2 ? 4 : 2); i++)
         FillRect(dc, &e[i], b);
     return 1;
 }

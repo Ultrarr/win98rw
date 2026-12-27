@@ -833,7 +833,7 @@ void mf_text(struct dc *d, int x, int y, UINT opt, const RECT *rc, const char *s
     struct mfrec *m = d->mf;
     const int plain = (opt & MF_TEXTOUT) != 0, withrc = rc && (opt & (ETO_OPAQUE | ETO_CLIPPED));
     u32 at;
-    opt &= ~MF_TEXTOUT;
+    opt &= ~(MF_TEXTOUT | ETO_PDY);
     if (m->wmf) {
         at = rec_begin(m, plain ? 0x0521 : 0x0A32);
         if (plain)
@@ -868,11 +868,11 @@ void mf_text(struct dc *d, int x, int y, UINT opt, const RECT *rc, const char *s
     mf_sync(d, SYNC_BRUSH | SYNC_FONT);
     at = rec_begin(m, 84);                      /* EMR_EXTTEXTOUTW */
     put(m, &box, 16);
-    /* exScale, eyScale: .01 mm per device unit, both of the width */
-    float scale = (float)(GetDeviceCaps(m->hdc, HORZSIZE) * 100.0 / GetDeviceCaps(m->hdc, HORZRES));
-    u32 bits;
-    memcpy(&bits, &scale, sizeof bits);
-    PUT(m, GM_COMPATIBLE, (int)bits, (int)bits);
+    /* exScale, eyScale: .01 mm per logical unit, both by the screen's width */
+    const double unit = GetDeviceCaps(m->hdc, HORZSIZE) * 100.0 / GetDeviceCaps(m->hdc, HORZRES);
+    const float scale[2] = { (float)(unit * d->vex / d->wex), (float)(unit * d->vey / d->wey) };
+    PUT(m, GM_COMPATIBLE);
+    put(m, scale, sizeof scale);
     PUT(m, x, y, (int)n, 76, (int)opt);         /* 76, offString: after the fixed part */
     static const RECT none;
     put(m, withrc ? rc : &none, 16);
@@ -2772,6 +2772,7 @@ EXPORT BOOL WINAPI EnumEnhMetaFile(HDC dc, HENHMETAFILE h, ENHMFENUMPROC proc, L
     SetROP2(dc, R2_COPYPEN);
     SetTextAlign(dc, TA_LEFT | TA_TOP);
     SetPolyFillMode(dc, ALTERNATE);
+    SetStretchBltMode(dc, BLACKONWHITE);
     SetArcDirection(dc, AD_COUNTERCLOCKWISE);
     FLOAT limit;
     if (GetMiterLimit(dc, &limit) && limit != 10)
@@ -2815,54 +2816,163 @@ EXPORT BOOL WINAPI PlayEnhMetaFile(HDC dc, HENHMETAFILE h, const RECT *rect)
 
 /* ------------------------------------------------- converting formats */
 
-/* GetWinMetaFileBits: the EMF played into a WMF recorder in MM_ANISOTROPIC
- * with the frame's size in the target's mapping mode units */
+/* A WMF made from an EMF starts with the whole EMF in comments (MS-WMF
+ * 2.3.3.9, META_ESCAPE_ENHANCED_METAFILE), so nothing is lost on the way back */
+#define WMFC_CHUNK 0x2000               /* bytes of the EMF in one of them */
+#define WMFC_HEAD 44                    /* and before those */
+static const u16 wmfc_sign[7] = { MFCOMMENT, 0, 0x4D57, 0x4346, 1, 0, 0 };     /* the second is the length */
+
+static u32 wmfc_size(u32 n) { return n + (n + WMFC_CHUNK - 1) / WMFC_CHUNK * WMFC_HEAD; }
+
+static u16 words_sum(const u8 *b, u32 n)
+{
+    u16 sum = 0;
+    for (u32 i = 0; i + 2 <= n; i += 2)
+        sum = (u16)(sum + rd16(b + i));
+    return sum;
+}
+
+/* wm's bytes with the EMF's in comments before its first record */
+static void wmfc_put(u8 *b, HMETAFILE wm, u32 len, const u8 *emf, u32 n)
+{
+    const u32 head = sizeof(METAHEADER), all = len + wmfc_size(n), chunks = (n + WMFC_CHUNK - 1) / WMFC_CHUNK;
+    GetMetaFileBitsEx(wm, len, b);
+    memmove(b + head + wmfc_size(n), b + head, len - head);
+    METAHEADER *mh = (METAHEADER *)b;
+    mh->mtSize = all / 2;
+    mh->mtMaxRecord = (DWORD)imax((int)mh->mtMaxRecord, (int)(imin((int)n, WMFC_CHUNK) + WMFC_HEAD) / 2);
+    u8 *q = b + head;
+    for (u32 at = 0; at < n; at += WMFC_CHUNK) {
+        const u32 part = (u32)imin((int)(n - at), WMFC_CHUNK), left = n - at - part;
+        u16 *w = (u16 *)q;
+        memset(q, 0, WMFC_HEAD);
+        memcpy(w, &(u32){ (part + WMFC_HEAD) / 2 }, 4);
+        w[2] = 0x0626;
+        memcpy(w + 3, wmfc_sign, sizeof wmfc_sign);
+        w[4] = (u16)(part + 34);
+        w[10] = 1;                      /* version 1.0; 11: the checksum, 12, 13: flags */
+        memcpy(w + 14, &chunks, 4);
+        memcpy(w + 16, &part, 4);
+        memcpy(w + 18, &left, 4);
+        memcpy(w + 20, &n, 4);
+        memcpy(q + WMFC_HEAD, emf + at, part);
+        q += WMFC_HEAD + part;
+    }
+    ((u16 *)(b + head))[11] = (u16)-words_sum(b, all);
+}
+
+/* the EMF out of such comments, NULL: b does not start with them */
+static HENHMETAFILE wmfc_get(const u8 *b, u32 len)
+{
+    u32 at = sizeof(METAHEADER), n = 0, have = 0;
+    u8 *emf = NULL;
+    if (words_sum(b, len))
+        return NULL;
+    while (at + WMFC_HEAD <= len) {
+        const u8 *q = b + at;
+        const u32 part = rd32(q + 32);
+        if (rd16(q + 4) != 0x0626 || memcmp(q + 6, wmfc_sign, 2) || memcmp(q + 10, wmfc_sign + 2, 10) ||
+            part > len - at - WMFC_HEAD)
+            break;
+        if (!emf) {
+            n = rd32(q + 40);
+            if (n > len || !(emf = mem_alloc(n)))
+                return NULL;
+        }
+        if (part > n - have || rd32(q + 36) != n - have - part)
+            break;
+        memcpy(emf + have, q + WMFC_HEAD, part);
+        at += WMFC_HEAD + part;
+        if ((have += part) == n)
+            break;
+    }
+    HENHMETAFILE h = emf && have == n ? SetEnhMetaFileBits(n, emf) : NULL;
+    mem_free(emf);
+    return h;
+}
+
+/* .01 mm in the units of a mapping mode; of the others, in the device's */
+static double mode_units(int mode, int horizontal)
+{
+    switch (mode) {
+    case MM_LOMETRIC: return .1;
+    case MM_HIMETRIC: return 1;
+    case MM_LOENGLISH: return 100 / 2540.0;
+    case MM_HIENGLISH: return 1000 / 2540.0;
+    case MM_TWIPS: return 1440 / 2540.0;
+    default: return horizontal ? GetDeviceCaps(NULL, HORZRES) / (GetDeviceCaps(NULL, HORZSIZE) * 100.0)
+                               : GetDeviceCaps(NULL, VERTRES) / (GetDeviceCaps(NULL, VERTSIZE) * 100.0);
+    }
+}
+
+/* GetWinMetaFileBits: the EMF played into a WMF recorder in this mapping
+ * mode. The window starts at the frame's corner, a row lower, and is as
+ * large as the frame, in the screen's pixels whatever the mode. */
 EXPORT UINT WINAPI GetWinMetaFileBits(HENHMETAFILE h, UINT n, LPBYTE b, INT mode, HDC ref)
 {
     struct mfdata *m = mf_data(h, 0);
+    (void)ref;
     if (!m)
         return 0;
     HDC rec = CreateMetaFileA(NULL);
     if (!rec)
         return 0;
     const u8 *hb = m->bits;
-    double ppmx, ppmy;
-    emf_ppm(hb, &ppmx, &ppmy);
-    int w = (int)((rs32(hb + 32) - rs32(hb + 24)) * ppmx / 100 + 0.5);
-    int ht = (int)((rs32(hb + 36) - rs32(hb + 28)) * ppmy / 100 + 0.5);
-    if (w <= 0 || ht <= 0) {
-        w = rs32(hb + 16) - rs32(hb + 8) + 1;
-        ht = rs32(hb + 20) - rs32(hb + 12) + 1;
-    }
-    SetMapMode(rec, MM_ANISOTROPIC);
-    SetWindowOrgEx(rec, 0, 0, NULL);
-    SetWindowExtEx(rec, w, ht, NULL);
-    (void)mode;
-    (void)ref;
-    RECT r = { 0, 0, w, ht };
+    const int metric = mode >= MM_LOMETRIC && mode <= MM_TWIPS;
+    const int fl = rs32(hb + 24), ft = rs32(hb + 28), fw = rs32(hb + 32) - fl, fh = rs32(hb + 36) - ft;
+    const double ux = mode_units(mode, 1), uy = mode_units(mode, 0) * (metric ? -1 : 1);
+    const int x = (int)(fl * ux + (fl < 0 ? -.5 : .5)), y = (int)(ft * uy + (ft * uy < 0 ? -.5 : .5)) + 1;
+    SetMapMode(rec, mode);
+    SetWindowOrgEx(rec, x, y, NULL);
+    SetWindowExtEx(rec, imax(1, (int)(fw * mode_units(MM_TEXT, 1) + .5)), imax(1, (int)(fh * mode_units(MM_TEXT, 0) + .5)), NULL);
+    const int w = (int)(fw * ux + .5), ht = (int)(fh * (metric ? -uy : uy) + .5);
+    RECT r;
+    rc_set(&r, x, y - 1, x + imax(1, w), y - 1 + (metric ? -1 : 1) * imax(1, ht));
     PlayEnhMetaFile(rec, h, &r);
     HMETAFILE wm = CloseMetaFile(rec);
     if (!wm)
         return 0;
-    UINT need = GetMetaFileBitsEx(wm, 0, NULL), got = 0;
-    if (!b)
-        got = need;
-    else if (n >= need)
-        got = GetMetaFileBitsEx(wm, n, b);
+    const UINT len = GetMetaFileBitsEx(wm, 0, NULL), need = len + wmfc_size(m->len);
+    if (b && n >= need)
+        wmfc_put(b, wm, len, m->bits, m->len);
     DeleteMetaFile(wm);
-    return got;
+    return !b || n >= need ? need : 0;
+}
+
+/* the WMF as it was, as a comment of the EMF made from it */
+static void wmf_comment(HDC rec, const BYTE *b, UINT n)
+{
+    u32 *c = mem_alloc(24 + n);
+    if (!c)
+        return;
+    c[0] = 0x43494447;                  /* GDICOMMENT_IDENTIFIER, "GDIC" */
+    c[1] = 0x80000001;                  /* GDICOMMENT_WINDOWS_METAFILE */
+    c[2] = 0x300;
+    c[3] = c[4] = 0;
+    c[5] = n;
+    memcpy(c + 6, b, n);
+    for (u32 i = 0; i + 4 <= n; i += 4)
+        c[3] -= rd32(b + i);
+    GdiComment(rec, 24 + n, (const BYTE *)c);
+    mem_free(c);
 }
 
 /* SetWinMetaFileBits: the WMF played into an EMF recorder; its size from
- * METAFILEPICT (MM_ANISOTROPIC/ISOTROPIC: .01 mm); without one the
- * picture is scaled to fill the reference device's surface */
+ * METAFILEPICT (MM_ANISOTROPIC/ISOTROPIC: .01 mm), else the device's surface.
+ * The window is as large as the viewport until the WMF says otherwise. */
 EXPORT HENHMETAFILE WINAPI SetWinMetaFileBits(UINT n, const BYTE *b, HDC ref, const METAFILEPICT *mp)
 {
     HMETAFILE wm = SetMetaFileBitsEx(n, b);
     if (!wm)
         return NULL;
+    HENHMETAFILE was = wmfc_get(b, n);
+    if (was) {
+        DeleteMetaFile(wm);
+        return was;
+    }
+    const int mode = mp && mp->mm ? mp->mm : MM_ANISOTROPIC, sized = mode == MM_ANISOTROPIC || mode == MM_ISOTROPIC;
     RECT frame, *pf = NULL;
-    if (mp && mp->xExt > 0 && mp->yExt > 0 && (mp->mm == MM_ANISOTROPIC || mp->mm == MM_ISOTROPIC)) {
+    if (mp && mp->xExt > 0 && mp->yExt > 0 && sized) {
         rc_set(&frame, 0, 0, mp->xExt, mp->yExt);
         pf = &frame;
     }
@@ -2871,17 +2981,16 @@ EXPORT HENHMETAFILE WINAPI SetWinMetaFileBits(UINT n, const BYTE *b, HDC ref, co
         DeleteMetaFile(wm);
         return NULL;
     }
+    int w = GetDeviceCaps(rec, HORZRES), h = GetDeviceCaps(rec, VERTRES);
     if (pf) {
-        int pxw = GetDeviceCaps(rec, HORZRES), mmw = GetDeviceCaps(rec, HORZSIZE);
-        int pxh = GetDeviceCaps(rec, VERTRES), mmh = GetDeviceCaps(rec, VERTSIZE);
-        SetMapMode(rec, MM_ANISOTROPIC);
-        SetViewportExtEx(rec, mp->xExt * pxw / (mmw * 100), mp->yExt * pxh / (mmh * 100), NULL);
-    } else if (mp && mp->mm && mp->mm != MM_ANISOTROPIC && mp->mm != MM_ISOTROPIC) {
-        SetMapMode(rec, mp->mm);
-    } else {                                    /* no size: the picture fills the device surface */
-        SetMapMode(rec, MM_ANISOTROPIC);
-        SetViewportExtEx(rec, GetDeviceCaps(rec, HORZRES), GetDeviceCaps(rec, VERTRES), NULL);
+        w = imax(1, MulDiv(mp->xExt, w, GetDeviceCaps(rec, HORZSIZE) * 100));
+        h = imax(1, MulDiv(mp->yExt, h, GetDeviceCaps(rec, VERTSIZE) * 100));
     }
+    if (sized)
+        wmf_comment(rec, b, n);
+    SetMapMode(rec, mode);
+    SetViewportExtEx(rec, w, h, NULL);
+    SetWindowExtEx(rec, w, h, NULL);
     PlayMetaFile(rec, wm);
     DeleteMetaFile(wm);
     return CloseEnhMetaFile(rec);

@@ -527,6 +527,7 @@ struct dc {
     int jextra, jbreaks;        /* SetTextJustification: device units over so many break characters */
     int jat;                    /* how many of those the texts since then had, modulo jbreaks */
     HWND hwnd;                  /* set by USER32 */
+    enum { USER_NOT, USER_LENT, USER_HELD, USER_RESTS } user;   /* a DC of USER32's (W98RW_GdiHoldDC) */
     /* A window DC's visible part follows the windows: USER32 counts every
      * change of their places (vis_gen) and recomputes vis on the DC's next
      * use (W98RW_GdiTrackVis, dc_get) */

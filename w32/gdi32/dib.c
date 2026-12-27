@@ -211,7 +211,7 @@ EXPORT_TURN HBITMAP WINAPI CreateCompatibleBitmap(HDC h, int w, int ht)
 {
     GDI_TURN;
     struct dc *d = dc_get(h);
-    if (!d)
+    if (!d || MF_IS_WMF(d))
         return NULL;
     if (!w || !ht)
         return CreateBitmap(1, 1, 1, 1, NULL);

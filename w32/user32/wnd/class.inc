@@ -209,7 +209,7 @@ static void cls_free(struct cls *c)
         if (m->of == c)                 /* a process's copy stays, a copy of nothing */
             m->of = m;
     if (c->own.dc)
-        DeleteDC(c->own.dc);
+        gdi_hold_dc(c->own.dc, -1);
     mem_free(c);
 }
 

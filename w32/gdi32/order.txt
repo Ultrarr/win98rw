@@ -24,6 +24,7 @@ W98RW_GdiDCWindow
 W98RW_GdiDrawIcon
 W98RW_GdiFill
 W98RW_GdiForegroundHook
+W98RW_GdiHoldDC
 W98RW_GdiOverHook
 W98RW_GdiPoll
 W98RW_GdiResetDC

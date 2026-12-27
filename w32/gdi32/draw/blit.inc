@@ -3129,5 +3129,10 @@ EXPORT_TURN BOOL WINAPI BitBlt(HDC hd, int x, int y, int w, int h, HDC hs, int s
 EXPORT_TURN BOOL WINAPI MaskBlt(HDC hd, int x, int y, int w, int h, HDC hs, int sx, int sy, HBITMAP m, int mx, int my, DWORD rop)
 {
     GDI_TURN;
+    struct dc *d = dc_get(hd);
+    if (d && d->mf) {                   /* nor does Windows 98 record it */
+        SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+        return FALSE;
+    }
     return BitBlt(hd, x, y, w, h, hs, sx, sy, rop & 0xFFFFFF);
 }

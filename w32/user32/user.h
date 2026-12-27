@@ -199,6 +199,7 @@ extern HDC (WINAPI *gdi_screen_dc)(HWND);
 extern void (WINAPI *gdi_set_vis)(HDC, int, int, const RECT *, int);
 extern void (WINAPI *gdi_reset_dc)(HDC);
 extern HWND (WINAPI *gdi_dc_window)(HDC);
+extern BOOL (WINAPI *gdi_hold_dc)(HDC, int);
 extern void (WINAPI *gdi_cursor)(int, int, int);
 extern void (WINAPI *gdi_text_ahead)(HDC, LPCSTR, int);     /* the font's file ahead; others may run (GDI32's tt_ahead) */
 extern BOOL (WINAPI *gdi_text_info)(HDC, LPCSTR, int, struct w98rw_text *);
