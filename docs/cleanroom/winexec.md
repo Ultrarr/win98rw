@@ -50,8 +50,11 @@ tail (far pointer: a length byte, the characters, CR), two FCBs.
   current folder.
 - The call returns once the program has started: CF clear. Windows 9x
   does not wait for a Windows program a DOS program executes; `START /W`
-  is the way to wait. If it cannot start: CF set, AX a DOS error (2 file
-  not found, 3 path not found, 5 access denied, 8 not enough memory, 0Bh
+  is the way to wait. So a batch file that names two Windows programs has
+  both running at once, on SE as here (27 December 2026, programs that
+  live 15 s). SE lets about 4 s pass between the two starts (2 s for a
+  program without a window), win98rw 0.05 s.
+  If it cannot start: CF set, AX a DOS error (2 file not found, 3 path not found, 5 access denied, 8 not enough memory, 0Bh
   invalid format).
 - A later AH=4Dh (the child's return code) tells nothing about it (our
   choice: DOS keeps its last child's code).
