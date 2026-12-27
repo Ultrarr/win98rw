@@ -393,17 +393,18 @@ __asm__(".text\n"
  * range; a fault at probe_read_at and the like goes on at
  * probe_range_fault and answers TRUE. ATI's OpenGL driver asks for every
  * vertex, so there is no more here than it takes. The write puts back
- * the byte that is there. */
+ * the byte that is there. No program may write to the first 4 KiB: the
+ * kernel lets a system DLL read there (dpmi_null_fault), and OR reads
+ * first (in QEMU as a fault of its own), so that page is not asked. */
 void probe_read_at(void), probe_read_atn(void), probe_write_at(void), probe_write_atn(void), probe_range_fault(void);
-#define BAD_PTR(name, touch, at)                          \
+#define BAD_PTR(name, touch, at, null)                    \
     EXPORT __attribute__((naked)) BOOL WINAPI name        \
     {                                                     \
         __asm__("movl 8(%esp), %ecx\n\t"                  \
                 "movl 4(%esp), %eax\n\t"                  \
                 "testl %ecx, %ecx\n\t"                    \
                 "jz 3f\n\t"                               \
-                "testl %eax, %eax\n\t"                    \
-                "jz _probe_range_fault\n\t"               \
+                null "\n\t"                               \
                 "leal -1(%eax,%ecx), %edx\n\t"            \
                 "cmpl %eax, %edx\n\t"                     \
                 "jb _probe_range_fault\n\t"               \
@@ -427,8 +428,10 @@ void probe_read_at(void), probe_read_atn(void), probe_write_at(void), probe_writ
                 "xorl %eax, %eax\n\t"                     \
                 "ret $8");                                \
     }
-BAD_PTR(IsBadReadPtr(const VOID *p, UINT_PTR n), "cmpb $0, (%eax)", "_probe_read_at")
-BAD_PTR(IsBadWritePtr(LPVOID p, UINT_PTR n), "orb $0, (%eax)", "_probe_write_at")
+BAD_PTR(IsBadReadPtr(const VOID *p, UINT_PTR n), "cmpb $0, (%eax)", "_probe_read_at",
+        "testl %eax, %eax\n\tjz _probe_range_fault")
+BAD_PTR(IsBadWritePtr(LPVOID p, UINT_PTR n), "orb $0, (%eax)", "_probe_write_at",
+        "cmpl $0x1000, %eax\n\tjb _probe_range_fault")
 __asm__(".text\n"
         ".globl _probe_range_fault\n"
         "_probe_range_fault:\n\t"

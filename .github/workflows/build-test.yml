@@ -105,6 +105,14 @@ jobs:
           path: build/ow
           key: ow-${{ hashFiles('scripts/dos4gw.env', 'scripts/ow.sh') }}
 
+      # GLU's sources for GLU32.DLL: the only server that has them does not
+      # always answer
+      - name: Cache GLU sources
+        uses: actions/cache@v4
+        with:
+          path: build/glu-src
+          key: glu-${{ hashFiles('scripts/glu.env', 'scripts/glu.sh') }}
+
       - name: Build and boot-test in QEMU
         shell: bash
         env:

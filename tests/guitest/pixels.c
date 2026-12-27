@@ -1180,10 +1180,15 @@ void test_dib_words(HDC screen)
             own_format.h.biCompression != (DWORD)(deep ? BI_BITFIELDS : BI_RGB))
             fail(282, "GetDIBits: the header of a bitmap");
         own_format.h.biHeight = 1;
-        if (GetDIBits(dc, b, 0, 0, NULL, (BITMAPINFO *)&own_format, DIB_RGB_COLORS) ||
+        SetLastError(0);
+        if (GetDIBits(dc, b, 0, 0, NULL, (BITMAPINFO *)&own_format, DIB_RGB_COLORS) || GetLastError() != ERROR_INVALID_PARAMETER ||
             (deep && (own_format.mask[0] | own_format.mask[1] | own_format.mask[2]) != (bpp == 32 ? 0xFFFFFFu : 0x7FFFu) &&
              (own_format.mask[0] | own_format.mask[1] | own_format.mask[2]) != 0xFFFF))
             fail(282, "GetDIBits: the masks of a bitmap");
+        own_format.h.biBitCount = 0;
+        own_format.h.biWidth = 5;
+        if (GetDIBits(dc, b, 0, 1, got, (BITMAPINFO *)&own_format, DIB_RGB_COLORS) || own_format.h.biWidth != 5)
+            fail(282, "GetDIBits: pixels without a depth");
         DeleteObject(b);
     }
 #undef NEXT
