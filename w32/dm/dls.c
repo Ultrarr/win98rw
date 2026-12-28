@@ -285,7 +285,7 @@ static int in_ranges(const RGNHEADER *h, const DMUS_NOTERANGE *r, u32 nr)
     return 0;
 }
 
-/* the regions of an instrument in the ranges r with a wave of c, one by one */
+/* the regions of an instrument in the ranges r, one by one */
 static int next_region(struct coll *c, u32 index, const DMUS_NOTERANGE *r, u32 nr, u32 *pos, struct chunk *rgn,
                        RGNHEADER *h, WAVELINK *link)
 {
@@ -298,28 +298,10 @@ static int next_region(struct coll *c, u32 index, const DMUS_NOTERANGE *r, u32 n
             continue;
         chunk_get(&ch, h, sizeof *h);
         chunk_get(&cl, link, sizeof *link);
-        if (in_ranges(h, r, nr) && link->ulTableIndex < c->nwave)
+        if (in_ranges(h, r, nr))
             return 1;
     }
     return 0;
-}
-
-u32 dls_inst_waves(struct coll *c, u32 index, const DMUS_NOTERANGE *r, u32 nr, u32 *idx, u32 max)
-{
-    if (index >= c->ninst)
-        return 0;
-    u32 n = 0, pos = 0;
-    struct chunk rgn;
-    RGNHEADER rh;
-    WAVELINK wl;
-    while (next_region(c, index, r, nr, &pos, &rgn, &rh, &wl)) {
-        u32 k = 0;
-        while (k < n && idx[k] != wl.ulTableIndex)
-            k++;
-        if (k == n && n < max)
-            idx[n++] = wl.ulTableIndex;
-    }
-    return n;
 }
 
 /* an articulation list (lart/lar2) as DMUS_ARTICULATION2 items */
@@ -359,7 +341,7 @@ static u32 add_art(struct bld *b, const struct chunk *parent)
 }
 
 void *dls_inst_buffer(struct coll *c, u32 index, u32 patch, u32 dlid, const DMUS_NOTERANGE *r, u32 nr,
-                      u32 (*wave_dlid)(void *ctx, u32 wave), void *ctx)
+                      int (*wave_dlid)(void *ctx, u32 wave, DWORD *id), void *ctx)
 {
     if (index >= c->ninst)
         return NULL;
@@ -385,7 +367,10 @@ void *dls_inst_buffer(struct coll *c, u32 index, u32 patch, u32 dlid, const DMUS
         dr->fusOptions = rh.fusOptions;
         dr->usKeyGroup = rh.usKeyGroup;
         dr->WaveLink = wl;
-        dr->WaveLink.ulTableIndex = wave_dlid(ctx, wl.ulTableIndex);
+        DWORD wave;
+        if (!wave_dlid(ctx, wl.ulTableIndex, &wave))
+            return discard(b);
+        dr->WaveLink.ulTableIndex = wave;
         /* the region's sample settings, else the wave's own */
         if (riff_find(&rgn, FOURCC_WSMP, 0, &s) || riff_find(&c->wave[wl.ulTableIndex], FOURCC_WSMP, 0, &s)) {
             WSMPL ws;

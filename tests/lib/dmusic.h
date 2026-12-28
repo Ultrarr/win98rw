@@ -27,7 +27,10 @@ static HRESULT create(REFCLSID c, const char *dll, REFIID r, void **o)
 /* a DLS level 1 collection: one instrument (bank 0, program 80) with one
  * region over all keys playing one looped wave, a sine of 12 samples at
  * 22050 Hz with its unity note at C4 */
-static unsigned char dls[4096];
+#ifndef DLS_CAP
+#define DLS_CAP 4096
+#endif
+static unsigned char dls[DLS_CAP];
 static int dn;
 static void put(unsigned v, int n) { while (n--) { dls[dn++] = (unsigned char)v; v >>= 8; } }
 static void fcc(const char *s) { for (int i = 0; i < 4; i++) dls[dn++] = (unsigned char)s[i]; }

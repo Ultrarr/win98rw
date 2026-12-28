@@ -75,9 +75,17 @@ Linear interpolation between samples (nearest sample on a 486). The loops
 over the samples are in `synk.c`, and in `synmmx.c` with MMX for stereo:
 two samples per step, the interpolation and the gains by `pmaddwd`. Both
 give the same to the bit (`tests/host/syntest.c`, `make check-sound`).
+`sysextest` fails each allocation in turn while cloning system exclusive
+events. A failed clone releases only its own copies and leaves the
+source track usable. Loading a `syex` track also reports out of memory
+instead of accepting a partial list.
+
 The same target runs `dlbuildtest` with allocation failures while
 building a DLS download, including the first block (index zero) and
 growth for sample data. A failed block cancels the download.
+The port loads each distinct wave needed by the selected regions once.
+DMTEST checks 129 waves across 127 keys and verifies that including
+a key whose wave has no sample data fails the whole download.
 `voice_block` works out a voice's pitch and gains, and `synk_voice` leads
 it round its loop. [What a note costs against Windows 98
 SE](../testing/sound.md#the-cost-of-directsound-calls-against-windows-98-se). The
@@ -265,8 +273,17 @@ the loaded style itself, 3/4, six grids per beat and tempo 120.
 On SE a clone starting at 384 kept the first chord at its local time
 zero, with 384 ticks until the second. Editing the chord at zero
 succeeded and the new name came back. We also test insertion, appending
-and rejected changes. For a segment targeting all matching tracks we
-try each and report the first failure.
+and rejected changes. For SetParam with DMUS_SEG_ALLTRACKS,
+SE called each matching track in order and returned the last one's
+result, including S_FALSE or success after a failure. Without a matching
+track SetParam returned DMUS_E_TRACK_NOT_FOUND. Download and Unload
+translate that result to S_OK, even when a track returned it.
+
+Segment.Clone on SE tried all three test tracks. If a track failed to
+clone or its copy failed to initialise, the segment still contained the
+other copies in their original groups and the result was S_FALSE. Even
+with all tracks missing the caller received a segment. A successful
+copy returning S_FALSE from its own Clone or Init was kept.
 `DMTEST` checks these results through the segment.
 
 A second segment plays a single 8 kHz PCM wave on channel 2. The

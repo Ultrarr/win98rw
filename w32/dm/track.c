@@ -73,8 +73,7 @@ static const struct com_if t_ifs[] = {
 void list_free(u32 kind, struct list *l)
 {
     if (kind == TK_SYSEX)
-        for (u32 i = 0; i < l->n; i++)
-            mem_free(((struct sysx *)l->p)[i].data);
+        free_sysex(l->p, l->n);
     if (kind == TK_STYLE)
         for (u32 i = 0; i < l->n; i++)
             com_drop(((struct style_ref *)l->p)[i].style);
@@ -284,7 +283,7 @@ static HRESULT WINAPI t_play(IDirectMusicTrack8 *t, void *data, MUSIC_TIME a, MU
 
 /* ------------------------------------------------------------ parameters */
 
-int dl_param(REFGUID g)
+static int dl_param(REFGUID g)
 {
     return same_guid(g, &GUID_Download) || same_guid(g, &GUID_Unload) || same_guid(g, &GUID_DownloadToAudioPath) ||
            same_guid(g, &GUID_UnloadFromAudioPath) || same_guid(g, &GUID_ConnectToDLSCollection) ||
@@ -448,25 +447,17 @@ static HRESULT WINAPI t_clone(IDirectMusicTrack8 *t, MUSIC_TIME a, MUSIC_TIME b,
     struct track *k = tk(t), *n;
     if (!out)
         return E_POINTER;
+    *out = NULL;
     if (b <= a)
         b = MT_MAX;
     if (!(n = track_new(k->kind)))
         return E_OUTOFMEMORY;
     if (!list_part(&n->cv, &k->cv, CURVE_SIZE, a, b, 0) ||
-        !list_part(&n->a, &k->a, item_size[k->kind], a, b, k->kind == TK_CHORD)) {
+        !list_part(&n->a, &k->a, item_size[k->kind], a, b, k->kind == TK_CHORD) ||
+        (k->kind == TK_SYSEX && !clone_sysex(&n->a))) {
         t_release(&n->iface);
         return E_OUTOFMEMORY;
     }
-    if (k->kind == TK_SYSEX)
-        for (u32 i = 0; i < n->a.n; i++) {
-            struct sysx *e = (struct sysx *)n->a.p + i;
-            u8 *d = mem_alloc(e->len);
-            if (d)
-                memcpy(d, e->data, e->len);
-            else
-                e->len = 0;
-            e->data = d;
-        }
     if (k->kind == TK_STYLE)
         for (u32 i = 0; i < n->a.n; i++)
             IDirectMusicStyle_AddRef(((struct style_ref *)n->a.p)[i].style);
@@ -668,7 +659,7 @@ static HRESULT ordered_slot(struct track *t, u32 *cap, MUSIC_TIME mt)
     return reserve_event(t, cap) ? S_OK : E_OUTOFMEMORY;
 }
 
-static void load_sysex(struct track *t, const struct chunk *c)
+static HRESULT load_sysex(struct track *t, const struct chunk *c)
 {
     u32 cap = 0;
     for (u32 pos = 0; pos + 12 <= c->size;) {
@@ -676,18 +667,22 @@ static void load_sysex(struct track *t, const struct chunk *c)
         if (len > c->size - pos - 12)
             break;
         if (!reserve_event(t, &cap))
-            break;
+            goto oom;
         struct sysx *e = (struct sysx *)t->a.p + t->a.n;
         e->mt = (MUSIC_TIME)rd32(c->data + pos);
         e->pch = rd32(c->data + pos + 4);
         e->len = len;
         e->data = mem_alloc(len);
         if (!e->data)
-            break;
+            goto oom;
         memcpy(e->data, c->data + pos + 12, len);
         t->a.n++;
         pos += 12 + len;
     }
+    return S_OK;
+oom:
+    list_free(TK_SYSEX, &t->a);
+    return E_OUTOFMEMORY;
 }
 
 /* Resolve a segment reference through the loader that owns the stream. */
@@ -921,8 +916,8 @@ static HRESULT load(void *of, u8 **mem, u32 size, IStream *src)
     if (c.id != id[t->kind])
         return DMUS_E_INVALIDFILE;
     if (t->kind == TK_SYSEX)
-        load_sysex(t, &c);
-    else if (t->kind != TK_SEQ)
+        return load_sysex(t, &c);
+    if (t->kind != TK_SEQ)
         items(&t->a, &c, item_size[t->kind]);
     else {
         if (riff_find(&c, DMUS_FOURCC_SEQ_LIST, 0, &s))
