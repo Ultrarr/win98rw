@@ -277,10 +277,39 @@ static void kept(void)
           GetObjectType(ii.hbmMask) == OBJ_BITMAP, "the system image list");
 }
 
+/* Run last on the test disk. The shared handle table stays committed
+ * after the pens are gone. */
+static void bitmap_limit(void)
+{
+    enum { LIMIT = 16384 };            /* at most 16 bits, handles are multiples of four */
+    HPEN *pens = HeapAlloc(GetProcessHeap(), 0, LIMIT * sizeof *pens);
+    CHECK(pens, "allocate the list of pens");
+    unsigned n = 0;
+    while (n < LIMIT && (pens[n] = CreatePen(PS_SOLID, 1, 0)))
+        n++;
+    BITMAPINFO bi = { { sizeof(BITMAPINFOHEADER), 2, 2, 1, 32, BI_RGB, 0, 0, 0, 0, 0 }, { { 0 } } };
+    void *bits = (void *)1;
+    HBITMAP b = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+    unsigned used = n;
+    while (n)
+        DeleteObject(pens[--n]);
+    HeapFree(GetProcessHeap(), 0, pens);
+    CHECK(used && used < LIMIT, "fill the GDI handle table");
+    CHECK(!b && !bits, "DIB section without a handle must return no bits");
+    b = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+    CHECK(b && bits, "DIB section after freeing the pens");
+    DeleteObject(b);
+    note("bitmap limit: PASS");
+}
+
 void __stdcall start(void)
 {
     test_start();
     const char *arg = GetCommandLineA();
+    if (on_w98rw && has(arg, 'b')) {
+        bitmap_limit();
+        finish(0);
+    }
     char how = arg[lstrlenA(arg) - 1];
     HANDLE map = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof *sh, "GDIEND shared");
     sh = MapViewOfFile(map, FILE_MAP_WRITE, 0, 0, 0);

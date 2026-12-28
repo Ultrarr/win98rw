@@ -295,9 +295,10 @@ EXPORT_TURN HBITMAP WINAPI CreateDIBSection(HDC h, const BITMAPINFO *bmi, UINT u
         s->bits += (s->h - 1) * s->pitch;
         s->pitch = -s->pitch;
     }
-    if (bits)
+    HBITMAP result = bmp_handle(s);    /* frees the surface on failure */
+    if (result && bits)
         *bits = s->pitch < 0 ? s->bits + (s->h - 1) * s->pitch : s->bits;
-    return bmp_handle(s);
+    return result;
 }
 
 /* The colours of the DC's bitmap. Windows answers only for a DIB
