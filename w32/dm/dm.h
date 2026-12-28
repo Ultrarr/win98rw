@@ -81,6 +81,7 @@ int riff_open(const u8 *mem, u32 size, struct chunk *c);
  * (later DirectX versions grew several of them) */
 void chunk_get(const struct chunk *c, void *d, u32 n);
 
+HRESULT stream_loader(IStream *src, IDirectMusicLoader **out);
 /* a read-only stream on a file (path) or on memory (stream.c); the
  * loader, if any, is what IDirectMusicGetLoader gives */
 HRESULT stream_new(IDirectMusicLoader *l, const char *path, const u8 *mem, u64 size, IStream **out);

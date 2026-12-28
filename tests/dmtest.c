@@ -9,6 +9,7 @@
  * The tones, for scripts/wavcheck.py in QEMU's recordings:
  *   587 Hz (D5 on the flute, the built-in GM set) 0.6 s on the codec,
  *   1837 Hz (the DLS sine, 22050 / 12) twice for 0.6 s on the codec,
+ *   1333 Hz (8 kHz PCM) 0.4 s on the codec,
  *   587 Hz 0.6 s on the FM chip.
  * Prints the synthesizer's CPU load, then "DMTEST: PASS"; the exit code is
  * the number of the failed check. With /T the output also goes to the
@@ -135,7 +136,8 @@ static IDirectMusicSegment8 *load_segment(const unsigned char *mem, unsigned n)
  * the channel, bank, instrument and time can be checked independently. */
 static IDirectMusicSegment8 *band_segment;
 static DMUS_PATCH_PMSG patch_msg;
-static unsigned sent;
+static DMUS_WAVE_PMSG wave_msg;
+static unsigned sent, wave_sent;
 
 static HRESULT WINAPI probe_qi(IDirectMusicPerformance *p, REFIID id, void **out)
 {
@@ -145,6 +147,11 @@ static HRESULT WINAPI probe_qi(IDirectMusicPerformance *p, REFIID id, void **out
 
 static HRESULT WINAPI probe_alloc(IDirectMusicPerformance *p, ULONG size, DMUS_PMSG **msg)
 {
+    if (size == sizeof wave_msg) {
+        memset(&wave_msg, 0, sizeof wave_msg);
+        *msg = (DMUS_PMSG *)&wave_msg;
+        return S_OK;
+    }
     CHECK(16, size == sizeof patch_msg, "patch message size");
     memset(&patch_msg, 0, sizeof patch_msg);
     *msg = (DMUS_PMSG *)&patch_msg;
@@ -153,6 +160,13 @@ static HRESULT WINAPI probe_alloc(IDirectMusicPerformance *p, ULONG size, DMUS_P
 
 static HRESULT WINAPI probe_send(IDirectMusicPerformance *p, DMUS_PMSG *msg)
 {
+    if (msg->dwType == DMUS_PMSGT_WAVE) {
+        CHECK(19, msg == (DMUS_PMSG *)&wave_msg && msg->punkUser && msg->dwPChannel == 2 &&
+              msg->dwVirtualTrackID == 21 && msg->mtTime == 288 && wave_msg.rtDuration == 614, "wave message");
+        IUnknown_Release(msg->punkUser);
+        wave_sent++;
+        return S_OK;
+    }
     CHECK(16, msg->dwType == DMUS_PMSGT_PATCH && (msg->dwFlags & DMUS_PMSGF_MUSICTIME), "patch message");
     CHECK(16, msg->dwPChannel == 2 && msg->dwVirtualTrackID == 17, "band channel and track");
     CHECK(16, msg->mtTime == (sent ? 480 : 96), "band change time plus offset");
@@ -187,11 +201,45 @@ static void band_item(int second)
     close_ck(item);
 }
 
+static IDirectMusicPerformanceVtbl probe_vt = {
+    .QueryInterface = probe_qi, .AllocPMsg = probe_alloc, .SendPMsg = probe_send,
+};
+
+/* trkh identifies a plain chunk by ckid and a LIST or RIFF by type. */
+static int open_track(REFCLSID cls, DWORD index, const char *id, int plain)
+{
+    int track = open_ck("RIFF", "DMTK");
+    int c = open_ck("trkh", NULL);
+    memcpy(dls + dn, cls, sizeof(GUID));
+    dn += sizeof(GUID);
+    put(index, 4); put(1, 4);
+    if (!plain)
+        put(0, 4);
+    fcc(id);
+    if (plain)
+        put(0, 4);
+    close_ck(c);
+    return track;
+}
+
+static void write_ref(REFCLSID cls, REFGUID id)
+{
+    int obj = open_ck("LIST", "DMRF");
+    int c = open_ck("refh", NULL);
+    memcpy(dls + dn, cls, sizeof(GUID));
+    dn += sizeof(GUID);
+    put(DMUS_OBJ_CLASS | DMUS_OBJ_OBJECT, 4);
+    close_ck(c);
+    c = open_ck("guid", NULL);
+    memcpy(dls + dn, id, sizeof(GUID));
+    dn += sizeof(GUID);
+    close_ck(c);
+    close_ck(obj);
+}
+
 static void check_bands(void)
 {
-    static IDirectMusicPerformanceVtbl vt = { .QueryInterface = probe_qi, .AllocPMsg = probe_alloc,
-                                               .SendPMsg = probe_send };
-    IDirectMusicPerformance p = { &vt };
+    IDirectMusicPerformance p = { &probe_vt };
     static const GUID style_id = { 0x55425891, 0x76ae, 0x47ac, { 0x92, 0x51, 7, 8, 9, 10, 11, 12 } };
     int style = open_ck("RIFF", "DMST");
     int sc = open_ck("guid", NULL);
@@ -205,6 +253,7 @@ static void check_bands(void)
     close_ck(sc);
     close_ck(style);
     static unsigned char style_data[128];
+    CHECK(18, (unsigned)dn <= sizeof style_data, "style size");
     memcpy(style_data, dls, dn);
     DMUS_OBJECTDESC desc = { 0 };
     desc.dwSize = sizeof desc;
@@ -223,12 +272,7 @@ static void check_bands(void)
     put(0, 4); put(0, 4); put(0, 4); put(DMUS_PPQ, 4);
     close_ck(c);
     int tracks = open_ck("LIST", "trkl");
-    int track = open_ck("RIFF", "DMTK");
-    c = open_ck("trkh", NULL);
-    memcpy(dls + dn, &CLSID_DirectMusicBandTrack, sizeof(GUID));
-    dn += sizeof(GUID);
-    put(0, 4); put(1, 4); put(0, 4); fcc("DMBT");
-    close_ck(c);
+    int track = open_track(&CLSID_DirectMusicBandTrack, 0, "DMBT", 0);
     int form = open_ck("RIFF", "DMBT");
     c = open_ck("bdth", NULL);
     put(0, 4);
@@ -241,12 +285,7 @@ static void check_bands(void)
     close_ck(track);
     /* One calibration tone after the change. The sequence carries no
      * program change of its own. Only the band selects the DLS sine. */
-    track = open_ck("RIFF", "DMTK");
-    c = open_ck("trkh", NULL);
-    memcpy(dls + dn, &CLSID_DirectMusicSeqTrack, sizeof(GUID));
-    dn += sizeof(GUID);
-    put(1, 4); put(1, 4); fcc("seqt"); put(0, 4);
-    close_ck(c);
+    track = open_track(&CLSID_DirectMusicSeqTrack, 1, "seqt", 1);
     int seq = open_ck("seqt", NULL);
     c = open_ck("evtl", NULL);
     DMUS_IO_SEQ_ITEM tone = { .mtTime = 480, .mtDuration = 922, .dwPChannel = 2,
@@ -257,12 +296,7 @@ static void check_bands(void)
     close_ck(c);
     close_ck(seq);
     close_ck(track);
-    track = open_ck("RIFF", "DMTK");
-    c = open_ck("trkh", NULL);
-    memcpy(dls + dn, &CLSID_DirectMusicChordTrack, sizeof(GUID));
-    dn += sizeof(GUID);
-    put(2, 4); put(1, 4); put(0, 4); fcc("cord");
-    close_ck(c);
+    track = open_track(&CLSID_DirectMusicChordTrack, 2, "cord", 0);
     int chords = open_ck("LIST", "cord");
     c = open_ck("crdh", NULL);
     put(0x02000ab5, 4);
@@ -284,28 +318,13 @@ static void check_bands(void)
     }
     close_ck(chords);
     close_ck(track);
-    track = open_ck("RIFF", "DMTK");
-    c = open_ck("trkh", NULL);
-    memcpy(dls + dn, &CLSID_DirectMusicStyleTrack, sizeof(GUID));
-    dn += sizeof(GUID);
-    put(3, 4); put(1, 4); put(0, 4); fcc("sttr");
-    close_ck(c);
+    track = open_track(&CLSID_DirectMusicStyleTrack, 3, "sttr", 0);
     int styles = open_ck("LIST", "sttr");
     int ref = open_ck("LIST", "strf");
     c = open_ck("stmp", NULL);
     put(0, 4);
     close_ck(c);
-    int obj = open_ck("LIST", "DMRF");
-    c = open_ck("refh", NULL);
-    memcpy(dls + dn, &CLSID_DirectMusicStyle, sizeof(GUID));
-    dn += sizeof(GUID);
-    put(DMUS_OBJ_CLASS | DMUS_OBJ_OBJECT, 4);
-    close_ck(c);
-    c = open_ck("guid", NULL);
-    memcpy(dls + dn, &style_id, sizeof(GUID));
-    dn += sizeof(GUID);
-    close_ck(c);
-    close_ck(obj);
+    write_ref(&CLSID_DirectMusicStyle, &style_id);
     close_ck(ref);
     close_ck(styles);
     close_ck(track);
@@ -350,8 +369,82 @@ static void check_bands(void)
     say("DMTEST: DMSG band changes: PASS\r\n");
 }
 
-static IDirectMusicSegment8 *seg1, *seg2;
+static IDirectMusicSegment8 *seg1, *seg2, *wave_segment;
 static IDirectMusicCollection *coll;
+
+static IDirectMusicSegment8 *load_wave(void)
+{
+    static const GUID wave_id = { 0xc7a37ce2, 0x53ea, 0x4798, { 0x80, 0xfb, 7, 8, 9, 1, 2, 3 } };
+    int form = open_ck("RIFF", "WAVE");
+    int c = open_ck("guid", NULL);
+    memcpy(dls + dn, &wave_id, sizeof(GUID));
+    dn += sizeof(GUID);
+    close_ck(c);
+    c = open_ck("fmt ", NULL);
+    put(1, 2); put(1, 2); put(8000, 4); put(8000, 4); put(1, 2); put(8, 2);
+    close_ck(c);
+    c = open_ck("data", NULL);
+    for (int i = 0; i < 3200; i++)
+        put(128 + sine((unsigned)(i % 6) * 65536 / 6) / 512, 1);
+    close_ck(c);
+    close_ck(form);
+    static unsigned char wave_data[4096];
+    memcpy(wave_data, dls, dn);
+    DMUS_OBJECTDESC d = { 0 };
+    d.dwSize = sizeof d;
+    d.dwValidData = DMUS_OBJ_CLASS | DMUS_OBJ_MEMORY | DMUS_OBJ_OBJECT;
+    d.guidClass = CLSID_DirectSoundWave;
+    d.guidObject = wave_id;
+    d.pbMemData = wave_data;
+    d.llMemLength = dn;
+    IDirectMusicObject *wave = NULL;
+    OK(19, IDirectMusicLoader8_GetObject(loader, &d, &IID_IDirectMusicObject, (void **)&wave), "PCM wave");
+    dn = 0;
+    int segment = open_ck("RIFF", "DMSG");
+    c = open_ck("segh", NULL);
+    put(0, 4); put(1536, 4); put(0, 4); put(0, 4); put(0, 4); put(DMUS_PPQ, 4);
+    close_ck(c);
+    int tracks = open_ck("LIST", "trkl");
+    int track = open_track(&CLSID_DirectMusicWaveTrack, 0, "wavt", 0);
+    int waves = open_ck("LIST", "wavt");
+    c = open_ck("wath", NULL);
+    put(0, 4); put(0, 4);
+    close_ck(c);
+    int part = open_ck("LIST", "wavp");
+    c = open_ck("waph", NULL);
+    put(0, 4); put(~0u, 4); put(2, 4); put(0, 4); put(0, 4); put(0, 4);
+    close_ck(c);
+    int items = open_ck("LIST", "wavi");
+    int item = open_ck("LIST", "wave");
+    c = open_ck("waih", NULL);
+    DMUS_IO_WAVE_ITEM_HEADER wi = { .dwVariations = ~0u, .rtTime = 192, .rtDuration = 614, .mtLogicalTime = 192 };
+    memcpy(dls + dn, &wi, sizeof wi);
+    dn += sizeof wi;
+    close_ck(c);
+    write_ref(&CLSID_DirectSoundWave, &wave_id);
+    close_ck(item);
+    close_ck(items);
+    close_ck(part);
+    close_ck(waves);
+    close_ck(track);
+    close_ck(tracks);
+    close_ck(segment);
+    static unsigned char data[512];
+    CHECK(19, (unsigned)dn <= sizeof data, "wave segment size");
+    memcpy(data, dls, dn);
+    IDirectMusicSegment8 *ws = load_segment(data, dn);
+    dn = 0;
+    IDirectMusicTrack *wt = NULL;
+    OK(19, IDirectMusicSegment8_GetTrack(ws, &CLSID_DirectMusicWaveTrack, 1, 0, &wt), "wave track");
+    IDirectMusicPerformance p = { &probe_vt };
+    OK(19, IDirectMusicTrack_Play(wt, NULL, 0, 192, 96, DMUS_TRACKF_START, &p, NULL, 21), "before wave");
+    CHECK(19, wave_sent == 0, "wave at boundary");
+    OK(19, IDirectMusicTrack_Play(wt, NULL, 192, 900, 96, 0, &p, NULL, 21), "at wave");
+    CHECK(19, wave_sent == 1, "one wave");
+    IDirectMusicTrack_Release(wt);
+    IDirectMusicObject_Release(wave);
+    return ws;
+}
 
 static void check_loader(void)
 {
@@ -372,6 +465,7 @@ static void check_loader(void)
     seg2 = load_segment(midi2, sizeof midi2);
 
     check_bands();
+    wave_segment = load_wave();
     make_dls();
     DMUS_OBJECTDESC d;
     memset(&d, 0, sizeof d);
@@ -489,6 +583,10 @@ static void check_synth(HANDLE ev)
     l = play(34, pf, band_segment, ev);
     CHECK(34, l > 9900000 && l < 10100000, "band segment length");
     OK(35, IDirectMusicSegment8_SetParam(band_segment, &GUID_Unload, 1, 0, 0, pf), "unload the band");
+    OK(19, IDirectMusicSegment8_Download(wave_segment, (IUnknown *)pf), "wave download");
+    play(19, pf, wave_segment, ev);
+    OK(19, IDirectMusicSegment8_Unload(wave_segment, (IUnknown *)pf), "wave unload");
+    say("DMTEST: wave track: PASS\r\n");
     DMUS_SYNTHSTATS st;
     memset(&st, 0, sizeof st);
     st.dwSize = sizeof st;
@@ -523,6 +621,7 @@ void __stdcall start(void)
     else
         check_synth(ev);
     check_fm(ev);
+    IDirectMusicSegment8_Release(wave_segment);
     IDirectMusicSegment8_Release(seg1);
     IDirectMusicSegment8_Release(seg2);
     IDirectMusicSegment8_Release(band_segment);

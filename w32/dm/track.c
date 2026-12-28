@@ -1,7 +1,7 @@
-/* DMIME.DLL: the sequence, tempo, time signature, system exclusive, band and chord
- * tracks (IDirectMusicTrack8 + IPersistStream), loaded from their
- * segment file chunks ('seqt', 'tetr', 'tims', 'syex', 'DMBT', 'cord') or made from a
- * standard MIDI file (smf.c). Play sends the performance messages of a
+/* DMIME.DLL: the sequence, tempo, time signature, system exclusive, band,
+ * chord, style and wave tracks (IDirectMusicTrack8 + IPersistStream), loaded from their
+ * segment file chunks ('seqt', 'tetr', 'tims', 'syex', 'DMBT', 'cord',
+ * 'sttr', 'wavt') or made from a standard MIDI file (smf.c). Play sends the performance messages of a
  * stretch of the segment, stamped through the performance's graph.
  *
  * A sequence track made from a MIDI file also carries its program
@@ -11,6 +11,13 @@
  * or else the default GM collection, to the ports that play them.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "dmime.h"
+
+struct wave_item {
+    MUSIC_TIME mt, duration;
+    DWORD pch;
+    LONG volume;
+    IUnknown *wave;
+};
 
 struct style_ref {
     MUSIC_TIME mt;
@@ -24,7 +31,7 @@ struct chord {
 
 static const u32 item_size[TK_KINDS] = {
     sizeof(struct sevt), sizeof(DMUS_IO_TEMPO_ITEM), sizeof(DMUS_IO_TIMESIGNATURE_ITEM), sizeof(struct sysx),
-    sizeof(struct sevt), sizeof(struct chord), sizeof(struct style_ref),
+    sizeof(struct sevt), sizeof(struct chord), sizeof(struct style_ref), sizeof(struct wave_item),
 };
 #define CURVE_SIZE ((u32)sizeof(DMUS_IO_CURVE_ITEM))
 
@@ -71,6 +78,9 @@ void list_free(u32 kind, struct list *l)
     if (kind == TK_STYLE)
         for (u32 i = 0; i < l->n; i++)
             com_drop(((struct style_ref *)l->p)[i].style);
+    if (kind == TK_WAVE)
+        for (u32 i = 0; i < l->n; i++)
+            com_drop(((struct wave_item *)l->p)[i].wave);
     mem_free(l->p);
     l->p = NULL;
     l->n = 0;
@@ -217,6 +227,15 @@ static void play_item(const struct track *t, u32 i, IDirectMusicPerformance *p, 
             return;
         m->dblTempo = ((DMUS_IO_TEMPO_ITEM *)t->a.p)[i].dblTempo;
         tk_send(p, g, (DMUS_PMSG *)m, at, DMUS_PCHANNEL_BROADCAST_PERFORMANCE, vid, DMUS_PMSGT_TEMPO);
+    } else if (t->kind == TK_WAVE) {
+        const struct wave_item *e = (struct wave_item *)t->a.p + i;
+        DMUS_WAVE_PMSG *m = alloc(p, sizeof *m);
+        if (!m)
+            return;
+        m->punkUser = com_ref(e->wave);
+        m->rtDuration = e->duration;
+        m->lVolume = e->volume;
+        tk_send(p, g, (DMUS_PMSG *)m, at, e->pch, vid, DMUS_PMSGT_WAVE);
     } else if (t->kind == TK_SIG) {
         const DMUS_IO_TIMESIGNATURE_ITEM *e = (DMUS_IO_TIMESIGNATURE_ITEM *)t->a.p + i;
         DMUS_TIMESIG_PMSG *m = alloc(p, sizeof *m);
@@ -253,7 +272,7 @@ static HRESULT WINAPI t_play(IDirectMusicTrack8 *t, void *data, MUSIC_TIME a, MU
         u32 sz = item_size[k->kind], i = first_at(&k->a, sz, a);
         /* starting part way: the tempo or time signature in force there */
         if ((flags & (DMUS_TRACKF_START | DMUS_TRACKF_SEEK | DMUS_TRACKF_LOOP | DMUS_TRACKF_FLUSH)) &&
-            k->kind != TK_SYSEX && i > 0 && (i == k->a.n || *item_time(&k->a, sz, i) > a))
+            (k->kind == TK_TEMPO || k->kind == TK_SIG) && i > 0 && (i == k->a.n || *item_time(&k->a, sz, i) > a))
             play_item(k, i - 1, p, g, a + o, vid);
         for (; i < k->a.n && *item_time(&k->a, sz, i) < b; i++)
             play_item(k, i, p, g, *item_time(&k->a, sz, i) + o, vid);
@@ -414,6 +433,9 @@ static HRESULT WINAPI t_clone(IDirectMusicTrack8 *t, MUSIC_TIME a, MUSIC_TIME b,
     if (k->kind == TK_STYLE)
         for (u32 i = 0; i < n->a.n; i++)
             IDirectMusicStyle_AddRef(((struct style_ref *)n->a.p)[i].style);
+    if (k->kind == TK_WAVE)
+        for (u32 i = 0; i < n->a.n; i++)
+            IUnknown_AddRef(((struct wave_item *)n->a.p)[i].wave);
     n->patches = k->patches;
     n->autodl = k->autodl;
     n->off = k->off;
@@ -583,6 +605,32 @@ static void load_seq(struct track *t, const struct chunk *c)
     mem_free(l.p);
 }
 
+/* Reserve one slot without changing the count. An item becomes
+ * visible to Play and cleanup only after all its fields are ready. */
+static int reserve_event(struct track *t, u32 *cap)
+{
+    if (t->a.n < *cap)
+        return 1;
+    u32 size = item_size[t->kind];
+    u32 n = *cap ? *cap * 2 : 8;
+    if (n <= *cap || n > 0x7fffffffu / size)
+        return 0;
+    void *events = mem_grow(t->a.p, n * size);
+    if (!events)
+        return 0;
+    t->a.p = events;
+    *cap = n;
+    return 1;
+}
+
+/* first_at uses binary search. The file must already be ordered. */
+static HRESULT ordered_slot(struct track *t, u32 *cap, MUSIC_TIME mt)
+{
+    if (t->a.n && *item_time(&t->a, item_size[t->kind], t->a.n - 1) > mt)
+        return DMUS_E_INVALIDFILE;
+    return reserve_event(t, cap) ? S_OK : E_OUTOFMEMORY;
+}
+
 static void load_sysex(struct track *t, const struct chunk *c)
 {
     u32 cap = 0;
@@ -590,13 +638,8 @@ static void load_sysex(struct track *t, const struct chunk *c)
         u32 len = rd32(c->data + pos + 8);
         if (len > c->size - pos - 12)
             break;
-        if (t->a.n == cap) {
-            cap = cap ? cap * 2 : 16;
-            void *n = mem_grow(t->a.p, cap * sizeof(struct sysx));
-            if (!n)
-                break;
-            t->a.p = n;
-        }
+        if (!reserve_event(t, &cap))
+            break;
         struct sysx *e = (struct sysx *)t->a.p + t->a.n;
         e->mt = (MUSIC_TIME)rd32(c->data + pos);
         e->pch = rd32(c->data + pos + 4);
@@ -635,18 +678,64 @@ static HRESULT resolve(IStream *src, const struct chunk *item, REFCLSID cls, REF
     }
     if (!(desc.dwValidData & (DMUS_OBJ_OBJECT | DMUS_OBJ_FILENAME)))
         return DMUS_E_NOT_FOUND;
-    IDirectMusicGetLoader *gl;
-    HRESULT hr = IStream_QueryInterface(src, &IID_IDirectMusicGetLoader, (void **)&gl);
+    IDirectMusicLoader *l;
+    HRESULT hr = stream_loader(src, &l);
     if (FAILED(hr))
         return hr;
-    IDirectMusicLoader *l = NULL;
-    hr = IDirectMusicGetLoader_GetLoader(gl, &l);
-    IDirectMusicGetLoader_Release(gl);
-    if (!l)
-        return FAILED(hr) ? hr : DMUS_E_NOT_FOUND;
     hr = IDirectMusicLoader_GetObject(l, &desc, iid, out);
     IDirectMusicLoader_Release(l);
     return hr;
+}
+
+/* Forward, music-time wave items. Parts are interleaved by start time. */
+static HRESULT load_waves(struct track *t, const struct chunk *form, IStream *src)
+{
+    if (form->id != ID_LIST || form->type != DMUS_FOURCC_WAVETRACK_LIST)
+        return DMUS_E_INVALIDFILE;
+    struct chunk part, c, items, item;
+    u32 pos = 0, cap = 0;
+    DMUS_IO_WAVE_TRACK_HEADER header = { 0 };
+    if (riff_find(form, DMUS_FOURCC_WAVETRACK_CHUNK, 0, &c))
+        chunk_get(&c, &header, sizeof header);
+    while (riff_next(form, &pos, &part)) {
+        if (part.id != ID_LIST || part.type != DMUS_FOURCC_WAVEPART_LIST)
+            continue;
+        DMUS_IO_WAVE_PART_HEADER ph;
+        if (!riff_find(&part, DMUS_FOURCC_WAVEPART_CHUNK, 0, &c) || c.size < 12 ||
+            !riff_find(&part, ID_LIST, DMUS_FOURCC_WAVEITEM_LIST, &items))
+            return DMUS_E_INVALIDFILE;
+        chunk_get(&c, &ph, sizeof ph);
+        u32 ip = 0;
+        while (riff_next(&items, &ip, &item)) {
+            if (item.id != ID_LIST || item.type != DMUS_FOURCC_WAVE_LIST)
+                continue;
+            DMUS_IO_WAVE_ITEM_HEADER h;
+            if (!riff_find(&item, DMUS_FOURCC_WAVEITEM_CHUNK, 0, &c) ||
+                c.size < offsetof(DMUS_IO_WAVE_ITEM_HEADER, mtLogicalTime))
+                return DMUS_E_INVALIDFILE;
+            chunk_get(&c, &h, sizeof h);
+            if (h.rtTime < 0 || h.rtTime > MT_MAX || h.rtDuration <= 0 || h.rtDuration > MT_MAX - h.rtTime)
+                return DMUS_E_INVALIDFILE;
+            if (h.rtStartOffset || h.lPitch || h.dwLoopEnd || !(ph.dwVariations & h.dwVariations & 1))
+                continue;
+            if (!reserve_event(t, &cap))
+                return E_OUTOFMEMORY;
+            struct wave_item *events = t->a.p;
+            IUnknown *wave = NULL;
+            HRESULT hr = resolve(src, &item, &CLSID_DirectSoundWave, &IID_IUnknown, (void **)&wave);
+            if (FAILED(hr))
+                return hr;
+            s64 vol = (s64)header.lVolume + ph.lVolume + h.lVolume;
+            u32 i = t->a.n++;
+            while (i && events[i - 1].mt > h.rtTime) {
+                events[i] = events[i - 1];
+                i--;
+            }
+            events[i] = (struct wave_item){ (MUSIC_TIME)h.rtTime, (MUSIC_TIME)h.rtDuration,
+                ph.dwPChannel, vol < -10000 ? -10000 : vol > 0 ? 0 : (LONG)vol, wave };
+        }
+    }
+    return S_OK;
 }
 
 static HRESULT load_styles(struct track *t, const struct chunk *form, IStream *src)
@@ -661,17 +750,12 @@ static HRESULT load_styles(struct track *t, const struct chunk *form, IStream *s
         if (!riff_find(&item, DMUS_FOURCC_TIME_STAMP_CHUNK, 0, &time) || time.size < 4)
             return DMUS_E_INVALIDFILE;
         MUSIC_TIME mt = (MUSIC_TIME)rd32(time.data);
+        HRESULT hr = ordered_slot(t, &cap, mt);
+        if (FAILED(hr))
+            return hr;
         struct style_ref *events = t->a.p;
-        if (t->a.n && events[t->a.n - 1].mt > mt)
-            return DMUS_E_INVALIDFILE;
-        if (t->a.n == cap) {
-            cap = cap ? cap * 2 : 8;
-            if (cap > 0x7fffffffu / sizeof *events || !(events = mem_grow(events, cap * sizeof *events)))
-                return E_OUTOFMEMORY;
-            t->a.p = events;
-        }
         IDirectMusicStyle *style = NULL;
-        HRESULT hr = resolve(src, &item, &CLSID_DirectMusicStyle, &IID_IDirectMusicStyle, (void **)&style);
+        hr = resolve(src, &item, &CLSID_DirectMusicStyle, &IID_IDirectMusicStyle, (void **)&style);
         if (FAILED(hr))
             return hr;
         events[t->a.n++] = (struct style_ref){ mt, style };
@@ -703,15 +787,10 @@ static HRESULT load_chords(struct track *t, const struct chunk *form)
         if (count > DMUS_MAXSUBCHORD || (count && (stride < sizeof(DMUS_IO_SUBCHORD) ||
             count > (c.size - size - 12) / stride)))
             return DMUS_E_INVALIDFILE;
+        HRESULT hr = ordered_slot(t, &cap, h.mtTime);
+        if (FAILED(hr))
+            return hr;
         struct chord *events = t->a.p;
-        if (t->a.n && events[t->a.n - 1].mt > h.mtTime)
-            return DMUS_E_INVALIDFILE;
-        if (t->a.n == cap) {
-            cap = cap ? cap * 2 : 8;
-            if (cap > 0x7fffffffu / sizeof *events || !(events = mem_grow(events, cap * sizeof *events)))
-                return E_OUTOFMEMORY;
-            t->a.p = events;
-        }
         struct chord *e = &events[t->a.n++];
         e->mt = h.mtTime;
         DMUS_CHORD_KEY *k = &e->key;
@@ -765,16 +844,10 @@ static HRESULT load_bands(struct track *t, const struct chunk *form)
             chunk_get(&c, &v, sizeof v);
             if (!(v.dwFlags & DMUS_IO_INST_PATCH))
                 continue;
-            if (t->a.n == cap) {
-                cap = cap ? cap * 2 : 8;
-                void *p = mem_grow(t->a.p, cap * sizeof(struct sevt));
-                if (!p)
-                    return E_OUTOFMEMORY;
-                t->a.p = p;
-            }
+            HRESULT hr = ordered_slot(t, &cap, mt);
+            if (FAILED(hr))
+                return hr;
             struct sevt *ev = t->a.p;
-            if (t->a.n && ev[t->a.n - 1].mt > mt)
-                return DMUS_E_INVALIDFILE;   /* first_at needs ordered events */
             DWORD bank = (v.dwFlags & DMUS_IO_INST_BANKSELECT) ? v.dwPatch : 0;
             ev[t->a.n++] = (struct sevt){ .mt = mt, .pch = v.dwPChannel, .patch = 1,
                 .b1 = v.dwPatch & 127, .msb = (bank >> 16) & 127, .lsb = (bank >> 8) & 127 };
@@ -795,6 +868,8 @@ static HRESULT load(void *of, u8 **mem, u32 size, IStream *src)
     if (size < 8)
         return DMUS_E_INVALIDFILE;
     riff_open(*mem, size, &c);
+    if (t->kind == TK_WAVE)
+        return load_waves(t, &c, src);
     if (t->kind == TK_STYLE)
         return load_styles(t, &c, src);
     if (t->kind == TK_CHORD)
@@ -827,6 +902,7 @@ static const struct dmobj_kind track_kind[TK_KINDS] = {
     { &CLSID_DirectMusicBandTrack, 0, NULL, load },
     { &CLSID_DirectMusicChordTrack, 0, NULL, load },
     { &CLSID_DirectMusicStyleTrack, 0, NULL, load },
+    { &CLSID_DirectMusicWaveTrack, 0, NULL, load },
 };
 
 /* ------------------------------------------------------------ creation */
@@ -856,6 +932,7 @@ HRESULT seqtrack_create(REFIID r, void **out) { return create(TK_SEQ, r, out); }
 HRESULT tempotrack_create(REFIID r, void **out) { return create(TK_TEMPO, r, out); }
 HRESULT timesigtrack_create(REFIID r, void **out) { return create(TK_SIG, r, out); }
 HRESULT sysextrack_create(REFIID r, void **out) { return create(TK_SYSEX, r, out); }
+HRESULT wavetrack_create(REFIID r, void **out) { return create(TK_WAVE, r, out); }
 HRESULT styletrack_create(REFIID r, void **out) { return create(TK_STYLE, r, out); }
 HRESULT chordtrack_create(REFIID r, void **out) { return create(TK_CHORD, r, out); }
 HRESULT bandtrack_create(REFIID r, void **out) { return create(TK_BAND, r, out); }

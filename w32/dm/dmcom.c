@@ -35,6 +35,8 @@ static const struct { const GUID *c; const char *dll; } where[] = {
     { &CLSID_DirectMusicSegmentTriggerTrack, "DMIME.DLL" },
     { &CLSID_DirectMusicAudioPathConfig, "DMIME.DLL" },
     { &CLSID_DirectMusicBand, "DMBAND.DLL" },
+    { &CLSID_DirectSoundWave, "DMIME.DLL" },
+    { &CLSID_DirectMusicWaveTrack, "DMIME.DLL" },
     { &CLSID_DirectMusicStyle, "DMIME.DLL" },
     { &CLSID_DirectMusicStyleTrack, "DMIME.DLL" },
     { &CLSID_DirectMusicChordTrack, "DMIME.DLL" },

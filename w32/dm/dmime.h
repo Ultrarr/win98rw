@@ -1,7 +1,7 @@
 /* DMIME.DLL inside: the performance (perf.c), tool graphs (graph.c),
  * segments and segment states (seg.c), standard MIDI files (smf.c) and
- * the sequence, tempo, time signature, system exclusive and band tracks
- * (track.c). See docs/directx/dmusic.md.
+ * the sequence, tempo, time signature, system exclusive, band, chord,
+ * style and wave tracks (track.c), PCM wave playback (wave.c). See docs/directx/dmusic.md.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #ifndef DMIME_INT_H
 #define DMIME_INT_H
@@ -35,7 +35,7 @@ int graph_index(struct graph *g, IDirectMusicTool *t);  /* -1: not in g */
  * sequence (struct sevt), tempos (DMUS_IO_TEMPO_ITEM), time signatures
  * (DMUS_IO_TIMESIGNATURE_ITEM), system exclusive messages (struct sysx),
  * band changes (patch events in struct sevt). */
-enum { TK_SEQ, TK_TEMPO, TK_SIG, TK_SYSEX, TK_BAND, TK_CHORD, TK_STYLE, TK_KINDS };
+enum { TK_SEQ, TK_TEMPO, TK_SIG, TK_SYSEX, TK_BAND, TK_CHORD, TK_STYLE, TK_WAVE, TK_KINDS };
 struct list {
     void *p;
     u32 n;
@@ -46,6 +46,8 @@ HRESULT seqtrack_create(REFIID r, void **out);
 HRESULT tempotrack_create(REFIID r, void **out);
 HRESULT timesigtrack_create(REFIID r, void **out);
 HRESULT sysextrack_create(REFIID r, void **out);
+HRESULT wave_create(REFIID r, void **out);
+HRESULT wavetrack_create(REFIID r, void **out);
 HRESULT style_create(REFIID r, void **out);
 HRESULT styletrack_create(REFIID r, void **out);
 HRESULT chordtrack_create(REFIID r, void **out);
