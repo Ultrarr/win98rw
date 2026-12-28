@@ -594,33 +594,40 @@ static void unload(struct track *t, struct perf *p)
 /* ------------------------------------------------------------ IPersistStream */
 
 /* a list of fixed items after their size, copied into items of sz bytes */
-static void items(struct list *l, const struct chunk *c, u32 sz)
+static HRESULT items(struct list *l, const struct chunk *c, u32 sz)
 {
     l->p = NULL;
     l->n = 0;
     if (c->size < 4)
-        return;
+        return S_OK;
     u32 isz = rd32(c->data);
     if (!isz || isz > 1024)
-        return;
+        return S_OK;
     u32 n = (c->size - 4) / isz;
-    if (!n || !(l->p = mem_alloc(n * sz)))
-        return;
+    if (!n)
+        return S_OK;
+    if (n > 0x7fffffffu / sz || !(l->p = mem_alloc(n * sz)))
+        return E_OUTOFMEMORY;
     for (u32 i = 0; i < n; i++)
         memcpy((u8 *)l->p + i * sz, c->data + 4 + i * isz, isz < sz ? isz : sz);
     l->n = n;
+    return S_OK;
 }
 
-static void load_seq(struct track *t, const struct chunk *c)
+static HRESULT load_seq(struct track *t, const struct chunk *c)
 {
     struct list l;
-    items(&l, c, sizeof(DMUS_IO_SEQ_ITEM));
+    HRESULT hr = items(&l, c, sizeof(DMUS_IO_SEQ_ITEM));
+    if (FAILED(hr) || !l.n)
+        return hr;
     const DMUS_IO_SEQ_ITEM *a = l.p;
-    struct sevt *e = l.n ? mem_alloc(l.n * sizeof *e) : NULL;
-    if (e) {
-        t->a.p = e;
-        t->a.n = l.n;
+    struct sevt *e;
+    if (l.n > 0x7fffffffu / sizeof *e || !(e = mem_alloc(l.n * sizeof *e))) {
+        mem_free(l.p);
+        return E_OUTOFMEMORY;
     }
+    t->a.p = e;
+    t->a.n = l.n;
     for (u32 i = 0; i < t->a.n; i++, a++, e++) {
         e->mt = a->mtTime;
         e->dur = a->mtDuration;
@@ -631,6 +638,7 @@ static void load_seq(struct track *t, const struct chunk *c)
         e->b2 = a->bByte2;
     }
     mem_free(l.p);
+    return S_OK;
 }
 
 /* Reserve one slot without changing the count. An item becomes
@@ -918,12 +926,12 @@ static HRESULT load(void *of, u8 **mem, u32 size, IStream *src)
     if (t->kind == TK_SYSEX)
         return load_sysex(t, &c);
     if (t->kind != TK_SEQ)
-        items(&t->a, &c, item_size[t->kind]);
-    else {
-        if (riff_find(&c, DMUS_FOURCC_SEQ_LIST, 0, &s))
-            load_seq(t, &s);
-        if (riff_find(&c, DMUS_FOURCC_CURVE_LIST, 0, &s))
-            items(&t->cv, &s, CURVE_SIZE);
+        return items(&t->a, &c, item_size[t->kind]);
+    if (riff_find(&c, DMUS_FOURCC_SEQ_LIST, 0, &s) && FAILED(load_seq(t, &s)))
+        return E_OUTOFMEMORY;
+    if (riff_find(&c, DMUS_FOURCC_CURVE_LIST, 0, &s) && FAILED(items(&t->cv, &s, CURVE_SIZE))) {
+        list_free(TK_SEQ, &t->a);
+        return E_OUTOFMEMORY;
     }
     return S_OK;
 }
