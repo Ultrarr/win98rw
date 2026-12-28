@@ -387,6 +387,10 @@ In text mode: `dir`, `cd Software`, `cd ..`, `set Name Text`,
 Changes are written to `SYSTEM.DAT`/`USER.DAT` two seconds after the
 last one in a windowed program, and when a program exits (the old copy
 stays as `SYSTEM.DA0`/`USER.DA0`, unless the disk is too full for both).
+REGTEST locks the staging file, backup and current hive in turn. Each
+failed flush must leave the previous image and backup in place and
+allow a retry. Only a full disk with a current hive allows the writer
+to discard a backup to make room for the staging file.
 To check: change a setting in Control Panel, wait for the disk light,
 switch the power off, and the setting must be there after the next boot.
 `W32RUN REGEDIT /T` walks through the editor window by itself (keys,
