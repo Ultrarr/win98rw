@@ -103,8 +103,10 @@ With sound disabled and a two-axis virtual joystick, Doom II 1.9 in
 a separate DOS VM accepted the three calibration positions and turned
 in MAP01. Quake II 3.24 detected the joystick, and a button bound to
 `toggleconsole` opened its console in base1. The DOS check used a
-Win32 launcher calling `CreateProcess`. Directly starting DOS/4GW
-from AUTOEXEC in VM 1 exited with code 255 on this profile.
+Win32 launcher calling `CreateProcess`. A direct start from AUTOEXEC
+in VM 1 originally exited with code 255. This also happened without a
+joystick in QEMU. After correcting the [DPMI interrupt frame](../DOSRUN.md),
+`DOOM2 -nosound -timedemo demo1` in VM 1 completed 1205 game ticks there.
 
 What to report when something is off: the 86Box sound card and joystick
 type (or the laptop and its dock), the readings at the centre and at both
