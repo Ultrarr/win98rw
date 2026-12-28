@@ -44,7 +44,6 @@ HRESULT style_create(REFIID r, void **out);
 HRESULT styletrack_create(REFIID r, void **out);
 HRESULT chordtrack_create(REFIID r, void **out);
 HRESULT bandtrack_create(REFIID r, void **out);
-int dl_param(REFGUID g);                 /* a parameter about downloading instruments? */
 
 HRESULT smf_parse(const u8 *mem, u32 size, struct smf *out);
 /* the track of one kind, which takes its list (NULL when that is empty) */
