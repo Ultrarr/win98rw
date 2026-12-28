@@ -169,14 +169,14 @@ audiopath itself), and `CreateAudioPath` from a configuration makes a
 standard stereo path.
 
 `MIDIToMusic`, `MusicToMIDI` and `Invalidate` are not done yet (chord
-maps and styles are not either).
+maps and style pattern playback are not either).
 
 ## Segments
 
 A segment loads from a segment file (`RIFF DMSG`: the header with
 length, repeats, start and loop points and resolution, and the tracks,
 each made from its class and loaded from its own chunk; tracks of
-classes we do not have yet, such as the style and chord tracks, are
+classes we do not have yet are
 left out and the segment plays without them) or from a standard MIDI
 file (format 0 or 1).
 
@@ -193,6 +193,15 @@ This covers instrument changes during forward playback. Restoring a
 previous band on seek, instrument reassignment, note ranges, pan,
 volume, transpose, standalone band objects and references to external
 collections in a band remain open.
+
+A chord track (`cord`) provides `GUID_ChordParam`. Each `crdb` holds a
+chord with its name, time and subchords. The high byte of `crdh` is
+the key and the low 24 bits are the scale. A style track (`sttr`)
+resolves `DMRF` references through its stream's loader. The style
+object (`DMST`, hosted by DMIME) reads the time signature and tempo
+from `styh`. The track returns the active style or its time signature.
+The two tracks provide parameters, without generating notes from
+patterns. Motifs, chord maps and style bands remain open.
 
 A MIDI file becomes up to four tracks (our choices where the
 documentation leaves it open):
@@ -236,6 +245,12 @@ Pentium MMX, 32 MiB, Cirrus and SB16, `wavcheck.py` detected 1837 Hz
 for 900 ms in the SE recording (band only) and 1200 ms in win98rw
 (MIDI and band together). The check establishes tone selection, not
 equal release times.
+
+On SE the chord track returned the first chord at ticks 0 and 767
+with 768 and 1 ticks to the next event. Ticks 768 and 900 returned
+the second chord with no next event. The style reference returned
+the loaded style itself, 3/4, six grids per beat and tempo 120.
+`DMTEST` checks these results through the segment.
 
 `DMTEST` builds a `DMSG` with two bands and captures the patch
 messages before synthesis. It checks the virtual track, channel, bank,

@@ -192,6 +192,30 @@ static void check_bands(void)
     static IDirectMusicPerformanceVtbl vt = { .QueryInterface = probe_qi, .AllocPMsg = probe_alloc,
                                                .SendPMsg = probe_send };
     IDirectMusicPerformance p = { &vt };
+    static const GUID style_id = { 0x55425891, 0x76ae, 0x47ac, { 0x92, 0x51, 7, 8, 9, 10, 11, 12 } };
+    int style = open_ck("RIFF", "DMST");
+    int sc = open_ck("guid", NULL);
+    memcpy(dls + dn, &style_id, sizeof(GUID));
+    dn += sizeof(GUID);
+    close_ck(sc);
+    sc = open_ck("styh", NULL);
+    DMUS_IO_STYLE sh = { { 3, 4, 6 }, 120.0 };
+    memcpy(dls + dn, &sh, sizeof sh);
+    dn += sizeof sh;
+    close_ck(sc);
+    close_ck(style);
+    static unsigned char style_data[128];
+    memcpy(style_data, dls, dn);
+    DMUS_OBJECTDESC desc = { 0 };
+    desc.dwSize = sizeof desc;
+    desc.dwValidData = DMUS_OBJ_CLASS | DMUS_OBJ_MEMORY | DMUS_OBJ_OBJECT;
+    desc.guidClass = CLSID_DirectMusicStyle;
+    desc.guidObject = style_id;
+    desc.pbMemData = style_data;
+    desc.llMemLength = dn;
+    IDirectMusicStyle *st = NULL;
+    OK(18, IDirectMusicLoader8_GetObject(loader, &desc, &IID_IDirectMusicStyle, (void **)&st), "style");
+    dn = 0;
     int segment = open_ck("RIFF", "DMSG");
     int c = open_ck("segh", NULL);
     put(0, 4);
@@ -233,6 +257,58 @@ static void check_bands(void)
     close_ck(c);
     close_ck(seq);
     close_ck(track);
+    track = open_ck("RIFF", "DMTK");
+    c = open_ck("trkh", NULL);
+    memcpy(dls + dn, &CLSID_DirectMusicChordTrack, sizeof(GUID));
+    dn += sizeof(GUID);
+    put(2, 4); put(1, 4); put(0, 4); fcc("cord");
+    close_ck(c);
+    int chords = open_ck("LIST", "cord");
+    c = open_ck("crdh", NULL);
+    put(0x02000ab5, 4);
+    close_ck(c);
+    for (int i = 0; i < 2; i++) {
+        c = open_ck("crdb", NULL);
+        DMUS_IO_CHORD chord = { .wszName = { 'A' + i }, .mtTime = i * 768, .bBeat = i };
+        DMUS_IO_SUBCHORD sub = { .dwChordPattern = 0x91, .dwScalePattern = 0xab5,
+                                 .dwInversionPoints = 0x3ff, .dwLevels = 1,
+                                 .bChordRoot = 3 + i, .bScaleRoot = 2 };
+        put(sizeof chord, 4);
+        memcpy(dls + dn, &chord, sizeof chord);
+        dn += sizeof chord;
+        put(1, 4);
+        put(sizeof sub, 4);
+        memcpy(dls + dn, &sub, sizeof sub);
+        dn += sizeof sub;
+        close_ck(c);
+    }
+    close_ck(chords);
+    close_ck(track);
+    track = open_ck("RIFF", "DMTK");
+    c = open_ck("trkh", NULL);
+    memcpy(dls + dn, &CLSID_DirectMusicStyleTrack, sizeof(GUID));
+    dn += sizeof(GUID);
+    put(3, 4); put(1, 4); put(0, 4); fcc("sttr");
+    close_ck(c);
+    int styles = open_ck("LIST", "sttr");
+    int ref = open_ck("LIST", "strf");
+    c = open_ck("stmp", NULL);
+    put(0, 4);
+    close_ck(c);
+    int obj = open_ck("LIST", "DMRF");
+    c = open_ck("refh", NULL);
+    memcpy(dls + dn, &CLSID_DirectMusicStyle, sizeof(GUID));
+    dn += sizeof(GUID);
+    put(DMUS_OBJ_CLASS | DMUS_OBJ_OBJECT, 4);
+    close_ck(c);
+    c = open_ck("guid", NULL);
+    memcpy(dls + dn, &style_id, sizeof(GUID));
+    dn += sizeof(GUID);
+    close_ck(c);
+    close_ck(obj);
+    close_ck(ref);
+    close_ck(styles);
+    close_ck(track);
     close_ck(tracks);
     close_ck(segment);
     static unsigned char data[1024];
@@ -247,6 +323,30 @@ static void check_bands(void)
     OK(16, IDirectMusicTrack_Play(t, NULL, 384, 768, 96, 0, &p, NULL, 17), "second band");
     CHECK(16, sent == 2, "two patches");
     IDirectMusicTrack_Release(t);
+    IDirectMusicStyle *got = NULL;
+    MUSIC_TIME change = -1;
+    OK(18, IDirectMusicSegment8_GetParam(band_segment, &GUID_IDirectMusicStyle, 1, 0, 0, &change, &got),
+       "style parameter");
+    CHECK(18, got == st && change == 0, "style reference");
+    double tempo = 0;
+    DMUS_TIMESIGNATURE sig;
+    OK(18, IDirectMusicStyle_GetTempo(got, &tempo), "style tempo");
+    OK(18, IDirectMusicStyle_GetTimeSignature(got, &sig), "style signature");
+    CHECK(18, tempo == 120.0 && sig.bBeatsPerMeasure == 3 && sig.bBeat == 4 && sig.wGridsPerBeat == 6, "style header");
+    IDirectMusicStyle_Release(got);
+    IDirectMusicStyle_Release(st);
+    const MUSIC_TIME times[] = { 0, 767, 768, 900 };
+    for (int i = 0; i < 4; i++) {
+        DMUS_CHORD_KEY key = { 0 };
+        MUSIC_TIME next = -1;
+        OK(17, IDirectMusicSegment8_GetParam(band_segment, &GUID_ChordParam, 1, 0, times[i], &next, &key),
+           "chord parameter");
+        int second = times[i] >= 768;
+        CHECK(17, key.wszName[0] == 'A' + second && key.bBeat == second && key.bKey == 2 && key.dwScale == 0xab5 &&
+              key.bSubChordCount == 1 && key.SubChordList[0].bChordRoot == 3 + second &&
+              key.SubChordList[0].dwChordPattern == 0x91 && next == (second ? 0 : 768 - times[i]), "chord and next");
+    }
+    say("DMTEST: style and chord parameters: PASS\r\n");
     say("DMTEST: DMSG band changes: PASS\r\n");
 }
 
