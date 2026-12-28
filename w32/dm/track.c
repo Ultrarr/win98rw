@@ -1,6 +1,6 @@
-/* DMIME.DLL: the sequence, tempo, time signature and system exclusive
+/* DMIME.DLL: the sequence, tempo, time signature, system exclusive and band
  * tracks (IDirectMusicTrack8 + IPersistStream), loaded from their
- * segment file chunks ('seqt', 'tetr', 'tims', 'syex') or made from a
+ * segment file chunks ('seqt', 'tetr', 'tims', 'syex', 'DMBT') or made from a
  * standard MIDI file (smf.c). Play sends the performance messages of a
  * stretch of the segment, stamped through the performance's graph.
  *
@@ -14,6 +14,7 @@
 
 static const u32 item_size[TK_KINDS] = {
     sizeof(struct sevt), sizeof(DMUS_IO_TEMPO_ITEM), sizeof(DMUS_IO_TIMESIGNATURE_ITEM), sizeof(struct sysx),
+    sizeof(struct sevt),
 };
 #define CURVE_SIZE ((u32)sizeof(DMUS_IO_CURVE_ITEM))
 
@@ -233,7 +234,7 @@ static HRESULT WINAPI t_play(IDirectMusicTrack8 *t, void *data, MUSIC_TIME a, MU
         return S_OK;
     IDirectMusicGraph *g = NULL;
     IDirectMusicPerformance_QueryInterface(p, &IID_IDirectMusicGraph, (void **)&g);
-    if (k->kind == TK_SEQ)
+    if (k->kind == TK_SEQ || k->kind == TK_BAND)
         play_seq(k, p, g, a, b, o, vid);
     else if (!k->off) {
         u32 sz = item_size[k->kind], i = first_at(&k->a, sz, a);
@@ -266,6 +267,7 @@ static HRESULT WINAPI t_supported(IDirectMusicTrack8 *t, REFGUID g)
         return E_POINTER;
     switch (k->kind) {
     case TK_SEQ:
+    case TK_BAND:
         return k->patches && dl_param(g) ? S_OK : DMUS_E_TYPE_UNSUPPORTED;
     case TK_TEMPO:
         return same_guid(g, &GUID_TempoParam) || same_guid(g, &GUID_DisableTempo) || same_guid(g, &GUID_EnableTempo)
@@ -378,6 +380,7 @@ static HRESULT WINAPI t_clone(IDirectMusicTrack8 *t, MUSIC_TIME a, MUSIC_TIME b,
             e->data = d;
         }
     n->patches = k->patches;
+    n->autodl = k->autodl;
     n->off = k->off;
     *out = (IDirectMusicTrack *)&n->iface;
     return S_OK;
@@ -572,6 +575,61 @@ static void load_sysex(struct track *t, const struct chunk *c)
     }
 }
 
+/* DMBT holds timed DMBD forms. Use the sequence track's patch messages
+ * and instrument downloads. A band can set several channels at one time. */
+static HRESULT load_bands(struct track *t, const struct chunk *form)
+{
+    struct chunk c, bands, item, band, instruments, ins;
+    u32 pos = 0, cap = 0;
+    if (form->id != ID_RIFF || form->type != DMUS_FOURCC_BANDTRACK_FORM)
+        return DMUS_E_INVALIDFILE;
+    t->autodl = riff_find(form, DMUS_FOURCC_BANDTRACK_CHUNK, 0, &c) && c.size >= 4 && rd32(c.data);
+    if (!riff_find(form, ID_LIST, DMUS_FOURCC_BANDS_LIST, &bands))
+        return S_OK;
+    while (riff_next(&bands, &pos, &item)) {
+        MUSIC_TIME mt;
+        if (item.id != ID_LIST || item.type != DMUS_FOURCC_BAND_LIST)
+            continue;
+        if (riff_find(&item, DMUS_FOURCC_BANDITEM_CHUNK2, 0, &c) && c.size >= sizeof(DMUS_IO_BAND_ITEM_HEADER2)) {
+            DMUS_IO_BAND_ITEM_HEADER2 h;
+            chunk_get(&c, &h, sizeof h);
+            mt = h.lBandTimePhysical;
+        } else if (riff_find(&item, DMUS_FOURCC_BANDITEM_CHUNK, 0, &c) && c.size >= 4)
+            mt = (MUSIC_TIME)rd32(c.data);
+        else
+            continue;
+        if (!riff_find(&item, ID_RIFF, DMUS_FOURCC_BAND_FORM, &band) ||
+            !riff_find(&band, ID_LIST, DMUS_FOURCC_INSTRUMENTS_LIST, &instruments))
+            continue;
+        u32 ip = 0;
+        while (riff_next(&instruments, &ip, &ins)) {
+            DMUS_IO_INSTRUMENT v;
+            if (ins.id != ID_LIST || ins.type != DMUS_FOURCC_INSTRUMENT_LIST ||
+                !riff_find(&ins, DMUS_FOURCC_INSTRUMENT_CHUNK, 0, &c) ||
+                c.size < offsetof(DMUS_IO_INSTRUMENT, dwFlags) + sizeof v.dwFlags)
+                continue;
+            chunk_get(&c, &v, sizeof v);
+            if (!(v.dwFlags & DMUS_IO_INST_PATCH))
+                continue;
+            if (t->a.n == cap) {
+                cap = cap ? cap * 2 : 8;
+                void *p = mem_grow(t->a.p, cap * sizeof(struct sevt));
+                if (!p)
+                    return E_OUTOFMEMORY;
+                t->a.p = p;
+            }
+            struct sevt *ev = t->a.p;
+            if (t->a.n && ev[t->a.n - 1].mt > mt)
+                return DMUS_E_INVALIDFILE;   /* first_at needs ordered events */
+            DWORD bank = (v.dwFlags & DMUS_IO_INST_BANKSELECT) ? v.dwPatch : 0;
+            ev[t->a.n++] = (struct sevt){ .mt = mt, .pch = v.dwPChannel, .patch = 1,
+                .b1 = v.dwPatch & 127, .msb = (bank >> 16) & 127, .lsb = (bank >> 8) & 127 };
+        }
+    }
+    t->patches = t->a.n != 0;
+    return S_OK;
+}
+
 static HRESULT load(void *of, u8 **mem, u32 size, IStream *src)
 {
     static const u32 id[TK_KINDS] = {
@@ -583,6 +641,8 @@ static HRESULT load(void *of, u8 **mem, u32 size, IStream *src)
     if (size < 8)
         return DMUS_E_INVALIDFILE;
     riff_open(*mem, size, &c);
+    if (t->kind == TK_BAND)
+        return load_bands(t, &c);
     if (t->kind == TK_SIG && c.id == ID_LIST && c.type == DMUS_FOURCC_TIMESIGTRACK_LIST) {
         if (!riff_find(&c, DMUS_FOURCC_TIMESIG_CHUNK, 0, &s))
             return S_OK;
@@ -606,6 +666,7 @@ static HRESULT load(void *of, u8 **mem, u32 size, IStream *src)
 static const struct dmobj_kind track_kind[TK_KINDS] = {
     { &CLSID_DirectMusicSeqTrack, 0, NULL, load }, { &CLSID_DirectMusicTempoTrack, 0, NULL, load },
     { &CLSID_DirectMusicTimeSigTrack, 0, NULL, load }, { &CLSID_DirectMusicSysExTrack, 0, NULL, load },
+    { &CLSID_DirectMusicBandTrack, 0, NULL, load },
 };
 
 /* ------------------------------------------------------------ creation */
@@ -635,6 +696,7 @@ HRESULT seqtrack_create(REFIID r, void **out) { return create(TK_SEQ, r, out); }
 HRESULT tempotrack_create(REFIID r, void **out) { return create(TK_TEMPO, r, out); }
 HRESULT timesigtrack_create(REFIID r, void **out) { return create(TK_SIG, r, out); }
 HRESULT sysextrack_create(REFIID r, void **out) { return create(TK_SYSEX, r, out); }
+HRESULT bandtrack_create(REFIID r, void **out) { return create(TK_BAND, r, out); }
 
 IDirectMusicTrack *track_from_smf(u32 kind, struct smf *s)
 {

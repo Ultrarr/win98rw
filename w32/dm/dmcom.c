@@ -35,7 +35,7 @@ static const struct { const GUID *c; const char *dll; } where[] = {
     { &CLSID_DirectMusicSegmentTriggerTrack, "DMIME.DLL" },
     { &CLSID_DirectMusicAudioPathConfig, "DMIME.DLL" },
     { &CLSID_DirectMusicBand, "DMBAND.DLL" },
-    { &CLSID_DirectMusicBandTrack, "DMBAND.DLL" },
+    { &CLSID_DirectMusicBandTrack, "DMIME.DLL" },
 };
 
 HRESULT dm_create(REFCLSID c, REFIID r, void **out)
