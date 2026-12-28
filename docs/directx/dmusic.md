@@ -259,6 +259,11 @@ On SE the chord track returned the first chord at ticks 0 and 767
 with 768 and 1 ticks to the next event. Ticks 768 and 900 returned
 the second chord with no next event. The style reference returned
 the loaded style itself, 3/4, six grids per beat and tempo 120.
+On SE a clone starting at 384 kept the first chord at its local time
+zero, with 384 ticks until the second. Editing the chord at zero
+succeeded and the new name came back. We also test insertion, appending
+and rejected changes. For a segment targeting all matching tracks we
+try each and report the first failure.
 `DMTEST` checks these results through the segment.
 
 A second segment plays a single 8 kHz PCM wave on channel 2. The
