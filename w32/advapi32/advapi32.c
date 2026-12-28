@@ -19,6 +19,7 @@
 #define _ADVAPI32_
 #include <windows.h>
 #include "../lib/vendor.h"
+#include "writer.h"
 #include "../../common/vendor/registry.h"
 
 #define EXPORT __declspec(dllexport)
@@ -135,16 +136,16 @@ static LONG save_changed(void)
 #define SAVE_LATEST 10000u          /* or since the first change, when a program keeps writing */
 #define SAVE_RETRY 30000u           /* after a write that failed (a full or read-only disk) */
 static int changed, failed;
-static volatile LONG saving;
+static CRITICAL_SECTION writer;
+static DWORD changes;
 static DWORD changed_at, first_at, failed_at;   /* the last change, the first one not written */
 
 static LONG save(void)
 {
-    /* Idle hooks can run during I/O. Only one saver may use the
-     * temporary names. An explicit flush can retry a busy writer. */
-    if (InterlockedExchange(&saving, 1))
+    if (!take_writer(&writer))
         return ERROR_BUSY;
-    changed = 0;
+    /* Keep the idle retry pending if this thread exits during I/O. */
+    DWORD before = changes;
     LONG r = save_changed();
     failed = r != ERROR_SUCCESS;
     if (failed) {
@@ -152,8 +153,9 @@ static LONG save(void)
         if (!changed)
             first_at = changed_at = failed_at;
         changed = 1;
-    }
-    InterlockedExchange(&saving, 0);
+    } else if (changes == before)
+        changed = 0;
+    LeaveCriticalSection(&writer);
     return r;
 }
 
@@ -199,6 +201,7 @@ static LONG wrote(LONG r)
 {
     if (r != ERROR_SUCCESS)
         return r;
+    changes++;
     changed_at = GetTickCount();
     if (!changed)
         first_at = changed_at;
@@ -507,8 +510,10 @@ EXPORT BOOL WINAPI ReportEventA(HANDLE h, WORD type, WORD cat, DWORD id, PSID si
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID res)
 {
+    if (why == DLL_PROCESS_ATTACH)
+        InitializeCriticalSection(&writer);
     if (why == DLL_PROCESS_DETACH && vendor_have()) {
-        save_changed();
+        save();
         K(W98RW_REG_CLOSE_ALL, 0);
     }
     return TRUE;
