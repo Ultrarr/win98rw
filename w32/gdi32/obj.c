@@ -766,7 +766,11 @@ static BOOL dc_destroy(HDC h)
     if (d->mf)
         mf_dc_deleted(d);
     if (d->user == USER_RESTS)
-        nresting--;
+        for (int i = 0; i < nresting; i++)
+            if (resting[i] == h) {
+                resting[i] = resting[--nresting];
+                break;
+            }
     saves_free(d);
     if (d->def_bitmap)
         obj_free(obj_get(d->def_bitmap, 0));
@@ -796,6 +800,9 @@ static BOOL dc_rest(HDC h)
     dc_defaults(d);
     dc_update(d);
     d->user = USER_RESTS;
+    /* A drawing call that yielded with this DC must stop even if the
+     * next window has already borrowed the very same handle. */
+    o->serial = ++obj_serial;
     o->pid = 0;
     resting[nresting++] = h;
     return TRUE;
