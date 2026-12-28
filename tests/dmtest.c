@@ -25,6 +25,7 @@
 #define TEST "DMTEST"
 #include "lib/say.h"
 #include "lib/tone.h"
+#define DLS_CAP 16384
 #include "lib/dmusic.h"
 
 int memcmp(const void *a, const void *b, size_t n)
@@ -484,6 +485,82 @@ static IDirectMusicSegment8 *load_wave(void)
     return ws;
 }
 
+/* One instrument, 130 pool entries. Key 126 has four velocity
+ * layers, two sharing a wave. Only key 127 lacks sample data. */
+static IDirectMusicCollection *layered;
+static void load_layers(void)
+{
+    int riff = open_ck("RIFF", "DLS ");
+    int c = open_ck("colh", NULL);
+    put(1, 4);
+    close_ck(c);
+    int lins = open_ck("LIST", "lins"), ins = open_ck("LIST", "ins ");
+    c = open_ck("insh", NULL);
+    put(131, 4); put(0, 4); put(81, 4);
+    close_ck(c);
+    int lrgn = open_ck("LIST", "lrgn");
+    for (int i = 0; i < 131; i++) {
+        int key = i < 126 ? i : i < 130 ? 126 : 127;
+        int low = key == 126 ? (i - 126) * 32 : 0;
+        int rgn = open_ck("LIST", "rgn ");
+        c = open_ck("rgnh", NULL);
+        put(key, 2); put(key, 2);
+        put(low, 2); put(key == 126 ? low + 31 : 127, 2);
+        put(0, 4);
+        close_ck(c);
+        c = open_ck("wlnk", NULL);
+        put(0, 4); put(1, 4); put(i >= 129 ? i - 1 : i, 4);
+        close_ck(c);
+        close_ck(rgn);
+    }
+    close_ck(lrgn);
+    close_ck(ins);
+    close_ck(lins);
+    c = open_ck("ptbl", NULL);
+    put(8, 4); put(130, 4);
+    int offsets = dn;
+    for (int i = 0; i < 130; i++)
+        put(0, 4);
+    close_ck(c);
+    int pool = open_ck("LIST", "wvpl"), base = dn;
+    for (int i = 0; i < 130; i++) {
+        int off = dn - base;
+        memcpy(dls + offsets + 4 * i, &off, 4);
+        int w = open_ck("LIST", "wave");
+        c = open_ck("fmt ", NULL);
+        put(1, 2); put(1, 2); put(8000, 4); put(16000, 4); put(2, 2); put(16, 2);
+        close_ck(c);
+        if (i != 129) {
+            c = open_ck("data", NULL);
+            put(i, 4);
+            close_ck(c);
+        }
+        close_ck(w);
+    }
+    close_ck(pool);
+    close_ck(riff);
+    DMUS_OBJECTDESC d = { .dwSize = sizeof d, .dwValidData = DMUS_OBJ_CLASS | DMUS_OBJ_MEMORY,
+                          .guidClass = CLSID_DirectMusicCollection, .pbMemData = dls, .llMemLength = dn };
+    OK(36, IDirectMusicLoader8_GetObject(loader, &d, &IID_IDirectMusicCollection, (void **)&layered),
+       "layered collection");
+    dn = 0;
+}
+
+static void check_layers(IDirectMusicPort *port)
+{
+    IDirectMusicInstrument *ins = NULL;
+    IDirectMusicDownloadedInstrument *di = NULL;
+    OK(36, IDirectMusicCollection_GetInstrument(layered, 81, &ins), "layered instrument");
+    CHECK(36, IDirectMusicPort_DownloadInstrument(port, ins, &di, NULL, 0) == DMUS_E_BADWAVE && !di,
+          "bad wave past 128 should cancel the download");
+    DMUS_NOTERANGE range = { 0, 126 };
+    OK(36, IDirectMusicPort_DownloadInstrument(port, ins, &di, &range, 1), "129 waves in range");
+    OK(36, IDirectMusicPort_UnloadInstrument(port, di), "unload 129 waves");
+    IDirectMusicDownloadedInstrument_Release(di);
+    IDirectMusicInstrument_Release(ins);
+    say("DMTEST: layered instrument: PASS\r\n");
+}
+
 static void check_loader(void)
 {
     OK(9, create(&CLSID_DirectMusicLoader, "DMLOADER.DLL", &IID_IDirectMusicLoader8, (void **)&loader), "loader");
@@ -504,6 +581,7 @@ static void check_loader(void)
 
     check_bands();
     wave_segment = load_wave();
+    load_layers();
     make_dls();
     DMUS_OBJECTDESC d;
     memset(&d, 0, sizeof d);
@@ -625,6 +703,7 @@ static void check_synth(HANDLE ev)
     play(19, pf, wave_segment, ev);
     OK(19, IDirectMusicSegment8_Unload(wave_segment, (IUnknown *)pf), "wave unload");
     say("DMTEST: wave track: PASS\r\n");
+    check_layers(port);
     DMUS_SYNTHSTATS st;
     memset(&st, 0, sizeof st);
     st.dwSize = sizeof st;
@@ -663,6 +742,7 @@ void __stdcall start(void)
     IDirectMusicSegment8_Release(seg1);
     IDirectMusicSegment8_Release(seg2);
     IDirectMusicSegment8_Release(band_segment);
+    IDirectMusicCollection_Release(layered);
     IDirectMusicCollection_Release(coll);
     IDirectMusicLoader8_Release(loader);
     IDirectMusic8_Release(dm);
