@@ -245,6 +245,8 @@ documentation leaves it open):
   signature meta events (4 grids a beat), **system exclusive** from the
   F0/F7 events.
 
+Events from different tracks are merged in time order. Equal-time
+tempo, time signature and system exclusive events keep file order.
 Ticks become music time (768 a quarter note). A file in SMPTE time plays
 its ticks as quarter notes at 120 beats a minute. The segment's length is
 the end of its longest track.

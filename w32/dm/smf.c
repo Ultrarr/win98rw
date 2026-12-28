@@ -39,33 +39,45 @@ static u32 varlen(const u8 **p, const u8 *end)
     return v;
 }
 
-static int ev_cmp(const struct sevt *a, const struct sevt *b)
+/* Every item starts with MUSIC_TIME. For the sequence also put
+ * bank and controller changes before programs and programs before notes. */
+static int ev_cmp(const void *left, const void *right, int sequence)
 {
-    if (a->mt != b->mt)
-        return a->mt < b->mt ? -1 : 1;
-    /* at one time: bank and controllers, then programs, then notes */
+    MUSIC_TIME x = *(const MUSIC_TIME *)left, y = *(const MUSIC_TIME *)right;
+    if (x != y)
+        return x < y ? -1 : 1;
+    if (!sequence)
+        return 0;
+    const struct sevt *a = left, *b = right;
     int ka = a->patch ? 1 : (a->st & 0xF0) == 0x90 ? 2 : 0;
     int kb = b->patch ? 1 : (b->st & 0xF0) == 0x90 ? 2 : 0;
     return ka - kb;
 }
-/* a stable merge sort: events at one time keep their file order */
-static int ev_sort(struct sevt *a, u32 n)
+
+/* A stable merge sort across SMF tracks. Skip ordered runs. */
+static int ev_sort(struct grow *g, int sequence)
 {
-    struct sevt *t = mem_alloc(n * sizeof *t);
-    if (!t)
-        return 0;
+    u8 *a = g->p, *tmp = NULL;
+    u32 sz = g->sz, n = g->n;
     for (u32 w = 1; w < n; w *= 2)
         for (u32 lo = 0; lo < n - w; lo += 2 * w) {
             u32 mid = lo + w, hi = lo + 2 * w < n ? lo + 2 * w : n, i = lo, j = mid, k = 0;
-            while (i < mid && j < hi)
-                t[k++] = ev_cmp(&a[j], &a[i]) < 0 ? a[j++] : a[i++];
-            while (i < mid)
-                t[k++] = a[i++];
-            while (j < hi)
-                t[k++] = a[j++];
-            memcpy(a + lo, t, k * sizeof *t);
+            if (ev_cmp(a + (mid - 1) * sz, a + mid * sz, sequence) <= 0)
+                continue;
+            if (!tmp && !(tmp = mem_alloc(n * sz)))
+                return 0;
+            while (i < mid && j < hi) {
+                u32 next = ev_cmp(a + j * sz, a + i * sz, sequence) < 0 ? j++ : i++;
+                memcpy(tmp + k++ * sz, a + next * sz, sz);
+            }
+            /* A remaining right tail is already in place. */
+            if (i < mid) {
+                memcpy(tmp + k * sz, a + i * sz, (mid - i) * sz);
+                k += mid - i;
+            }
+            memcpy(a + lo * sz, tmp, k * sz);
         }
-    mem_free(t);
+    mem_free(tmp);
     return 1;
 }
 
@@ -92,7 +104,6 @@ HRESULT smf_parse(const u8 *mem, u32 size, struct smf *out)
                 ts = { .sz = sizeof(DMUS_IO_TIMESIGNATURE_ITEM) }, sx = { .sz = sizeof(struct sysx) };
     u32 pos = 8 + hlen;
     MUSIC_TIME len = 0;
-    u8 bank[16][2] = { { 0 } };
     for (u32 t = 0; t < ntrk && size - pos >= 8; t++) {
         u32 clen = be32(mem + pos + 4);
         const u8 *p = mem + pos + 8, *end = p + (clen < size - pos - 8 ? clen : size - pos - 8);
@@ -204,13 +215,8 @@ HRESULT smf_parse(const u8 *mem, u32 size, struct smf *out)
                 e->dur = -1;
                 *l = open[ch][b1];
                 open[ch][b1] = ev.n;
-            } else if (kind == 0xB0 && (b1 == 0 || b1 == 32))
-                bank[ch][b1 == 32] = b2;
-            else if (kind == 0xC0) {
+            } else if (kind == 0xC0)
                 e->patch = 1;
-                e->msb = bank[ch][0];
-                e->lsb = bank[ch][1];
-            }
         }
         /* notes never ended: to the end of the track */
         MUSIC_TIME tend = (MUSIC_TIME)(tick * DMUS_PPQ / ppq);
@@ -225,30 +231,40 @@ HRESULT smf_parse(const u8 *mem, u32 size, struct smf *out)
     }
     mem_free(lk.p);
     lk.p = NULL;
-    /* a channel playing notes before any program change starts on
-     * program 0 */
+    /* Merge by time before applying channel state. Bank selection
+     * follows stream order for messages at the same tick. */
+    if ((ntrk > 1 && !ev_sort(&ev, 0)) || !ev_sort(&tp, 0) || !ev_sort(&ts, 0) || !ev_sort(&sx, 0))
+        goto oom;
+    u8 bank[16][2] = { { 0 } };
+    /* Find the earliest note or program per channel by time, independent
+     * of file order. At equal times the program takes effect first. */
     struct sevt *e = ev.p;
-    u32 seen = 0, n = ev.n;
-    for (u32 i = 0; i < n; i++) {
-        u32 bit = 1u << (e[i].pch & 15);
-        if (e[i].patch)
-            seen |= bit;
-        else if ((e[i].st & 0xF0) == 0x90 && !(seen & bit)) {
-            seen |= bit;
+    u32 first[16] = { 0 };
+    for (u32 i = 0; i < ev.n; i++) {
+        if (e[i].dur < 0)
+            e[i].dur = 1;
+        u32 ch = e[i].pch & 15;
+        if ((e[i].st & 0xF0) == 0xB0 && (e[i].b1 == 0 || e[i].b1 == 32))
+            bank[ch][e[i].b1 == 32] = e[i].b2;
+        if (e[i].patch) {
+            e[i].msb = bank[ch][0];
+            e[i].lsb = bank[ch][1];
+        } else if ((e[i].st & 0xF0) != 0x90)
+            continue;
+        if (!first[ch] || ev_cmp(&e[i], &e[first[ch] - 1], 1) < 0)
+            first[ch] = i + 1;
+    }
+    for (u32 ch = 0; ch < 16; ch++)
+        if (first[ch] && !((struct sevt *)ev.p)[first[ch] - 1].patch) {
             struct sevt *a = grow_add(&ev);
             if (!a)
                 goto oom;
-            e = ev.p;
             memset(a, 0, sizeof *a);
-            a->pch = e[i].pch;
-            a->st = (u8)(0xC0 | (e[i].pch & 15));
+            a->pch = ch;
+            a->st = (u8)(0xC0 | ch);
             a->patch = 1;
         }
-    }
-    for (u32 i = 0; i < ev.n; i++)
-        if (((struct sevt *)ev.p)[i].dur < 0)
-            ((struct sevt *)ev.p)[i].dur = 1;
-    if (ev.n > 1 && !ev_sort(ev.p, ev.n))
+    if (!ev_sort(&ev, 1))
         goto oom;
     out->l[TK_SEQ] = (struct list){ ev.p, ev.n };
     out->l[TK_TEMPO] = (struct list){ tp.p, tp.n };
