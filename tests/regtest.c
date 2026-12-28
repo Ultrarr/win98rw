@@ -13,8 +13,55 @@
 #include <string.h>
 #define TEST "REGTEST"
 #include "lib/crt.h"
+#include "lib/vendor.h"
+#include "../common/vendor/registry.h"
 
 static char sbuf[256];
+
+static unsigned hive_call(unsigned fn, unsigned *args)
+{
+    unsigned b = (unsigned)args;
+    return vendor(fn, &b, NULL, NULL, 0);
+}
+
+static int saved(const char *text)
+{
+    FILE *f = fopen("SYSTEM.DAT", "rb");
+    if (!f)
+        return 0;
+    static char img[0x40000];
+    size_t n = fread(img, 1, sizeof img, f), len = strlen(text);
+    fclose(f);
+    for (size_t i = 0; i + len <= n; i++)
+        if (img[i] == *text && !memcmp(img + i, text, len))
+            return 1;
+    return 0;
+}
+
+/* Pause a save between taking the image and acknowledging it. The
+ * second write must still reach the disk on the next explicit flush. */
+static void check_snapshot(HKEY key)
+{
+    static const BYTE late[] = "regtest-after-snapshot";
+    DWORD n = 0, version = 0, dirty = 0;
+    char dir[128];
+    unsigned a[12] = { 0, 0, (unsigned)&n, (unsigned)&version };
+    LONG r = RegSetValueExA(key, "Timing", 0, REG_SZ, (const BYTE *)"first", 6);
+    CHECK(60, !r && vendor_have() && !hive_call(W98RW_REG_HIVE_IMAGE, a) && n, "image size", r);
+    void *image = malloc(n);
+    a[1] = (unsigned)image;
+    CHECK(61, image && !hive_call(W98RW_REG_HIVE_SNAPSHOT, a), "take a snapshot", n);
+    free(image);
+    r = RegSetValueExA(key, "Timing", 0, REG_SZ, late, sizeof late);
+    a[1] = version;
+    CHECK(62, !r && !hive_call(W98RW_REG_HIVE_COMMIT, a), "acknowledge the old snapshot", r);
+    a[0] = (unsigned)dir;
+    a[1] = (unsigned)&dirty;
+    CHECK(63, !hive_call(W98RW_REG_HIVE_INFO, a) && (dirty & 1), "new write still pending", dirty);
+    r = RegFlushKey(key);
+    CHECK(64, !r && !hive_call(W98RW_REG_HIVE_INFO, a) && !(dirty & 1), "flush new image", r);
+    CHECK(65, saved("regtest-after-snapshot"), "late value in SYSTEM.DAT", 0);
+}
 
 static LONG qstr(HKEY root, const char *key, const char *name)
 {
@@ -228,6 +275,8 @@ int main(int argc, char **argv)
     r = RegDeleteValueA(k, "Big");
     CHECK(58, !r, "delete the large value", r);
 
+    check_snapshot(k);
+
     /* 59: a change reaches the disk by itself, a few seconds later */
     r = RegSetValueExA(k, "Lazy", 0, REG_SZ, (const BYTE *)"written-without-a-flush", 24);
     CHECK(59, !r, "set a value", r);
@@ -235,14 +284,7 @@ int main(int argc, char **argv)
     int found = 0;
     for (int tries = 0; tries < 80 && !found; tries++) {
         Sleep(100);
-        f = fopen("SYSTEM.DAT", "rb");
-        if (!f)
-            continue;
-        static char img[0x40000];
-        n = (DWORD)fread(img, 1, sizeof img, f);
-        fclose(f);
-        for (v = 0; v + 23 <= n && !found; v++)
-            found = img[v] == 'w' && !memcmp(img + v, "written-without-a-flush", 23);
+        found = saved("written-without-a-flush");
     }
     CHECK(59, found, "a changed value written to SYSTEM.DAT without RegFlushKey", 0);
 

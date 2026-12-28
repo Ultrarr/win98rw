@@ -8,6 +8,8 @@
 #define W98RW_REG_HIVE_IMAGE           0x101
 #define W98RW_REG_HIVE_SAVED           0x102
 #define W98RW_REG_CLOSE_ALL            0x103
+#define W98RW_REG_HIVE_SNAPSHOT        0x104
+#define W98RW_REG_HIVE_COMMIT          0x105
 
 /* The vendor entry uses the original VMM registry service numbers. */
 #define VMM_REG_OPEN_KEY               0x148

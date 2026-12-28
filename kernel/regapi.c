@@ -19,6 +19,8 @@
  *               *len is the buffer size, the size needed on return
  *   102h  (hive)              the hive was saved
  *   103h  ()                  closes all handles of the program
+ *   104h  (hive, buf, &len, &version)  image with its change number
+ *   105h  (hive, version)     mark only that image as saved
  * The kernel cannot write files once DOS runs on its own, so ADVAPI32
  * saves a changed hive itself (RegFlushKey, and when the program ends).
  * Changes made by VxDs are not saved, as before. */
@@ -31,6 +33,7 @@
 #include "settings.h"
 
 static char reg_dir[128];
+static u32 version[2];
 static u32 dirty;                   /* bit 0 HKLM, bit 1 HKU */
 
 /* The kernel's own path, from the loader; returns the length of its
@@ -169,8 +172,12 @@ static void mark(u32 h)
 {
     struct rkey *hklm = reg_predef(HKEY_LOCAL_MACHINE), *hku = reg_predef(HKEY_USERS);
     for (struct rkey *k = key(h); k; k = k->parent) {
-        if (k == hklm) dirty |= 1;
-        if (k == hku) dirty |= 2;
+        if (k == hklm || k == hku) {
+            u32 hive = k == hku;
+            version[hive]++;
+            dirty |= 1u << hive;
+            break;
+        }
     }
 }
 
@@ -264,6 +271,10 @@ void registry_vendor_call(struct regs *r)
             e = 0;
         }
         goto out;
+    case W98RW_REG_HIVE_SNAPSHOT:
+        if (!a[1] || !umem(a[3], 4))
+            goto out;
+        /* fall through */
     case W98RW_REG_HIVE_IMAGE: {
         if (a[0] > 1 || !umem(a[2], 4))
             goto out;
@@ -272,9 +283,19 @@ void registry_vendor_call(struct regs *r)
             goto out;
         u32 need = creg_save(reg_predef(a[0] ? HKEY_USERS : HKEY_LOCAL_MACHINE), (u8 *)a[1], a[1] ? cap : 0);
         *(u32 *)a[2] = need;
+        if (fn == W98RW_REG_HIVE_SNAPSHOT && need && need <= cap)
+            *(u32 *)a[3] = version[a[0]];
         e = !need ? 8 : a[1] && need > cap ? 234 : 0;   /* NOT_ENOUGH_MEMORY, MORE_DATA */
         goto out;
     }
+    case W98RW_REG_HIVE_COMMIT:
+        if (a[0] > 1)
+            goto out;
+        if (version[a[0]] != a[1]) {
+            e = 0;                  /* a later change is still due */
+            goto out;
+        }
+        /* fall through */
     case W98RW_REG_HIVE_SAVED:
         dirty &= ~(1u << (a[0] & 1));
         e = 0;

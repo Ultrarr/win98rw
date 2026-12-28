@@ -82,7 +82,8 @@ static LONG save_hive(const char *dir, u32 hive)
     void *buf = HeapAlloc(GetProcessHeap(), 0, len);
     if (!buf)
         return ERROR_OUTOFMEMORY;
-    r = K(W98RW_REG_HIVE_IMAGE, hive, buf, &len);
+    DWORD version = 0;
+    r = K(W98RW_REG_HIVE_SNAPSHOT, hive, buf, &len, &version);
     if (!r && !write_file(tmp, buf, len)) {
         /* the disk may be too full for the new copy beside the backup:
            the backup (.DA0) goes first, then once more */
@@ -104,8 +105,7 @@ static LONG save_hive(const char *dir, u32 hive)
         DeleteFileA(dat);
     if (!MoveFileA(tmp, dat))
         return ERROR_REGISTRY_IO_FAILED;
-    K(W98RW_REG_HIVE_SAVED, hive);
-    return ERROR_SUCCESS;
+    return K(W98RW_REG_HIVE_COMMIT, hive, version);
 }
 
 static LONG save_changed(void)
@@ -134,11 +134,16 @@ static LONG save_changed(void)
 #define SAVE_DELAY 2000u            /* ms of quiet before the hives are written */
 #define SAVE_LATEST 10000u          /* or since the first change, when a program keeps writing */
 #define SAVE_RETRY 30000u           /* after a write that failed (a full or read-only disk) */
-static int changed, saving, failed;
+static int changed, failed;
+static volatile LONG saving;
 static DWORD changed_at, first_at, failed_at;   /* the last change, the first one not written */
 
 static LONG save(void)
 {
+    /* Idle hooks can run during I/O. Only one saver may use the
+     * temporary names. An explicit flush can retry a busy writer. */
+    if (InterlockedExchange(&saving, 1))
+        return ERROR_BUSY;
     changed = 0;
     LONG r = save_changed();
     failed = r != ERROR_SUCCESS;
@@ -148,16 +153,8 @@ static LONG save(void)
             first_at = changed_at = failed_at;
         changed = 1;
     }
+    InterlockedExchange(&saving, 0);
     return r;
-}
-
-static void save_now(void)
-{
-    if (saving)
-        return;
-    saving = 1;
-    save();
-    saving = 0;
 }
 
 static int hooked;                  /* KERNEL32 calls idle_save */
@@ -187,14 +184,14 @@ static void WINAPI idle_save(void)
     DWORD now = GetTickCount();
     if ((now - changed_at >= SAVE_DELAY || now - first_at >= SAVE_LATEST) &&
         (!failed || now - failed_at >= SAVE_RETRY))
-        save_now();
+        save();
 }
 
 /* KERNEL32 calls this in every shared DLL when a process ends */
 EXPORT void WINAPI W98RW_ProcessEnd(DWORD pid)
 {
     if (changed)
-        save_now();
+        save();
 }
 
 /* r: the result of a call that changes the registry */
