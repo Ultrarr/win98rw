@@ -37,8 +37,9 @@ stick is overwritten.
 Start the computer from the medium. Setup shows one page after another;
 Enter goes on, F3 leaves. Up to the last question it only reads.
 
-1. **Where to install.** All primary partitions of all disks the BIOS
-   has, with what is on them. Those that cannot be used say why.
+1. **Where to install.** Primary partitions on the disks Setup can
+   read, with what is on them. Those that cannot be used say why. The
+   arrow keys follow the selection across pages.
 2. **What will change: files.** How many files are new, the same, or
    there with other contents. L lists the ones that will be replaced.
 3. **What will change: starting the computer.** The boot sector of the
@@ -57,28 +58,42 @@ follows.
 ## What it does to the disk
 
 - Files of the partition that win98rw does not have stay as they are.
-- A file in the way is moved to `\W98RWOLD.000` (`.001` the next time),
-  with its folder, never deleted. A DOS that was on the partition does not
-  start any more: its files are there.
+- A file in the way is moved with its folder to `\W98RWOLD.nnn`.
+  Setup uses the first free number from `000` to `999`. Write down the
+  folder shown by Setup for this installation. It also keeps a previous
+  `WINDOWS\SETUP.1ST` there before writing the new first-start instructions.
+  A previous DOS installation keeps its files but no longer starts.
 - `BOOT.BIN` and `MBR.BIN` in the same folder are the old boot sector of
   the partition and the old master boot record.
 - The partition table changes only in the active flag, the master boot
   record only in its code; the disk signature stays. Other partitions are
   not touched.
-- Every copied file is checked with its CRC-32, every boot sector is read
-  back. The boot sectors come last. When a file cannot be copied, Setup
-  puts back what it moved, removes what it wrote and says so.
+- Setup checks the source data against its CRC-32 while copying.
+  It writes the boot sectors last and reads each back. On failure it
+  tries to undo the changes. It reports incomplete file rollback and
+  unsuccessful restoration of either sector separately. Empty folders
+  and the backup copies of the sectors can remain on disk.
 
 Installing over an existing win98rw replaces its files, the registry and
-the settings included; the old ones are in the `W98RWOLD` folder. It is
+the settings included; the old ones are in the `W98RWOLD.nnn` folder. It is
 not an update that keeps settings.
 
-To go back to the old system: start from a DOS disk, copy the contents of
-`W98RWOLD.000` back, then write the two sectors with a disk editor (or
-`SYS C:` and `FDISK /MBR` when it was DOS).
+To return to the previous installation, start from a separate DOS disk.
+Check the target disk, partition and partition layout against the backup
+from that installation. Use the `W98RWOLD.nnn` folder you recorded.
+`.000` can belong to an earlier installation. Restore the saved files to
+their original paths. `BOOT.BIN` and `MBR.BIN` are sector images. Only
+restore them with a disk editor if you have verified that they belong to
+this disk and its current layout. Restoring an old MBR also replaces the
+partition table. If Setup reported a failed restore, check the disk from
+the separate medium before booting it.
 
 ## Limits
 
+- Setup scans up to eight readable BIOS disks, including the setup
+  medium. It skips the medium and disks without the MBR signature.
+  There are up to four primary entries per disk. A warning appears
+  when more disks remain to scan.
 - No partitioning, formatting, choice of components or update that keeps
   the settings.
 - Setup refuses partitions with a `WINDOWS` folder that is not win98rw's,
@@ -135,12 +150,13 @@ group `system` of `make test` runs it as well.
 
 | Scenario | What it checks |
 |---|---|
-| `again` | an empty FAT16 disk from CD, up to the desktop; then Setup again over it with a changed file |
+| `again` | an empty FAT16 disk from CD, up to the desktop; then install again with a changed file and an old first-start marker, checking both backup folders |
 | `fat32` | FAT32 with files of its own, from USB, a GRUB boot record replaced with M; the other two partitions stay the same byte for byte |
 | `dos` | the second partition of a DOS disk: replaced files in `W98RWOLD.000`, a foreign boot record kept, the active partition changed |
 | `refuse` | another Windows, NTFS, extended and unformatted partitions: nothing is offered or written |
 | `full` | too little room: nothing is written |
-| `ioerror` | a write error in the middle of the copy: everything is as before |
+| `ioerror` | a write error during the copy, restored files and unchanged sectors |
+| `booterr`, `mbrerr` | persistent errors writing the boot sector or MBR, including the restore attempt. Verify the specific warning, both backups, both sectors, file rollback and removal or restoration of the first-start marker |
 
 After each install the disk starts alone and has to reach the desktop.
 `make setup SETUP_ARGS=/T` makes such a medium for trying by hand.
