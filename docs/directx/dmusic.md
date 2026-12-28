@@ -78,6 +78,9 @@ give the same to the bit (`tests/host/syntest.c`, `make check-sound`).
 The same target runs `dlbuildtest` with allocation failures while
 building a DLS download, including the first block (index zero) and
 growth for sample data. A failed block cancels the download.
+The port loads each distinct wave needed by the selected regions once.
+DMTEST checks 129 waves across 127 keys and verifies that including
+a key whose wave has no sample data fails the whole download.
 `voice_block` works out a voice's pitch and gains, and `synk_voice` leads
 it round its loop. [What a note costs against Windows 98
 SE](../testing/sound.md#the-cost-of-directsound-calls-against-windows-98-se). The

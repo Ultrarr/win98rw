@@ -249,7 +249,8 @@ registry, one program stopping the others. Done (#69–#74):
   after the first while a program keeps writing), when a program that
   uses it ends and on `RegFlushKey`. A change during a save stays pending
   for the next flush. Concurrent saves share a guard, so a competing
-  explicit flush can return `ERROR_BUSY`. Names over 255 characters and values
+  explicit flush can return `ERROR_BUSY`. If the writer exits during I/O, a
+  later save can take over. Names over 255 characters and values
   over 65535 bytes are refused: the hive format has 16-bit lengths.
 - For DOS opens KERNEL32 requests 100 handles and the images set
   `FILES=40`. Win32 opens on the kernel's own disks use a separate

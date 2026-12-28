@@ -622,10 +622,22 @@ static int do_copy(const struct qent *q)
     return OK;
 }
 
+/* put_file uses FindFirstFileA for an existing destination. A mask
+ * would silently select the first matching file. */
+static int has_mask(const char *path)
+{
+    for (; *path; path++)
+        if (*path == '*' || *path == '?')
+            return 1;
+    return 0;
+}
+
 /* RenFiles works within one directory. Keep the destination aside
  * until both the rename and the volume flush have succeeded. */
 static int do_rename(const struct qent *q)
 {
+    if (has_mask(q->from) || has_mask(q->to))
+        return ERR_VCP_IOFAIL;
     DWORD src = GetFileAttributesA(q->from), dst = GetFileAttributesA(q->to);
     if (src == INVALID_FILE_ATTRIBUTES || (src & FILE_ATTRIBUTE_DIRECTORY))
         return ERR_VCP_IOFAIL;

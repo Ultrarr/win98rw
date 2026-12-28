@@ -15,8 +15,39 @@
 #include "lib/crt.h"
 #include "lib/vendor.h"
 #include "../common/vendor/registry.h"
+#include "../w32/advapi32/writer.h"
 
 static char sbuf[256];
+
+/* Exercise the same guard without depending on when the disk yields. */
+static CRITICAL_SECTION writer;
+static HANDLE ready, finish;
+static DWORD WINAPI abandon_writer(void *arg)
+{
+    if (!take_writer(&writer))
+        return 1;
+    SetEvent(ready);
+    WaitForSingleObject(finish, 10000);
+    return 0;                           /* exit in the middle of a save */
+}
+
+static void check_writer(void)
+{
+    InitializeCriticalSection(&writer);
+    ready = CreateEventA(NULL, TRUE, FALSE, NULL);
+    finish = CreateEventA(NULL, TRUE, FALSE, NULL);
+    HANDLE h = CreateThread(NULL, 0, abandon_writer, NULL, 0, NULL);
+    CHECK(66, ready && finish && h && !WaitForSingleObject(ready, 5000), "writer started", 0);
+    CHECK(67, !take_writer(&writer), "live writer stays exclusive", 0);
+    SetEvent(finish);
+    CHECK(68, !WaitForSingleObject(h, 5000) && take_writer(&writer), "take over from dead writer", 0);
+    CHECK(69, !take_writer(&writer) && writer.RecursionCount == 1, "recursive save refused", 0);
+    LeaveCriticalSection(&writer);
+    DeleteCriticalSection(&writer);
+    CloseHandle(h);
+    CloseHandle(ready);
+    CloseHandle(finish);
+}
 
 static unsigned hive_call(unsigned fn, unsigned *args)
 {
@@ -276,6 +307,7 @@ int main(int argc, char **argv)
     CHECK(58, !r, "delete the large value", r);
 
     check_snapshot(k);
+    check_writer();
 
     /* 59: a change reaches the disk by itself, a few seconds later */
     r = RegSetValueExA(k, "Lazy", 0, REG_SZ, (const BYTE *)"written-without-a-flush", 24);

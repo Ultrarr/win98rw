@@ -67,10 +67,8 @@ struct instr {                          /* IDirectMusicInstrument */
 struct instr *instr_from(IDirectMusicInstrument *i);    /* NULL: not one of ours */
 /* builds the download buffer of wave w of c (mem_free it) */
 void *dls_wave_buffer(struct coll *c, u32 w, u32 dlid, u32 append);
-/* the download buffer of an instrument; waves[i] is the download id of
- * the instrument's i-th distinct wave, wave_index[] its index in c */
+/* Build the instrument in one pass. Resolve each selected region's
+ * wave on demand, and discard the instrument if the port rejects one. */
 void *dls_inst_buffer(struct coll *c, u32 index, u32 patch, u32 dlid, const DMUS_NOTERANGE *r, u32 nr,
-                      u32 (*wave_dlid)(void *ctx, u32 wave), void *ctx);
-/* the waves an instrument plays (in ranges r): fills idx, returns count */
-u32 dls_inst_waves(struct coll *c, u32 index, const DMUS_NOTERANGE *r, u32 nr, u32 *idx, u32 max);
+                      int (*wave_dlid)(void *ctx, u32 wave, DWORD *id), void *ctx);
 #endif
