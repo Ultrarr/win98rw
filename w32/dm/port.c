@@ -353,7 +353,7 @@ struct dlinst {
     HANDLE h;
     void *keep;
     u32 nw;
-    struct pwave *w[128];
+    struct pwave **w;
     u8 loaded;
 };
 
@@ -367,6 +367,8 @@ static void dl_unload(struct dlinst *d)
     for (u32 i = 0; i < d->nw; i++)
         wave_release(p, d->w[i]);
     LeaveCriticalSection(&p->cs);
+    mem_free(d->w);
+    d->w = NULL;
     mem_free(d->keep);
     d->keep = NULL;
     d->h = NULL;
@@ -382,15 +384,6 @@ static void di_end(struct dlinst *d)
 }
 COM_OBJECT(di, IDirectMusicDownloadedInstrument, struct dlinst)
 static const IDirectMusicDownloadedInstrumentVtbl dlinst_vt = { di_qi, di_addref, di_release };
-
-static u32 wave_dlid(void *ctx, u32 wave)
-{
-    struct dlinst *d = ctx;
-    for (u32 i = 0; i < d->nw; i++)
-        if (d->w[i]->index == wave)
-            return d->w[i]->dlid;
-    return 0xFFFFFFFF;
-}
 
 /* the wave of a collection on this port, loaded on its first use */
 static struct pwave *wave_get(struct port *p, struct coll *c, u32 index, u32 append)
@@ -416,23 +409,54 @@ static struct pwave *wave_get(struct port *p, struct coll *c, u32 index, u32 app
     return w;
 }
 
+struct wave_map {
+    struct dlinst *d;
+    struct coll *c;
+    DWORD append;
+    u32 cap;
+    HRESULT error;
+};
+
+/* One reference per distinct wave, even across velocity layers.
+ * The download builder bounds the number of regions before each call. */
+static int wave_dlid(void *ctx, u32 index, DWORD *id)
+{
+    struct wave_map *m = ctx;
+    struct dlinst *d = m->d;
+    for (u32 k = 0; k < d->nw; k++)
+        if (d->w[k]->index == index) {
+            *id = d->w[k]->dlid;
+            return 1;
+        }
+    if (d->nw == m->cap) {
+        u32 cap = m->cap ? 2 * m->cap : 4;
+        struct pwave **w = mem_grow(d->w, cap * sizeof *w);
+        if (!w) {
+            m->error = E_OUTOFMEMORY;
+            return 0;
+        }
+        d->w = w;
+        m->cap = cap;
+    }
+    struct pwave *w = wave_get(d->p, m->c, index, m->append);
+    if (!w) {
+        m->error = DMUS_E_BADWAVE;
+        return 0;
+    }
+    d->w[d->nw++] = w;
+    *id = w->dlid;
+    return 1;
+}
+
 static HRESULT load_inst(struct dlinst *d, struct instr *i, DMUS_NOTERANGE *r, DWORD nr)
 {
     struct port *p = d->p;
-    DWORD append = 1;
-    IDirectMusicSynth8_GetAppend(p->synth, &append);
-    u32 idx[128];
-    u32 n = dls_inst_waves(i->c, i->index, r, nr, idx, 128);
+    struct wave_map m = { d, i->c, 1, 0, DMUS_E_BADINSTRUMENT };
+    IDirectMusicSynth8_GetAppend(p->synth, &m.append);
     HOLD(&p->cs);
-    for (u32 k = 0; k < n; k++) {
-        struct pwave *w = wave_get(p, i->c, idx[k], append);
-        if (!w)
-            return DMUS_E_BADWAVE;
-        d->w[d->nw++] = w;
-    }
     u32 id = (u32)InterlockedIncrement(&p->dlid);
-    void *buf = dls_inst_buffer(i->c, i->index, i->patch, id, r, nr, wave_dlid, d);
-    return buf ? synth_load(p, &d->h, buf, &d->keep) : DMUS_E_BADINSTRUMENT;
+    void *buf = dls_inst_buffer(i->c, i->index, i->patch, id, r, nr, wave_dlid, &m);
+    return buf ? synth_load(p, &d->h, buf, &d->keep) : m.error;
 }
 
 static HRESULT WINAPI p_download(IDirectMusicPort *t, IDirectMusicInstrument *in, IDirectMusicDownloadedInstrument **out,
