@@ -208,4 +208,3 @@ EXPORT BOOL WINAPI SetDeviceGammaRamp(HDC dc, LPVOID r)
         return FALSE;
     return W98RW_DispGamma(TRUE, r);
 }
-

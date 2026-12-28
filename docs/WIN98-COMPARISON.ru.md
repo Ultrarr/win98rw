@@ -26,7 +26,7 @@
 | Win32 | все Win32-программы в системной VM; `KERNEL32` в общей области | все Win32-программы в одном DPMI-клиенте в VM 1 (`W32RUN.COM`); у каждого процесса своё адресное пространство | `w32/w32run.asm`, `w32/kernel32/` |
 | USER и GDI | 32-битные `USER32`/`GDI32` во многом лишь переходники в 16-битные `USER.EXE`/`GDI.EXE`; общий замок Win16Mutex | свои 32-битные `USER32`/`GDI32`, таймер не переключает потоки внутри общей области DLL | `w32/user32/`, `w32/gdi32/`, `kernel/dpmi/threads.inc` |
 | Экран | 16-битный драйвер `.DRV` на DIBENG + mini-VDD | GDI32 рисует через VBE/VGA, свои [модули ускорения](STRUCTURE.md#optional-device-modules) или родной `.DRV` через `W16HOST` и mini-VDD. [Проверки по моделям](plan/display.md). Из драйверпака в 86Box [рисуют](testing/drivers.md#pack-drivers-in-86box) S3 Trio3D/2X, S3 Savage4, Trident TGUI9660, 3dfx Banshee и Voodoo 3 (последние две [сверены с SE](cleanroom/3dfx.md)), а также [Rage 128, Verite, TGUI9440, MediaGX и VBEMP](testing/drivers.md#matrox-rendition-rage-128-and-others); драйверы Matrox из самой Windows 98 SE тоже работают. Если драйвер экрана падает при запуске, рабочий стол [открывается на VBE](cleanroom/vdd.md#when-the-driver-fails) | `w32/gdi32/disp.c`, `accel.c`, `w16/` |
-| Звук | VxD карты + драйвер wave, `DSOUND.VXD` | WINMM программирует карту из кольца 3 или работает через WDM либо `.DRV` с VxD. DirectSound умеет выводить звук в [первичный буфер драйвера](plan/vxd.md#g09-directsound-vxd). В 86Box штатные драйверы ESS Solo-1, C-Media 8338 и Creative SBPCI128 [загружаются и играют](testing/drivers.md#pack-drivers-in-86box) | `w32/winmm/card.c`, `wdm.c`, `drv16.c`, `kernel/kdrv.c` |
+| Звук | VxD карты + драйвер wave, `DSOUND.VXD` | WINMM программирует карту из кольца 3 или работает через WDM либо `.DRV` с VxD. DirectSound умеет выводить звук в [первичный буфер драйвера](plan/vxd.md#g09-directsound-vxd) и отдаёт звуки драйверам, которые [смешивают их сами](directx/dsound.md#hardware-buffers). В 86Box штатные драйверы ESS Solo-1, C-Media 8338 и Creative SBPCI128 [загружаются и играют](testing/drivers.md#pack-drivers-in-86box) | `w32/winmm/card.c`, `wdm.c`, `drv16.c`, `kernel/kdrv.c` |
 | Печать, модемы, удалённый доступ | спулер, TAPI, VCOMM и удалённый доступ к сети с драйверами устройств | нет; программы получают те же ответы, что в Windows 98 SE [без принтера и модема](cleanroom/no-printer.md). Папки «Принтеры» в «Моём компьютере» нет | `w32/winspool`, `w32/tapi32`, `w32/rasapi32`, `w16/nodev16.c` |
 | Клавиатура и мышь для окон | VKD/VMOUSE, очереди ввода по потокам | USER32 берёт клавиши из очереди скан-кодов ядра (той же, что читает DirectInput), а мышь из драйвера PS/2 в ядре или с USB (DOS-драйвер мыши не нужен); одна очередь сообщений на все процессы | `w32/user32/msg.c`, `kernel/input.c` ([MOUSE.md](MOUSE.md)) |
 | DirectX | DirectX 6.1 (с обновлениями до 9.0c) | свои DLL DirectX 1–9, программный рендеринг, свои драйверы чипов и [частичная поддержка HAL для 3D](directx/d3d.md#display-driver-hal) | `w32/ddraw/`, `w32/d3dim/` и др. |
@@ -169,8 +169,7 @@ Sound Blaster 16 на обеих системах 126,0 против 130,2, на
   же файлы, имена и ответы MSCDEX, что в SE. Без штатных драйверов CD-ROM
   она выгружается, и диск читает наш ISOFS. Смена диска и диски
   с аудиодорожками [сверены с SE](cleanroom/isofs.md#disc-change-and-audio-disc-comparison-g05)
-  в обоих случаях. Поддержки UDF и VFAT
-  для дискет пока нет.
+  в обоих случаях. Поддержки UDF пока нет.
 - Часть VxD, которую Windows 98 вызывает до защищённого режима, выполняется
   в V86 ([раздел 22](cleanroom/vxd-services.md#22-static-loading-and-real-mode-initialisation)),
   но без чтения реестра через сервисы загрузчика.
@@ -216,8 +215,8 @@ Sound Blaster 16 на обеих системах 126,0 против 130,2, на
   За порты, которые перехватил родной VxD, отвечает сам VxD.
   Арбитр не охватывает AC'97, HD Audio и WDM.
 - DOS-машина в окне работает в фоне в текстовых режимах и в графических
-  режимах VGA, которые знает виртуальный VGA ядра (4–6, 0Dh–13h, mode X;
-  [DOSGFX.md](DOSGFX.md)). В остальных (VESA, 0Fh) она ждёт полного
+  режимах VGA, которые знает виртуальный VGA ядра (4–6, 0Dh–13h, mode X,
+  с прокруткой и разделённым экраном; [DOSGFX.md](DOSGFX.md)). В остальных (VESA) она ждёт полного
   экрана: полного сохранения состояния видеокарты нет.
 - DOS-программа, которую запускает GUI-программа (`CreateProcess` для
   `.COM`/`.EXE`/`.BAT`), открывается в своём окне DOS, как в Windows 98.
@@ -232,9 +231,8 @@ Sound Blaster 16 на обеих системах 126,0 против 130,2, на
   или под выгрузкой рабочего стола (обе идут в VM 1) буфера не видит:
   INT 2Fh AX=1700h отвечает ей «буфера нет»
   ([cleanroom/dosclip.md](cleanroom/dosclip.md)).
-- Длинные имена для DOS-программ (INT 21h AX=71xxh) есть только на дисках
-  ядра (FAT и CD-ROM): на дискетах, которые обслуживают DOS и BIOS, функции
-  отвечают AX=7100h, как без длинных имён. Нет 71A2h–71A5h
+- Длинные имена для DOS-программ (INT 21h AX=71xxh) есть на дисках
+  ядра: FAT, CD-ROM и [дискетах](cleanroom/disk.md#11-diskettes). Нет 71A2h–71A5h
   ([cleanroom/lfn.md](cleanroom/lfn.md)). У Win16-программ длинные имена
   работают на всех дисках
   ([cleanroom/win16-thunks.md](cleanroom/win16-thunks.md#41-long-file-names)).
@@ -256,8 +254,9 @@ Sound Blaster 16 на обеих системах 126,0 против 130,2, на
   чтение, без UDF ([cleanroom/isofs.md](cleanroom/isofs.md)). Звуковые
   дорожки играет сам привод (команды через MSCDEX и MCI `cdaudio`); в CI
   это проверено только на диске без звука, со звуком — вручную в 86Box.
-  Дискеты
-  обслуживают DOS и BIOS в V86, как и Win32-вызовы к ним.
+  [Дискеты](cleanroom/disk.md#11-diskettes) тоже обслуживает ядро,
+  с длинными именами. Отличие: если дискету сменили другой и вернули, открытые на ней
+  файлы программе больше не доступны, а SE продолжает с ними работать.
 - [USB 1.1](USB.md#limits) поддерживается через UHCI и OHCI. Порты EHCI
   передаются контроллерам-компаньонам. Режим USB 2.0 High Speed недоступен.
 
@@ -294,11 +293,9 @@ Sound Blaster 16 на обеих системах 126,0 против 130,2, на
   читаются и ставятся по [правилам Windows 98 SE](testing/win32.md#the-times-of-a-file):
   закрытие файла делает датой использования сегодняшнюю. Программам DOS и
   Win16 их дают [функции INT 21h AH=57h](cleanroom/lfn.md#the-times-of-an-open-file),
-  сверенные с SE. На дискетах,
-  которые обслуживает DOS, есть только время записи.
+  сверенные с SE.
 - Маски поиска файлов сравниваются и с длинным именем, и с именем 8.3 по
-  [правилам Windows 98 SE](cleanroom/lfn.md#wildcards). На дискетах,
-  которые обслуживает DOS, длинных имён нет.
+  [правилам Windows 98 SE](cleanroom/lfn.md#wildcards).
 - DLL с путём в имени загружается именно из этого файла, даже если другая
   DLL с тем же именем уже загружена; порядок поиска и список системных
   DLL как в Windows 98 SE

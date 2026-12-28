@@ -445,7 +445,7 @@ static int redirector(struct regs *r)
             return 1;
         ifs_flush_own();
         if (kfs_on)
-            flush_all();
+            kfs_flush();
         return 0;
     default:
         return 0;
@@ -597,7 +597,7 @@ static int redirector(struct regs *r)
         k = 0;                      /* the close tries again */
         if (n)
             poke16(V(esdi), --n);
-        if (flags & 0x4000) {       /* time set by INT 21h AX=5701h */
+        if (flags & 0x4000 && (fsd || !read_only(&vols[f->vol]))) {     /* time set by INT 21h AX=5701h */
             u32 dt = peek32(V(esdi + 0x0D));
             if (fsd)
                 ifs_set_time(h, FT_WRITTEN, dt, 0);
@@ -671,7 +671,7 @@ static int redirector(struct regs *r)
             vm_cur->room = 0;
             k = node_write(f, pos, (u8 *)V(dta), n, &done);
             bc_others(0);
-            write_paced(done);
+            write_paced(vols[f->vol].dev, done);
         } else
             k = node_truncate(f, pos);
         if (!k) {

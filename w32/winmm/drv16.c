@@ -713,6 +713,8 @@ static u8 ds_locks;                     /* the VxD may want Lock and Unlock roun
 #define DSDDESC_DOMMSYSTEMSETFORMAT 2
 #define DSDDESC_DONTNEEDPRIMARYLOCK 8
 
+static void drv16_pause(int on);
+
 static void close_ds_wave(void)
 {
     if (ds_wave)
@@ -775,6 +777,33 @@ int drv16_open_primary(const struct pcm *f)
         return 1;
     close_ds_wave();
     return 0;
+}
+
+/* The VxD's primary in another format while its own sound buffers live:
+ * they would go with the driver */
+int drv16_reformat(const struct pcm *f)
+{
+    u32 b = W98RW_DS_FORMAT, c = 0, d = f->rate;
+    if (!drv16_primary || vendor(W98RW_DS_PRIMARY, &b, &c, &d, (u32)f->bits << 16 | f->ch))
+        return -1;
+    drv16_primary = (u8 *)b;
+    playing.ring_size = c;
+    ds_moves_from(0, d ? &playing.hw : f);
+    if (paused) {
+        paused = 0;
+        drv16_pause(1);
+    }
+    return !d;
+}
+
+u32 drv16_buf(u32 op, u32 name, u32 d, u32 s, u32 out[3])
+{
+    if (!drv16_primary)
+        return ERROR_INVALID_PARAMETER;
+    out[0] = op;
+    out[1] = name;
+    out[2] = d;
+    return vendor(W98RW_DS_PRIMARY, &out[0], &out[1], &out[2], s);
 }
 
 /* DirectSound is about to write nb bytes from off into the primary;

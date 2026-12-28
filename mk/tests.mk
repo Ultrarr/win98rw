@@ -2,7 +2,7 @@
 # dll and crt (Win32), dosbin and dosc (DOS), vxd, ow (Open Watcom).
 
 # DOS test programs: tests/foo.asm -> FOO.COM
-TESTS := v86test xmstest emstest vcpitest arbtest pictest dpmitest nestprob ldtprob vmtest doswtest moustest gfxtest winxtest cliptest vxdtest doshang sbtest hdtest fslock ifsdos cddos cdport lfndos fatdos serdos done
+TESTS := v86test xmstest emstest vcpitest arbtest pictest dpmitest nestprob ldtprob vmtest doswtest moustest gfxtest winxtest cliptest vxdtest doshang sbtest hdtest fslock ifsdos cddos cdport lfndos fddos fatdos serdos done
 TESTCOMS := $(addprefix $(B)/,$(addsuffix .COM,$(shell echo $(TESTS) | tr a-z A-Z)))
 $(foreach p,$(join $(notdir $(TESTCOMS)),$(TESTS:%=:%)),$(eval $(call dosbin,$(word 1,$(subst :, ,$p)),tests/$(word 2,$(subst :, ,$p)).asm)))
 # ldtprob.asm as a Win16 program too
@@ -80,6 +80,8 @@ $(eval $(call probe,STKPROBE,stkprobe/stkprobe,-mno-stack-arg-probe))
 $(eval $(call probe,WCLPROBE,wclprobe/wclprobe,,ddraw))
 # Deferred 3D settings and window focus of DirectSound (docs/testing/sound.md).
 $(eval $(call probe,DSPROBE,dsprobe/dsprobe,,dsound winmm))
+# A sound driver's own mixing buffers in DirectSound (docs/testing/sound.md).
+$(eval $(call probe,DSHWPROB,dshwprob/dshwprob,,dsound winmm))
 # What DirectSound and DirectMusic cost a game (docs/testing/sound.md).
 $(eval $(call probe,DSCOST,dscost/dscost,,dsound ole32 uuid winmm))
 # Primary gamma caps and results (docs/TESTING.md).
@@ -245,7 +247,7 @@ GUIPARTS := SENDTEST:sends TURNTEST:turns DEFERTST:defer EDITTEST:edits FIELDTST
 	CLICKTST:clicks WNDSTATE:states DRAWTEST:texts DLGTEST:dialogs LISTTEST:lists CCTEST:commctl \
 	LVTEST:listview TOOLKEYS:toolkeys CCEVENT:ccevents TABSIZES:tabsizes FRAMECTL:framectl \
 	SCROLBAR:scrollbar COMBOLK:combolook PARTEST:params UPDTEST:updates MOVETEST:moves SAVETEST:saves \
-	MDITEST:mdi PAINTTEST:paints TYPETEST:typing SMALLCTL:smallctl
+	MDITEST:mdi PAINTTEST:paints TYPETEST:typing SMALLCTL:smallctl FORMATS:formats
 $(foreach p,$(GUIPARTS),$(eval $(call console,$(word 1,$(subst :, ,$p)),tests/guitest/$(word 2,$(subst :, ,$p)).c,-DALONE)))
 
 # text as a whole string, on the screen and on bitmaps
@@ -303,6 +305,8 @@ $(eval $(call console,FATW32,tests/fatw32.c))
 $(eval $(call console,FATVOL,tests/fatvol.c))
 # the disk of a removable drive changed under it (scripts/volswap.sh)
 $(eval $(call console,VOLSWAP,tools/volswap/volswap.c))
+# long names, a full and a write-protected diskette (the same script)
+$(eval $(call console,FLOPPRB,tools/flopprb/flopprb.c))
 # a CD-ROM through the kernel's ATAPI driver and ISO 9660 (kernel/isofs.c)
 $(eval $(call crt,CDW32,tests/cdw32.c,,winmm))
 # a disk and a CD-ROM drive on one IDE channel (scripts/cdshare.sh)
@@ -405,6 +409,9 @@ $(eval $(call vxd,IOSTEST.VXD,IOSTEST,tests/iostest.asm,,,--dynamic))
 # DeviceIoControl from Win32 to a VxD (docs/cleanroom/dioc.md)
 $(eval $(call console,DIOCTEST,tests/dioctest.c))
 $(eval $(call vxd,DIOCTEST.VXD,DIOCTEST,tests/dioctest.asm,,,--dynamic))
+# DirectSound on a driver that mixes sound buffers itself, without a card
+$(eval $(call console,DSHWTEST,tests/dsdrv/dshwtest.c,,dsound winmm user32 advapi32))
+$(eval $(call vxd,DSDRV.VXD,DSDRV,tests/dsdrv/vxd.asm,tests/dsdrv/dsdrv.c,,--dynamic))
 # a file system driver for IFSMgr; IFSW32.EXE reads its files from Win32
 $(eval $(call vxd,IFSTEST.VXD,IFSTEST,tests/ifstest.asm,tests/ifstest.c))
 $(eval $(call crt,IFSW32,tests/ifsw32.c))

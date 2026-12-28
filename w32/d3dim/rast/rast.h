@@ -12,9 +12,12 @@
  *           specialised for the common states (generated with macros),
  *           and Gouraud loops in assembly (per span, and per triangle
  *           with its scanlines)
+ *   cube.c  cube maps: their six faces converted, addresses
  *   mix.c   the loop for nearly everything else: specular colour, fog,
  *           other blend factors, comparisons and texture addresses, all
  *           channels at once (filter.h)
+ *   pass.c  the pixels in passes: several texture stages, stencil and
+ *           whatever else the loops leave out
  *
  * Fixed point in the pixel loops: colours 8.16, texture coordinates in
  * texels 16.16, depth z * 2^30. No run-time code generation (Crusoe).
@@ -67,8 +70,10 @@ struct swtex {
 struct swsurf {
     LPDDRAWI_DDRAWSURFACE_LCL lcl;
     struct swtex tex;
+    struct swtex *cube;                 /* a cube map: its six faces, once it was drawn with */
 };
 struct swsurf *sw_surf(DWORD handle);
+#define FACES 6                         /* in Direct3D's order: +x -x +y -y +z -z */
 
 /* an 8-bit target's palette: its entries as ARGB and, filled as colours
  * are asked for, the nearest entry of each 15-bit colour */
@@ -164,6 +169,34 @@ struct gtri {
 };
 typedef void (*gtri_fn)(const struct gtri *g);
 
+/* What pass.c works out of the states (pass_pick). */
+enum { TEX_NONE, TEX_WRAP, TEX_MODES, TEX_ODD };    /* how a texture is read: not; wrapped; mirrored or clamped; the rest */
+enum { USE_DIF = 1, USE_SPC = 2, USE_FACTOR = 4, USE_TEX = 8 };     /* colours that the stages take */
+struct pass_stage {
+    DWORD cop, ca1, ca2, aop, aa1, aa2; /* D3DTOP_*, D3DTA_* */
+    BYTE kind;                          /* TEX_* */
+    BYTE need;                          /* what is wanted of the result */
+    BYTE same;                          /* one operation gives colour and alpha */
+};
+struct passes {
+    /* tests before and after the colours; they return how many pixels are left */
+    int (*first)(const struct swctx *c, BYTE *zp, DWORD z, DWORD dz, int n, BYTE *m);
+    int (*last)(const struct swctx *c, BYTE *zp, DWORD z, DWORD dz, int n, BYTE *m);
+    void (*blend)(DWORD *o, const DWORD *q, const DWORD *t, int n, DWORD sb, DWORD db);
+    int zlate;                          /* the depth is written after the colours */
+    int zcmp, scmp, acmp;               /* comparisons: less 1, equal 2, greater 4 */
+    DWORD sref, smask, swrite;          /* stencil, in its place in the depth word */
+    DWORD sop[3];                       /* it fails, the depth fails, both pass */
+    DWORD sb, db;                       /* blend factors */
+    DWORD factor;
+    int colour;                         /* the target changes */
+    int use;                            /* USE_* */
+    int spec, fog;                      /* the triangle has them */
+    int simple;                         /* the vertex colour and a 24-bit depth, nothing else */
+    int nst;
+    struct pass_stage st[STAGES];
+};
+
 struct swctx {
     LPDDRAWI_DDRAWSURFACE_LCL rt, zb;
     DWORD rs[RS_MAX];
@@ -181,6 +214,9 @@ struct swctx {
     int stencil;                        /* stencil test and operations */
     RECT clip;                          /* viewport and target */
     struct swtex *tex[2];               /* the textures of stages 0 and 1 (NULL: none) */
+    struct swtex *cube[2];              /* of a cube map its six faces; tex is one of them */
+    int cubes;                          /* a bit for each stage with a cube map */
+    DWORD cube_wrap[2][2];              /* the stage's own addresses, while a face is clamped */
     int texset[2];                      /* their coordinate sets */
     DWORD wrap[2];                      /* D3DWRAP_U/V of those sets (D3DRENDERSTATE_WRAPn) */
     int mip[2];                         /* MIPFILTER: 0 none, 1 point, 2 linear */
@@ -202,9 +238,11 @@ struct swctx {
     int fill;
     span_fn span;                       /* the loop for these states */
     int fast;                           /* span is a specialised loop, without specular colour and fog */
-    span_fn (*mixes)(struct swctx *c, int spec, int fog); /* mix.c: the loop for these states, or NULL */
+    span_fn (*mixes)(struct swctx *c, int spec, int fog); /* mix.c or pass.c: the loop for these states */
     int mixf;                           /* its flags */
     double mix[13];                     /* what it worked out (struct mix) */
+    struct passes pass;                 /* pass.c's */
+    int one_colour;                     /* no pixel looks at the vertices' diffuse colour */
     span_fn span_white;                 /* the loop for white triangles (texture alone), or NULL */
     gtri_fn gtri;                       /* span's states as a whole-triangle loop (struct gtri), or NULL */
     int fp_zless, fp_amode, fp_amin;    /* its parameters (span.c) */
@@ -217,6 +255,7 @@ struct swctx {
 /* converted (with the colour key when usekey and the surface has one),
  * NULL if the format is unknown */
 struct swtex *tex_get(struct swsurf *s, int usekey);
+struct swtex *tex_convert(struct swtex *t, LPDDRAWI_DDRAWSURFACE_LCL l, int usekey);
 void tex_drop(struct swtex *t);
 const WORD *tex_get16(struct swtex *t, int f555);  /* the levels as 565 or 555, NULL if no memory */
 extern DWORD sw_tick;                   /* counts validations: textures used now have used == sw_tick */
@@ -244,6 +283,13 @@ static inline float log2_approx(float f)
     return (float)(int)((x.i >> 23) & 255) - 127.0f + (float)(int)(x.i & 0x7FFFFF) * (1.0f / 8388608.0f);
 }
 
+/* cube.c */
+/* the six faces of a cube map, converted; NULL: not one, or not complete */
+struct swtex *cube_get(struct swsurf *s, int usekey);
+void cube_drop(struct swsurf *s);
+void cube_clamp(struct swctx *c);       /* a face ends at its edges, whatever the stage's addresses are */
+void cube_unclamp(struct swctx *c);     /* the stage's own again, before a command changes them */
+
 /* span.c */
 void span_generic(struct span *s);
 span_fn span_pick(struct swctx *c, int *fast);
@@ -257,6 +303,10 @@ int mix_pick(struct swctx *c, int col, int alpha);
 int mix_hot(const struct swctx *c);       /* it has a loop of its own for them */
 span_fn mix_span(struct swctx *c, int spec, int fog);
 
+/* pass.c */
+void pass_pick(struct swctx *c);
+span_fn pass_span(struct swctx *c, int spec, int fog);
+
 /* tri.c */
 /* a vertex decoded for drawing */
 struct rv {
@@ -264,6 +314,7 @@ struct rv {
     float col[4];                       /* r g b a, 0..255 */
     float spc[4];                       /* r g b fog, 0..255 */
     float u[2], v[2];                   /* the coordinates of stages 0 and 1 (normalised) */
+    float s[2];                         /* the third one, where the stage has a cube map */
 };
 void tri_draw(struct swctx *c, const struct rv *a, const struct rv *b, const struct rv *cc, const struct rv *flat);
 void line_draw(struct swctx *c, const struct rv *a, const struct rv *b, int last);

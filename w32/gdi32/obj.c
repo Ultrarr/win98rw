@@ -1835,6 +1835,7 @@ static void pal_changed(struct gpal *p)
 
 static u32 pe_rgb(const PALETTEENTRY *e) { return (u32)RGB(e->peRed, e->peGreen, e->peBlue); }
 static u32 rq_rgb(const RGBQUAD *q) { return (u32)RGB(q->rgbRed, q->rgbGreen, q->rgbBlue); }
+static u32 rq_all(const RGBQUAD *q) { u32 v; __builtin_memcpy(&v, q, sizeof v); return v; }
 static int pal_is_static(int j) { return nostatic ? j == 0 || j == 255 : j < 10 || j >= 246; }
 
 static void place(const struct gpal *p, u8 *used, u32 *hw, u8 *slot, u8 *own)
@@ -2143,10 +2144,10 @@ void pal_words(const struct dc *d, const RGBQUAD *q, int n, int screen, WORD *w)
 static int pal_load(const RGBQUAD *q)
 {
     int lo = 0, hi = 255;
-    while (lo < 256 && !memcmp(&q[lo], &screen_pal[lo], sizeof q[0])) lo++;
+    while (lo < 256 && rq_all(&q[lo]) == rq_all(&screen_pal[lo])) lo++;
     if (lo == 256)
         return 0;
-    while (!memcmp(&q[hi], &screen_pal[hi], sizeof q[0])) hi--;
+    while (rq_all(&q[hi]) == rq_all(&screen_pal[hi])) hi--;
     disp_set_pal(lo, hi - lo + 1, &q[lo]);
     W98RW_GdiPalettePid = GetCurrentProcessId();
     return 1;
@@ -2156,8 +2157,17 @@ static int pal_load(const RGBQUAD *q)
  * foreground (or DirectDraw's) and to those realized behind it since: a
  * palette in the background never changes them. */
 static u8 claimed[256];
+/* The palette whose claim that is, when nothing else has claimed a place
+ * since, and screen_pal_gen then: to realize it again does nothing
+ * (a video does so at every frame). */
+static const struct gpal *settled;
+static u32 settled_gen;
 
-void pal_claim(int all) { memset(claimed, all, sizeof claimed); }
+void pal_claim(int all)
+{
+    memset(claimed, all, sizeof claimed);
+    settled = NULL;
+}
 
 /* A palette selected with bForceBackground (Smacker realizes a black one
  * so): its entries share the colours that are there and take only places
@@ -2185,6 +2195,7 @@ static UINT realize_behind(struct gpal *p)
         p->bg_slot[i] = slot[i];
         if (own[i]) {
             claimed[slot[i]] = 1;
+            settled = NULL;
             q[slot[i]] = pe_quad(p->e[i]);
         }
     }
@@ -2230,18 +2241,25 @@ EXPORT UINT WINAPI RealizePalette(HDC h)
     int behind = d->hwnd && in_foreground && !in_foreground(d->hwnd);
     if (!behind && d->pal_bg)
         return d->s->is_screen ? realize_behind(p) : 0;
+    if (!behind && p == settled && p->realized == PAL_FRONT && p->mapped && p->map_nostatic == nostatic &&
+        settled_gen == screen_pal_gen) {
+        pal_cur = d->pal;
+        return 0;
+    }
     pal_place(p);
     UINT n = realized_now(p, behind ? PAL_BEHIND : PAL_FRONT);
     if (behind)
         return n;
     RGBQUAD q[256];
     memcpy(q, screen_pal, sizeof q);
-    memset(claimed, 0, sizeof claimed);
+    pal_claim(0);
     for (int i = 0; i < p->n; i++)
         if (p->own[i])
             claimed[p->slot[i]] = 1, q[p->slot[i]] = pe_quad(p->e[i]);
     int changed = pal_load(q);
     p->map_gen = screen_pal_gen;    /* only its own entries changed, no static colour */
+    settled = p;
+    settled_gen = screen_pal_gen;
     pal_cur = d->pal;
     if (changed && d->hwnd && palette_tell)
         palette_tell(d->hwnd);
@@ -2259,7 +2277,7 @@ EXPORT int WINAPI W98RW_GdiPaletteProcessEnd(DWORD pid)
         return 0;
     W98RW_GdiPalettePid = 0;
     nostatic = 0;
-    memset(claimed, 0, sizeof claimed);
+    pal_claim(0);
     if (!screen.pal_is_screen || screen.bpp != 8)
         return 0;
     disp_default_pal();
@@ -2280,7 +2298,7 @@ EXPORT UINT WINAPI SetSystemPaletteUse(HDC h, UINT u)
         pal_load(q);
     }
     if (on != nostatic)
-        memset(claimed, 0, sizeof claimed);
+        pal_claim(0);
     nostatic = on;
     return o;
 }
@@ -2372,6 +2390,7 @@ EXPORT BOOL WINAPI AnimatePalette(HPALETTE h, UINT first, UINT n, const PALETTEE
         if (hw && p->own[first + k])
             q[p->slot[first + k]] = pe_quad(e[k]);
     }
+    settled = NULL;                     /* its colours are to be loaded when it is realized */
     mem_free(p->map15);
     p->map15 = NULL;
     if (hw) {

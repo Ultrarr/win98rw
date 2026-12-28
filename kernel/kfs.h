@@ -80,7 +80,11 @@ int atapi_read_async(u32 i, u32 lba, u32 n, void *buf);  /* 0 started (kio_ended
  * (fatfsd.c): sector 0 is the partition's first */
 #define DISK_IOS0 DISK_MAX
 #define IOSDISK_MAX 8
-#define DISK_NONE (DISK_IOS0 + IOSDISK_MAX)   /* the disk of a volume whose medium was taken out: no sectors */
+/* then the diskette drives A: and B: (fdc.c) */
+#define DISK_FD0 (DISK_IOS0 + IOSDISK_MAX)
+#define FDD_MAX 2
+static inline int disk_is_fd(u32 dev) { return dev - DISK_FD0 < FDD_MAX; }
+#define DISK_NONE (DISK_FD0 + FDD_MAX)  /* the disk of a volume whose medium was taken out: no sectors */
 /* the volumes of the kernel's ISO 9660 driver (isofs.c, ifs.h), read only:
  * their files' pages (fmap.c) come through the cache, in 512-byte sectors */
 #define DISK_CD0 (DISK_NONE + 1)
@@ -103,6 +107,26 @@ u32 usbmsd_seen(u32 i);             /* vtd_ms of the last command that went well
 void kfs_disk_added(u32 dev);       /* a USB disk or a card came: its FAT volumes get drive letters */
 void kfs_disk_gone(u32 dev);        /* it went: its letters go, its cached sectors are dropped */
 int kfs_disk_busy(u32 dev);         /* a file of a volume of a gone disk is still open */
+
+/* fdc.c: diskette drives (i: 0 A:, 1 B:) */
+extern u32 fdc_drives;              /* bit per drive the kernel serves */
+void fdc_init(void);
+int fdc_rw(u32 i, u32 lba, u32 n, void *buf, int write);    /* the kernel waits: 0 or -1 */
+int fdc_start(u32 i, u32 lba, u32 n, void *buf, int write); /* in the background: 0 it goes (kio_fd_ended, bc_fd_done), -1 not now */
+int fdc_idle(void);
+void fdc_quiesce(void);
+void fdc_tick(int in_cache);        /* the clock's part; in_cache: the cache may not be touched */
+u32 fdc_sectors(u32 i);             /* 0 without a disk that can be read */
+int fdc_protected(u32 i);
+int fdc_empty(u32 i);               /* there was no disk in it when it was asked last */
+int fdc_dead(void);                 /* the controller does not answer */
+int fdc_check(u32 i);               /* 0 the same disk, 1 perhaps another one: read sector 0, 2 none */
+void fdc_accept(u32 i);             /* sector 0 was read and it is known which one */
+int fdc_lend(u32 i);                /* INT 13h: the BIOS's until fdc_back; 1: another disk than it knows */
+int fdc_lent(void);                 /* a program or the BIOS has the controller */
+void fdc_back(int touched);         /* touched: a disk may have been changed or written to */
+void kfs_fd_wait(void);             /* kfs_timer: is the disk back that changes wait for? */
+void kfs_fd_leave(void);            /* kfsvol.c: a program takes the controller: what is changed goes out */
 
 /* bcache.c: 512-byte sectors of the disks */
 struct bcb {
@@ -147,7 +171,7 @@ int bc_commit_step(u32 *state);                    /* BC_WAIT: again when a requ
 /* the same for a disk that only the kernel itself can write to (USB, IOS):
  * the writing in parts */
 #define BC_PARTS 0x08000000u
-#define BC_PARTS_DEV(state) ((state) >> 20 & 15)
+#define BC_PARTS_DEV(state) ((state) >> 20 & 31)
 u32 bc_parts_begin(u32 dev);                       /* 0: only bc_flush can do it */
 int bc_parts_step(u32 state, u32 max);             /* BC_WAIT: again when others have run */
 void bc_drain_tick(void);                          /* kfs_timer: a part, where bc_pump cannot */
@@ -160,6 +184,14 @@ u32 bc_dirty_age(void);                            /* ms since the oldest unwrit
 int bc_pump(void);                                 /* kfs_timer: background write-back; 0 if it cannot */
 void bc_write_next(void);                          /* ata.c: a background request ended (a VM was interrupted) */
 void bc_write_done(int result, u32 dev);           /* ata.c: the end of a background write */
+/* diskettes: their changes go to the disk by themselves, a track at a time */
+int bc_fd_pump(void);                              /* the next part: 1 one goes, 0 nothing to write or not now */
+void bc_fd_finish(u32 dev);                        /* an operation is complete: all of it goes out now */
+void bc_fd_first(u32 dev, u32 lba);                /* the first data sector */
+void bc_fd_done(int result);                       /* fdc.c: a part ended */
+u32 bc_fd_dirty(u32 dev);                          /* sectors that are not on the disk yet */
+u32 bc_fd_failures(u32 dev);                       /* counts the parts that failed */
+u32 bc_fd_mark(void);                              /* so many may wait */
 void bc_flush_failed(u32 dev);                     /* ata.c: a background FLUSH CACHE ended with an error */
 int bc_write_out(u32 dev);                         /* a disk's changes to its drive, no FLUSH CACHE yet: 0 or -1 */
 void bc_usb_idle(void);                            /* kfs_timer: FLUSH CACHE of USB disks not written to any more */
@@ -240,6 +272,7 @@ _Static_assert(sizeof(struct dirent) == 32, "directory entry");
 #define E_NOMORE 0x12
 #define E_WRPROT 0x13
 #define E_NOTREADY 0x15
+#define E_READ 0x1E
 #define E_GEN 0x1F
 #define E_SHARE 0x20
 #define E_LOCK 0x21                   /* another program locked these bytes */

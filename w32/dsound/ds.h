@@ -51,6 +51,7 @@ struct dsdata {                         /* buffer memory, shared by duplicates *
     LONG ref;
     u8 *mem;
     u32 size;
+    u32 hw;                             /* the driver's buffer that mem belongs to, 0: mem is ours */
 };
 
 #define MAX_NOTIFY 64u
@@ -93,6 +94,11 @@ struct dsbuf {
     u32 nfx;
     u8 *fxmem;                          /* the data after the effects, what the mixer reads */
     u32 fx_next;                        /* the next frame the effects process */
+    /* a buffer that the card's driver mixes (hw.c) */
+    u32 hw;                             /* its name, 0: the mixer mixes this one */
+    u8 hw_heard, hw_told;               /* the volume it has: with the focus; at all */
+    LONG hw_all;                        /* and with this one of the primary buffer */
+    u32 hw_sides, hw_db;
 };
 
 struct dsdev {
@@ -200,7 +206,28 @@ void ring_program(void);                /* a program is about to write the ring 
 extern const void *const b3d_vt[], *const lis_vt[];
 void buf_3d(struct dsbuf *b);           /* g3l/g3r from the 3D parameters */
 
+/* hw.c */
+int hw_card(void);                      /* the card's driver has buffers of its own */
+int hw_caps(LPDSCAPS c);
+int hw_new(struct dsbuf *b, u32 size);  /* its data in the driver's memory; 0: ours to do */
+void hw_dup(struct dsbuf *b);
+void hw_acquire(struct dsbuf *b);
+void hw_free(struct dsbuf *b);
+void hw_free_data(struct dsdata *m);
+void hw_forget(void);
+void hw_poll(struct dsbuf *b, LPDWORD play, LPDWORD write);
+HRESULT hw_play(struct dsbuf *b, int looping);
+void hw_stop(struct dsbuf *b);
+void hw_setpos(struct dsbuf *b);        /* to b->pos */
+HRESULT hw_setfreq(struct dsbuf *b, u32 hz);
+void hw_wrote(struct dsbuf *b, u32 off, u32 n);
+void hw_volume(struct dsbuf *b);
+
 /* mix.c */
+s32 db_gain(LONG mb);
+LONG gain_db(s32 g);
+void buf_gains(const struct dsbuf *b, s32 *l, s32 *r);
+int buf_heard(const struct dsbuf *b);   /* it has the focus it needs */
 void mix_run(int on);
 int mix_open(const WAVEFORMATEX *f, int again);  /* the card, or again in another format; MMSYSERR_* */
 const struct sndobj *ring_writer(void); /* a program that writes the primary buffer is in front */
@@ -208,6 +235,7 @@ int focus_has(const struct dsdev *d);   /* the foreground window is of the threa
 DWORD window_thread(HWND h);            /* 0: none */
 void mix_update(void);                  /* the foreground, the other programs, and mix up to the lead */
 void mix_look(void);                    /* only where the card is, unless there is more to do */
+void mix_watch(void);                   /* only who has the card, for a buffer the mixer has nothing to do with */
 u32 buf_play_cursor(const struct dsbuf *b);    /* frames, at the last look */
 void buf_signal_stop(struct dsbuf *b);
 void buf_signal_start(struct dsbuf *b);   /* Play: notifications at the start position */
@@ -234,6 +262,7 @@ struct sndapi {
     BOOL (WINAPI *lock)(DWORD off, DWORD n);    /* round writes into the ring; may be NULL */
     VOID (WINAPI *format)(LPWAVEFORMATEX f);    /* what the card opened at; may be NULL */
     VOID (WINAPI *unlock)(void);        /* after a lock that said TRUE */
+    DWORD (WINAPI *buf)(DWORD op, DWORD name, DWORD d, DWORD s, DWORD out[3]);     /* the driver's sound buffers; may be NULL */
 };
 extern struct sndapi snd;
 int snd_load(void);

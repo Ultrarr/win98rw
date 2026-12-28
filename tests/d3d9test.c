@@ -4,7 +4,7 @@
  * with stream offsets and a base vertex index, vertex declarations with
  * two streams, lighting, samplers and mipmap generation, surface copies
  * (ColorFill, StretchRect, UpdateSurface, GetRenderTargetData, GetDC,
- * render target textures), vertex shaders 1.1 and 2.0 (dcl, rep, loop,
+ * render target textures), cube maps, vertex shaders 1.1 and 2.0 (dcl, rep, loop,
  * if/else on boolean constants), state block objects, scissor, queries,
  * Reset and Present; then speed numbers for the 2.0 shader path.
  *
@@ -149,7 +149,7 @@ static void t_adapter(IDirect3D9 *d3d)
     HR(IDirect3D9_CheckDeviceMultiSampleType(d3d, 0, D3DDEVTYPE_HAL, D3DFMT_R5G6B5, FALSE, D3DMULTISAMPLE_NONE, &q), D3D_OK);
     if (on_w98rw) {
         HR(IDirect3D9_CheckDeviceFormat(d3d, 0, D3DDEVTYPE_HAL, D3DFMT_R5G6B5, 0, D3DRTYPE_CUBETEXTURE, D3DFMT_R5G6B5),
-           D3DERR_NOTAVAILABLE);
+           D3D_OK);
         HR(IDirect3D9_CheckDeviceFormat(d3d, 0, D3DDEVTYPE_HAL, D3DFMT_R5G6B5, D3DUSAGE_QUERY_SRGBREAD, D3DRTYPE_TEXTURE,
                                         D3DFMT_A8R8G8B8), D3DERR_NOTAVAILABLE);
     }
@@ -292,12 +292,11 @@ static void t_clear_tl(void)
     if (on_w98rw) {
         D3DVIEWPORT9 vp = { W - 1, H - 1, 1, 1, 0.0f, 1.0f };
         HR(IDirect3DDevice9_SetViewport(dev, &vp), D3D_OK);
+        /* Direct3D 9 keeps a viewport of any size and draws what fits */
         vp.Width = 2;
-        HR(IDirect3DDevice9_SetViewport(dev, &vp), D3DERR_INVALIDCALL);
-        vp.X = ~0u;
-        HR(IDirect3DDevice9_SetViewport(dev, &vp), D3DERR_INVALIDCALL);
+        HR(IDirect3DDevice9_SetViewport(dev, &vp), D3D_OK);
         HR(IDirect3DDevice9_GetViewport(dev, &vp), D3D_OK);
-        CHECK(vp.X == W - 1 && vp.Width == 1, "invalid viewport changed state");
+        CHECK(vp.X == W - 1 && vp.Width == 2, "the viewport is %u, %u", (unsigned)vp.X, (unsigned)vp.Width);
         vp.X = vp.Y = 0;
         vp.Width = W;
         vp.Height = H;
@@ -825,6 +824,8 @@ static void t_shader_math(const struct cv *tri)
     vs_colour(s3, tri, 0xB46AFF);
 }
 
+#include "lib/cube.h"
+
 static void t_shaders(void)
 {
     HR(IDirect3DDevice9_SetRenderState(dev, D3DRS_LIGHTING, FALSE), D3D_OK);
@@ -1300,6 +1301,7 @@ void __stdcall start(void)
     t_texture();
     t_surfaces();
     t_shaders();
+    t_cube();
     if (on_w98rw)
         t_palettes();
     t_states(d3d, &pp);

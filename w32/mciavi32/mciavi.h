@@ -12,6 +12,7 @@
 #include <msacm.h>
 #include "../lib/mini.h"
 #include "../lib/openmedia.h"
+#include "../lib/mciclock.h"
 
 static inline LONG iabs_(LONG v) { return v < 0 ? -v : v; }
 #define NBUF 4                          /* sound buffers queued at a time */
@@ -29,6 +30,7 @@ struct avi {
     LONG fbuf_size;
     HDRAWDIB dd;
     LONG decoded;                       /* the frame DrawDib holds, -1 none */
+    int kept;                           /* the last drawing went well */
     LONG pos;                           /* the current frame */
     HWND stage, user, full;             /* our window, the program's, full screen */
     RECT src, dst;                      /* MCI rectangles: right and bottom are width and height */
@@ -43,6 +45,11 @@ struct avi {
     DWORD flags;                        /* of the play */
     HWND notify;                        /* a notification is owed to it */
     int owed;
+    /* the time of the play, for whoever asks between frames (play_clock) */
+    CRITICAL_SECTION clock_cs;
+    int clock_runs;
+    u32 clock_ms, clock_tick;           /* the time when the play loop last looked, and when that was */
+    u32 clock_told;                     /* the last answer: it does not go back */
     DWORD skipped;                      /* frames not drawn in the last play */
 };
 
@@ -51,12 +58,15 @@ void stage_create(struct avi *a, DWORD style, HWND parent);
 HWND out_window(struct avi *a);
 void show_frame(struct avi *a, LONG k, int draw);
 void paint(struct avi *a, HWND w, HDC dc);
+void redraw(struct avi *a, HDC dc, const RECT *at);
 DWORD play_run(struct avi *a);          /* the play loop; returns the notification */
 DWORD WINAPI play_thread(LPVOID p);
 void play_stop(struct avi *a);
 void play_wake(struct avi *a);
 LONG ms_to_frame(struct avi *a, u32 ms);
 u32 frame_to_ms(struct avi *a, LONG k);
+void clock_set(struct avi *a, u32 ms, int runs);
+u32 play_clock(struct avi *a);
 struct mci_string;
 MCIERROR mciavi_string(MCIDEVICEID id, struct mci_string *s);    /* string.c */
 #endif

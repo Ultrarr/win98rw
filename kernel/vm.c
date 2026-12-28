@@ -293,8 +293,37 @@ static int kbd_byte(void) { return (inb(0x64) & 0x21) == 0x01; }
 static void kq_push(struct vm *f, u8 b);
 static void kbd_watch(void);
 
+/* May a tick go to VM v now, in V86 mode? A handler that ends the interrupt
+ * at the PIC before it is done can be interrupted by the next tick. If it
+ * needs longer than the timer's period every time (Flashback draws in its
+ * handler, 400 times a second, and planar video memory in a window is slow),
+ * each tick would come inside the one before until the stack is full. As
+ * with VTD in 9x, the next one then waits for the handler's IRET; we let
+ * a few in first, for a fast sample player under slow music. A handler that
+ * never returns is forgotten after a BIOS tick's time. */
+#define TICKS_IN 4
+static int tick_room(const struct regs *r, struct vm *v, int take)
+{
+    u32 now = vtd_ms_seen(), sp = r->esp & 0xFFFF;
+    if (!(r->eflags & EFL_VM))
+        return 1;
+    for (u32 i = 0; i < TICKS_IN; i++) {
+        u32 at = v->tick_in[i].at;
+        if (at && now - at <= 55 && !(v->tick_in[i].ss == (u16)r->ss && v->tick_in[i].sp <= sp))
+            continue;               /* still in it */
+        if (take) {
+            v->tick_in[i].ss = (u16)r->ss;
+            v->tick_in[i].sp = sp;
+            v->tick_in[i].at = now | 1;
+        }
+        return 1;
+    }
+    return 0;
+}
+
 static void raise_tick(struct regs *r, struct vm *v, int at_pic)
 {
+    tick_room(r, v, 1);
     v->tick_isr = !dpmi_direct(r) ? (u8)(at_pic ? 2 : 1) : 0;
     v->tick_at = vtd_ms();
     v->tick_last = 1;
@@ -384,6 +413,8 @@ void vm_deliver_pending(struct regs *r)
         return;
     }
     u16 lines = deliverable(v);
+    if ((lines & 1) && !tick_room(r, v, 0))
+        lines &= (u16)~1u;
     if (!lines)
         return;
     u32 best = most_urgent(lines);
@@ -757,7 +788,9 @@ int vm_int28(struct regs *r)
  * (a console read) is at a safe point for DOS, like at INT 28h, so it
  * parks there when another VM wants DOS.
  * AH=01h/11h (is there a key?) with an empty buffer: a background VM
- * that polls outside DOS is idle, so the others go first. Keys queued for a VM (a DOS
+ * that polls outside DOS is idle, so the others go first, once for each
+ * poll: then it hears "no key" and goes on (Flashback empties the buffer
+ * this way before its first picture). Keys queued for a VM (a DOS
  * window's) go in before either call, as an IRQ 1 on the way out: a VM
  * that loops inside the BIOS (SeaBIOS spins in AH=11h) never traps. */
 int vm_int16(struct regs *r)
@@ -793,10 +826,12 @@ int vm_int16(struct regs *r)
     } else {
         to = pick_next();
     }
-    if (to) {
+    if (to && !(poll && v->polled)) {
+        v->polled = 1;              /* the others have run: its next try is answered */
         vm_switch(r, to);
         return 1;                   /* retry the INT 16h */
     }
+    v->polled = 0;
     v->state = VM_READY;
     return !poll;
 }
@@ -895,7 +930,7 @@ void vm_irq0(struct regs *r)
             return;
         }
     }
-    if (due && !(v->vimr & 1) && dpmi_vif(r)) {
+    if (due && !(v->vimr & 1) && dpmi_vif(r) && tick_room(r, v, 0)) {
         raise_tick(r, v, 1);        /* the VM's handler sends the EOI */
         return;
     }
@@ -1256,17 +1291,25 @@ static inline u32 vga_rd(struct vm *v, u16 port)
     return 0xFFFF;
 }
 
+static void crtc_set(struct vm *v, u8 i, u8 x)
+{
+    if (i >= 32 || v->crtc[i] == x)     /* a chip's own registers are not the VM's */
+        return;
+    v->crtc[i] = x;
+    if (v->vga)
+        v->vga->dirty = 1;              /* another page, a scrolled picture */
+}
+
 static inline void vga_wr(struct vm *v, u16 port, u32 val, int size)
 {
     if (port == 0x3B4 || port == 0x3D4) {
         v->crtc_idx = (u8)val;
-        if (size >= 2 && (u8)val < 32)
-            v->crtc[(u8)val] = (u8)(val >> 8);
+        if (size >= 2)
+            crtc_set(v, (u8)val, (u8)(val >> 8));
         return;
     }
     if (port == 0x3B5 || port == 0x3D5) {
-        if (v->crtc_idx < 32)       /* a chip's own registers are not the VM's */
-            v->crtc[v->crtc_idx] = (u8)val;
+        crtc_set(v, v->crtc_idx, (u8)val);
         return;
     }
     if (v->vga) {
@@ -1472,20 +1515,25 @@ void vm_text_start(struct vm *v, const u16 *cells, u32 cx, u32 cy)
     vm_text_dirty(v, 0);
 }
 
+/* the card's CRTC answers at 3B4h in the monochrome modes (0Fh) */
+u16 vm_crtc_port(void) { return inb(0x3CC) & 1 ? 0x3D4 : 0x3B4; }
+
 /* the card's cursor shape, start address and cursor position (0Ah-0Fh) */
 static void crtc_read(u8 *crtc)
 {
+    u16 p = vm_crtc_port();
     for (u8 i = 0x0A; i <= 0x0F; i++) {
-        outb(0x3D4, i);
-        crtc[i] = inb(0x3D5);
+        outb(p, i);
+        crtc[i] = inb((u16)(p + 1));
     }
 }
 
 static void crtc_load(struct vm *v)
 {
+    u16 p = vm_crtc_port();
     for (u8 i = 0x0A; i <= 0x0F; i++) {
-        outb(0x3D4, i);
-        outb(0x3D5, v->crtc[i]);
+        outb(p, i);
+        outb((u16)(p + 1), v->crtc[i]);
     }
 }
 

@@ -59,8 +59,9 @@ void tex_autogen(struct tex *t)
 {
     if (!(t->o.r.usage & D3DUSAGE_AUTOGENMIPMAP))
         return;
-    for (DWORD i = 1; i < t->o.r.levels; i++)
-        be_copy(t->levels[i].o.r.surf, NULL, t->levels[i - 1].o.r.surf, NULL, t->autogen != D3DTEXF_POINT);
+    for (DWORD i = 1; i < t->o.r.levels * t->faces; i++)
+        if (i % t->o.r.levels)
+            be_copy(t->levels[i].o.r.surf, NULL, t->levels[i - 1].o.r.surf, NULL, t->autogen != D3DTEXF_POINT);
 }
 
 static void WINAPI t_GenerateMipSubLevels(IDirect3DTexture9 *This) { tex_autogen(TEX(This)); }
@@ -69,6 +70,23 @@ const IDirect3DTexture9Vtbl tex_vt = {
     t_QueryInterface, (void *)child_AddRef, (void *)obj_Release, RESOURCE_METHODS, t_GetType, t_SetLOD, t_GetLOD,
     t_GetLevelCount, t_SetAutoGenFilterType, t_GetAutoGenFilterType, t_GenerateMipSubLevels, t_GetLevelDesc,
     t_GetSurfaceLevel, t_LockRect, t_UnlockRect, t_AddDirtyRect,
+};
+
+const IDirect3DCubeTexture9Vtbl cube_vt = {
+    ct_QueryInterface, (void *)child_AddRef, (void *)obj_Release, RESOURCE_METHODS, ct_GetType, (void *)t_SetLOD,
+    (void *)t_GetLOD, (void *)t_GetLevelCount, (void *)t_SetAutoGenFilterType, (void *)t_GetAutoGenFilterType,
+    (void *)t_GenerateMipSubLevels, ct_GetLevelDesc, ct_GetCubeMapSurface, ct_LockRect, ct_UnlockRect, ct_AddDirtyRect,
+};
+
+const IDirect3DVolumeTexture9Vtbl voltex_vt = {
+    vt_QueryInterface, (void *)child_AddRef, (void *)obj_Release, RESOURCE_METHODS, vt_GetType, (void *)t_SetLOD,
+    (void *)t_GetLOD, (void *)t_GetLevelCount, (void *)t_SetAutoGenFilterType, (void *)t_GetAutoGenFilterType,
+    (void *)t_GenerateMipSubLevels, vt_GetLevelDesc, vt_GetVolumeLevel, vt_LockBox, vt_UnlockBox, vt_AddDirtyBox,
+};
+
+const IDirect3DVolume9Vtbl vol_vt = {
+    v_QueryInterface, v_AddRef, v_Release, (void *)child_GetDevice, (void *)o_SetPrivateData,
+    (void *)o_GetPrivateData, (void *)o_FreePrivateData, v_GetContainer, v_GetDesc, v_LockBox, v_UnlockBox,
 };
 
 static HRESULT WINAPI sc_Present(IDirect3DSwapChain9 *This, const RECT *src, const RECT *dst, HWND w,

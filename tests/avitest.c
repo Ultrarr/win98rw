@@ -6,7 +6,9 @@
  * back to key frames, other output formats (8, 16, 32 bits per pixel),
  * the compression manager (ICInfo, ICOpen, ICLocate, ICGetInfo,
  * ICImageDecompress, ICGetDisplayFormat) and DrawDib into a DIB section
- * and onto the screen; MSACM32: drivers, formats, and each file's sound
+ * and onto the screen in its own size, at each depth, beside a drawing in
+ * memory, under another window and over a change of the display mode;
+ * MSACM32: drivers, formats, and each file's sound
  * converted to 16-bit PCM against FFmpeg's decoding (IMA ADPCM, MS ADPCM,
  * 8-bit PCM), in pieces as a player feeds it, and PCM rate and channel
  * conversion; the wave mapper (waveOut on WAVE_MAPPER and PlaySound with
@@ -22,7 +24,9 @@
  * Windows 98 too, for comparison: there it writes AVITEST.LOG instead of
  * the debug console. "AVITEST /T" runs the checks and exits; without /T
  * the last video stays on the screen a little longer. /AVI omits MPEG
- * and the registration of MPGFILE.DLL on a reference system.
+ * and the registration of MPGFILE.DLL on a reference system. /S runs only
+ * the drawing onto the screen (at the desktop's own depths of a chip that
+ * our driver accelerates: DrawDib's picture in video memory).
  * The exit code is the failed check, 0 = pass.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define COBJMACROS
@@ -40,6 +44,8 @@ static char home[MAX_PATH];             /* the directory we started in */
 #include "lib/crc.h"
 
 static HWND win;
+static HDC dib_dc(void **bits, HBITMAP *bm);
+static MCIERROR mci(const char *fmt, ...);
 
 static DWORD fcc(const char *s) { return mmioFOURCC(s[0], s[1], s[2], s[3]); }
 static unsigned char *dib_bits(BITMAPINFOHEADER *b)
@@ -672,6 +678,193 @@ static void test_drawdib(void)
     AVIStreamRelease(s);
 }
 
+/* CVID.AVI for test_screen: its frames, drawn by two DrawDibs, one onto the
+ * window and one into a bitmap like the screen */
+static struct {
+    PAVISTREAM s;
+    struct { BITMAPINFOHEADER h; RGBQUAD p[256]; } in;
+    void *buf;
+    HDRAWDIB on, off;
+    HDC dc, mem;
+} sv;
+
+/* decompress and draw frame k; 0: DrawDib refuses it */
+static int sv_frame(HDRAWDIB dd, HDC dc, int x, int y, LONG k, UINT flags)
+{
+    LONG bytes, samples;
+    if (AVIStreamRead(sv.s, k, 1, sv.buf, 65536, &bytes, &samples))
+        return 0;
+    sv.in.h.biSizeImage = (DWORD)bytes;
+    return DrawDibDraw(dd, dc, x, y, -1, -1, &sv.in.h, sv.buf, 0, 0, -1, -1, (k ? DDF_NOTKEYFRAME : 0) | flags);
+}
+
+/* pixels of the window's w x h at (x, y) that are not those of the bitmap */
+static int sv_wrong(int x, int y, int w, int h)
+{
+    void *a, *b;
+    HBITMAP ba, bb;
+    HDC da = dib_dc(&a, &ba), db = dib_dc(&b, &bb);
+    BitBlt(da, 0, 0, w, h, sv.dc, 8 + x, 8 + y, SRCCOPY);
+    BitBlt(db, 0, 0, w, h, sv.mem, x, y, SRCCOPY);
+    GdiFlush();
+    int n = 0;
+    for (int i = 0; i < 160 * 120; i++)
+        n += (((unsigned *)a)[i] ^ ((unsigned *)b)[i]) << 8 != 0;
+    DeleteDC(da);
+    DeleteDC(db);
+    DeleteObject(ba);
+    DeleteObject(bb);
+    return n;
+}
+
+static int set_mode(int w, int h, int bpp)
+{
+    DEVMODEA m;
+    memset(&m, 0, sizeof m);
+    m.dmSize = sizeof m;
+    m.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+    m.dmPelsWidth = (DWORD)w;
+    m.dmPelsHeight = (DWORD)h;
+    m.dmBitsPerPel = (DWORD)bpp;
+    int ok = ChangeDisplaySettingsA(&m, 0) == DISP_CHANGE_SUCCESSFUL;
+    pump();
+    SetForegroundWindow(win);
+    UpdateWindow(win);
+    pump();
+    return ok;
+}
+
+/* parts of the picture that is there, and frame k on with some of it hidden */
+static void test_screen_parts(int bpp, HDC dc, LONG k)
+{
+    /* a part of the picture, only that */
+    PatBlt(dc, 8, 8, 160, 120, BLACKNESS);
+    CHECK(DrawDibDraw(sv.on, dc, 8 + 40, 8 + 30, 60, 50, &sv.in.h, NULL, 40, 30, 60, 50, DDF_UPDATE), "%d bits: a part", bpp);
+    CHECK(sv_wrong(40, 30, 60, 50) == 0, "%d bits: a part of the picture is wrong", bpp);
+    CHECK(GetPixel(dc, 8 + 39, 8 + 40) == 0 && GetPixel(dc, 8 + 100, 8 + 40) == 0 && GetPixel(dc, 8 + 50, 8 + 29) == 0 &&
+          GetPixel(dc, 8 + 50, 8 + 80) == 0, "%d bits: a part drew beside itself", bpp);
+    /* under another window, and with a clip region of the program's */
+    RECT r = { 0, 0, 0, 0 };
+    ClientToScreen(win, (POINT *)&r);
+    HWND over = CreateWindowA("STATIC", "", WS_POPUP | WS_VISIBLE | SS_WHITERECT, r.left + 8 + 100, r.top + 8 + 70, 200, 100, win,
+                              NULL, NULL, NULL);
+    pump();
+    HRGN clip = CreateRectRgn(8 + 10, 8, 8 + 160, 8 + 120);
+    SelectClipRgn(dc, clip);
+    PatBlt(dc, 8, 8, 160, 120, BLACKNESS);
+    SelectClipRgn(dc, NULL);
+    PatBlt(dc, 8, 8, 10, 120, BLACKNESS);
+    SelectClipRgn(dc, clip);
+    CHECK(sv_frame(sv.on, dc, 8, 8, k, 0) && sv_frame(sv.off, sv.mem, 0, 0, k, 0), "%d bits: clipped frame", bpp);
+    SelectClipRgn(dc, NULL);
+    DeleteObject(clip);
+    HDC all = GetDC(NULL);
+    CHECK(GetPixel(all, r.left + 8 + 101, r.top + 8 + 71) == RGB(255, 255, 255), "%d bits: drawn over another window", bpp);
+    ReleaseDC(NULL, all);
+    CHECK(GetPixel(dc, 8 + 9, 8 + 20) == 0, "%d bits: drawn outside the clip region", bpp);
+    CHECK(sv_wrong(10, 0, 150, 70) == 0 && sv_wrong(10, 70, 90, 50) == 0, "%d bits: the clipped frame is wrong", bpp);
+    DestroyWindow(over);
+    pump();
+    /* stretched once, then as before */
+    CHECK(DrawDibDraw(sv.on, dc, 8, 8, 320, 240, &sv.in.h, NULL, 0, 0, -1, -1, DDF_UPDATE), "%d bits: stretched", bpp);
+    k++;
+    CHECK(sv_frame(sv.on, dc, 8, 8, k, 0) && sv_frame(sv.off, sv.mem, 0, 0, k, 0), "%d bits: after stretching", bpp);
+    CHECK(sv_wrong(0, 0, 160, 120) == 0, "%d bits: wrong after stretching", bpp);
+}
+
+/* DrawDib onto the screen in the picture's own size, which may keep the
+ * picture in video memory: the same pixels as in memory */
+static void test_screen_at(int bpp)
+{
+    HDC dc = sv.dc = GetDC(win);
+    sv.on = DrawDibOpen();
+    sv.off = DrawDibOpen();
+    DrawDibBegin(sv.on, dc, -1, -1, &sv.in.h, 160, 120, 0);
+    HPALETTE pal = DrawDibGetPalette(sv.on), was = NULL, was_mem = NULL;
+    sv.mem = CreateCompatibleDC(dc);
+    HBITMAP bm = CreateCompatibleBitmap(dc, 160, 120);
+    HGDIOBJ old = SelectObject(sv.mem, bm);
+    if (bpp == 8) {
+        was = SelectPalette(dc, pal, FALSE);
+        was_mem = SelectPalette(sv.mem, pal, FALSE);
+        RealizePalette(dc);
+        RealizePalette(sv.mem);
+    }
+    LONG k;
+    for (k = 0; k < 4; k++) {
+        CHECK(sv_frame(sv.on, dc, 8, 8, k, 0) && sv_frame(sv.off, sv.mem, 0, 0, k, 0), "%d bits: frame %d", bpp, (int)k);
+        CHECK(sv_wrong(0, 0, 160, 120) == 0, "%d bits: frame %d: %d pixels are not as in memory", bpp, (int)k,
+              sv_wrong(0, 0, 160, 120));
+    }
+    if (on_w98rw)                       /* SE refuses the first and the last, its picture under a clip region is another */
+        test_screen_parts(bpp, dc, k);
+    if (bpp == 8) {
+        SelectPalette(dc, was, FALSE);
+        SelectPalette(sv.mem, was_mem, FALSE);
+    }
+    SelectObject(sv.mem, old);
+    DeleteObject(bm);
+    DeleteDC(sv.mem);
+    ReleaseDC(win, dc);
+    DrawDibClose(sv.on);
+    DrawDibClose(sv.off);
+}
+
+/* a change of the display mode while a video is there loses what was in
+ * video memory: a paused MCI video paints itself, and plays on, as before */
+static void test_screen_modes(int w, int h, int bpp)
+{
+    unsigned c[2];
+    sv.dc = GetDC(win);
+    CHECK(mci("open CVID.AVI type avivideo alias m") == 0, "%d bits: MCI open", bpp);
+    CHECK(mci("window m handle %u", (unsigned)win) == 0 && mci("put m destination at 8 8 160 120") == 0, "%d bits: MCI window", bpp);
+    for (int i = 0; i < 2; i++) {
+        void *bits;
+        HBITMAP bm;
+        CHECK(mci("seek m to 5") == 0, "%d bits: MCI seek", bpp);
+        if (i) {
+            set_mode(w == 640 ? 800 : 640, w == 640 ? 600 : 480, bpp);
+            set_mode(w, h, bpp);
+        }
+        CHECK(mci("update m hdc %u", (unsigned)sv.dc) == 0, "%d bits: MCI update", bpp);
+        CHECK(mci("play m to 7 wait") == 0, "%d bits: MCI play", bpp);
+        HDC mem = dib_dc(&bits, &bm);
+        BitBlt(mem, 0, 0, 160, 120, sv.dc, 8, 8, SRCCOPY);
+        GdiFlush();
+        c[i] = crc32(bits, 160 * 120 * 4);
+        DeleteDC(mem);
+        DeleteObject(bm);
+    }
+    mci("close m");
+    ReleaseDC(win, sv.dc);
+    CHECK(c[0] == c[1], "%d bits: another picture after a change of the mode", bpp);
+}
+
+static void test_screen(void)
+{
+    static const int depths[] = { 8, 16, 24, 32 };
+    LONG n = sizeof sv.in;
+    HDC dc = GetDC(NULL);
+    int w = GetDeviceCaps(dc, HORZRES), h = GetDeviceCaps(dc, VERTRES), was = GetDeviceCaps(dc, BITSPIXEL), ran = 0;
+    ReleaseDC(NULL, dc);
+    CHECK(AVIStreamOpenFromFileA(&sv.s, "CVID.AVI", streamtypeVIDEO, 0, OF_READ, NULL) == 0, "open CVID.AVI");
+    AVIStreamReadFormat(sv.s, 0, &sv.in, &n);
+    sv.buf = HeapAlloc(GetProcessHeap(), 0, 65536);
+    for (int i = 0; i < 4; i++) {
+        if (!set_mode(640, 480, depths[i]))
+            continue;
+        test_screen_at(depths[i]);
+        test_screen_modes(640, 480, depths[i]);
+        ran++;
+    }
+    set_mode(w, h, was);
+    ChangeDisplaySettingsA(NULL, 0);
+    pump();
+    HeapFree(GetProcessHeap(), 0, sv.buf);
+    AVIStreamRelease(sv.s);
+    note("DrawDib on the screen: the same pictures at %d depths", ran);
+}
+
 /* a 32-bit DIB section the size of CVID.AVI, selected into a memory DC */
 static HDC dib_dc(void **bits, HBITMAP *bm)
 {
@@ -1198,6 +1391,13 @@ void WINAPI start(void)
     win = CreateWindowA("AVITEST", "AVITEST", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 20, 20, 400, 300, NULL, NULL, wc.hInstance, NULL);
     pump();
     AVIFileInit();
+    if (has(cmd, 's')) {
+        test_screen();
+        AVIFileExit();
+        DestroyWindow(win);
+        note("PASS");
+        finish(0);
+    }
     test_names();
     for (unsigned i = 0; i < sizeof vidchecks / sizeof *vidchecks; i++)
         test_file(&vidchecks[i]);
@@ -1211,6 +1411,7 @@ void WINAPI start(void)
     test_mapper(&vidchecks[1], 1);
     pump();
     test_mci();
+    test_screen();
     if (avi_only)
         note("AVI only: skipping MPEG-1 and handler registration");
     else

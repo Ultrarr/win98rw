@@ -44,6 +44,7 @@ The numeric ranges are the limits enforced by the Control Panel.
 | `DISK` | `ON`, `BIOS` | kernel | `BIOS` leaves every drive and USB controller to DOS and the BIOS, even with `USB=ON` |
 | `IDEDMA` | `AUTO`, `ON`, `OFF` | kernel | DMA on IDE drives: where the BIOS set it up, always, never ([cleanroom/disk.md](cleanroom/disk.md)) |
 | `IDE32` | `AUTO`, `OFF` | kernel | PIO transfers of IDE drives in 32-bit units, where a test read at startup shows that the controller takes them ([cleanroom/disk.md](cleanroom/disk.md)) |
+| `FLOPPY` | `ON`, `OFF` | kernel | the kernel's own driver of the diskette drives, with long file names ([cleanroom/disk.md](cleanroom/disk.md#11-diskettes)). `OFF`: DOS and the BIOS serve them, names are 8.3 |
 | `DISKWAIT` | `ON`, `OFF` | kernel | a Win32 thread or a DOS VM that waits for a read of the disk or CD lets the others run meanwhile ([cleanroom/disk.md](cleanroom/disk.md#10-waiting-for-the-disk-without-stopping-the-others)); `OFF`: the kernel waits inside the call, and everything waits with it |
 | `VCACHE` | 32–4096, default 256 | kernel | VCACHE's size in KiB |
 | `USB` | `ON`, `OFF` | kernel | `ON` enables the USB stack with `DISK=ON`. `OFF` leaves the controllers with the BIOS ([USB.md](USB.md#environment-variables)) |

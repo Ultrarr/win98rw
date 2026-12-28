@@ -44,7 +44,7 @@ static int by_component(DWORD op)
 
 struct parse {
     const DWORD *p, *end;
-    int major;
+    int major, consts;          /* consts: the device's MaxVertexShaderConst */
     const char *err;
     struct dc_vs *vs;
 };
@@ -62,7 +62,9 @@ static int reg_index(struct parse *ps, int type, int num, int is_dst, WORD *out)
         ps->vs->in_read |= 1u << num;
         return 1;
     case RT_CONST:
-        if (is_dst || num >= VS_CONSTS) break;
+        if (is_dst || num >= ps->consts) break;
+        if (num >= ps->vs->consts)
+            ps->vs->consts = num + 1;
         *out = (WORD)(R_CONST + num);
         return 1;
     case RT_ADDR:
@@ -197,6 +199,7 @@ int vs_create(struct dc_vs *vs, const DWORD *code, DWORD maxver, const char **er
         return -1;
     }
     ps.major = (int)((ver >> 8) & 255);
+    ps.consts = (maxver & 0xFFFF) < 0x200 ? 96 : VS_CONSTS;     /* Direct3D 8 has fewer (get_caps) */
     /* length: up to the end token */
     DWORD n = 1;
     while (n < 65536 && code[n] != 0x0000FFFF) {
@@ -255,7 +258,7 @@ int vs_create(struct dc_vs *vs, const DWORD *code, DWORD maxver, const char **er
             if (ps.p + 1 + cnt > ps.end) { ps.err = "truncated"; break; }
             DWORD r = *ps.p++;
             int ty = reg_type(r), num = (int)(r & 0x7FF);
-            if ((op == OP_DEF && (ty != RT_CONST || num >= VS_CONSTS)) || (op != OP_DEF && num > 15)) {
+            if ((op == OP_DEF && (ty != RT_CONST || num >= ps.consts)) || (op != OP_DEF && num > 15)) {
                 ps.err = "def";
                 break;
             }

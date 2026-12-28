@@ -124,6 +124,7 @@ struct tl_out {
     DWORD fvf, stride, written, planes;     /* planes: the program's own, in clip */
     const float (*clip)[4];
     int ntex;
+    int dims;                   /* numbers in a set: 2, or 3 where a stage has a cube map */
     int each;                   /* 1, 2: every vertex has its own first, second colour; else they are here */
     DWORD colour[2];
 };

@@ -240,8 +240,25 @@ At the time of writing (Wine 11.0, `winetest.lst`):
 | ddraw | `d3d` (0), `ddrawmodes` (0), `dsurface` (15), `refcount` (0), `visual` (0) | `ddraw1`, `ddraw2`, `ddraw4`, `ddraw7` | |
 | dsound | `capture` (0), `ds3d` (0), `ds3d8` (0), `dsound` (0), `dsound8` (0), `duplex` (0), `propset` (0); `test_implicit_mta` of `dsound` and `dsound8` is left out (it checks `CoGetApartmentType`, a Windows 7 call) | | |
 | dsdmo | `dsdmo` (0) | | |
-| d3d8 | `stateblock` (20: world matrices above 3 are not kept, vertex shader handles in state blocks), `visual` (5: windowed back buffers do not rotate on `Present`; 60 skipped, most for hardware vertex processing) | `device` (no cube textures, not even in the scratch pool; the test then uses the null pointer at `device.c:5481`) | |
-| d3d9 | `d3d9ex` (0, skipped: no `Direct3DCreate9Ex`), `stateblock` (89), `visual` (5, as d3d8; 133 skipped) | `device` (after the clip plane checks) | |
+| d3d8 | `device` (713, [below](#what-is-left-of-direct3d-8-and-9)), `stateblock` (0), `visual` (5: windowed back buffers do not rotate on `Present`; 60 skipped, most for hardware vertex processing) | | |
+| d3d9 | `d3d9ex` (0, skipped: no `Direct3DCreate9Ex`), `device` (48), `stateblock` (0), `visual` (5, as d3d8; 133 skipped) | | |
+
+### What is left of Direct3D 8 and 9
+
+The failures of `device` by line (Wine 11.0), most of them in Direct3D 8's:
+
+| Lines of d3d8 `device.c` | Failures | What |
+|---|---|---|
+| 6563 | 322 | image surfaces and scratch textures in DXT, YUY2 and UYVY: refused |
+| 9091, 9130 | 183 | the levels of a texture do not follow each other in memory |
+| 2785 to 2824, 3131 to 4785 | 95 | window messages, styles and focus around a full-screen device, a device window that is not the focus window |
+| 10039, 10042 | 62 | textures of the default pool can be locked, Windows refuses |
+| 1490 | 19 | 24-bit modes in the list; SE lists them too |
+| 6902 to 6957 | 16 | textures whose sides are no power of two |
+| the rest | 16 | D32 as a depth buffer, creating P8 textures, palettes with alpha, `UpdateTexture` on a locked texture |
+
+Of Direct3D 9's 48, 27 are messages of the shader validator (`Direct3DShaderValidatorCreate9` accepts everything), the others as above or
+choices: X1R5G5B5 modes are listed, a windowed device takes the desktop's format only.
 
 DirectInput's tests are not built: most of them need a HID driver stack
 (Wine's test drivers, `hid.dll`, `setupapi`) that Windows 98 does not
@@ -256,6 +273,10 @@ programs (`tests/wine/win98.lst`):
 | dsound | `capture`, `ds3d`, `ds3d8`, `propset` (0), `dsound` (4), `dsound8` (6) | `duplex` | |
 | d3d8 | `device` (12), `stateblock` (0), `visual` (0) | | |
 | d3d9 | | | all: DirectX 8.1 has no `D3D9.DLL` |
+
+The `d3d8` counts are from a card without Direct3D, where most of these tests are skipped. With the Rage Pro
+and its own driver in 86Box (27 December 2026, tests changed to ask for a 16-bit back buffer) SE has `stateblock` 0, `visual` 5 at the same
+five lines as win98rw, and `device` crashes after line 2183, by then with 12 failures. So for most of `device` there is no count of SE.
 
 The `ddraw` counts of SE are from a 16-bit desktop. On one of 8 bits its RGB device
 does not start and `d3d` ends at once with one failure, which was the count here before

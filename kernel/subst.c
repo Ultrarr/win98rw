@@ -11,7 +11,7 @@
  * (subst_path), and kfs_vol and ifs_drive answer for the drive the
  * directory is on (subst_drive).
  *
- * A directory on a drive that DOS serves (a floppy drive of the BIOS) is
+ * A directory on a drive that DOS serves (a diskette drive left to it) is
  * not ours to look in: there the drive's entry is what DOS's own SUBST
  * makes, and DOS puts the directory in front of the path. */
 #include "kernel.h"

@@ -21,10 +21,15 @@
  * the span is cut into pieces of 16 pixels: u and v are exact at the ends
  * of each piece and linear between them (one division per 16 pixels).
  *
+ * Cube maps have spans of their own (cube_span): the coordinates are a
+ * direction, whose longest component names the face. They are cut where
+ * the face changes, too, and u and v are exact at both ends of a piece.
+ *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "rast.h"
 
-enum { AZ, AR, AG, AB, AA, ASR, ASG, ASB, AF, AU0, AV0, AU1, AV1, AQ, NATTR };
+/* AS0, AS1: the third coordinates of cube maps */
+enum { AZ, AR, AG, AB, AA, ASR, ASG, ASB, AF, AU0, AV0, AU1, AV1, AQ, AS0, AS1, NATTR };
 
 #define PERSP_STEP 16
 #define COL_LO 2048.0f                          /* colours: 8.16, kept off the ends of 0..255 */
@@ -112,6 +117,20 @@ static void load(const struct swctx *c, struct setup *S, int i, const struct rv 
     }
 }
 
+/* the same for cube maps: three coordinates as they are */
+static __attribute__((noinline)) void load_cubes(const struct swctx *c, struct setup *S, const struct rv *v[3])
+{
+    for (int i = 0; i < 3; i++) {
+        float *a = S->a[i], q = S->persp ? v[i]->w : 1.0f;
+        for (int st = 0; st < 2; st++)
+            if (c->cube[st]) {
+                a[AU0 + st * 2] = v[i]->u[st] * q;
+                a[AV0 + st * 2] = v[i]->v[st] * q;
+                a[AS0 + st] = v[i]->s[st] * q;
+            }
+    }
+}
+
 /* D3DRENDERSTATE_WRAPn: the coordinate goes the short way round the
  * cylinder, so vertices 1 and 2 move by whole turns to within half a turn
  * of vertex 0 */
@@ -153,6 +172,7 @@ static void prepare(struct swctx *c, struct setup *S, const struct rv *v[3], con
     for (int st = 0; st < 2; st++)
         if (c->tex[st])
             m |= 3u << (AU0 + st * 2);
+    m |= (unsigned)c->cubes << AS0;
     /* perspective only when the vertices differ in w and all have one */
     S->persp = 0;
     S->wbuf = 0;
@@ -166,7 +186,7 @@ static void prepare(struct swctx *c, struct setup *S, const struct rv *v[3], con
         S->wbuf = 1;
         m &= ~(1u << AZ);
     }
-    S->pieces = S->persp || S->wbuf;
+    S->pieces = S->persp || S->wbuf || c->cubes;
     if (S->pieces)
         m |= 1u << AQ;
     S->mask = m;
@@ -176,6 +196,8 @@ static void prepare(struct swctx *c, struct setup *S, const struct rv *v[3], con
         wrap_coords(c, v, uv);
     for (int i = 0; i < 3; i++)
         load(c, S, i, v[i], flat, fogw, textured ? uv[i] : NULL);
+    if (c->cubes)
+        load_cubes(c, S, v);
     for (int st = 0; st < 2; st++) {
         const struct swtex *t = c->tex[st];
         S->lod_need[st] = t && (t->nlev > 1 && c->mip[st] ? 1 : c->maglin[st] != c->minlin[st]);
@@ -185,9 +207,11 @@ static void prepare(struct swctx *c, struct setup *S, const struct rv *v[3], con
         use_fog = 0;                            /* no fog on these vertices */
         S->mask &= ~(1u << AF);
     }
-    /* a colour that is the same everywhere needs no planes */
+    /* a colour that is the same everywhere, or that nobody sees, needs no planes */
     for (int k = AR; k <= AA; k++) {
         float v0 = S->a[0][k];
+        if (c->one_colour)
+            S->a[1][k] = S->a[2][k] = v0;
         if (v0 == S->a[1][k] && v0 == S->a[2][k] && v0 >= 0 && v0 <= 255)
             S->mask &= ~(1u << k);
     }
@@ -290,31 +314,50 @@ static inline DWORD wdepth(const struct swctx *c, float q)
 /* a step of a piece; most have PERSP_STEP pixels: no division */
 static inline int per_pixel(int d, int len) { return len == PERSP_STEP ? d / PERSP_STEP : d / len; }
 
+/* a span from its first pixel on, but for the textures */
+static inline __attribute__((always_inline)) void span_start(struct swctx *c, const struct setup *S, int y, int xs, int n,
+                                                             float fx, float fy, struct span *s)
+{
+    span_plain(s, c);
+    s->n = n;
+    s->dst = c->t.bits + y * c->t.pitch + xs * c->t.bpp;
+    s->zp = c->z.bits ? c->z.bits + y * c->z.pitch + xs * c->z.bytes : NULL;
+    unsigned m = S->mask;
+    int z = 0;
+    s->dz = 0;
+    if (m & (1u << AZ))
+        span_attr(S, AZ, fx, fy, n, &z, &s->dz);
+    s->z = (DWORD)z;
+    span_attr(S, AR, fx, fy, n, &s->r, &s->dr);
+    span_attr(S, AG, fx, fy, n, &s->g, &s->dg);
+    span_attr(S, AB, fx, fy, n, &s->b, &s->db);
+    span_attr(S, AA, fx, fy, n, &s->a, &s->da);
+    if (m & (1u << ASR)) {
+        span_attr(S, ASR, fx, fy, n, &s->sr, &s->dsr);
+        span_attr(S, ASG, fx, fy, n, &s->sg, &s->dsg);
+        span_attr(S, ASB, fx, fy, n, &s->sb, &s->dsb);
+    }
+    if (m & (1u << AF))
+        span_attr(S, AF, fx, fy, n, &s->f, &s->df);
+}
+
+/* the rest of the span goes on after its first len pixels */
+static inline __attribute__((always_inline)) void span_on(const struct swctx *c, struct span *s, int len)
+{
+    s->dst += len * c->t.bpp;
+    if (s->zp)
+        s->zp += len * c->z.bytes;
+    s->z += (DWORD)(s->dz * len);
+    s->r += s->dr * len; s->g += s->dg * len; s->b += s->db * len; s->a += s->da * len;
+    s->sr += s->dsr * len; s->sg += s->dsg * len; s->sb += s->dsb * len; s->f += s->df * len;
+}
+
 static void draw_span(struct swctx *c, const struct setup *S, int y, int xs, int n)
 {
     struct span s;
-    span_plain(&s, c);
-    s.n = n;
-    s.dst = c->t.bits + y * c->t.pitch + xs * c->t.bpp;
-    s.zp = c->z.bits ? c->z.bits + y * c->z.pitch + xs * c->z.bytes : NULL;
     float fx = (float)xs - S->x0, fy = (float)y - S->y0;
     unsigned m = S->mask;
-    int z = 0;
-    s.dz = 0;
-    if (m & (1u << AZ))
-        span_attr(S, AZ, fx, fy, n, &z, &s.dz);
-    s.z = (DWORD)z;
-    span_attr(S, AR, fx, fy, n, &s.r, &s.dr);
-    span_attr(S, AG, fx, fy, n, &s.g, &s.dg);
-    span_attr(S, AB, fx, fy, n, &s.b, &s.db);
-    span_attr(S, AA, fx, fy, n, &s.a, &s.da);
-    if (m & (1u << ASR)) {
-        span_attr(S, ASR, fx, fy, n, &s.sr, &s.dsr);
-        span_attr(S, ASG, fx, fy, n, &s.sg, &s.dsg);
-        span_attr(S, ASB, fx, fy, n, &s.sb, &s.dsb);
-    }
-    if (m & (1u << AF))
-        span_attr(S, AF, fx, fy, n, &s.f, &s.df);
+    span_start(c, S, y, xs, n, fx, fy, &s);
     int ntex = 0;
     for (int st = 0; st < 2; st++)
         if (m & (1u << (AU0 + st * 2)))
@@ -399,20 +442,157 @@ static void draw_span(struct swctx *c, const struct setup *S, int y, int xs, int
         n -= len;
         if (n <= 0)
             break;
-        /* the rest of the span goes on from here */
-        s.dst += len * c->t.bpp;
-        if (s.zp)
-            s.zp += len * c->z.bytes;
-        s.z += (DWORD)(s.dz * len);
-        s.r += s.dr * len; s.g += s.dg * len; s.b += s.db * len; s.a += s.da * len;
-        s.sr += s.dsr * len; s.sg += s.dsg * len; s.sb += s.dsb * len; s.f += s.df * len;
+        span_on(c, &s, len);
         for (int k = 0; k < 4; k++)
             cur[k] = nxt[k];
     }
 }
 
+/* ----------------------------------------------------------- cube maps */
+
+/* Where a face takes its u and v from: a component of the direction and
+ * its sign (the DirectX 7 SDK, "Cube Map Faces") */
+static const struct {
+    signed char u, su, v, sv;
+} cube_axes[FACES] = {
+    { 2, -1, 1, -1 }, { 2, 1, 1, -1 }, { 0, 1, 2, 1 }, { 0, 1, 2, -1 }, { 0, 1, 1, -1 }, { 0, -1, 1, -1 },
+};
+
+/* the face a direction meets: that of its longest component */
+static inline int cube_face(const float d[3])
+{
+    float x = fabsf_(d[0]), y = fabsf_(d[1]), z = fabsf_(d[2]);
+    int k = x >= y && x >= z ? 0 : y >= z ? 1 : 2;
+    return k * 2 + (d[k] < 0);
+}
+
+/* the point of a face that a direction meets, in texels of the largest level, 16.16 */
+static inline void cube_uv(const float d[3], int face, float size, int uv[2])
+{
+    float a = fabsf_(d[face >> 1]), i = a > 1e-20f ? size * 32768.0f / a : 0, half = size * 32768.0f;
+    float top = size * 65536.0f - 1;
+    uv[0] = f2i(clampf(d[(int)cube_axes[face].u] * (float)cube_axes[face].su * i + half, 0, top));
+    uv[1] = f2i(clampf(d[(int)cube_axes[face].v] * (float)cube_axes[face].sv * i + half, 0, top));
+}
+
+static inline void dir_at(float o[3], const float d[3], const float dx[3], int n)
+{
+    for (int k = 0; k < 3; k++)
+        o[k] = d[k] + dx[k] * (float)n;
+}
+
+/* the level of detail where the direction d changes by dx and dy a pixel */
+static float cube_lod(const float d[3], const float dx[3], const float dy[3], int face, float size)
+{
+    int ax = face >> 1, u = cube_axes[face].u, v = cube_axes[face].v;
+    float a = d[ax], i = fabsf_(a) > 1e-20f ? 1.0f / a : 0, k = i * size * 0.5f, pu = d[u] * i, pv = d[v] * i;
+    return lod_of((dx[u] - pu * dx[ax]) * k, (dx[v] - pv * dx[ax]) * k, (dy[u] - pu * dy[ax]) * k,
+                  (dy[v] - pv * dy[ax]) * k);
+}
+
+/* Whether u and v go too far from a straight line on a piece from d to e:
+ * the division by the longest component bends them, in the middle by
+ * |a1 - a0| / (a0 + a1) / 2 of their change. A quarter of a texel is
+ * the limit. */
+static inline int cube_bends(const float d[3], const float e[3], int face, const int from[2], const int to[2])
+{
+    float a0 = fabsf_(d[face >> 1]), a1 = fabsf_(e[face >> 1]), da = fabsf_(a1 - a0), lim = (a0 + a1) * 32768.0f;
+    return fabsf_((float)(to[0] - from[0])) * da > lim || fabsf_((float)(to[1] - from[1])) * da > lim;
+}
+
+/* A span with a cube map on one stage or both. The face regions are
+ * convex, so when the ends of a piece meet the same face all of it does. */
+static __attribute__((noinline)) void cube_span(struct swctx *c, const struct setup *S, int y, int xs, int n)
+{
+    static const BYTE attr[2][3] = { { AU0, AV0, AS0 }, { AU1, AV1, AS1 } };
+    struct span s;
+    float fx = (float)xs - S->x0, fy = (float)y - S->y0;
+    span_start(c, S, y, xs, n, fx, fy, &s);
+    float d[2][3], dx[2][3], dy[2][3];          /* the coordinates, by 1/w with perspective */
+    for (int st = 0; st < 2; st++)
+        for (int k = 0; k < 3; k++) {
+            int a = attr[st][k];
+            dx[st][k] = S->dx[a];
+            dy[st][k] = S->dy[a];
+            d[st][k] = S->v0[a] + fx * S->dx[a] + fy * S->dy[a];
+        }
+    float q = S->v0[AQ] + fx * S->dx[AQ] + fy * S->dy[AQ];
+    while (n > 0) {
+        int len = n > PERSP_STEP ? PERSP_STEP : n, face[2] = { 0, 0 }, cuv[2][2][2];
+        float end[2][3];
+        for (int st = 0; st < 2; st++) {
+            if (!c->cube[st])
+                continue;
+            face[st] = cube_face(d[st]);
+            int in = 0, out = len;              /* the last pixel on this face, the first beyond */
+            dir_at(end[st], d[st], dx[st], len - 1);
+            if (cube_face(end[st]) == face[st])
+                continue;
+            while (out - in > 1) {
+                int mid = (in + out) / 2;
+                dir_at(end[st], d[st], dx[st], mid);
+                if (cube_face(end[st]) == face[st])
+                    in = mid;
+                else
+                    out = mid;
+            }
+            len = out;
+        }
+        for (int st = 0; st < 2; st++)
+            if (c->cube[st]) {
+                float size = (float)c->cube[st][0].lev[0].w;
+                dir_at(end[st], d[st], dx[st], len - 1);
+                cube_uv(d[st], face[st], size, cuv[st][0]);
+                cube_uv(end[st], face[st], size, cuv[st][1]);
+                if (len > 4 && cube_bends(d[st], end[st], face[st], cuv[st][0], cuv[st][1])) {
+                    len /= 2;
+                    st = -1;                    /* both stages again, over the shorter piece */
+                }
+            }
+        float last = (float)(len - 1), qe = q + S->dx[AQ] * last;
+        for (int st = 0; st < 2; st++) {
+            const struct swtex *t = c->cube[st] ? &c->cube[st][face[st]] : c->tex[st];
+            if (!t)
+                continue;
+            int *from = cuv[st][0], *to = cuv[st][1], k;
+            float lod = 0;
+            if (c->cube[st]) {
+                if (S->lod_need[st])
+                    lod = cube_lod(d[st], dx[st], dy[st], face[st], (float)t->lev[0].w);
+                c->tex[st] = &c->cube[st][face[st]];
+            } else {
+                float iw = S->persp ? q > 1e-20f ? 1.0f / q : 0 : 1.0f, iwe = S->persp ? qe > 1e-20f ? 1.0f / qe : 0 : 1.0f;
+                float u = d[st][0] * iw, v = d[st][1] * iw, dq = S->persp ? S->dx[AQ] : 0, dqy = S->persp ? S->dy[AQ] : 0;
+                from[0] = uv_fix(u * 65536.0f);
+                from[1] = uv_fix(v * 65536.0f);
+                to[0] = uv_fix((d[st][0] + dx[st][0] * last) * iwe * 65536.0f);
+                to[1] = uv_fix((d[st][1] + dx[st][1] * last) * iwe * 65536.0f);
+                if (S->lod_need[st])
+                    lod = lod_of((dx[st][0] - u * dq) * iw, (dx[st][1] - v * dq) * iw, (dy[st][0] - u * dqy) * iw,
+                                 (dy[st][1] - v * dqy) * iw);
+            }
+            k = pick_level(c, st, lod, &s);
+            s.u[st] = from[0] >> k;
+            s.v[st] = from[1] >> k;
+            s.du[st] = len > 1 ? (to[0] - from[0]) / (len - 1) >> k : 0;
+            s.dv[st] = len > 1 ? (to[1] - from[1]) / (len - 1) >> k : 0;
+        }
+        if (S->wbuf) {
+            s.z = wdepth(c, q);
+            s.dz = len > 1 ? ((int)wdepth(c, qe) - (int)s.z) / (len - 1) : 0;
+        }
+        s.n = len;
+        S->fn(&s);
+        n -= len;
+        span_on(c, &s, len);
+        q += S->dx[AQ] * (float)len;
+        for (int st = 0; st < 2; st++)
+            dir_at(d[st], d[st], dx[st], len);
+    }
+}
+
 /* plane equations from the three vertices (screen positions in p) */
-static int planes(struct setup *S, const struct rv *p[3])
+static int planes(struct setup *S, const struct rv *p[3], int cubes)
 {
     float x10 = p[1]->x - p[0]->x, y10 = p[1]->y - p[0]->y;
     float x20 = p[2]->x - p[0]->x, y20 = p[2]->y - p[0]->y;
@@ -426,7 +606,7 @@ static int planes(struct setup *S, const struct rv *p[3])
     /* only the attributes in use; of the others, those read anyway are
      * zero: the depth's steps (step_rows) and the texture coordinates
      * and q of a perspective span (draw_span) */
-    for (unsigned mm = ~S->mask & (1u << AZ | (S->pieces ? 31u << AU0 : 0)); mm; mm &= mm - 1) {
+    for (unsigned mm = ~S->mask & (1u << AZ | (S->pieces ? 31u << AU0 : 0) | (cubes ? 3u << AS0 : 0)); mm; mm &= mm - 1) {
         int k = __builtin_ctz(mm);
         S->dx[k] = S->dy[k] = 0;
         S->fdx[k] = S->fdy[k] = 0;
@@ -476,7 +656,7 @@ static int planes(struct setup *S, const struct rv *p[3])
     /* without perspective the level of detail is the same everywhere */
     if (!S->persp)
         for (int st = 0; st < 2; st++)
-            if (S->lod_need[st]) {
+            if (S->lod_need[st] && !cubes) {
                 int ku = AU0 + st * 2, kv = ku + 1;
                 S->lod[st] = lod_of(S->dx[ku], S->dx[kv], S->dy[ku], S->dy[kv]);
             }
@@ -833,7 +1013,7 @@ static int gtri_draw(struct swctx *c, const struct rv *v[3], const struct rv *fl
 
 static void fill_tri(struct swctx *c, struct setup *S, const struct rv *v[3])
 {
-    if (!planes(S, v))
+    if (!planes(S, v, c->cubes))
         return;
     struct tedges E;
     if (!tri_edges(c, v, &E))
@@ -860,13 +1040,18 @@ static void fill_tri(struct swctx *c, struct setup *S, const struct rv *v[3])
         return;
     }
     int cl = c->clip.left, cr = c->clip.right;
+    int cubes = c->cubes;
     for (int y = y0; y < y2; y++) {
         float fy = (float)y;
         const struct edge *se = y < y1 ? &E.et : &E.eb;
         int a = edge_x(long_left ? &E.el : se, fy), e = edge_x(long_left ? se : &E.el, fy);
         if (a < cl) a = cl;
         if (e > cr) e = cr;
-        if (e > a)
+        if (e <= a)
+            continue;
+        if (cubes)
+            cube_span(c, S, y, a, e - a);
+        else
             draw_span(c, S, y, a, e - a);
     }
 }
@@ -935,6 +1120,16 @@ static void line_pixel(struct swctx *c, struct setup *S, int x, int y, float t)
     for (int st = 0; st < 2; st++) {
         if (!c->tex[st])
             continue;
+        if (c->cube[st]) {
+            float d[3] = { val[AU0 + st * 2], val[AV0 + st * 2], val[AS0 + st] };
+            int face = cube_face(d), uv[2];
+            c->tex[st] = &c->cube[st][face];
+            cube_uv(d, face, (float)c->tex[st]->lev[0].w, uv);
+            int k = pick_level(c, st, 0, &s);
+            s.u[st] = uv[0] >> k;
+            s.v[st] = uv[1] >> k;
+            continue;
+        }
         int k = pick_level(c, st, 0, &s);
         s.u[st] = uv_fix(val[AU0 + st * 2] * iq * 65536.0f) >> k;
         s.v[st] = uv_fix(val[AV0 + st * 2] * iq * 65536.0f) >> k;

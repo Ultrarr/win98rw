@@ -44,5 +44,20 @@
 #define W98RW_DS_FLAGS                 5
 #define W98RW_DS_LOCK                  6
 #define W98RW_DS_UNLOCK                7
+#define W98RW_DS_FORMAT                8
+/* its mixing (hardware) sound buffers */
+#define W98RW_DS_CAPS                  9
+#define W98RW_DS_CAPS_NEEDS            19      /* ECX of CAPS: the driver's DSDDESC_* */
+#define W98RW_DS_BUF_NEW               10
+#define W98RW_DS_BUF_DUP               11
+#define W98RW_DS_BUF_FREE              12
+#define W98RW_DS_BUF_PLAY              13
+#define W98RW_DS_BUF_STOP              14
+#define W98RW_DS_BUF_SETPOS            15
+#define W98RW_DS_BUF_POS               16
+#define W98RW_DS_BUF_RATE              17
+#define W98RW_DS_BUF_VOLUME            18
+#define W98RW_DS_BUF_WROTE             19
+#define W98RW_DS_BUF_OWNER             20
 
 #endif

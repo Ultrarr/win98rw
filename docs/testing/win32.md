@@ -84,6 +84,36 @@ or `SET W98RW_VIDEO=800x600x16` before starting (the video card needs
 such a VBE mode; without the variable the mode of the control panel's
 Display page is used, 640x480x8 at first).
 
+### The clipboard
+
+Build `make build/FORMATS.EXE` for the comparison on Windows 98 SE.
+This is the same code as the five checks in
+[`GUITEST`](../../tests/guitest/formats.c). Run on a disposable desktop
+because it empties the clipboard. The standalone program prints each
+difference and then `FORMATS: done` to port E9h. The comparison used
+QEMU, Pentium III, 64 MiB and Cirrus VGA, with the Pentium MMX build
+of the win98rw DLLs.
+
+With ANSI text alone, the open clipboard holds one format. Closing it
+adds the locale and OEM text. The OEM copy reads back as the same ASCII
+string. Unicode text must be supplied explicitly. GUITEST also checks
+that a supplied Unicode string survives closing and reopening the clipboard.
+
+### Icons and pictures
+
+The other four comparisons in `FORMATS` cover these calls.
+
+- `CopyImage` with `LR_COPYRETURNORG` returns the same 32×32 cursor at
+  its own size. At 16×16 the new handle describes an icon.
+- A screen DC still reports `OBJ_DC` after `ReleaseDC`. GDI32 caches it
+  with its drawing state reset.
+- `CreateDIBSection` takes 16-bit RGB565 masks and refuses the same
+  masks with red and blue exchanged.
+- An [enhanced metafile DC](../cleanroom/metafile-dc.md) reports a display.
+  The description survives conversion to a WMF and back.
+
+### Drawing checks
+
 GUITEST /T checks 153–157 compare the initial 8 bpp system palette
 and [16-bit GDI pixels](../cleanroom/ati-base.md#gdi-pixel-colours) with
 Windows 98 SE. Check the result of SetPixel, GetPixel and
@@ -442,8 +472,8 @@ Known differences: while a file is open `FindFirstFile` shows its times as
 they are now, SE those of the directory until a flush or the close.
 `FindFirstFile` and `GetFileInformationByHandle` give the last write of a
 file on a CD in steps of two seconds too, SE to the second. SE takes
-times in the last days of 2107 and then gives 0. Drives that DOS serves
-(diskettes) have the write time only, and `GetFileTime` gives it for all
+times in the last days of 2107 and then gives 0. Drives left to DOS
+(diskettes with `W98RW_FLOPPY=OFF`) have the write time only, and `GetFileTime` gives it for all
 three. The last use of a file on a USB disk does not change when it is
 only read, so that the disk is not written to (our choice).
 
@@ -2123,7 +2153,7 @@ Found on the way in every popup menu: the window that had the mouse captured doe
 `WM_CAPTURECHANGED` at the end, `WM_MENUSELECT` has `MF_MOUSESELECT` for the mouse, and the Enter that
 chooses an item no longer reaches the owner as a character (it would have been a new line here).
 
-Not copied: a clipboard with Unicode text alone enables Paste here, not on SE. SE opens the menu for
+A clipboard with Unicode text alone leaves Paste disabled. SE opens the menu for
 the real menu key only. Here a `WM_KEYUP` with `VK_APPS` that a program sends does it too.
 
 ### Buttons and the focus

@@ -154,8 +154,11 @@ static int find_step(const char *full, u8 attr, struct kfind *kf, struct vol **v
  * to get is written in parts, and others run between them. *keep is the
  * state of bc_parts_step, 0 at the first call. drive: its own flush comes
  * last. 1: r is someone else now. Else *k: 0 or an error. */
+static int commit_fd(struct regs *r, u32 *keep, u32 dev, int *k);
 int commit_parts(struct regs *r, u32 *keep, u32 dev, int drive, int *k)
 {
+    if (disk_is_fd(dev))
+        return commit_fd(r, keep, dev, k);
     u32 state = *keep;
     int step = BC_OLD_WAY;
     if (!state && !(sync_all() & 1u << dev))
@@ -173,6 +176,37 @@ int commit_parts(struct regs *r, u32 *keep, u32 dev, int drive, int *k)
     else if (step == BC_DONE && drive && bc_flush_drive(dev))
         step = BC_FAILED;
     *k = step == BC_DONE ? 0 : E_GEN;
+    return 0;
+}
+
+/* The same for a diskette: the write-back does it by itself (bc_fd_pump),
+ * a track at a time, and the call waits until nothing of the disk is left
+ * to be written, or a part of it fails. */
+static int commit_fd(struct regs *r, u32 *keep, u32 dev, int *k)
+{
+    u32 state = *keep;
+    int bad = 0;
+    if (!state) {
+        bad = (sync_all() >> dev & 1) != 0;
+        state = BC_COMMIT | BC_PARTS | dev << 20 | (bc_fd_failures(dev) & 15u) << 16;
+    }
+    while (!bad && bc_fd_dirty(dev)) {
+        if ((bc_fd_failures(dev) ^ state >> 16) & 15) {
+            bad = 1;
+            break;
+        }
+        bc_fd_finish(dev);
+        *keep = state;
+        int w = kio_wait_fd(r);
+        if (w == KIO_SWITCHED)
+            return 1;
+        if (w == KIO_GO) {
+            bad = bc_flush((int)dev);
+            break;
+        }
+    }
+    *keep = 0;
+    *k = !bad ? 0 : vols_none(dev) ? E_NOTREADY : E_GEN;
     return 0;
 }
 
@@ -286,9 +320,27 @@ static int ifs_commit_parts(struct regs *r, u32 h, int *k)
 #define ROOM_GEN(h) ((u32)((h)->gen & 0x7FFF) << 16)
 #define ROOM_RAN 0x8000u            /* someone else ran while this call waited */
 #define ROOM_ROUNDS(keep) ((keep) & ROOM_WAIT ? (keep) & 0x7FFF : 0)
+static int room_fd(struct regs *r, u32 *keep, u32 dev, u32 need)
+{
+    u32 failed = bc_fd_failures(dev);
+    while (bc_fd_dirty(dev) && bc_fd_dirty(dev) + need > bc_fd_mark() && bc_fd_failures(dev) == failed &&
+           (*keep & 0x7FFF) < 0x7FFF) {
+        bc_fd_pump();
+        *keep = (*keep + 1) | ROOM_WAIT | ROOM_RAN;
+        int w = kio_wait_fd(r);
+        if (w == KIO_SWITCHED)
+            return 1;
+        if (w == KIO_GO)
+            break;                  /* fd_paced writes */
+    }
+    return 0;
+}
+
 int room_wait(struct regs *r, u32 *keep, u32 dev, u32 n)
 {
     u32 need = n / 512 + 8;
+    if (disk_is_fd(dev))
+        return room_fd(r, keep, dev, need);
     if (!bc_over(need) || !kio_ctx.kind || !bc_dirty_count() || bc_past(n / 512) || dev >= ATA_MAX)
         return 0;
     u32 mark = bc_mark(), t0 = vtd_ms();
@@ -750,7 +802,14 @@ static int vendor_names(const char *buf, int find)
 
 static int vendor_path(u32 p, char *buf, u32 size)
 {
-    return ustr(p, buf, size) ? vendor_names(buf, 0) : E_PNF;
+    int k = ustr(p, buf, size) ? vendor_names(buf, 0) : E_PNF;
+    /* a long name stayed long: there is no such file, or no disk to look on */
+    if (k && buf[0] && buf[1] == ':') {
+        const struct vol *v = kfs_vol((u32)((buf[0] | 0x20) - 'a'));
+        if (v && v->none)
+            return kfs_none_err(v);
+    }
+    return k;
 }
 
 /* a search's path. Its last part, which may be long, gives way to "*.*"
@@ -836,7 +895,7 @@ void kfs_vendor_call(struct regs *r)
     case W98RW_FS_DRIVES: {
         u32 m = ifs_drive_mask(), rm = ifs_removable_mask();
         for (u32 d = 0; d < 26; d++) {
-            struct vol *v = kfs_on ? kfs_vol(d) : NULL;
+            struct vol *v = kfs_on ? kfs_vol_as_is(d) : NULL;
             u32 on = subst_drive(d);
             if (v) {
                 m |= 1u << d;
@@ -945,7 +1004,7 @@ void kfs_vendor_call(struct regs *r)
 #endif
             /* 0: a write that waited for the disk with the others stopped,
              * KERNEL32 lets them run; 1: they ran while it waited */
-            if (write_paced(done) || (past != bc_direct && vtd_ms() - t0 >= SHORT_MS))
+            if (write_paced(vols[f->vol].dev, done) || (past != bc_direct && vtd_ms() - t0 >= SHORT_MS))
                 r->edx = 0;
             else if (ROOM_ROUNDS(r->edi))
                 r->edx = (r->edi & ROOM_RAN) != 0;

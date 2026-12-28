@@ -178,6 +178,10 @@ extern char vxdcall_text[], vxdcall_end[], iosent_text[], iosent_end[];
 static int page_fault(struct regs *r, int from_v86, int from_client)
 {
     uptr at = read_cr2();
+    /* planar video memory of a DOS window: first, for every access to it
+     * comes here */
+    if (at - 0xA0000 < 0x10000 && (from_v86 || from_client) && vvga_fault(r, at, from_client))
+        return 1;
     if (!from_v86 && !from_client && mm_lazy_fault(at))
         return 1;                   /* the kernel's own data, touched for the first time */
     if ((from_v86 || from_client) && dpmi_null_fault(r, at))
@@ -209,10 +213,8 @@ static int page_fault(struct regs *r, int from_v86, int from_client)
     }
     if (k)
         return 1;                   /* first touch of a demand-zero page, or a page in the swap file */
-    /* planar video memory of a DOS window: from protected mode the VM
-     * waits for the full screen; from the kernel, for the VM (a file read) */
-    if (from_v86 ? vvga_fault(r, at) : from_client ? vvga_pm_fault(r, at) : vvga_kfault(at, r->err))
-        return 1;
+    if (!from_v86 && !from_client && vvga_kfault(at, r->err))
+        return 1;                   /* the kernel reads a file there for the VM */
     return vmmv86_fault(at) ||      /* a V86 page a VxD fills in */
            vmm_invalid_page(r, at); /* a VxD's Hook_Invalid_Page_Fault */
 }

@@ -181,6 +181,8 @@ EXPORT HANDLE WINAPI SetClipboardData(UINT f, HANDLE h)
     f &= 0xFFFF;
     if (!f || !clip_open)
         return NULL;
+    if (nclip == NCLIP && !clip_find(f))
+        return NULL;
     HANDLE c = NULL;
     unsigned size = 0;
     if (h && gdi_format(f) && !picture_format(f)) {
@@ -190,8 +192,10 @@ EXPORT HANDLE WINAPI SetClipboardData(UINT f, HANDLE h)
         c = gdi_share(h);               /* the object itself */
     } else if (h) {
         const SIZE_T n = GlobalSize(h);
-        const void *p = n && n != (SIZE_T)-1 ? GlobalLock(h) : NULL;
-        if (!p || (picture_format(f) && n < sizeof(METAFILEPICT)))
+        if (!n || n == (SIZE_T)-1 || (picture_format(f) && n < sizeof(METAFILEPICT)))
+            return NULL;
+        const void *p = GlobalLock(h);
+        if (!p)
             return NULL;
         if ((c = mem_alloc(size = (unsigned)n)) != NULL)
             memcpy(c, p, size);
@@ -247,14 +251,34 @@ static HANDLE bitmap_dib(HBITMAP b, unsigned *n)
     return bi;
 }
 
-static HANDLE dib_bitmap(const BITMAPINFO *bi)
+static HANDLE dib_bitmap(const BITMAPINFO *bi, unsigned n)
 {
+    /* The clipboard holds a packed DIB. Check its variable-length parts
+     * against the copy before asking GDI to read the pixels. */
     const BITMAPINFOHEADER *h = &bi->bmiHeader;
+    if (n < sizeof *h || h->biSize < sizeof *h || h->biSize > n ||
+        h->biWidth <= 0 || !h->biHeight || !h->biBitCount || h->biBitCount > 32)
+        return NULL;
     unsigned colors = h->biClrUsed ? h->biClrUsed : h->biBitCount <= 8 ? 1u << h->biBitCount : 0;
-    if (h->biSize == sizeof *h && h->biCompression == BI_BITFIELDS)
-        colors += 3;
+    unsigned off = h->biSize;
+    if (h->biCompression == BI_BITFIELDS) {
+        if (n < sizeof *h + 12 || (off != sizeof *h && off < sizeof *h + 12))
+            return NULL;
+        if (off == sizeof *h)
+            off += 12;
+    }
+    if (colors > (n - off) / 4)
+        return NULL;
+    off += colors * 4;
+    if (h->biCompression == BI_RGB || h->biCompression == BI_BITFIELDS) {
+        unsigned height = h->biHeight < 0 ? 0u - (unsigned)h->biHeight : (unsigned)h->biHeight;
+        u64 pitch = (((u64)h->biWidth * h->biBitCount + 31) >> 5) * 4;
+        if (pitch > n - off || height > (n - off) / (unsigned)pitch)
+            return NULL;
+    } else if (!h->biSizeImage || h->biSizeImage > n - off)
+        return NULL;
     HDC dc = GetDC(NULL);
-    HBITMAP b = CreateDIBitmap(dc, h, CBM_INIT, (const u8 *)h + h->biSize + colors * 4, bi, DIB_RGB_COLORS);
+    HBITMAP b = CreateDIBitmap(dc, h, CBM_INIT, (const u8 *)h + off, bi, DIB_RGB_COLORS);
     ReleaseDC(NULL, dc);
     return b;
 }
@@ -299,7 +323,7 @@ static HANDLE make_data(UINT f, HANDLE h, unsigned *n)
     case CF_TEXT: case CF_OEMTEXT: return other_text(h, *n, f == CF_OEMTEXT);
     case CF_DIB: return bitmap_dib(h, n);
     case CF_METAFILEPICT: *n = sizeof(METAFILEPICT); return emf_picture(h);
-    case CF_BITMAP: made = dib_bitmap(h); break;
+    case CF_BITMAP: made = dib_bitmap(h, *n); break;
     case CF_ENHMETAFILE: made = picture_emf(h); break;
     }
     return made ? gdi_share(made) : NULL;

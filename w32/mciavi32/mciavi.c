@@ -183,6 +183,8 @@ static MCIERROR do_play(struct avi *a, DWORD f, MCI_DGV_PLAY_PARMS *p)
     a->from = from;
     a->to = to;
     a->flags = f;
+    a->clock_told = 0;
+    clock_set(a, frame_to_ms(a, from), 0);
     a->mode = MCI_MODE_PLAY;
     /* with the video off SE leaves its window hidden */
     if (!(f & MCI_MCIAVI_PLAY_FULLSCREEN) && a->vs && a->video_on && !a->user && a->stage && !IsWindowVisible(a->stage))
@@ -214,6 +216,7 @@ static MCIERROR do_status(struct avi *a, DWORD f, MCI_DGV_STATUS_PARMSW *p)
     switch (p->dwItem) {
     case MCI_STATUS_LENGTH: p->dwReturn = to_fmt(a, a->f ? a->frames : 0); break;
     case MCI_STATUS_POSITION: p->dwReturn = f & MCI_STATUS_START ? 0 : to_fmt(a, a->pos); break;
+    case MCI_W98_STATUS_CLOCK: p->dwReturn = play_clock(a); break;
     case MCI_STATUS_MODE: p->dwReturn = a->f ? a->mode : MCI_MODE_NOT_READY; break;
     case MCI_STATUS_READY: p->dwReturn = TRUE; break;
     case MCI_STATUS_MEDIA_PRESENT: p->dwReturn = a->f != NULL; break;
@@ -436,13 +439,8 @@ static MCIERROR do_update(struct avi *a, DWORD f, MCI_DGV_UPDATE_PARMS *p)
     if (a->vs && a->decoded < 0)
         show_frame(a, a->pos, 0);
     EnterCriticalSection(&a->cs);
-    RECT keep = a->dst;
-    if (f & MCI_DGV_RECT)
-        a->dst = p->rc;
     if (a->decoded >= 0)
-        DrawDibDraw(a->dd, p->hDC, a->dst.left, a->dst.top, a->dst.right, a->dst.bottom, a->vfmt, NULL, a->src.left,
-                    a->src.top, a->src.right, a->src.bottom, DDF_UPDATE);
-    a->dst = keep;
+        redraw(a, p->hDC, f & MCI_DGV_RECT ? &p->rc : &a->dst);
     LeaveCriticalSection(&a->cs);
     done_now(a, f, (DWORD_PTR)p);
     return 0;
@@ -551,6 +549,7 @@ EXPORT LRESULT WINAPI DriverProc(DWORD_PTR id, HDRVR h, UINT m, LPARAM p1, LPARA
         if (!a)
             return 0;
         InitializeCriticalSection(&a->cs);
+        InitializeCriticalSection(&a->clock_cs);
         a->id = o->wDeviceID;
         a->wake = CreateEventA(NULL, FALSE, FALSE, NULL);
         a->dd = DrawDibOpen();
@@ -571,6 +570,7 @@ EXPORT LRESULT WINAPI DriverProc(DWORD_PTR id, HDRVR h, UINT m, LPARAM p1, LPARA
             DrawDibClose(a->dd);
             CloseHandle(a->wake);
             DeleteCriticalSection(&a->cs);
+            DeleteCriticalSection(&a->clock_cs);
             HeapFree(GetProcessHeap(), 0, a);
         }
         return 1;

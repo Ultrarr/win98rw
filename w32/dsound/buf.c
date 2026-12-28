@@ -49,9 +49,12 @@ void free_buf(struct dsbuf *b)
     struct dsdev *d = b->dev;
     unlink_buf(b);
     fx_release(b);
-    if (b->data && --b->data->ref <= 0) {
-        mem_free(b->data->mem);
-        mem_free(b->data);
+    if (b->data) {
+        hw_free(b);
+        if (--b->data->ref <= 0) {
+            hw_free_data(b->data);
+            mem_free(b->data);
+        }
     }
     mem_free(b);
     dev_release_check(d);
@@ -79,14 +82,17 @@ ULONG count_drop(struct dsbuf *b, LONG *c)
 }
 static ULONG WINAPI b_release(void *self) { return count_drop(BUF(self), &BUF(self)->ref); }
 
+/* DSBCAPS_LOCDEFER before its first Play or AcquireResources */
+static int hw_waits(const struct dsbuf *b) { return (b->flags & DSBCAPS_LOCDEFER) && !b->acquired; }
+
 static HRESULT WINAPI b_getcaps(void *self, LPDSBCAPS c)
 {
     struct dsbuf *b = BUF(self);
     if (!c || c->dwSize < sizeof *c)
         return DSERR_INVALIDPARAM;
     c->dwFlags = b->flags;
-    if (!b->primary)
-        c->dwFlags |= DSBCAPS_LOCSOFTWARE;
+    if (!b->primary)                    /* none while the place is not chosen yet */
+        c->dwFlags |= b->hw ? DSBCAPS_LOCHARDWARE : hw_waits(b) ? 0 : DSBCAPS_LOCSOFTWARE;
     else if (b->dev->open && snd.driver) {
         LPCSTR drv = snd.driver();
         if (drv && !strcmp_(drv, "dsound"))
@@ -110,7 +116,10 @@ static int primary_lost(struct dsdev *d)
  * this one or another, and when such a program comes to the front again */
 static int buf_lost(struct dsbuf *b)
 {
-    mix_look();
+    if (b->hw)
+        mix_watch();
+    else
+        mix_look();
     return !b->dev->open || b->lost;
 }
 
@@ -131,6 +140,10 @@ static HRESULT WINAPI b_getpos(void *self, LPDWORD play, LPDWORD write)
     }
     if (buf_lost(b))
         return DSERR_BUFFERLOST;
+    if (b->hw) {
+        hw_poll(b, play, write);
+        return DS_OK;
+    }
     if (play)
         *play = buf_play_cursor(b) * b->frame;
     if (write)
@@ -171,7 +184,13 @@ static HRESULT WINAPI b_getstatus(void *self, LPDWORD s)
     struct dsbuf *b = BUF(self);
     if (!s)
         return DSERR_INVALIDPARAM;
-    mix_look();
+    if (b->hw) {
+        mix_watch();
+        if (b->hw)
+            hw_poll(b, NULL, NULL);
+    } else {
+        mix_look();
+    }
     *s = 0;
     if (b->primary) {
         /* playing while a program asked for it (any, it is one buffer for
@@ -180,13 +199,17 @@ static HRESULT WINAPI b_getstatus(void *self, LPDWORD s)
         for (u32 i = 0; i < snd.share->nobjs && !on; i++)
             on = snd.share->objs[i].playing != 0;
         for (struct dsbuf *o = b->dev->bufs; o && !on; o = o->next)
-            on = !o->primary && o->playing;
+            if (!o->primary) {
+                if (o->hw)
+                    hw_poll(o, NULL, NULL);     /* it may have ended */
+                on = o->playing;
+            }
         if (on)
             *s = DSBSTATUS_PLAYING | DSBSTATUS_LOOPING;
     } else if (b->playing)
         *s = DSBSTATUS_PLAYING | (b->looping ? DSBSTATUS_LOOPING : 0);
     if (!b->primary && (b->flags & DSBCAPS_LOCDEFER) && b->acquired)
-        *s |= DSBSTATUS_LOCSOFTWARE;    /* where it plays, once it has its resources */
+        *s |= b->hw ? DSBSTATUS_LOCHARDWARE : DSBSTATUS_LOCSOFTWARE;    /* where it plays, once it has its resources */
     if (!b->dev->open || b->lost || (b->primary && b->dev->lost))
         *s = b->primary || b->lost ? DSBSTATUS_BUFFERLOST : *s | DSBSTATUS_BUFFERLOST;
     return DS_OK;
@@ -318,6 +341,14 @@ static HRESULT WINAPI b_play(void *self, DWORD r1, DWORD prio, DWORD flags)
         return DSERR_BUFFERLOST;
     if (d->level == DSSCL_WRITEPRIMARY)
         return DSERR_INVALIDCALL;
+    if (hw_waits(b) && !(flags & DSBPLAY_LOCSOFTWARE))
+        hw_acquire(b);
+    if (b->hw) {
+        b->acquired = 1;
+        if (b->flags & DSBCAPS_CTRL3D)
+            buf_3d(b);
+        return hw_play(b, (flags & DSBPLAY_LOOPING) != 0);
+    }
     b->looping = (flags & DSBPLAY_LOOPING) != 0;
     if (!b->playing || b->ending) {
         if (b->ending)
@@ -353,6 +384,8 @@ static HRESULT WINAPI b_setpos(void *self, DWORD pos)
     b->start_pos = b->pos;
     b->started_at = card.mixed;
     b->last_play = b->pos * b->frame;
+    if (b->hw)
+        hw_setpos(b);
     if (b->nfx)
         fx_restart(b, 0);
     return DS_OK;
@@ -400,6 +433,7 @@ static HRESULT WINAPI b_setformat(void *self, LPCWAVEFORMATEX f)
         card.users = 0;
         mix_run(0);
         snd.close();
+        hw_forget();
         card.ring = NULL;
         return r == MMSYSERR_ALLOCATED ? DSERR_ALLOCATED : DSERR_NODRIVER;
     }
@@ -413,6 +447,7 @@ static HRESULT WINAPI b_setformat(void *self, LPCWAVEFORMATEX f)
 
 static HRESULT WINAPI b_setvolume(void *self, LONG v)
 {
+    LOCKED;
     struct dsbuf *b = BUF(self);
     if (!(b->flags & DSBCAPS_CTRLVOLUME))
         return DSERR_CONTROLUNAVAIL;
@@ -422,17 +457,22 @@ static HRESULT WINAPI b_setvolume(void *self, LONG v)
         snd.share->volume = v;          /* one volume for all, as the sound card's mixer has */
     else
         b->vol = v;
+    if (b->hw && b->playing)
+        hw_volume(b);
     return DS_OK;
 }
 
 static HRESULT WINAPI b_setpan(void *self, LONG v)
 {
+    LOCKED;
     struct dsbuf *b = BUF(self);
     if (!(b->flags & DSBCAPS_CTRLPAN))
         return DSERR_CONTROLUNAVAIL;
     if (v > DSBPAN_RIGHT || v < DSBPAN_LEFT)
         return DSERR_INVALIDPARAM;
     b->pan = v;
+    if (b->hw && b->playing)
+        hw_volume(b);
     return DS_OK;
 }
 
@@ -446,6 +486,11 @@ static HRESULT WINAPI b_setfreq(void *self, DWORD v)
         v = b->fmt.nSamplesPerSec;
     if (v < DSBFREQUENCY_MIN || v > DSBFREQUENCY_MAX)
         return DSERR_INVALIDPARAM;
+    if (b->hw) {
+        HRESULT e = hw_setfreq(b, v);
+        if (e != DS_OK)
+            return e;
+    }
     b->freq = v;
     return DS_OK;
 }
@@ -464,7 +509,9 @@ static HRESULT WINAPI b_stop(void *self)
     }
     if (buf_lost(b))
         return DSERR_BUFFERLOST;
-    if (b->playing) {
+    if (b->hw) {
+        hw_stop(b);
+    } else if (b->playing) {
         u32 p = buf_play_cursor(b);
         b->pos = b->ending ? 0 : p;
         b->frac = 0;
@@ -485,7 +532,15 @@ static HRESULT WINAPI b_unlock(void *self, LPVOID p1, DWORD n1, LPVOID p2, DWORD
             snd.unlock();
         return DS_OK;
     }
-    return (p1 && !lock_take(b, p1)) || (p2 && !lock_take(b, p2)) ? DSERR_INVALIDPARAM : DS_OK;
+    if ((p1 && !lock_take(b, p1)) || (p2 && !lock_take(b, p2)))
+        return DSERR_INVALIDPARAM;
+    if (b->hw) {
+        if (p1)
+            hw_wrote(b, (u32)((const u8 *)p1 - b->data->mem), n1);
+        if (p2)
+            hw_wrote(b, 0, n2);
+    }
+    return DS_OK;
 }
 /* The program writes the ring from now on. What was mixed ahead goes, or it
  * would be heard once every round until the program has written over it. */

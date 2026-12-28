@@ -17,6 +17,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "quartz.h"
+#include "../lib/mciclock.h"
 
 static const IGraphBuilderVtbl gb_vtbl;
 static const IMediaFilterVtbl mf_vtbl;
@@ -96,18 +97,32 @@ HRESULT WINAPI disp_invoke(void *self, DISPID id, REFIID iid, LCID l, WORD f, DI
 
 MCIERROR graph_mci(struct graph *g, UINT m, DWORD f, void *p) { return mciSendCommandA(g->dev, m, f, (DWORD_PTR)p); }
 
-static DWORD status(struct graph *g, DWORD item)
+static int ask_status(struct graph *g, DWORD item, DWORD *v)
 {
     MCI_STATUS_PARMS p = { 0 };
     p.dwItem = item;
-    return graph_mci(g, MCI_STATUS, MCI_STATUS_ITEM, &p) ? 0 : (DWORD)p.dwReturn;
+    int ok = !graph_mci(g, MCI_STATUS, MCI_STATUS_ITEM, &p);
+    *v = ok ? (DWORD)p.dwReturn : 0;
+    return ok;
+}
+
+static DWORD status(struct graph *g, DWORD item)
+{
+    DWORD v;
+    ask_status(g, item, &v);
+    return v;
 }
 
 /* where the device is, in ms: the stop position once a run got there, 0
- * without a file */
+ * without a file. As in DirectShow the time goes on between the frames. */
 static DWORD position(struct graph *g)
 {
-    return !g->dev ? 0 : g->done ? g->stop_ms : status(g, MCI_STATUS_POSITION);
+    DWORD v;
+    if (!g->dev)
+        return 0;
+    if (g->done)
+        return g->stop_ms;
+    return ask_status(g, MCI_W98_STATUS_CLOCK, &v) ? v : status(g, MCI_STATUS_POSITION);
 }
 
 /* --------------------------------------------------------------- events */
