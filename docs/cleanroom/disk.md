@@ -932,7 +932,10 @@ alone for a second.
 
 **Tests.** `scripts/volswap.sh` has two cases for `A:`. `floppy-kfs` is
 [VOLSWAP](../../tools/volswap/volswap.c): disks changed and taken out with
-files closed and open, then `fsck.fat` and every file. `floppy-names` is
+files closed and open. [The checker](../../scripts/volswap.py) runs `fsck.fat`
+on both images and compares the original files and selected writes. It skips
+the contents of `A-OPEN.TXT` and `A-LATE.TXT` ([task 22](../PLAN.md#removable-disks-first)).
+`floppy-names` is
 [FLOPPRB](../../tools/flopprb/flopprb.c): files with long names that Linux
 wrote, names, aliases, a full disk, a protected and an empty drive; its 158
 lines must be those of Windows 98 SE (`tools/flopprb/se.txt`), and Linux reads
