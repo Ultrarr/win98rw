@@ -131,7 +131,11 @@ mickeys) and buttons through USER32's `W98RW_MouseRaw`, at each poll
   its buttons; the device type is a traditional joystick, a gamepad or a
   flight stick (yoke) by the hardware flags. It is polled: `Poll` (or
   `GetDeviceState`) reads WINMM's scaled values (0..65535), then the
-  device's range, dead zone and saturation apply (`data.c`).
+  device's range, dead zone and saturation apply (`data.c`, `axis.h`).
+  Default settings preserve each WinMM value. For custom settings
+  the two halves have lengths 32768 and 32767. Each maps linearly
+  from the centre to its own limit after the dead zone and before
+  saturation. The midpoint rounds towards the upper limit.
 
 ### Devices (`dev.c`, `data.c`, `prop.c`)
 

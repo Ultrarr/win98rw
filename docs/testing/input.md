@@ -74,9 +74,37 @@ and after the tests. With no configuration `joyGetPosEx` returned
 `JOYERR_UNPLUGGED` (167). DirectInput reported `DI_NOTATTACHED` for
 the registered device and allowed `CreateDevice`. Both two-axis and
 four-axis profiles kept their axis count and the saved registry value
-was byte-for-byte unchanged, including calibration. The checks cover
-the unplugged state only. Live movement and reconnect still need a
-mapped controller.
+was byte-for-byte unchanged, including calibration. These checks cover the unplugged state only.
+
+### Virtual joystick on the SDL backend
+
+A local diagnostic build of 86Box b11669 (SDL 3.4.22, 56a5, Pentium
+MMX 120 MHz, 64 MiB, SB16) attached a four-axis, four-button virtual
+joystick via `SDL_AttachVirtualJoystick` before enumeration. Map device 1
+with the default axis and button order. Feed the axes and buttons with
+`SDL_SetJoystickVirtualAxis` and `SDL_SetJoystickVirtualButton` before
+updating SDL. For each of the two- and four-axis types, the diagnostic
+486 build of DITEST saved the centre and limits from raw WinMM readings,
+then read both APIs. The disconnection step unmapped the controller at
+the emulated game port and mapped it back. This tests the guest's port
+handling without testing host HID hotplug.
+
+- Centre, minimum and maximum on each axis gave about 697, 36 and 1358
+  PIT counts. One count of variation is about 50 scaled units.
+- At opposite limits WinMM and DirectInput reached 0 and 65535 on
+  X/Y and, for four axes, Z/Rz in both directions. Previously DirectInput
+  stopped at 65534. Buttons 1 through 4 worked singly and together.
+- With no mapped controller WinMM returned `JOYERR_UNPLUGGED` and
+  DirectInput reported `DIERR_INPUTLOST`. Reacquiring the device after
+  remapping restored input. The saved configuration including calibration
+  was byte-for-byte unchanged.
+
+With sound disabled and a two-axis virtual joystick, Doom II 1.9 in
+a separate DOS VM accepted the three calibration positions and turned
+in MAP01. Quake II 3.24 detected the joystick, and a button bound to
+`toggleconsole` opened its console in base1. The DOS check used a
+Win32 launcher calling `CreateProcess`. Directly starting DOS/4GW
+from AUTOEXEC in VM 1 exited with code 255 on this profile.
 
 What to report when something is off: the 86Box sound card and joystick
 type (or the laptop and its dock), the readings at the centre and at both
