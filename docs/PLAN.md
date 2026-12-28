@@ -40,14 +40,78 @@ bus and profile tested.
 A reproducible kernel panic, hang or data loss takes priority. For heap
 damage, preserve the [H01 test order](testing/win32.md#wine-sequence-through-d3d9-stateblock).
 
-Everything in this queue (27 December 2026 to 3 January 2027) is done
-in QEMU, 86Box or Bochs. Tasks of different lanes touch different code
-and can run side by side; tasks of one lane go one after another, in the
-order of the numbers. One task is one pull request, compared with
-Windows 98 SE on the same profile. When a task shows that SE does no
-better, write that down and close it.
+#### Work without physical devices
 
-| Order | Lane | Task | What it gives | What to verify | Code |
+As of 28 December 2026, start with **22**. Numbers identify tasks in the
+27 December 2026 to 3 January 2027 queue. Read the open rows in priority order.
+Use separate build directories and disposable disk copies for independent
+lanes. Keep one task per pull request. Compare with Windows 98 SE on the
+same profile and record the build, driver, settings and result. If SE has
+the same limitation, document it and close the comparison. Keep data
+integrity checks even where SE loses data.
+
+| ID | Lane | First step | What closes the task |
+|---|---|---|---|
+| 22 | Kernel · QEMU | [Protect pending writes on a disk change](cleanroom/disk.md#11-diskettes). Start with the [missing checks](#removable-disks-first) before changing `kernel/kfsvol.c` and `kernel/bcache.c`. | A returned disk resumes open files. A missing disk produces a visible recovery choice or error. No silent loss or writes to the wrong disk on floppy or USB. |
+| 14 | DirectDraw · QEMU | Profile [video-to-video copies](directx/ddraw-games.md#cost-of-the-calls-games-make) in `w32/ddraw` and the Cirrus path. On the 486 the 8-bit 64×32 copy takes 33.6 µs against 25.6 on SE. | Repeat `DDCOST` at 640×480 in 8 and 16 bits with `486,tsc=on` and `-icount shift=5`. Close or explain the gap with identical pixels. Check `make check-ddraw`, `make test-ddraw` and `ACCTEST` in `make test TEST_GROUPS=video`. Report the simulated Worms frame separately from game timings. |
+| 18 | Sound · QEMU | Start [DirectMusic](directx/dmusic.md#segments) with a synthetic `DMSG` segment that selects a band and changes instrument. Then cover styles and chords, then wave tracks in `w32/dm`. | Compare events, instruments, timing and captured audio with SE for each track type. Add the cases to `DMTEST` and run `make test-sound-ac97`. |
+| 16 | Input · 86Box | Map the host keyboard to the [SB16 game port](testing/input.md#the-joystick-in-86box-and-on-a-laptop). Run `make check-input` and boot `input.img` with two axes, then four. | Compare centre, limits, buttons, saved calibration and reconnect in `joyGetPosEx` and DirectInput (`DITEST`). Check one DOS and one Windows game. QEMU has no game port. |
+| 17 | Kernel · QEMU, after 22 | Measure which KERNEL32 pages `w32/w32run.asm` needs before the pager works. Compare memory and launch times with the [486 baseline](BENCH.md#against-the-reference-27-december-2026) at 20 MiB before deferring any loads. | Measure the saving (80–90 KB is an estimate) and report launch cost. Keep the fixed base and test faults under memory pressure, including calls from the pager. Run `make test-kernel32`, `make test-dpmi`, `make test-start` and `make bench`. |
+
+#### Removable disks first
+
+Run the existing controls in the [build environment](BUILD.md) with a
+Pentium MMX guest and 32 MiB of RAM.
+
+```sh
+make CPU=pmmx images
+CPU=pmmx bash scripts/volswap.sh build/pmmx/logs
+```
+
+1. Extend [the checker](../scripts/volswap.py) to compare `A-OPEN.TXT`
+   and `A-LATE.TXT` byte for byte against the writes reported successful.
+   Record read, write and close results on the original handles. A pass
+   today can miss lost data in both files.
+2. Compare immediate changes with `VOLSWAP /W A:` (five seconds before
+   each change). Test an empty drive, A → B → A and cancellation when A
+   never returns. Let the host change disks even if the guest is waiting
+   for A. Save both images and the SE and win98rw logs before fixing the
+   kernel. The current runner always returns A and omits `/W`.
+3. After the fix, repeat on the diskette and USB (`D:`, FAT12/16/32).
+   Check both images with `fsck.fat` and compare file contents. Require
+   intact filesystems even on cancellation. Keep `floppy-names` and
+   `make check-kernel` as regression checks.
+
+#### Scheduled runs
+
+| ID | When | Run and evidence |
+|---|---|---|
+| 20 | 2 January 2027 | Rehearse a fresh [system disk](testing/boot.md) on the [86Box profiles](../86box/README.md#how-a-profile-differs-from-the-laptop) for the Libretto 20CT, 70CT and VAIO C1X. Record the commit, CPU substitutions, desktop boot, W98BENCH, sound, shutdown and `W98RW.LOG`. Run [PCMCIA](testing/pccard.md#on-86box) separately on a build with a CL-PD6722 or VG-469 and a disposable card image. |
+| 21 | If the queue finishes before 3 January 2027 | Repeat [games already working](GAMES.md) on their recorded profiles. Start with the second launch of Diablo and a race and exit in Colin McRae Rally. Compare picture, sound and speed with SE. Keep new games out of this run. |
+
+#### Candidates for the following queue
+
+These can start without a laptop after the scheduled work. Each has a
+small first test that can decide whether a code change is needed.
+
+| ID | Where | First test and decision |
+|---|---|---|
+| 23 | QEMU · [Direct3D 8](directx/winetest.md#what-is-left-of-direct3d-8-and-9) | 322 of the 713 recorded `device` failures concern DXT, YUY2 and UYVY image surfaces and scratch textures. Compare creation, lock, pitch and unlock with SE on a profile where the probe completes. Fix only confirmed differences, add cases to `D3D8TEST` and rerun `make test-d3d` including Direct3D 9. |
+| 24 | Host and QEMU · [Setup](SETUP.md#tests) | Turn the local rollback and partition list checks into repeatable host tests. Inject a delete failure during rollback, verify the warning and backups, then navigate past row 14 and select the last of 32 entries. Keep the eight `make test-setup` scenarios passing on disposable disks. |
+| 25 | QEMU · [DOS graphics](DOSGFX.md#left) | Extend `GFXTEST` with `RCL` and `RCR` on VGA memory for both incoming carry values. Compare flags and pixels in a DOS window with full-screen VGA in mode 12h and Mode X. Implement missing cases in `kernel/vvga.c` for V86 and DPMI and rerun `make test TEST_GROUPS="main video"`. |
+
+#### What still needs hardware
+
+Leave [laptop checks](plan/hardware.md#checks-waiting-for-a-laptop) open
+for real BIOS boot, battery and lid events, LCD output, dock ports, sound
+and drive timing. A successful rehearsal covers only the emulated devices.
+[D04](plan/display.md#d-radeon-and-mobility) needs an RV100 command
+processor missing from QEMU. [G10](plan/vxd.md#blocking-vxd-calls) can
+resume in an emulator if a driver that blocks in `DeviceIoControl` is found.
+
+#### Completed checks from the 27 December queue
+
+| ID | Lane | Task | Result | Checks | Code |
 |---|---|---|---|---|---|
 | 1 | Measure | Speed of `main` against the [reference of 25 December](BENCH.md#against-the-reference-27-december-2026) | Done (#883): nothing in the CI bench is more than 5 % worse. W98BENCH found small heap blocks, messages to another process, the clock and program starts; corrected. The new reference is of 27 December. | `make bench` on the pinned QEMU, W98BENCH and W98BNCHX on both systems. Every row more than 5 % worse gets its cause. | `docs/bench`; a fix goes to the lane that owns the code |
 | 2 | Kernel | [DOS programs started by a console program](testing/dos.md#dos-programs-of-console-programs) | Done (#880): they have a DOS machine of their own, the desktop goes on, and output, exit code and redirection are as on SE. They ran in VM 1 and the desktop waited until they ended. Batch files, compilers and unpackers do this. | A console program starts a long DOS program: the desktop stays alive, output, exit code and redirection as on SE. | `w32/kernel32/start.c`, `kernel/vm.c`, DOSPRMPT |
@@ -59,20 +123,13 @@ better, write that down and close it.
 | 8 | Sound | [Hardware buffers of DirectSound](testing/sound.md#hardware-buffers-against-windows-98-se) | Done (#890): sounds go to the [driver's own buffers](directx/dsound.md#hardware-buffers) on SBPCI128 and Yamaha DS-XG and start after 2 to 7 ms (SE 3 to 9) instead of 29 to 39. | `DSHWPROB` on both cards in 86Box on both systems: the same capabilities, rules and times. Quake II and Unreal Gold play without a gap. Left: StarCraft and a [check on the YMF744](plan/hardware.md#checks-waiting-for-a-laptop). | `w32/dsound/hw.c`, `kernel/dsound.c` |
 | 9 | Kernel | [DOS graphics in a window](DOSGFX.md#left) | Done (#891): Dangerous Dave 2, Flashback and Doom II play in a window and after Alt+Enter both ways; mode 0Fh, split screen, panning and drawing from protected mode work there. SE stops or garbles all three games in a window and refuses VESA modes, so those stay full screen. | `GFXTEST`, `DOSWTEST`, both games in a window and after Alt+Enter, against SE. | `kernel/vvga.c`, DOSPRMPT |
 | 10 | Direct3D | [Several textures and stencil](directx/d3d.md) in software | Done (#895): [30 to 350 clocks a pixel](directx/d3d.md#several-textures-and-stencil) instead of 280 to 2200, SE takes 80 to 1200. Light maps in one pass and shadows use them. Only squares of 8 pixels with stencil and no texture are still slower than SE's, by a sixth to a quarter. | The pixel table against SE, `D3DTEST` and `GLSOFT`, since `tri.c` is shared. Start after the OpenGL and Direct3D comparison ends. | `w32/d3dim`, `w32/w98gl` |
-| 11 | Windows | [Tests without a count on SE](testing/win32.md#the-clipboard) | [Compared by function](testing/win32.md#wine-comparisons-by-function) on SE and win98rw. Fixed clipboard formats, cursor copies, bitmap reduction, DC reuse and metafile recording. `FORMATS` agrees on both systems. The comparable functions in four groups have fewer failures in total here. `dib` assumes a bitmap format both systems reject. Differences remain in individual functions, including cursor visibility across threads. | Run function by function on SE, put its own failures aside, fix the rest. | `w32/user32`, `w32/gdi32` |
+| 11 | Windows | [Tests without a count on SE](testing/win32.md#the-clipboard) | Done (#896). [Compared by function](testing/win32.md#wine-comparisons-by-function) on SE and win98rw. Fixed clipboard formats, cursor copies, bitmap reduction, DC reuse and metafile recording. `FORMATS` agrees on both systems. The comparable functions in four groups have fewer failures in total here. `dib` assumes a bitmap format both systems reject. Differences remain in individual functions, including cursor visibility across threads. | Keep the per-function counts. Revisit cross-thread `ShowCursor` if an application needs it ([H20](plan/win32.md#h-stability-and-compatibility)). | `w32/user32`, `w32/gdi32` |
 | 12 | Sound | [Video at its own size](directx/video.md#speed-against-windows-98-se) | Done (#893): [the picture is in video memory](directx/video.md#a-picture-in-video-memory) and Cinepak is faster. A frame on an 8-bit screen takes 2.0 ms against 2.4 on SE (4.4 before), on a 486 at 16 bits 6.4 against 6.8 (9.8), and playing starts after 20 ms against 35 (105). | The same tables on both systems, `AVITEST`, pictures equal. | `w32/msvfw32`, `w32/quartz`, `w32/avifil32` |
 | 13 | Kernel | [Long names on floppies](cleanroom/disk.md#11-diskettes) | Done (#892): the kernel drives the diskette controller itself, so files on diskettes have long names and all their times, for DOS and Windows programs. Changed, protected, full and damaged disks answer as on SE. Real drives are [left for the laptops](plan/hardware.md). | Files written on one system and read on the other, changing the disk, write protection, a damaged disk, DOS programs that use INT 13h. | `kernel/kfs*.c`, `kernel/lfn.c`, `kernel/subst.c` |
-| 14 | Direct3D | [Blits of our own chip driver](directx/ddraw-games.md#cost-of-the-calls-games-make) | A copy inside video memory takes 33.6 µs against 25.6 on a 486, a frame of Worms 8.97 ms against 6.84. Used where no Windows 98 driver is installed. Stretches on a 486 are up to 5.7 times slower than SE's. | `DDCOST` and `ACCTEST` on both systems, pictures equal. | `w32/ddraw`, chip code of the kernel |
 | 15 | Windows | [Drawing through the Cirrus driver](testing/gd5429.md) | Done (#894): on the GD5429 at 16 bits [hatches take 27 % less time than on SE, `Rectangle` half](testing/gd5429.md#one-bit-patterns-and-repeated-fills), `PATINVERT` still 25 % more (was 45). DIBs of 4 to 32 bits take at most 5 % longer than on SE there, most less, [those of 4 bits](BENCH.md#whole-dibs-of-4-and-16-bits) half as long as before. Paint programs, charts, selections. | The probes of these tables, `DRAWSUM` unchanged. | `w32/gdi32` |
-| 16 | Sound | [Joystick in 86Box](directx/dinput.md) (DX-4) | The game port has never been seen working outside of our own tests. | An analog stick with 2 and 4 axes on both systems: calibration, `joyGetPosEx`, DirectInput, one DOS and one Windows game. | `kernel/input.c`, `w32/winmm/joy.c`, `w32/dinput` |
-| 17 | Kernel | [KERNEL32 loaded in parts](plan/hardware.md#i-performance) | W32RUN loads all of it. 80 to 90 KB of memory could be saved, which counts with 8 to 20 MB. | Memory and start times of the bench, `test-w32`, page faults inside KERNEL32 under low memory. | `w32/w32run.asm`, `kernel/dpmi` |
-| 18 | Sound | [DirectMusic bands, styles and wave tracks](directx/dmusic.md) | Games that compose their music from styles are silent. | Segments made for the test, `DMTEST`, notes and instruments against SE. | `w32/dm` |
-| 19 | Measure | Documentation against the code | Reviewed on 28 December. Updated diskette and DOS graphics support, DirectX, Wine limits, test diagnostics and [Setup recovery](SETUP.md#what-it-does-to-the-disk). | Checked the open plan rows against the code. Hardware and game results still require the listed profiles. | `docs` |
-| 20 | Measure | [Disks for the laptops](testing/boot.md) (on 2 January) | Egor gets a build that has passed a rehearsal. | A fresh build on the 86Box machines like the 20CT, 70CT and C1X: boot, W98BENCH, sound, `PCCARD`, shutdown, the log. Then the [laptop checks](plan/hardware.md#checks-waiting-for-a-laptop). | None |
-| 21 | Measure | Games again, if the queue ends before 3 January | Much code changes in a week: finds what became worse or slower. Chosen by Egor on 27 December. | The games of [GAMES.md](GAMES.md) that already work, on a fresh build next to Windows 98 SE, picture, sound and speed. No new games. | A fix goes to the lane that owns the code |
-| 22 | Kernel | [A diskette swapped before all is written](cleanroom/disk.md#11-diskettes) | What was not written yet is dropped and the program is not told. SE keeps it and asks for the old disk on a blue screen. On SE files left open also go on when their disk comes back after another one; here they give error 31. | `VOLSWAP A:` without and with `/W` on both systems, `fsck.fat` and every file of both disks, a disk that never comes back. A USB drive has the same gap. | `kernel/kfsvol.c`, `kernel/bcache.c`, `kernel/fdc.c` |
+| 19 | Measure | Documentation against the code | Done (#897) on 28 December. Updated diskette and DOS graphics support, DirectX, Wine limits, test diagnostics and [Setup recovery](SETUP.md#what-it-does-to-the-disk). | Checked the open plan rows against the code. Hardware and game results still require the listed profiles. | `docs` |
 
-The queue of 25 December is done:
+#### Completed checks from 25 December
 
 | Order | Task | What to verify |
 |---|---|---|
@@ -83,9 +140,7 @@ The queue of 25 December is done:
 | 5 | [I · speed on the 486](plan/hardware.md#i-performance) | Done ([#833](https://github.com/Ultrarr/win98rw/pull/833)). [Very short strings](BENCH.md#text-and-waking-a-thread-on-the-486) take as long as on SE, and [opening and reading files](BENCH.md#saved-reference-of-25-december-2026) less than on 23 December. `GetTickCount` stays slower than SE on purpose: it has steps of 1 ms, SE's of 5. Compare each change with the [I09 reference](BENCH.md#i09-on-the-pinned-qemu). |
 | 6 | [K · hardware 3D](plan/directx.md#k-hardware-3d) | Done ([#835](https://github.com/Ultrarr/win98rw/pull/835)). In 86Box [ten cards and drivers](cleanroom/d3dhal.md#cards-compared) draw as on SE, except for a few [known differences](cleanroom/d3dhal.md#what-still-differs). |
 
-The device and game checks below can run independently. Use
-separate disk copies and build directories. Compare with Windows 98 SE
-on the same profile.
+#### Device and game controls
 
 | Where | Start here | What decides the next step |
 |---|---|---|
