@@ -510,6 +510,9 @@ ring, its window in front silences a sticky buffer, its
 `DSSCL_WRITEPRIMARY` takes the buffers away, and after it is terminated
 they play again ([several programs](#several-programs)).
 Check 103 compares [3D levels](#3d-levels) with a plain buffer's in the ring.
+At 2 m and 45 degrees it tests the left and right gains separately on
+stereo devices. The PC speaker has one channel. Its expected level is
+the average of the two gains (about 16.5% of the plain buffer).
 Check 98 suspends the main thread from a 5 ms timer callback and calls
 `GetCurrentPosition` there while the main thread keeps calling WINMM
 ([the mixer's thread](#the-mixers-thread)).
