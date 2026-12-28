@@ -166,6 +166,10 @@ copies when flags has `VCPFL_COPY` (02h), deletions with
 `VCPFL_DELETE` (08h), renames with `VCPFL_RENAME` (10h), and drops the
 rest. Only one queue is open at a time (`ERR_VCP_BUSY`).
 
+SETUPX reports an overlong file path to GenInstall before enqueuing
+the operation. This includes paths assembled from a directory and a
+name that each fit separately. A truncated path can name another file.
+
 For `RenFiles` we reject wildcards in either path before touching any file.
 We keep an existing destination aside until the replacement
 has been flushed. On failure we restore it and report `ERR_VCP_IOFAIL`

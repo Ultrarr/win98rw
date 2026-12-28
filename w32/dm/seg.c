@@ -199,8 +199,7 @@ static HRESULT WINAPI s_getparam(IDirectMusicSegment8 *t, REFGUID g, DWORD group
 static HRESULT WINAPI s_setparam(IDirectMusicSegment8 *t, REFGUID g, DWORD groups, DWORD i, MUSIC_TIME mt, void *v)
 {
     struct seg *s = sg(t);
-    int any = 0;
-    HRESULT result = S_OK;
+    HRESULT result = DMUS_E_TRACK_NOT_FOUND;
     if (!g)
         return E_POINTER;
     for (u32 k = 0; k < s->ntr; k++) {
@@ -212,15 +211,11 @@ static HRESULT WINAPI s_setparam(IDirectMusicSegment8 *t, REFGUID g, DWORD group
             i--;
             continue;
         }
-        HRESULT hr = IDirectMusicTrack_SetParam(s->tr[k].t, g, mt, v);
-        if (FAILED(hr) && SUCCEEDED(result))
-            result = hr;
-        any = 1;
+        /* ALLTRACKS keeps going after a failure. The last matching
+         * track supplies the exact result, including S_FALSE. */
+        result = IDirectMusicTrack_SetParam(s->tr[k].t, g, mt, v);
     }
-    /* a segment with no band takes the downloads as done */
-    if (!any && dl_param(g))
-        return S_OK;
-    return any ? result : DMUS_E_TRACK_NOT_FOUND;
+    return result;
 }
 
 static struct seg *seg_new(void);
@@ -229,6 +224,7 @@ static HRESULT WINAPI s_clone(IDirectMusicSegment8 *t, MUSIC_TIME a, MUSIC_TIME 
     struct seg *s = sg(t), *n;
     if (!o)
         return E_POINTER;
+    *o = NULL;
     if (!(n = seg_new()))
         return E_OUTOFMEMORY;
     if (b <= a)
@@ -238,15 +234,21 @@ static HRESULT WINAPI s_clone(IDirectMusicSegment8 *t, MUSIC_TIME a, MUSIC_TIME 
     n->repeats = s->repeats;
     n->resolution = s->resolution;
     n->graph = com_ref(s->graph);
+    /* SE keeps the other tracks and returns the partial segment even
+     * if none of its tracks could be copied. */
+    HRESULT result = S_OK;
     for (u32 k = 0; k < s->ntr; k++) {
-        IDirectMusicTrack *c;
-        if (SUCCEEDED(IDirectMusicTrack_Clone(s->tr[k].t, a, b, &c))) {
-            s_insert(&n->iface, c, s->tr[k].group);
-            IDirectMusicTrack_Release(c);
+        IDirectMusicTrack *c = NULL;
+        if (FAILED(IDirectMusicTrack_Clone(s->tr[k].t, a, b, &c)) || !c) {
+            result = S_FALSE;
+            continue;
         }
+        if (FAILED(s_insert(&n->iface, c, s->tr[k].group)))
+            result = S_FALSE;
+        IDirectMusicTrack_Release(c);
     }
     *o = (IDirectMusicSegment *)&n->iface;
-    return S_OK;
+    return result;
 }
 static HRESULT WINAPI s_setstart(IDirectMusicSegment8 *t, MUSIC_TIME v)
 {
@@ -299,13 +301,19 @@ static HRESULT WINAPI s_compose(IDirectMusicSegment8 *t, MUSIC_TIME mt, IDirectM
 {
     return E_NOTIMPL;
 }
+/* Only the convenience methods translate TRACK_NOT_FOUND to success. */
+static HRESULT set_path(IDirectMusicSegment8 *t, REFGUID g, IUnknown *path)
+{
+    HRESULT hr = s_setparam(t, g, 0xFFFFFFFF, DMUS_SEG_ALLTRACKS, 0, path);
+    return hr == DMUS_E_TRACK_NOT_FOUND ? S_OK : hr;
+}
 static HRESULT WINAPI s_download(IDirectMusicSegment8 *t, IUnknown *path)
 {
-    return s_setparam(t, &GUID_DownloadToAudioPath, 0xFFFFFFFF, DMUS_SEG_ALLTRACKS, 0, path);
+    return set_path(t, &GUID_DownloadToAudioPath, path);
 }
 static HRESULT WINAPI s_unload(IDirectMusicSegment8 *t, IUnknown *path)
 {
-    return s_setparam(t, &GUID_UnloadFromAudioPath, 0xFFFFFFFF, DMUS_SEG_ALLTRACKS, 0, path);
+    return set_path(t, &GUID_UnloadFromAudioPath, path);
 }
 
 static const IDirectMusicSegment8Vtbl seg_vt = {

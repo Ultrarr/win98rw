@@ -206,6 +206,130 @@ static IDirectMusicPerformanceVtbl probe_vt = {
     .QueryInterface = probe_qi, .AllocPMsg = probe_alloc, .SendPMsg = probe_send,
 };
 
+/* Segment dispatch on SE: call each matching track in order, including
+ * those after a failure. Static test objects need no lifetime management. */
+struct test_track {
+    IDirectMusicTrack iface;
+    int id, skip;
+    HRESULT result;
+};
+static int calls;
+
+static HRESULT WINAPI test_qi(IDirectMusicTrack *t, REFIID iid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IDirectMusicTrack))
+        return E_NOINTERFACE;
+    *out = t;
+    return S_OK;
+}
+
+static ULONG WINAPI test_ref(IDirectMusicTrack *t) { return 1; }
+static struct test_track copies[3];
+static HRESULT WINAPI test_init(IDirectMusicTrack *t, IDirectMusicSegment *s)
+{
+    for (int i = 0; i < 3; i++)
+        if (t == &copies[i].iface)
+            return copies[i].result;
+    return S_OK;
+}
+
+static HRESULT WINAPI test_clone(IDirectMusicTrack *t, MUSIC_TIME a, MUSIC_TIME b, IDirectMusicTrack **out)
+{
+    struct test_track *p = (struct test_track *)t;
+    calls = calls * 10 + p->id;
+    *out = SUCCEEDED(p->result) ? &copies[p->id - 1].iface : NULL;
+    return p->result;
+}
+
+static HRESULT WINAPI test_support(IDirectMusicTrack *t, REFGUID g)
+{
+    return ((struct test_track *)t)->skip ? DMUS_E_TYPE_UNSUPPORTED : S_OK;
+}
+
+static HRESULT WINAPI test_set(IDirectMusicTrack *t, REFGUID g, MUSIC_TIME mt, void *value)
+{
+    struct test_track *p = (struct test_track *)t;
+    calls = calls * 10 + p->id;
+    return p->result;
+}
+
+static IDirectMusicTrackVtbl test_vt = {
+    .QueryInterface = test_qi, .AddRef = test_ref, .Release = test_ref, .Init = test_init,
+    .SetParam = test_set, .IsParamSupported = test_support, .Clone = test_clone,
+};
+
+static void check_segment_clone(IDirectMusicSegment8 *s, struct test_track *tracks, const DWORD *groups)
+{
+    OK(38, IDirectMusicSegment8_SetLength(s, 1536), "source length");
+    /* Failure in Clone on the first, middle, last or all tracks. Also
+     * let Init reject the middle copy after Clone has succeeded. */
+    static const struct { int failed; HRESULT init; } cases[] = {
+        { 0, S_OK }, { 1, S_OK }, { 2, S_OK }, { 4, S_OK }, { 7, S_OK }, { 0, E_FAIL }, { 0, S_FALSE },
+    };
+    for (unsigned j = 0; j < sizeof cases / sizeof cases[0]; j++) {
+        int missing = cases[j].failed | (FAILED(cases[j].init) ? 2 : 0);
+        for (int i = 0; i < 3; i++) {
+            tracks[i].result = (cases[j].failed & (1 << i)) ? E_OUTOFMEMORY : S_OK;
+            copies[i].iface.lpVtbl = &test_vt;
+            copies[i].result = i == 1 ? cases[j].init : S_OK;
+        }
+        IDirectMusicSegment *copy = NULL;
+        calls = 0;
+        HRESULT hr = IDirectMusicSegment8_Clone(s, 0, 768, &copy);
+        CHECK(38, hr == (missing ? S_FALSE : S_OK) && copy && calls == 123, "partial segment clone");
+        for (int i = 0; i < 3; i++) {
+            DWORD g = 0;
+            hr = IDirectMusicSegment_GetTrackGroup(copy, &copies[i].iface, &g);
+            CHECK(38, (missing & (1 << i)) ? FAILED(hr) : (hr == S_OK && g == groups[i]), "cloned track groups");
+        }
+        IDirectMusicSegment_Release(copy);
+    }
+}
+
+static void check_dispatch(void)
+{
+    IDirectMusicSegment8 *s = NULL;
+    OK(37, create(&CLSID_DirectMusicSegment, "DMIME.DLL", &IID_IDirectMusicSegment8, (void **)&s), "empty segment");
+    IUnknown *path = (IUnknown *)s;     /* opaque to the test tracks */
+    CHECK(37, IDirectMusicSegment8_SetParam(s, &GUID_Download, 1, 0, 0, path) == DMUS_E_TRACK_NOT_FOUND &&
+          IDirectMusicSegment8_Download(s, path) == S_OK && IDirectMusicSegment8_Unload(s, path) == S_OK,
+          "empty segment download");
+    struct test_track tracks[] = {
+        { { &test_vt }, 1, 0, E_FAIL }, { { &test_vt }, 2, 0, S_OK }, { { &test_vt }, 3, 0, E_INVALIDARG },
+    };
+    const DWORD groups[] = { 1, 3, 2 };
+    for (int i = 0; i < 3; i++)
+        OK(37, IDirectMusicSegment8_InsertTrack(s, &tracks[i].iface, groups[i]), "insert test track");
+    static const struct { DWORD group, index; HRESULT second, expected; int skip_last, order; } cases[] = {
+        { 1, DMUS_SEG_ALLTRACKS, S_OK, S_OK, 0, 12 },
+        { 1, DMUS_SEG_ALLTRACKS, S_FALSE, S_FALSE, 0, 12 },
+        { 1, DMUS_SEG_ALLTRACKS, E_POINTER, E_POINTER, 0, 12 },
+        { 3, DMUS_SEG_ALLTRACKS, S_OK, E_INVALIDARG, 0, 123 },
+        { 3, DMUS_SEG_ALLTRACKS, S_FALSE, S_FALSE, 1, 12 },
+        { 2, DMUS_SEG_ALLTRACKS, S_OK, E_INVALIDARG, 0, 23 },
+        { 4, DMUS_SEG_ALLTRACKS, S_OK, DMUS_E_TRACK_NOT_FOUND, 0, 0 },
+        { 1, 0, S_OK, E_FAIL, 0, 1 },
+        { 1, 1, S_OK, S_OK, 0, 2 },
+        { 1, 2, S_OK, DMUS_E_TRACK_NOT_FOUND, 0, 0 },
+    };
+    DMUS_CHORD_KEY key = { 0 };
+    for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        calls = 0;
+        tracks[1].result = cases[i].second;
+        tracks[2].skip = cases[i].skip_last;
+        HRESULT hr = IDirectMusicSegment8_SetParam(s, &GUID_ChordParam, cases[i].group, cases[i].index, 0, &key);
+        CHECK(37, hr == cases[i].expected && calls == cases[i].order, "SetParam result and call order");
+    }
+    calls = 0;
+    CHECK(37, IDirectMusicSegment8_Download(s, path) == E_INVALIDARG && calls == 123, "last download error");
+    tracks[2].result = DMUS_E_TRACK_NOT_FOUND;
+    calls = 0;
+    CHECK(37, IDirectMusicSegment8_Unload(s, path) == S_OK && calls == 123, "unload with no matching track");
+    check_segment_clone(s, tracks, groups);
+    IDirectMusicSegment8_Release(s);
+}
+
 /* trkh identifies a plain chunk by ckid and a LIST or RIFF by type. */
 static int open_track(REFCLSID cls, DWORD index, const char *id, int plain)
 {
@@ -731,6 +855,7 @@ void __stdcall start(void)
     testmode = has(GetCommandLineA(), 't');
     CoInitialize(NULL);
     HANDLE ev = CreateEventA(NULL, FALSE, FALSE, NULL);
+    check_dispatch();
     check_ports();
     check_loader();
     if (waveOutGetNumDevs() == 0)
