@@ -219,6 +219,24 @@ default GM collection; `GUID_Unload` takes them back.
 
 ## Testing
 
+On Windows 98 SE with DirectX 8.1 a performance graph tool saw both
+patches on PChannel 2, program 73 (bank 3, 5) and then 80 (bank 0, 0)
+384 ticks later. The second event plays at its physical time (384),
+while a `GUID_BandParam` query switches at its logical time (400).
+
+For comparison the test collection names both the instrument and wave
+and supplies a constant 0 dB articulation. Without these fields SE
+returned `DMUS_E_INVALIDOFFSET` on explicit download, then
+`DMUS_E_NOARTICULATION` with just the names. In a separate run with
+the named instrument and articulation, the SE probe used the same
+band segment and collection, connected and downloaded via the segment,
+activated the synth port and played the segment without a separate
+instrument download. `GUID_Download` returned `S_FALSE`. On QEMU,
+Pentium MMX, 32 MiB, Cirrus and SB16, `wavcheck.py` detected 1837 Hz
+for 900 ms in the SE recording (band only) and 1200 ms in win98rw
+(MIDI and band together). The check establishes tone selection, not
+equal release times.
+
 `DMTEST` builds a `DMSG` with two bands and captures the patch
 messages before synthesis. It checks the virtual track, channel, bank,
 instrument and time across adjacent `Play` intervals, with the second

@@ -285,6 +285,7 @@ static void check_loader(void)
     WCHAR name[64];
     OK(15, IDirectMusicCollection_EnumInstrument(coll, 0, &patch, name, 64), "EnumInstrument");
     CHECK(15, patch == 80, "the instrument's patch");
+    CHECK(15, name[0] == 'S' && name[1] == 'i' && name[2] == 'n' && !name[3], "the instrument's name");
     CHECK(15, IDirectMusicCollection_EnumInstrument(coll, 1, &patch, name, 64) == S_FALSE, "one instrument only");
 }
 
