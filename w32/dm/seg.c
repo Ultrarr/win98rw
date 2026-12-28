@@ -326,12 +326,18 @@ static HRESULT load_midi(struct seg *s, const u8 *mem, u32 size)
     if (FAILED(hr))
         return hr;
     for (u32 i = 0; i < sizeof order; i++) {
-        IDirectMusicTrack *t = track_from_smf(order[i], &f);
-        if (t) {
-            s_insert(&s->iface, t, 1);
-            IDirectMusicTrack_Release(t);
+        struct list *l = &f.l[order[i]];
+        if (SUCCEEDED(hr) && l->n) {
+            IDirectMusicTrack *t = track_from_smf(order[i], &f);
+            hr = t ? s_insert(&s->iface, t, 1) : E_OUTOFMEMORY;
+            if (t)
+                IDirectMusicTrack_Release(t);
         }
-        list_free(order[i], &f.l[order[i]]);
+        list_free(order[i], l);
+    }
+    if (FAILED(hr)) {
+        s_clear(s);
+        return hr;
     }
     s->length = f.length > 0 ? f.length : 1;
     return S_OK;

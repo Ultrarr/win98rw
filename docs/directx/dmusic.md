@@ -223,6 +223,10 @@ the item's end or a flush. One-shot playback from the start of a
 sample is covered. Streaming, clock-time segments, arbitrary offsets,
 loops, pitch changes and variation selection remain open.
 
+DMIME reports an allocation failure while reading or attaching MIDI
+tracks without publishing a partially loaded segment. `smftest` in
+`make check-sound` fails each parser allocation and checks cleanup.
+
 A MIDI file becomes up to four tracks (our choices where the
 documentation leaves it open):
 
