@@ -41,6 +41,46 @@ static void mem_free(void *p)
 #include "../../w32/dm/events.h"
 #include "../../w32/dm/smf.c"
 
+/* Track one starts later in time, but is stored first. */
+static void check_order(void)
+{
+    static const u8 file[] = {
+        'M','T','h','d', 0,0,0,6, 0,1, 0,2, 3,0,
+        'M','T','r','k', 0,0,0,27,
+        9,0xff,0x51,3,7,0xa1,0x20, 0,0xff,0x58,4,4,2,24,8,
+        0,0xf0,2,1,0xf7, 0,0xb0,0,7, 0,0xc0,12,
+        'M','T','r','k', 0,0,0,32,
+        1,0xff,0x51,3,7,0xa1,0x20, 0,0xff,0x58,4,3,2,24,8,
+        0,0xf0,2,2,0xf7, 0,0x90,0,1, 1,0xc0,5, 7,0xf0,2,3,0xf7
+    };
+    struct smf result;
+    for (fail_at = 1; ; fail_at++) {
+        calls = 0;
+        HRESULT hr = smf_parse(file, sizeof file, &result);
+        if (hr == S_OK) {
+            assert(calls < fail_at);
+            break;
+        }
+        assert(hr == E_OUTOFMEMORY && calls >= fail_at && !live);
+    }
+    assert(result.l[TK_TEMPO].n == 2 && result.l[TK_SIG].n == 2 && result.l[TK_SYSEX].n == 3);
+    DMUS_IO_TEMPO_ITEM *tempo = result.l[TK_TEMPO].p;
+    DMUS_IO_TIMESIGNATURE_ITEM *sig = result.l[TK_SIG].p;
+    struct sysx *sx = result.l[TK_SYSEX].p;
+    assert(tempo[0].lTime == 1 && tempo[1].lTime == 9);
+    assert(sig[0].lTime == 1 && sig[0].bBeatsPerMeasure == 3 && sig[1].lTime == 9);
+    assert(sx[0].mt == 1 && sx[1].mt == 9 && sx[2].mt == 9);
+    assert(sx[0].data[1] == 2 && sx[1].data[1] == 1 && sx[2].data[1] == 3);
+    struct sevt *ev = result.l[TK_SEQ].p;
+    assert(result.l[TK_SEQ].n == 5 && ev[0].patch && !ev[0].b1 && !ev[0].mt);
+    assert(ev[1].mt == 1 && ev[2].patch && ev[2].mt == 2 && ev[2].b1 == 5);
+    assert(ev[2].msb == 0 && ev[4].mt == 9 && ev[4].patch && ev[4].msb == 7);
+    free_sysex(sx, result.l[TK_SYSEX].n);
+    for (int i = 0; i < TK_KINDS; i++)
+        mem_free(result.l[i].p);
+    assert(!live);
+}
+
 int main(void)
 {
     /* A time signature, tempo, two SysEx events and 64 channel
@@ -82,6 +122,8 @@ int main(void)
     assert(!live);
     memset(file + 4, 0xff, 4);
     assert(smf_parse(file, pos, &result) == DMUS_E_INVALIDFILE);
-    printf("smftest: %d allocation failures, PASS\n", fail_at - 1);
+    int failures = fail_at - 1;
+    check_order();
+    printf("smftest: %d allocation failures and format 1 ordering, PASS\n", failures + fail_at - 1);
     return 0;
 }
