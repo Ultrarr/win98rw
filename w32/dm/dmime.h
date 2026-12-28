@@ -31,15 +31,7 @@ int graph_index(struct graph *g, IDirectMusicTool *t);  /* -1: not in g */
 
 /* ------------------------------------------------------------ tracks */
 
-/* What a track plays: items that start with their music time, in order. A
- * sequence (struct sevt), tempos (DMUS_IO_TEMPO_ITEM), time signatures
- * (DMUS_IO_TIMESIGNATURE_ITEM), system exclusive messages (struct sysx),
- * band changes (patch events in struct sevt). */
-enum { TK_SEQ, TK_TEMPO, TK_SIG, TK_SYSEX, TK_BAND, TK_CHORD, TK_STYLE, TK_WAVE, TK_KINDS };
-struct list {
-    void *p;
-    u32 n;
-};
+#include "events.h"
 void list_free(u32 kind, struct list *l);
 
 HRESULT seqtrack_create(REFIID r, void **out);
@@ -53,23 +45,6 @@ HRESULT styletrack_create(REFIID r, void **out);
 HRESULT chordtrack_create(REFIID r, void **out);
 HRESULT bandtrack_create(REFIID r, void **out);
 
-struct sevt {                           /* a sequence track event */
-    MUSIC_TIME mt, dur;
-    u32 pch;
-    s16 off;
-    u8 st, b1, b2;
-    u8 patch;                           /* a program change with its bank: msb, lsb */
-    u8 msb, lsb;
-};
-struct sysx {
-    MUSIC_TIME mt;
-    u32 pch, len;
-    u8 *data;
-};
-struct smf {                            /* what a standard MIDI file holds */
-    struct list l[TK_KINDS];
-    MUSIC_TIME length;
-};
 HRESULT smf_parse(const u8 *mem, u32 size, struct smf *out);
 /* the track of one kind, which takes its list (NULL when that is empty) */
 IDirectMusicTrack *track_from_smf(u32 kind, struct smf *s);
