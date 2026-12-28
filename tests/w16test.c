@@ -672,12 +672,29 @@ static void put_file(const char *name, const char *text)
     }
 }
 
+static int file_text(const char *name, const char *expected)
+{
+    char b[32];
+    DWORD n;
+    HANDLE h = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE)
+        return 0;
+    int ok = ReadFile(h, b, sizeof b - 1, &n, NULL) && n == (DWORD)len(expected);
+    CloseHandle(h);
+    if (!ok)
+        return 0;
+    b[n] = 0;
+    return same(b, expected);
+}
+
 /* a line continued with a backslash, a comment, "" in a quoted string,
  * a disk id the caller sets */
 static const char sx_inf[] =
     "[Version]\r\nSignature=\"$CHICAGO$\"\r\n\r\n"
     "[Install]\r\nCopyFiles=Files\r\nAddReg=Reg\r\nUpdateInis=Inis   ; comment\r\n\r\n"
-    "[DestinationDirs]\r\nFiles=40000,W16SX\r\n\r\n"
+    "[Move]\r\nRenFiles=Names\r\n\r\n"
+    "[Names]\r\nNEW.DAT,OLD.DAT\r\n\r\n"
+    "[DestinationDirs]\r\nFiles=40000,W16SX\r\nNames=40000,W16SX\r\n\r\n"
     "[Files]\r\nW16SX.OUT,W16SX.INF,,0\r\n\r\n"
     "[Reg]\r\nHKLM,Software\\win98rw\\W16TEST, \\\r\n  Name,,\"%Greeting% %40000%\"\r\n"
     "HKLM,Software\\win98rw\\W16TEST,Bin,1,12,34\r\n\r\n"
@@ -1605,6 +1622,35 @@ void __stdcall start(void)
     u32 r2c = W16_CallProc(W16_GetProcAddress(sx, (const char *)201), c1, 3, 0) & 0xFFFF;
     if (r || early || r2c || GetFileAttributesA("W16SX\\W16SX.OUT") == INVALID_FILE_ATTRIBUTES)
         fail(41, "GenInstall, VcpClose (CopyFiles)", r | early << 8 | r2c << 16);
+    /* RenFiles must preserve an existing destination even if the
+     * source disappears while the operation is queued. */
+    {
+        const char *old = "W16SX\\OLD.DAT", *dest = "W16SX\\NEW.DAT";
+        u32 pm = W16_MapLS2("Move", 5);
+        u16 move[4] = { hinf, hiw(pm), (u16)pm, 1 };
+        u32 gen = W16_GetProcAddress(sx, (const char *)101);
+        put_file(dest, "keep");
+        put_file(old, "source");
+        if ((u16)W16_CallProc(W16_GetProcAddress(sx, (const char *)200), v1, 4, 0) ||
+            (u16)W16_CallProc(gen, move, 4, 0) || !DeleteFileA(old))
+            fail(156, "queue RenFiles", 0);
+        r = (u16)W16_CallProc(W16_GetProcAddress(sx, (const char *)201), c1, 3, 0);
+        if (r != 301 || !file_text(dest, "keep"))
+            fail(157, "RenFiles missing source at VcpClose", r);
+        r = (u16)W16_CallProc(gen, move, 4, 0);
+        if (r != 301 || !file_text(dest, "keep"))
+            fail(158, "RenFiles missing source at GenInstall", r);
+        put_file(old, "replace");
+        HANDLE locked = CreateFileA(old, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+        r = (u16)W16_CallProc(gen, move, 4, 0);
+        if (locked == INVALID_HANDLE_VALUE || !CloseHandle(locked) || r != 301 ||
+            !file_text(dest, "keep") || !file_text(old, "replace"))
+            fail(159, "RenFiles rolls back a failed move", r);
+        r = (u16)W16_CallProc(gen, move, 4, 0);
+        if (r || !file_text(dest, "replace") || GetFileAttributesA(old) != INVALID_FILE_ATTRIBUTES)
+            fail(160, "RenFiles replaces an existing file", r);
+        DeleteFileA(dest);
+    }
     /* the same file in use: the new one waits next to it and WININIT.INI
      * tells the next start to put it in place (docs/cleanroom/wininit.md) */
     {

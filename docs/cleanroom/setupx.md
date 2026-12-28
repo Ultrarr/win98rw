@@ -166,6 +166,11 @@ copies when flags has `VCPFL_COPY` (02h), deletions with
 `VCPFL_DELETE` (08h), renames with `VCPFL_RENAME` (10h), and drops the
 rest. Only one queue is open at a time (`ERR_VCP_BUSY`).
 
+For `RenFiles` we keep an existing destination aside until the replacement
+has been flushed. On failure we restore it and report `ERR_VCP_IOFAIL`
+through `GenInstall` or, for queued work, `VcpClose`. A full queue reports
+`ERR_VCP_QUEUEFULL` to `GenInstall`. These are win98rw choices.
+
 ### 3.2 Registry
 
 `AddReg` lines: `root, subkey, value name, flags, value...`. Roots:
