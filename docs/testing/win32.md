@@ -1047,7 +1047,8 @@ stateblock, not the rest of the Wine suite.
 
 ### Wine system DLL entries
 
-The other 100 entries of [winetest.lst](../../tests/wine/winetest.lst) are
+Entry 24 is `D3D9_T.EXE visual`. The remaining 100 entries of
+[winetest.lst](../../tests/wine/winetest.lst) are
 Wine's tests of KERNEL32, USER32, GDI32 and COMCTL32 (H01). They ran in
 every Full CI run, but 12 of them had `crash` or `timeout` as their
 expected result, which hid what came after. They were run with

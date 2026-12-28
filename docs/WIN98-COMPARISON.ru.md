@@ -21,7 +21,7 @@
 | Сервисы VMM для VxD | все (446 номеров) | [275 номеров с обработчиками](VXD-SURVEY.md#vmm-service-coverage), среди них всё, что из VMM просят видео- и звуковые VxD [драйверпака](DRIVERPACK-SURVEY.md). [Одна и та же проба](cleanroom/vxd-services.md#248-check) проходит у нас и в Windows 98 SE. [Кому нужны остальные 171](VXD-SURVEY.md#the-other-171-numbers). Для остальных ядро при первом вызове пишет имя в журнал и возвращает CF | `kernel/vmm*.c`, `kernel/vmmsvc.h` |
 | Свои VxD | VPICD, VDMAD, V86MMGR, VXDLDR, VDD, CONFIGMG и т. д. | встроены в ядро: VPICD, VDMAD, V86MMGR, VDD, VXDLDR, CONFIGMG (в том числе [карты ISA Plug and Play](cleanroom/isapnp.md), раздача ресурсов, остановка и питание устройств), MMDEVLDR, IOS, IFSMgr, VCACHE, VCDFSD, PCI, PERF, VMCPD, VPOWERD и нужные драйверам экрана и звука части SHELL (в том числе «время приложений», когда VxD может вызвать 16-битную DLL), VWIN32, VTD, VKD, VMD, DDRAW, а для звуковых VxD — регистрация DirectSound HAL (DSOUND, 357Eh). Чужие VxD грузятся LE-загрузчиком | `kernel/vpicd.c`, `vxdldr.c`, `vxdsys.c`, `ios.c`, `le.c` и др. |
 | DOS-машины | сколько позволяет память, у каждой свой DPMI, XMS и EMS | до 8 (`MAX_VMS`), у каждой свой DPMI (DPMI-программа может запустить другую), XMS, EMS 4.0 и блоки верхней памяти (своя копия у каждой машины); VCPI только у DOS-программы, которой отдана вся машина (режим MS-DOS); Windows-программа, которую запускает DOS-программа в окне, стартует на рабочем столе | `kernel/kernel.h`, `kernel/dpmi.c`, `kernel/xms.c`, `kernel/ems.c`, `kernel/vcpi.c`, `kernel/winexec.c` |
-| Диски | IOS с 32-битными драйверами портов (`ESDI_506.PDR`, `HSFLOP.PDR`), VCACHE, IFSMgr, VFAT, CDFS | в ядре: IDE/ATA по прерываниям (PIO блоками и bus master DMA, запись кэша в фоне), USB-флешки, общий кэш, FAT12/16/32; DOS ходит туда через интерфейс сетевого редиректора, Win32 напрямую; поверх — свои IOS, IFSMgr и VCACHE для родных драйверов дисков и файловых систем Windows 98; CD-ROM — свой драйвер ATAPI и своя ISO 9660 + Joliet (только чтение) с вызовами MSCDEX для DOS и звуковыми дорожками (MSCDEX и MCI `cdaudio`); дискеты остаются у DOS и BIOS | `kernel/ata.c`, `usbmsd.c`, `bcache.c`, `fat.c`, `kfs.c`, `ios.c`, `ifsmgr.c`, `vcache.c`, `isofs.c` |
+| Диски | IOS с 32-битными драйверами портов (`ESDI_506.PDR`, `HSFLOP.PDR`), VCACHE, IFSMgr, VFAT, CDFS | в ядре: IDE/ATA по прерываниям (PIO блоками и bus master DMA, запись кэша в фоне), USB-флешки, общий кэш, FAT12/16/32; DOS ходит туда через интерфейс сетевого редиректора, Win32 напрямую; поверх — свои IOS, IFSMgr и VCACHE для родных драйверов дисков и файловых систем Windows 98; CD-ROM — свой драйвер ATAPI и своя ISO 9660 + Joliet (только чтение) с вызовами MSCDEX для DOS и звуковыми дорожками (MSCDEX и MCI `cdaudio`); [дискетами](cleanroom/disk.md#11-diskettes) управляет ядро, при `FLOPPY=OFF` или `DISK=BIOS` они остаются у DOS и BIOS | `kernel/ata.c`, `fdc.c`, `usbmsd.c`, `bcache.c`, `fat.c`, `kfs.c`, `ios.c`, `ifsmgr.c`, `vcache.c`, `isofs.c` |
 | Реестр | в VMM, файлы `SYSTEM.DAT`/`USER.DAT` | в ядре, тот же формат файлов, общий для VxD и Win32 | `kernel/regapi.c`, `common/creg.c` |
 | Win32 | все Win32-программы в системной VM; `KERNEL32` в общей области | все Win32-программы в одном DPMI-клиенте в VM 1 (`W32RUN.COM`); у каждого процесса своё адресное пространство | `w32/w32run.asm`, `w32/kernel32/` |
 | USER и GDI | 32-битные `USER32`/`GDI32` во многом лишь переходники в 16-битные `USER.EXE`/`GDI.EXE`; общий замок Win16Mutex | свои 32-битные `USER32`/`GDI32`, таймер не переключает потоки внутри общей области DLL | `w32/user32/`, `w32/gdi32/`, `kernel/dpmi/threads.inc` |
@@ -190,9 +190,10 @@ Sound Blaster 16 на обеих системах 126,0 против 130,2, на
   программе доступна половина ОЗУ, но не больше 64 МиБ (настройка
   `VMDPMIMEM`). Выгрузка рабочего стола под DOS-игру осталась опцией (по
   умолчанию выключена).
-- Планарная графика VGA, которую DPMI-программа рисует из защищённого
-  режима, в окне не показывается: такая программа сама уходит на полный
-  экран (режим 13h и текст работают в окне).
+- При первом обращении к планарной видеопамяти VGA из защищённого
+  режима DPMI-программа переходит на полный экран. По Alt+Enter она
+  продолжает рисовать в окне. Для VESA и отдельных команд работы
+  с видеопамятью [по-прежнему нужен полный экран](DOSGFX.md#left).
 - Окно EMS и блоки верхней памяти берутся только из страниц C000–EFFF,
   где при старте ничего нет (все байты FFh) или из диапазонов
   `W98RW_UMB` ([EMS.md](EMS.md)). Устройство, которое открывает свою

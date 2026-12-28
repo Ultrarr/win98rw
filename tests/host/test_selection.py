@@ -83,6 +83,13 @@ class Selection(unittest.TestCase):
         self.assertEqual(status, 0, output)
         self.assertEqual([x for x in summary if x], ["wininit-pentium3 1/1"])
 
+    def test_main_timeout(self):
+        runner = (ROOT / "scripts/runs/main.sh").read_text(encoding="utf-8")
+        manual = (ROOT / "docs/BUILD.md").read_text(encoding="utf-8")
+        limit = re.search(r'^\s*boot (\d+) "\$cpu" "\$ram" "\$log" -monitor ', runner, re.M)
+        self.assertIsNotNone(limit)
+        self.assertIn(f"{limit[1]} seconds per boot", manual)
+
     def test_focused_suites(self):
         """make help, the Focused workflow and docs/BUILD.md name the same suites."""
         text = subprocess.run(["make", "-s", "help"], cwd=ROOT, text=True, check=True,

@@ -89,7 +89,8 @@ programs:
   mode after the kernel started, 8 a VxD file from the command line was
   not found (or there are more than 8), 9 the CPU is too old for this
   build.
-- V86TEST: 1 DOS is not in V86, 2 the timer does not tick, 3 file error.
+- V86TEST: 1 DOS is not in V86, 2 the timer does not tick, 3 file error,
+  4 the child running LGDT could not start or did not exit with FFh.
 - HDTEST (`test.img` only; by hand: copy `HDTEST.COM` and a `HDTEST.TXT`
   holding the line `win98rw hard disk test` to the root of C: and run
   `C:\HDTEST`): 1 the BIOS does not see the hard disk, 2 the MBR cannot
@@ -108,8 +109,15 @@ programs:
   and move, deleting, 16 free space, 17 DOS's COPY of the file, 18
   FSLOCK's volume lock refused while a file is open, 19-20 the lock: DOS
   writes `DOS.TXT` and deletes a file, the kernel reads them back after
-  the unlock, 21 cleaning up (all the free space back). Afterwards check
-  the card with SCANDISK or fsck.fat on another machine.
+  the unlock, 21 cleaning up (all the free space back), 22 another
+  thread running during a long read or write, 23 `OVERLAPPED` offsets,
+  the resulting file position, event, byte count and end of file.
+  Afterwards check the card with SCANDISK or fsck.fat on another machine.
+- [VCPITEST](VCPI.md#tests): 1 VCPI 1.0 missing, 2 PIC vectors,
+  3 highest page, free pages or CR0, 4 page allocation or release,
+  5 physical address, 6 protected-mode interface, 7 switch and return,
+  8 CR3, a page or registers in protected mode, 9 VCPI with a second VM,
+  10 VCPI in a DOS window (`/W`).
 - XMSTEST, EMSTEST, PICTEST and DPMITEST: the number of the failed check; the text
   is printed on the screen. In a DOS window DPMITEST also prints the
   conventional memory DOS gave it (`DPMITEST: conventional memory in the
@@ -140,6 +148,8 @@ programs:
   INT 2Fh AX=1681h, 1682h and 168Eh (critical sections and the window title).
   Check 29, where TESTVXD.VXD is loaded: its `Call_When_VM_Returns` hears of the end
   of an interrupt that 0300h simulates (`a VxD hears when an interrupt of 0300h returns`).
+  Check 30 requests 8192 LDT descriptors (must fail), then allocates
+  and frees 6000 twice to check growth and reuse.
   Check 31 in a DOS window: the B bit of a 32-bit client's `DS`, and an
   exception handler that runs on a stack of the host's. It passes in a DOS box of Windows 98 SE too.
   `DPMITEST /B` is a program that breaks on
@@ -163,8 +173,11 @@ programs:
   calldown or callback not passed), 5 an asynchronous read (no
   `IOR_callback` or a wrong handle), 6 writing sector 0 back and reading it
   again, 7 `ILB_internal_request` and its callback, 8 `ILB_enqueue_iop`
-  and `ILB_dequeue_iop` in FIFO and sorted order on a private DCB.
+  and `ILB_dequeue_iop` in FIFO and sorted order on a private DCB,
+  9 `IOS_Register` for a client without a layer or AER, the lookup of
+  D: through both linkage blocks and preservation of registers.
 - VXDTEST (`interactive.img`): 1 TESTVXD not loaded (no entry point),
+  2 an unknown device ID got an entry point,
   3 wrong initialisation messages, 4 Create_VM/Destroy_VM did not arrive,
   5 and 6 hooking INT 66h, 7 port 1E0h, 8 reading VM memory through
   High_Linear, 9 the VM area in the control block, 10 nested execution
@@ -184,4 +197,7 @@ programs:
   found or damaged, 252 out of memory, 253 no program given, 255 the
   program did not load (the reason is on the screen).
 - W32TEST, CONTEST, CRTTEST, GUITEST and W16TEST: the number of the
-  failed check.
+  failed check. Read the full number from the failure line. On return
+  to DOS [W32RUN](../w32/w32run.asm) passes only the low byte in AL.
+  For example, `GUITEST: FAIL 301` gives 45. A multiple of 256 gives
+  zero even on failure.

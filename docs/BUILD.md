@@ -117,7 +117,7 @@ build. A profile that the build cannot run is left out when another one
 can. Every selected main profile must have its own count in `SUMMARY`, for example
 `486-20m 3/3`. The refusal, USB, FAT, FM and WININIT results are
 separate and do not replace it. `REPEAT` applies to
-the main test disk. Its timeout is 360 seconds per boot.
+the main test disk. The [main runner](../scripts/runs/main.sh) allows 480 seconds per boot.
 
 | Build | Run |
 |---|---|

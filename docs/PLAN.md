@@ -67,12 +67,10 @@ better, write that down and close it.
 | 16 | Sound | [Joystick in 86Box](directx/dinput.md) (DX-4) | The game port has never been seen working outside of our own tests. | An analog stick with 2 and 4 axes on both systems: calibration, `joyGetPosEx`, DirectInput, one DOS and one Windows game. | `kernel/input.c`, `w32/winmm/joy.c`, `w32/dinput` |
 | 17 | Kernel | [KERNEL32 loaded in parts](plan/hardware.md#i-performance) | W32RUN loads all of it. 80 to 90 KB of memory could be saved, which counts with 8 to 20 MB. | Memory and start times of the bench, `test-w32`, page faults inside KERNEL32 under low memory. | `w32/w32run.asm`, `kernel/dpmi` |
 | 18 | Sound | [DirectMusic bands, styles and wave tracks](directx/dmusic.md) | Games that compose their music from styles are silent. | Segments made for the test, `DMTEST`, notes and instruments against SE. | `w32/dm` |
-| 19 | Measure | Documentation against the code | Several pages still describe work that is done; the last review was on 24 December. | Each open item checked in the code. | `docs` |
+| 19 | Measure | Documentation against the code | Reviewed on 28 December. Updated diskette and DOS graphics support, DirectX, Wine limits, test diagnostics and [Setup recovery](SETUP.md#what-it-does-to-the-disk). | Checked the open plan rows against the code. Hardware and game results still require the listed profiles. | `docs` |
 | 20 | Measure | [Disks for the laptops](testing/boot.md) (on 2 January) | Egor gets a build that has passed a rehearsal. | A fresh build on the 86Box machines like the 20CT, 70CT and C1X: boot, W98BENCH, sound, `PCCARD`, shutdown, the log. Then the [laptop checks](plan/hardware.md#checks-waiting-for-a-laptop). | None |
 | 21 | Measure | Games again, if the queue ends before 3 January | Much code changes in a week: finds what became worse or slower. Chosen by Egor on 27 December. | The games of [GAMES.md](GAMES.md) that already work, on a fresh build next to Windows 98 SE, picture, sound and speed. No new games. | A fix goes to the lane that owns the code |
 | 22 | Kernel | [A diskette swapped before all is written](cleanroom/disk.md#11-diskettes) | What was not written yet is dropped and the program is not told. SE keeps it and asks for the old disk on a blue screen. On SE files left open also go on when their disk comes back after another one; here they give error 31. | `VOLSWAP A:` without and with `/W` on both systems, `fsck.fat` and every file of both disks, a disk that never comes back. A USB drive has the same gap. | `kernel/kfsvol.c`, `kernel/bcache.c`, `kernel/fdc.c` |
-
-The first four to run: 1, 2, 3 and 4. Lane Windows starts when 1 ends.
 
 The queue of 25 December is done:
 
@@ -251,9 +249,11 @@ Left:
 - [x] The first text in a monochrome bitmap. Done ([#800](https://github.com/Ultrarr/win98rw/pull/800)): it [stops others](BENCH.md#the-first-text-in-a-monochrome-bitmap) for 5 ms instead of 88.
 - [x] First starts from a slow disk or CD. Done ([#683](https://github.com/Ultrarr/win98rw/pull/683)): [a program found along PATH, a font's first text
   and loads from a CD](BENCH.md#first-starts-path-fonts-and-cds) stop others for 3 to 17 ms instead of 36 to 1010, SE 10 to 24.
-- [ ] VxD waits can service interrupts and events but
-  cannot suspend a ring-0 thread. A long call in shared DLL code can
-  hold up all Win32 threads. See the [ordered work](#responsiveness-on-the-486).
+- [ ] The general VxD wait services interrupts and events while holding
+  the caller in ring 0. [Blocking file system calls](plan/vxd.md#blocking-vxd-calls)
+  can already park their own stack, and an application-time callback
+  can sleep through MSGSRV. Other long synchronous calls in shared DLL
+  code can still hold up all Win32 threads. See the [ordered work](#responsiveness-on-the-486).
 
 ## Known problems
 
