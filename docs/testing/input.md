@@ -28,9 +28,13 @@ QEMU has no game port, so only 86Box and real machines test a joystick.
 In 86Box choose a sound card with a game port (Sound Blaster 16 or AWE32)
 and under Settings > Input devices a joystick type ("2-axis, 4-button
 joystick" first, then "4-axis, 4-button joystick" or a "CH Flightstick
-Pro"), and map a host gamepad or the keyboard to it. On a laptop the
-game port is on the docking station or the port replicator (Libretto
-70CT, VAIO Z505 dock) or a sound card in the dock. Boot `input.img` as
+Pro"). Select a joystick or gamepad that the host exposes to 86Box.
+The Windows Raw Input backend lists joystick and gamepad HID devices.
+For keyboard input, the mapping software must present a virtual controller
+that appears in this list. Selecting the emulated joystick type alone
+leaves it unplugged. On a laptop the game port is on the docking station
+or the port replicator (Libretto 70CT, VAIO Z505 dock) or a sound card in
+the dock. Boot `input.img` as
 the hard disk (on the system disk: `W32RUN DITEST`, then `W32RUN CONTROL joystick`):
 
 1. `DITEST` starts. Without a configured joystick the line under the
@@ -52,6 +56,27 @@ the hard disk (on the system disk: `W32RUN DITEST`, then `W32RUN CONTROL joystic
    rudder in rz. Unplug the joystick in 86Box (type None) while it runs:
    the line must say `No joystick` and come back when it is plugged in
    again and DITEST is started again.
+
+### Start with a saved controller unplugged
+
+Leave the configuration in the guest and start `W32RUN DITEST` with no
+host joystick mapped. The live display should show `No joystick`.
+Before the fix, the enumeration and keyboard checks assumed there was
+no registered joystick. The joystick check also expected an empty
+configuration. Only `DITEST /T` on an empty setup creates and removes
+the temporary three-axis device for automated checks.
+
+On 28 December 2026 a local 486 build ran on 86Box b9001 (Windows,
+56a5, Pentium MMX 120 MHz, 64 MiB, SB16, four buttons, no host controller).
+A diagnostic build of `DITEST` checked the saved configuration before
+and after the tests. With no configuration `joyGetPosEx` returned
+`JOYERR_PARMS` (165). With a saved controller it returned
+`JOYERR_UNPLUGGED` (167). DirectInput reported `DI_NOTATTACHED` for
+the registered device and allowed `CreateDevice`. Both two-axis and
+four-axis profiles kept their axis count and the saved registry value
+was byte-for-byte unchanged, including calibration. The checks cover
+the unplugged state only. Live movement and reconnect still need a
+mapped controller.
 
 What to report when something is off: the 86Box sound card and joystick
 type (or the laptop and its dock), the readings at the centre and at both
