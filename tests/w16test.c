@@ -694,7 +694,10 @@ static const char sx_inf[] =
     "[Install]\r\nCopyFiles=Files\r\nAddReg=Reg\r\nUpdateInis=Inis   ; comment\r\n\r\n"
     "[Move]\r\nRenFiles=Names\r\n\r\n"
     "[Names]\r\nNEW.DAT,OLD.DAT\r\n\r\n"
-    "[DestinationDirs]\r\nFiles=40000,W16SX\r\nNames=40000,W16SX\r\n\r\n"
+    "[MaskDest]\r\nRenFiles=WildDest\r\n[WildDest]\r\nNE?.DAT,OLD.DAT\r\n"
+    "[MaskSrc]\r\nRenFiles=WildSrc\r\n[WildSrc]\r\nNEW.DAT,O*.DAT\r\n"
+    "[DestinationDirs]\r\nFiles=40000,W16SX\r\nNames=40000,W16SX\r\n"
+    "WildDest=40000,W16SX\r\nWildSrc=40000,W16SX\r\n\r\n"
     "[Files]\r\nW16SX.OUT,W16SX.INF,,0\r\n\r\n"
     "[Reg]\r\nHKLM,Software\\win98rw\\W16TEST, \\\r\n  Name,,\"%Greeting% %40000%\"\r\n"
     "HKLM,Software\\win98rw\\W16TEST,Bin,1,12,34\r\n\r\n"
@@ -1641,6 +1644,28 @@ void __stdcall start(void)
         if (r != 301 || !file_text(dest, "keep"))
             fail(158, "RenFiles missing source at GenInstall", r);
         put_file(old, "replace");
+        const char *other = "W16SX\\NET.DAT";
+        DeleteFileA(other);
+        for (int queued = 0; queued < 2; queued++) {
+            if (queued)
+                put_file(other, "second");
+            for (int src = 0; src < 2; src++) {
+                u32 mask = W16_MapLS2(src ? "MaskSrc" : "MaskDest", src ? 8 : 9);
+                u16 bad[4] = { hinf, hiw(mask), (u16)mask, 1 };
+                if (queued && (u16)W16_CallProc(W16_GetProcAddress(sx, (const char *)200), v1, 4, 0))
+                    fail(161, "open queue for RenFiles mask", 0);
+                r = (u16)W16_CallProc(gen, bad, 4, 0);
+                if (queued) {
+                    if (r)
+                        fail(162, "queue RenFiles mask", r);
+                    r = (u16)W16_CallProc(W16_GetProcAddress(sx, (const char *)201), c1, 3, 0);
+                }
+                if (r != 301 || !file_text(old, "replace") || !file_text(dest, "keep") ||
+                    (queued && !file_text(other, "second")))
+                    fail(163, "RenFiles must not resolve a mask", r);
+            }
+        }
+        DeleteFileA(other);
         HANDLE locked = CreateFileA(old, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
         r = (u16)W16_CallProc(gen, move, 4, 0);
         if (locked == INVALID_HANDLE_VALUE || !CloseHandle(locked) || r != 301 ||
