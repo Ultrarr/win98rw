@@ -43,13 +43,13 @@ static D3DVECTOR vec(float x, float y, float z)
     CHECK(close_to((v).x, X) && close_to((v).y, Y) && close_to((v).z, Z), "%s = %d %d %d / 1000", what, k((v).x), k((v).y), k((v).z))
 
 static IDirect3DRM *rm;
+static IDirect3DRM2 *rm2;
 static IDirect3DRM3 *rm3;
 
 /* ------------------------------------------------------------- interfaces */
 
 static void t_interfaces(void)
 {
-    IDirect3DRM2 *rm2 = NULL;
     IUnknown *u = NULL;
     HR(Direct3DRMCreate(&rm), D3DRM_OK);
     HR(IDirect3DRM_QueryInterface(rm, &IID_IDirect3DRM2, (void **)&rm2), D3DRM_OK);
@@ -57,7 +57,6 @@ static void t_interfaces(void)
     HR(IDirect3DRM_QueryInterface(rm, &IID_IUnknown, (void **)&u), D3DRM_OK);
     CHECK(u == (IUnknown *)rm, "IUnknown is the first interface");
     IUnknown_Release(u);
-    IDirect3DRM2_Release(rm2);
 
     D3DVECTOR a = vec(3, 0, 4), b = vec(0, 1, 0), c;
     CHECK(D3DRMVectorNormalize(&a) == &a, "D3DRMVectorNormalize");
@@ -458,6 +457,8 @@ static void t_animation(void)
     IDirect3DRMAnimationSet2_Release(set);
     HR(IDirect3DRM_CreateAnimationSet(rm, &set1), D3DRM_OK);
     IDirect3DRMAnimationSet_Release(set1);
+    HR(IDirect3DRM2_CreateAnimationSet(rm2, &set1), D3DRM_OK);
+    IDirect3DRMAnimationSet_Release(set1);
 
     /* from a .X file: the frame Mover below the parent, its animation
      * bound to it by name */
@@ -485,10 +486,17 @@ static void t_animation(void)
 
     /* IDirect3DRM::Load: the frame and the animation set as top level
      * objects, the animation bound to the frame */
+    for (int version = 2; version <= 3; version++)
     {
         IID *iids[] = { (IID *)&IID_IDirect3DRMFrame3, (IID *)&IID_IDirect3DRMAnimationSet2 };
-        HR(IDirect3DRM3_Load(rm3, &mem, NULL, iids, 2, D3DRMLOAD_FROMMEMORY, load_cb, NULL, NULL, NULL, NULL),
-           D3DRM_OK);
+        loaded_frame = NULL;
+        loaded_set = NULL;
+        if (version == 2)
+            HR(IDirect3DRM2_Load(rm2, &mem, NULL, iids, 2, D3DRMLOAD_FROMMEMORY, load_cb, NULL, NULL, NULL, NULL),
+               D3DRM_OK);
+        else
+            HR(IDirect3DRM3_Load(rm3, &mem, NULL, iids, 2, D3DRMLOAD_FROMMEMORY, load_cb, NULL, NULL, NULL, NULL),
+               D3DRM_OK);
         CHECK(loaded_frame && loaded_set, "Load: frame %p, animation set %p", loaded_frame, loaded_set);
         if (loaded_frame && loaded_set)
         {
@@ -1096,6 +1104,8 @@ static void t_pictures(void)
         HR(IDirect3DRM3_CreateShadow(rm3, NULL, sun, 0, 0, 1, 0, 0, -1, &sh), E_INVALIDARG);
         HR(IDirect3DRM_CreateShadow(rm, (IDirect3DRMVisual *)small, sun, 0, 0, 1, 0, 0, -1, &sh1), D3DRM_OK);
         IUnknown_Release((IUnknown *)sh1);
+        HR(IDirect3DRM2_CreateShadow(rm2, (IDirect3DRMVisual *)small, sun, 0, 0, 1, 0, 0, -1, &sh1), D3DRM_OK);
+        IUnknown_Release((IUnknown *)sh1);
         hide(small);
         hide(wall);
         IDirect3DRMMeshBuilder3_Release(small);
@@ -1192,6 +1202,7 @@ void __stdcall start(void)
     t_pictures();
     t_window(test_mode ? 0 : 5);
     IDirect3DRM3_Release(rm3);
+    IDirect3DRM2_Release(rm2);
     IDirect3DRM_Release(rm);
     DestroyWindow(win);
     note("%d checks", check_no);
