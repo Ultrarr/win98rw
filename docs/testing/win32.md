@@ -110,6 +110,9 @@ The other comparisons in `FORMATS` cover these calls.
   takes the lower right pixel of each block. For a 4×4 bottom-up
   bitmap with green values numbered 1 to 16 in memory, the top row
   reads 10 and 12, the bottom row 2 and 4, in units of eight.
+- With a monochrome DDB selected, `PatBlt` with `PATCOPY` and a
+  monochrome DDB pattern brush copies the bits even with the text
+  and background colours reversed or both mapping to white.
 - A screen DC still reports `OBJ_DC` after `ReleaseDC`. GDI32 caches it
   with its drawing state reset.
 - `CreateDIBSection` takes 16-bit RGB565 masks and refuses the same

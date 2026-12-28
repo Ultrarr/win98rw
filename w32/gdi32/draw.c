@@ -1164,8 +1164,12 @@ static u32 brush_px(struct dc *d, const struct brush_fill *f, int x, int y)
         return f->tile[(ty & 3) * 4 + (tx & 3)];
     struct surf *p = f->pattern;
     u32 v = pattern_px(d, f, x, y);
-    if (p->bpp == 1)
+    if (p->bpp == 1) {
+        /* Between monochrome DDBs the pattern keeps its bits. */
+        if (!f->bits && d->s->bpp == 1 && !d->s->plain)
+            return v;
         return dc_color(d, v ? d->bk : d->text);
+    }
     return f->bits ? bmp_color(d->s, px_rgb(p, v), f->bits <= 8) : px_color(d->s, px_rgb(p, v));
 }
 

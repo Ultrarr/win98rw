@@ -121,6 +121,21 @@ static void mono_answers(void)
             SetPixel(dc, 0, 0, cases[i].request) != cases[i].answer ||
             GetPixel(dc, 0, 0) != cases[i].pixel)
             fail(128, "monochrome pixel and returned colour");
+    static const WORD rows[8] = { 0x5555, 0xaaaa, 0x5555, 0xaaaa, 0x5555, 0xaaaa, 0x5555, 0xaaaa };
+    HBITMAP tile = CreateBitmap(16, 8, 1, 1, rows);
+    HBRUSH brush = CreatePatternBrush(tile);
+    HGDIOBJ prev = SelectObject(dc, brush);
+    WORD bits[8];
+    for (int i = 0; i < 2; i++) {
+        SetTextColor(dc, i ? 0x808080 : 0xffffff);
+        SetBkColor(dc, i ? 0xffffff : 0);
+        if (!prev || !PatBlt(dc, 0, 0, 16, 8, BLACKNESS) || !PatBlt(dc, 0, 0, 16, 8, PATCOPY) ||
+            GetBitmapBits(bm, sizeof bits, bits) != sizeof bits || bits[0] != rows[0] || bits[1] != rows[1])
+            fail(128, "monochrome pattern keeps both bits on a monochrome bitmap");
+    }
+    if (prev) SelectObject(dc, prev);
+    if (brush) DeleteObject(brush);
+    if (tile) DeleteObject(tile);
     if (old) SelectObject(dc, old);
     if (bm) DeleteObject(bm);
     DeleteDC(dc);
