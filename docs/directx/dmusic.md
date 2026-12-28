@@ -8,7 +8,7 @@ in each process:
 |---|---|---|---|
 | `DMUSIC.DLL` | 71000000h | `IDirectMusic8`, ports, music buffers, the master clock, DLS collections and their instruments | `dmusic.c`, `port.c`, `dls.c` |
 | `DMSYNTH.DLL` | 71200000h | the software synthesizer (`IDirectMusicSynth8`) and its sink into DirectSound (`IDirectMusicSynthSink`) | `synth.c`, `syneng.c`, `syndl.c`, `syngm.c`, `syntab.c` |
-| `DMIME.DLL` | 71400000h | the performance, audiopaths, segments and segment states, tool graphs, the sequence, tempo, time signature, system exclusive and band tracks, standard MIDI files | `perf.c`, `seg.c`, `track.c`, `smf.c`, `graph.c` |
+| `DMIME.DLL` | 71400000h | the performance, audiopaths, segments and segment states, tool graphs, the sequence, tempo, time signature, system exclusive, band, chord, style and wave tracks, standard MIDI files | `perf.c`, `perfif.c`, `apath.c`, `seg.c`, `track.c`, `style.c`, `wave.c`, `smf.c`, `graph.c` |
 | `DMLOADER.DLL` | 71600000h | the loader with its file and memory streams | `loader.c`, `stream.c` |
 
 Every DLL links `w32/lib/com.c` (class factory, `DllGetClassObject`) and
@@ -203,6 +203,15 @@ from `styh`. The track returns the active style or its time signature.
 The two tracks provide parameters, without generating notes from
 patterns. Motifs, chord maps and style bands remain open.
 
+For a music-time wave track (`wavt`), DMIME resolves the wave references
+of the first variation through the same loader. A `DirectSoundWave`
+object holds 8- or 16-bit mono or stereo PCM. At the item's start the
+output tool plays a secondary DirectSound buffer with the combined
+track, part and item volume. The stop message holds the buffer until
+the item's end or a flush. One-shot playback from the start of a
+sample is covered. Streaming, clock-time segments, arbitrary offsets,
+loops, pitch changes and variation selection remain open.
+
 A MIDI file becomes up to four tracks (our choices where the
 documentation leaves it open):
 
@@ -252,6 +261,13 @@ the second chord with no next event. The style reference returned
 the loaded style itself, 3/4, six grids per beat and tempo 120.
 `DMTEST` checks these results through the segment.
 
+A second segment plays a single 8 kHz PCM wave on channel 2. The
+test checks the message at tick 192 plus its playback offset and
+duration 614 ticks. The Windows 98 SE SB16 probe recorded 420 ms
+at 1333 Hz for a 400 ms sample measured in 20 ms windows. QEMU recorded 400 ms on both
+AC'97 and WSS. The sound checks require at least 270 ms at this
+frequency, distinct from the other tones.
+
 `DMTEST` builds a `DMSG` with two bands and captures the patch
 messages before synthesis. It checks the virtual track, channel, bank,
 instrument and time across adjacent `Play` intervals, with the second
@@ -267,8 +283,8 @@ shows; a C4 of the DLS collection's sine instrument (1837 Hz), downloaded
 through the MIDI segment, on the synthesizer. It unloads the instrument,
 downloads it through the band track and plays the same test tone via
 the `DMSG` on another channel. The D5 plays again on the FM port.
-`scripts/test-qemu.sh` finds 587 Hz and 1837 Hz in the codec's recording
-with at least 900 ms of the two 1837 Hz tones together, and 587 Hz in
+`scripts/test-qemu.sh` checks 587 Hz, 1333 Hz and 1837 Hz in the
+codec's recording with at least 900 ms of the two 1837 Hz tones together, and 587 Hz in
 the AdLib's. DMTEST prints the synthesizer's CPU load.
 
 On the laptops: see "DirectMusic" in [../TESTING.md](../TESTING.md).

@@ -357,12 +357,8 @@ static void load_track(struct seg *s, const struct chunk *form, IStream *src)
     IPersistStream *ps;
     HRESULT hr = IDirectMusicTrack_QueryInterface(t, &IID_IPersistStream, (void **)&ps);
     if (SUCCEEDED(hr)) {
-        IDirectMusicLoader *l = NULL;
-        IDirectMusicGetLoader *gl;
-        if (src && IStream_QueryInterface(src, &IID_IDirectMusicGetLoader, (void **)&gl) == S_OK) {
-            IDirectMusicGetLoader_GetLoader(gl, &l);
-            IDirectMusicGetLoader_Release(gl);
-        }
+        IDirectMusicLoader *l;
+        stream_loader(src, &l);         /* tracks without references need no loader */
         IStream *st;
         hr = stream_new(l, NULL, data.data - hdr, data.size + hdr, &st);
         if (SUCCEEDED(hr)) {

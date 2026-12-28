@@ -119,6 +119,7 @@ void pm_free(struct perf *p, DMUS_PMSG *m);
 HRESULT pm_stamp(struct perf *p, DMUS_PMSG *m);
 HRESULT pm_send(struct perf *p, DMUS_PMSG *m);
 struct pm *note_take(struct perf *p);
+HRESULT wave_play(struct perf *p, DMUS_WAVE_PMSG *m);
 HRESULT out_process(struct perf *p, DMUS_PMSG *m);
 
 /* the ports and their channels */

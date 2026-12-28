@@ -444,6 +444,8 @@ HRESULT out_process(struct perf *p, DMUS_PMSG *m)
             out_short(p, m->dwPChannel, m->rtTime, n->bStatus & 0xF0, n->bByte1 & 0x7F, n->bByte2 & 0x7F);
         return DMUS_S_FREE;
     }
+    case DMUS_PMSGT_WAVE:
+        return wave_play(p, (DMUS_WAVE_PMSG *)m);
     case DMUS_PMSGT_PATCH: {
         DMUS_PATCH_PMSG *n = (DMUS_PATCH_PMSG *)m;
         out_short(p, m->dwPChannel, m->rtTime, 0xB0, 0, n->byMSB & 0x7F);
@@ -748,7 +750,8 @@ static void deliver(struct perf *p, REFERENCE_TIME n, REFERENCE_TIME lead)
             if (m->rtTime > lead)
                 break;
             int at = (m->dwFlags & DMUS_PMSGF_TOOL_ATTIME) ||
-                     (m->dwType == DMUS_PMSGT_NOTIFICATION && ours_tool(p, m->pTool));
+                     ((m->dwType == DMUS_PMSGT_NOTIFICATION || m->dwType == DMUS_PMSGT_WAVE) &&
+                      ours_tool(p, m->pTool));
             if (at && m->rtTime > n) {
                 pp = &h->next;
                 continue;
@@ -826,6 +829,8 @@ const struct com_class com_classes[] = {
     COM_CLASS(&CLSID_DirectMusicTempoTrack, tempotrack_create),
     COM_CLASS(&CLSID_DirectMusicTimeSigTrack, timesigtrack_create),
     COM_CLASS(&CLSID_DirectMusicSysExTrack, sysextrack_create),
+    COM_CLASS(&CLSID_DirectSoundWave, wave_create),
+    COM_CLASS(&CLSID_DirectMusicWaveTrack, wavetrack_create),
     COM_CLASS(&CLSID_DirectMusicStyle, style_create),
     COM_CLASS(&CLSID_DirectMusicStyleTrack, styletrack_create),
     COM_CLASS(&CLSID_DirectMusicChordTrack, chordtrack_create),
