@@ -69,6 +69,28 @@ static int saved(const char *text)
     return 0;
 }
 
+/* An inaccessible staging file is not a full disk. A locked backup
+ * must not cause the writer to delete the current hive either. */
+static void check_backup(HKEY key)
+{
+    static const BYTE next[] = "regtest-backup-retry";
+    const char *paths[] = { "SYSTEM.$$$", "SYSTEM.DA0", "SYSTEM.DAT" };
+    for (int i = 0; i < 3; i++) {
+        HANDLE h = CreateFileA(paths[i], GENERIC_READ | GENERIC_WRITE, 0, NULL,
+                               i ? OPEN_EXISTING : CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        CHECK(70, h != INVALID_HANDLE_VALUE, "lock hive staging, backup or current file", i);
+        LONG r = RegSetValueExA(key, "Timing", 0, REG_SZ, next, sizeof next);
+        CHECK(71, !r, "set pending hive value", r);
+        r = RegFlushKey(key);
+        CloseHandle(h);
+        CHECK(72, r == ERROR_REGISTRY_IO_FAILED, "locked hive file blocks replacement", r);
+        CHECK(73, GetFileAttributesA("SYSTEM.DA0") != INVALID_FILE_ATTRIBUTES &&
+              saved("regtest-after-snapshot") && !saved((const char *)next), "previous hive and backup kept", i);
+    }
+    LONG r = RegFlushKey(key);
+    CHECK(74, !r && saved((const char *)next), "successful retry after unlocking", r);
+}
+
 /* Pause a save between taking the image and acknowledging it. The
  * second write must still reach the disk on the next explicit flush. */
 static void check_snapshot(HKEY key)
@@ -307,6 +329,7 @@ int main(int argc, char **argv)
     CHECK(58, !r, "delete the large value", r);
 
     check_snapshot(k);
+    check_backup(k);
     check_writer();
 
     /* 59: a change reaches the disk by itself, a few seconds later */

@@ -46,16 +46,26 @@ static LONG kcall(u32 fn, u32 a0, u32 a1, u32 a2, u32 a3, u32 a4, u32 a5, u32 a6
 
 /* ------------------------------------------------------ saving hives */
 
-static BOOL write_file(const char *path, const void *buf, DWORD n)
+/* Only a full disk can justify making space by removing a backup. */
+static DWORD write_file(const char *path, const void *buf, DWORD n)
 {
     HANDLE h = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (h == INVALID_HANDLE_VALUE)
-        return FALSE;
+    if (h == INVALID_HANDLE_VALUE) {
+        DWORD err = GetLastError();
+        return err ? err : ERROR_WRITE_FAULT;
+    }
     DWORD put = 0;
-    BOOL ok = WriteFile(h, buf, n, &put, NULL) && put == n;
-    if (!CloseHandle(h))
-        ok = FALSE;
-    return ok;
+    BOOL ok = WriteFile(h, buf, n, &put, NULL);
+    DWORD err = ok ? ERROR_SUCCESS : GetLastError();
+    if (!ok && !err)
+        err = ERROR_WRITE_FAULT;
+    if (ok && put != n)
+        err = ERROR_DISK_FULL;
+    if (!CloseHandle(h) && !err)
+        err = ERROR_WRITE_FAULT;
+    if (err)
+        DeleteFileA(path);
+    return err;
 }
 
 static void plain(const char *path)  /* Windows 98 marks its hives read-only */
@@ -85,28 +95,59 @@ static LONG save_hive(const char *dir, u32 hive)
         return ERROR_OUTOFMEMORY;
     DWORD version = 0;
     r = K(W98RW_REG_HIVE_SNAPSHOT, hive, buf, &len, &version);
-    if (!r && !write_file(tmp, buf, len)) {
-        /* the disk may be too full for the new copy beside the backup:
-           the backup (.DA0) goes first, then once more */
-        DeleteFileA(tmp);
-        plain(old);
-        DeleteFileA(old);
-        if (!write_file(tmp, buf, len))
-            r = ERROR_REGISTRY_IO_FAILED;
-    }
-    HeapFree(GetProcessHeap(), 0, buf);
     if (r) {
-        DeleteFileA(tmp);
+        HeapFree(GetProcessHeap(), 0, buf);
         return r;
     }
-    plain(old);
-    DeleteFileA(old);
-    plain(dat);
-    if (!MoveFileA(dat, old))
-        DeleteFileA(dat);
-    if (!MoveFileA(tmp, dat))
+    DWORD attr = GetFileAttributesA(dat);
+    int have = attr != INVALID_FILE_ATTRIBUTES;
+    if ((!have && GetLastError() != ERROR_FILE_NOT_FOUND) || (have && (attr & FILE_ATTRIBUTE_DIRECTORY))) {
+        HeapFree(GetProcessHeap(), 0, buf);
         return ERROR_REGISTRY_IO_FAILED;
+    }
+    DWORD err = write_file(tmp, buf, len);
+    if (have && (err == ERROR_DISK_FULL || err == ERROR_HANDLE_DISK_FULL)) {
+        if (!(GetFileAttributesA(old) & FILE_ATTRIBUTE_DIRECTORY)) {
+            plain(old);
+            if (DeleteFileA(old))
+                err = write_file(tmp, buf, len);
+        }
+    }
+    HeapFree(GetProcessHeap(), 0, buf);
+    if (err)
+        return ERROR_REGISTRY_IO_FAILED;
+    /* Leave the previous backup available for rollback until both
+     * renames have succeeded. Never unlink the current hive. */
+    char spare[MAX_PATH];
+    int aside = 0;
+    if (have) {
+        DWORD backup = GetFileAttributesA(old);
+        if (backup != INVALID_FILE_ATTRIBUTES) {
+            if ((backup & FILE_ATTRIBUTE_DIRECTORY) || !GetTempFileNameA(dir, "REG", 0, spare) || !DeleteFileA(spare))
+                goto failed;
+            plain(old);
+            if (!MoveFileA(old, spare))
+                goto failed;
+            aside = 1;
+        }
+        plain(dat);
+        if (!MoveFileA(dat, old))
+            goto failed;
+    }
+    if (!MoveFileA(tmp, dat)) {
+        if (have)
+            MoveFileA(old, dat);
+        goto failed;
+    }
+    if (aside)
+        DeleteFileA(spare);
     return K(W98RW_REG_HIVE_COMMIT, hive, version);
+
+failed:
+    if (aside)
+        MoveFileA(spare, old);
+    DeleteFileA(tmp);
+    return ERROR_REGISTRY_IO_FAILED;
 }
 
 static LONG save_changed(void)
