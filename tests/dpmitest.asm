@@ -128,6 +128,7 @@ start:
 ; ---- protected mode, 16-bit code segment ----
 pm16:
         mov     [pm_ds], ds
+        mov     [pm_cs], cs
         mov     si, msg_pm
         call    print                   ; INT 21h/02h reflected to real mode
         cmp     byte [nested], 0
@@ -299,11 +300,35 @@ pm32:
         mov     edx, [old8]
         int     31h
         cmp     dword [ticks], 3
-        jae     .t10
-        mov     al, 9
+        jae     .use16
+.bad9:  mov     al, 9
         mov     esi, msg_f9
         jmp     fail32
 
+        ; A 32-bit client may have a USE16 timer hook. The default
+        ; handler at the end of the chain still consumes a 32-bit frame.
+.use16: mov     dword [ticks], 0
+        mov     ax, 0205h
+        mov     bl, 08h
+        mov     cx, [pm_cs]
+        mov     edx, timer16
+        int     31h
+        jc      .bad9
+        sti
+        mov     ecx, 10000000h
+.wait16:
+        cmp     dword [ticks], 0
+        jne     .got16
+        loop    .wait16
+.got16: mov     ax, 0205h
+        mov     bl, 08h
+        mov     cx, [old8+4]
+        mov     edx, [old8]
+        int     31h
+        cmp     dword [ticks], 0
+        je      .bad9
+        mov     esi, msg_irq16
+        call    print32
 .t10:   mov     esi, msg_irq
         call    print32
         mov     ax, 0100h               ; 10: DOS memory through a selector
@@ -1363,6 +1388,15 @@ int0:   push    ds
         add     dword [esp], 2
         iretd
 
+        bits    16
+timer16:
+        push    ds
+        mov     ds, [cs:pm_ds]
+        inc     dword [ticks]
+        pop     ds
+        jmp     dword far [cs:old8]
+        bits    32
+
 timer32:
         push    ds
         mov     ds, [cs:pm_ds]
@@ -1466,6 +1500,7 @@ msg_pm     db 'Protected mode: entered, INT 21h reflection works', 13, 10, 0
 msg_dollar db 'Real-mode call through INT 31h/0300h works', 13, 10, '$'
 msg_32     db '32-bit code segment running', 13, 10, 0
 msg_mem    db '1 MiB of extended memory allocated and verified', 13, 10, 0
+msg_irq16  db 'DPMITEST: USE16 timer in a 32-bit client', 13, 10, 0
 msg_irq    db 'Timer IRQs reach the protected-mode handler', 13, 10, 0
 msg_f1     db 'FAIL 1: no DPMI host with 32-bit support', 13, 10, 0
 msg_f2     db 'FAIL 2: mode switch failed', 13, 10, 0
@@ -1565,6 +1600,7 @@ rmseg      dw 0
 my_vm      dw 0
 hdr        times 16 db 0
 pm_ds      dw 0
+pm_cs      dw 0
            align 4
 old31      dd 0, 0
 esp31      dd 0

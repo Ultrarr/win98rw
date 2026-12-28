@@ -229,6 +229,12 @@ program in a DOS window nothing is allocated.
   a Sound Blaster lost the keyboard after a few shots. A client that keeps
   interrupts off for 250 ms in protected mode by another way has them
   turned back on (logged).
+- In VM 1 a 32-bit DOS client can install a timer handler in a 16-bit
+  code segment. The interrupt frame is still 32-bit. DOS/4GW uses
+  `IRETD` there. The six-byte Win16 driver frame is for the Windows
+  client (identified by KERNEL32's registered exception dispatcher).
+  DPMITEST check 9 chains a USE16 handler to the host, and DIOCTEST
+  checks the Win16 return on a virtual IRQ.
 - Interrupts: an IRQ while the client runs goes to its protected-mode
   handler (or reflects to real mode); one that comes while it is in real
   mode (a DOS call, a 0300h call) and is hooked in protected mode goes up
