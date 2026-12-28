@@ -284,7 +284,7 @@ static HRESULT WINAPI t_play(IDirectMusicTrack8 *t, void *data, MUSIC_TIME a, MU
 
 /* ------------------------------------------------------------ parameters */
 
-int dl_param(REFGUID g)
+static int dl_param(REFGUID g)
 {
     return same_guid(g, &GUID_Download) || same_guid(g, &GUID_Unload) || same_guid(g, &GUID_DownloadToAudioPath) ||
            same_guid(g, &GUID_UnloadFromAudioPath) || same_guid(g, &GUID_ConnectToDLSCollection) ||

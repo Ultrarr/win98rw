@@ -199,8 +199,7 @@ static HRESULT WINAPI s_getparam(IDirectMusicSegment8 *t, REFGUID g, DWORD group
 static HRESULT WINAPI s_setparam(IDirectMusicSegment8 *t, REFGUID g, DWORD groups, DWORD i, MUSIC_TIME mt, void *v)
 {
     struct seg *s = sg(t);
-    int any = 0;
-    HRESULT result = S_OK;
+    HRESULT result = DMUS_E_TRACK_NOT_FOUND;
     if (!g)
         return E_POINTER;
     for (u32 k = 0; k < s->ntr; k++) {
@@ -212,15 +211,11 @@ static HRESULT WINAPI s_setparam(IDirectMusicSegment8 *t, REFGUID g, DWORD group
             i--;
             continue;
         }
-        HRESULT hr = IDirectMusicTrack_SetParam(s->tr[k].t, g, mt, v);
-        if (FAILED(hr) && SUCCEEDED(result))
-            result = hr;
-        any = 1;
+        /* ALLTRACKS keeps going after a failure. The last matching
+         * track supplies the exact result, including S_FALSE. */
+        result = IDirectMusicTrack_SetParam(s->tr[k].t, g, mt, v);
     }
-    /* a segment with no band takes the downloads as done */
-    if (!any && dl_param(g))
-        return S_OK;
-    return any ? result : DMUS_E_TRACK_NOT_FOUND;
+    return result;
 }
 
 static struct seg *seg_new(void);
@@ -299,13 +294,19 @@ static HRESULT WINAPI s_compose(IDirectMusicSegment8 *t, MUSIC_TIME mt, IDirectM
 {
     return E_NOTIMPL;
 }
+/* Only the convenience methods translate TRACK_NOT_FOUND to success. */
+static HRESULT set_path(IDirectMusicSegment8 *t, REFGUID g, IUnknown *path)
+{
+    HRESULT hr = s_setparam(t, g, 0xFFFFFFFF, DMUS_SEG_ALLTRACKS, 0, path);
+    return hr == DMUS_E_TRACK_NOT_FOUND ? S_OK : hr;
+}
 static HRESULT WINAPI s_download(IDirectMusicSegment8 *t, IUnknown *path)
 {
-    return s_setparam(t, &GUID_DownloadToAudioPath, 0xFFFFFFFF, DMUS_SEG_ALLTRACKS, 0, path);
+    return set_path(t, &GUID_DownloadToAudioPath, path);
 }
 static HRESULT WINAPI s_unload(IDirectMusicSegment8 *t, IUnknown *path)
 {
-    return s_setparam(t, &GUID_UnloadFromAudioPath, 0xFFFFFFFF, DMUS_SEG_ALLTRACKS, 0, path);
+    return set_path(t, &GUID_UnloadFromAudioPath, path);
 }
 
 static const IDirectMusicSegment8Vtbl seg_vt = {

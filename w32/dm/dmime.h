@@ -52,7 +52,6 @@ HRESULT style_create(REFIID r, void **out);
 HRESULT styletrack_create(REFIID r, void **out);
 HRESULT chordtrack_create(REFIID r, void **out);
 HRESULT bandtrack_create(REFIID r, void **out);
-int dl_param(REFGUID g);                 /* a parameter about downloading instruments? */
 
 struct sevt {                           /* a sequence track event */
     MUSIC_TIME mt, dur;
