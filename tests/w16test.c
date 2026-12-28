@@ -697,11 +697,15 @@ static const char sx_inf[] =
     "[Names]\r\nNEW.DAT,OLD.DAT\r\n\r\n"
     "[MaskDest]\r\nRenFiles=WildDest\r\n[WildDest]\r\nNE?.DAT,OLD.DAT\r\n"
     "[MaskSrc]\r\nRenFiles=WildSrc\r\n[WildSrc]\r\nNEW.DAT,O*.DAT\r\n"
+    "[MaskDel]\r\nDelFiles=WildDel\r\n[WildDel]\r\nNE?.DAT\r\n"
+    "[MaskCopy]\r\nCopyFiles=WildCopy\r\n[WildCopy]\r\nNE?.DAT,W16SX.INF,,4\r\n"
+    "[MaskInput]\r\nCopyFiles=WildIn\r\n[WildIn]\r\nNEW.DAT,W16S?.INF,,4\r\n"
     "[LongRen]\r\nRenFiles=TooLongR\r\n[TooLongR]\r\n%Long%,OLD.DAT\r\n"
     "[LongDel]\r\nDelFiles=TooLongD\r\n[TooLongD]\r\n%Long%\r\n"
     "[LongCopy]\r\nCopyFiles=TooLongC\r\n[TooLongC]\r\n%Long%,W16SX.INF,,4\r\n"
     "[DestinationDirs]\r\nFiles=40000,W16SX\r\nNames=40000,W16SX\r\n"
     "TooLongR=40000,W16SX\r\nTooLongD=40000,W16SX\r\nTooLongC=40000,W16SX\r\n"
+    "WildDel=40000,W16SX\r\nWildCopy=40000,W16SX\r\nWildIn=40000,W16SX\r\n"
     "WildDest=40000,W16SX\r\nWildSrc=40000,W16SX\r\n\r\n"
     "[Files]\r\nW16SX.OUT,W16SX.INF,,0\r\n\r\n"
     "[Reg]\r\nHKLM,Software\\win98rw\\W16TEST, \\\r\n  Name,,\"%Greeting% %40000%\"\r\n"
@@ -1656,20 +1660,21 @@ void __stdcall start(void)
         for (int queued = 0; queued < 2; queued++) {
             if (queued)
                 put_file(other, "second");
-            for (int src = 0; src < 2; src++) {
-                u32 mask = W16_MapLS2(src ? "MaskSrc" : "MaskDest", src ? 8 : 9);
+            const char *masks[] = { "MaskSrc", "MaskDest", "MaskDel", "MaskCopy", "MaskInput" };
+            for (u32 i = 0; i < sizeof masks / sizeof masks[0]; i++) {
+                u32 mask = W16_MapLS2(masks[i], len(masks[i]) + 1);
                 u16 bad[4] = { hinf, hiw(mask), (u16)mask, 1 };
                 if (queued && (u16)W16_CallProc(W16_GetProcAddress(sx, (const char *)200), v1, 4, 0))
-                    fail(161, "open queue for RenFiles mask", 0);
+                    fail(161, "open queue for file mask", 0);
                 r = (u16)W16_CallProc(gen, bad, 4, 0);
                 if (queued) {
                     if (r)
-                        fail(162, "queue RenFiles mask", r);
+                        fail(162, "queue file mask", r);
                     r = (u16)W16_CallProc(W16_GetProcAddress(sx, (const char *)201), c1, 3, 0);
                 }
                 if (r != 301 || !file_text(old, "replace") || !file_text(dest, "keep") ||
                     (queued && !file_text(other, "second")))
-                    fail(163, "RenFiles must not resolve a mask", r);
+                    fail(163, "file operation must not resolve a mask", r | i << 16);
             }
         }
         DeleteFileA(other);

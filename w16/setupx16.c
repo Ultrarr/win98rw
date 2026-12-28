@@ -635,8 +635,8 @@ static int do_copy(const struct qent *q)
     return OK;
 }
 
-/* put_file uses FindFirstFileA for an existing destination. A mask
- * would silently select the first matching file. */
+/* These queue entries name individual files. The underlying file
+ * operations can silently resolve a mask to the first match. */
 static int has_mask(const char *path)
 {
     for (; *path; path++)
@@ -649,8 +649,6 @@ static int has_mask(const char *path)
  * until both the rename and the volume flush have succeeded. */
 static int do_rename(const struct qent *q)
 {
-    if (has_mask(q->from) || has_mask(q->to))
-        return ERR_VCP_IOFAIL;
     DWORD src = GetFileAttributesA(q->from), dst = GetFileAttributesA(q->to);
     if (src == INVALID_FILE_ATTRIBUTES || (src & FILE_ATTRIBUTE_DIRECTORY))
         return ERR_VCP_IOFAIL;
@@ -677,6 +675,8 @@ static int do_rename(const struct qent *q)
 
 static int do_q(const struct qent *q)
 {
+    if (has_mask(q->from) || has_mask(q->to))
+        return ERR_VCP_IOFAIL;
     switch (q->op) {
     case Q_COPY:
         return do_copy(q);
