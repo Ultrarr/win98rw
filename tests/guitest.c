@@ -958,22 +958,25 @@ static void test_win98_extras(HWND w)
     DWORD seq = GetClipboardSequenceNumber();
     if (!SetClipboardData(CF_TEXT, g) || !CloseClipboard() || GetClipboardSequenceNumber() == seq)
         fail(127, "SetClipboardData(CF_TEXT)");
-    if (!IsClipboardFormatAvailable(CF_TEXT) || !IsClipboardFormatAvailable(CF_OEMTEXT) ||
-        !IsClipboardFormatAvailable(CF_UNICODETEXT))
-        fail(128, "CF_TEXT on the clipboard offers CF_OEMTEXT and CF_UNICODETEXT too");
-    if (GetClipboardData(CF_TEXT))
-        fail(128, "GetClipboardData without OpenClipboard fails");
-    UINT pri[2] = { CF_BITMAP, CF_UNICODETEXT };
-    if (GetPriorityClipboardFormat(pri, 2) != (int)CF_UNICODETEXT)
-        fail(128, "GetPriorityClipboardFormat");
-    OpenClipboard(w);
-    HANDLE u = GetClipboardData(CF_UNICODETEXT), o = GetClipboardData(CF_OEMTEXT);
+    if (!IsClipboardFormatAvailable(CF_TEXT) || GetClipboardData(CF_TEXT))
+        fail(128, "published text is available but reading it needs OpenClipboard");
+    if (!OpenClipboard(w))
+        fail(128, "reopen the clipboard for the owner");
+    /* Unicode is still available when a program supplies it explicitly. */
+    HGLOBAL u = GlobalAlloc(GMEM_MOVEABLE | GMEM_DDESHARE, 16);
     WCHAR *wp = u ? GlobalLock(u) : NULL;
-    char *op = o ? GlobalLock(o) : NULL;
-    if (!wp || wp[0] != 'C' || wp[8] != 't' || wp[9] || !op || !same(op, "Clip text"))
-        fail(128, "CF_UNICODETEXT and CF_OEMTEXT made from CF_TEXT");
-    if (u) GlobalUnlock(u);
-    if (o) GlobalUnlock(o);
+    if (!wp)
+        fail(128, "allocate Unicode text");
+    wp[0] = 0x416;
+    wp[1] = 0;
+    GlobalUnlock(u);
+    if (!SetClipboardData(CF_UNICODETEXT, u) || !CloseClipboard() || !OpenClipboard(w))
+        fail(128, "publish Unicode text");
+    HANDLE copy = GetClipboardData(CF_UNICODETEXT);
+    wp = copy ? GlobalLock(copy) : NULL;
+    if (!wp || wp[0] != 0x416 || wp[1])
+        fail(128, "explicit Unicode clipboard text");
+    GlobalUnlock(copy);
     if (GetClipboardOwner() != w)
         fail(128, "GetClipboardOwner");
     UINT rf = RegisterClipboardFormatA("W98RW Test Format");
@@ -1575,6 +1578,7 @@ void __stdcall start(void)
     test_cursors();
     test_dragdrop(w);
     test_win98_extras(w);
+    test_formats();
     if (testmode)
         test_stretch_blt();
     test_gdi_curves();

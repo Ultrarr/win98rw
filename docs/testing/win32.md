@@ -84,6 +84,81 @@ or `SET W98RW_VIDEO=800x600x16` before starting (the video card needs
 such a VBE mode; without the variable the mode of the control panel's
 Display page is used, 640x480x8 at first).
 
+### The clipboard
+
+Build `make build/FORMATS.EXE` for the comparison on Windows 98 SE.
+This is the same code as the checks in
+[`GUITEST`](../../tests/guitest/formats.c). Run on a disposable desktop
+because it empties the clipboard. The standalone program prints each
+difference and then `FORMATS: done` to port E9h. The comparison used
+QEMU, Pentium III, 64 MiB and Cirrus VGA, with the Pentium MMX build
+of the win98rw DLLs.
+
+With ANSI text alone, the open clipboard holds one format. Closing it
+adds the locale and OEM text. The OEM copy reads back as the same ASCII
+string. Unicode text must be supplied explicitly. GUITEST also checks
+that a supplied Unicode string survives closing and reopening the clipboard.
+
+### Icons and pictures
+
+The other comparisons in `FORMATS` cover these calls.
+
+- `CopyImage` with `LR_COPYRETURNORG` returns the same 32×32 cursor at
+  its own size. At 16×16 the new handle describes an icon.
+- At half size, a monochrome DIB keeps a black pixel if any pixel in
+  the 2×2 block was black. An RGB555 DIB becomes a 24-bit DIB and
+  takes the lower right pixel of each block. For a 4×4 bottom-up
+  bitmap with green values numbered 1 to 16 in memory, the top row
+  reads 10 and 12, the bottom row 2 and 4, in units of eight.
+- A screen DC still reports `OBJ_DC` after `ReleaseDC`. GDI32 caches it
+  with its drawing state reset.
+- `CreateDIBSection` takes 16-bit RGB565 masks and refuses the same
+  masks with red and blue exchanged.
+- An [enhanced metafile DC](../cleanroom/metafile-dc.md) reports a display.
+  The description survives conversion to a WMF and back.
+
+### Wine comparisons by function
+
+On 28 December 2026, a local diagnostic build of the Wine 11.0 tests
+logged the failure counter before and after each top-level function.
+The five test sources used the project's compatibility headers and a
+GUI launcher with output on port E9h. After a stop on SE, reboot and
+omit the function that stopped to reach later ones. The comparison
+uses one result per function, including functions that skip all checks.
+It uses neither the child exit code nor a count from a partial function.
+QEMU ran a Pentium III with 64 MiB, Cirrus VGA on SE and standard VGA
+on win98rw. The different displays and the launcher can affect results.
+These are local diagnostics, separate from the [full Wine runs](../directx/winetest.md#the-system-dlls).
+
+| Group | Functions compared | Failures on win98rw | Failures on SE |
+| --- | ---: | ---: | ---: |
+| dc | 14 | 46 | 67 |
+| clipboard | 5 | 145 | 152 |
+| cursoricon | 14 | 880 | 884 |
+| metafile | 20 | 347 | 439 |
+
+SE stopped in `test_boundsrect`, `test_data_handles` and
+`test_child_process`, respectively. The `cursoricon` count can vary
+with the pointer. Both systems passed all 68 checks in
+`test_Image_StretchMode`. There were ten failures on win98rw before
+the change to half-size bitmaps. Cursor visibility across threads
+still differs in `test_ShowCursor`.
+
+The metafile comparison covers the first 20 functions that completed
+through `test_emf_extpen`. SE stopped in `test_emf_BitBlt`,
+`test_emf_ExtTextOut_on_path`, `test_emf_blit` and
+`test_emf_StretchDIBits`. The win98rw run reached the end of all 50
+functions (1323 failures). The numbers include comparisons with
+NT metafile records. In particular, `test_ExtTextOut` runs more checks
+here than on SE.
+
+The single `dib` function has no comparable total. It writes through
+the result of creating a 32-bit DIB with ten bits per colour without
+checking for failure. A separate probe with masks 3FF00000h, 000FFC00h
+and 000003FFh returned a null bitmap on both systems.
+
+### Drawing checks
+
 GUITEST /T checks 153–157 compare the initial 8 bpp system palette
 and [16-bit GDI pixels](../cleanroom/ati-base.md#gdi-pixel-colours) with
 Windows 98 SE. Check the result of SetPixel, GetPixel and
@@ -489,6 +564,11 @@ documentation:
   cross, the up arrow and 32649 to 32651, copies the picture and leaves
   the caller its cursor (the documentation says it is destroyed).
   `SPI_SETCURSORS` brings the old ones back.
+  `LoadCursorA` finds no system resource for 0, 1, 32632 through
+  32641 or 32647. Even though `SetSystemCursor` accepts 32641, it
+  does not install a cursor there. APIPROBE records a zero hotspot
+  when `GetIconInfo` fails because SE leaves varying values in its
+  output on failure. The success flag is checked separately.
 - **`BlockInput`** holds back `keybd_event` and `mouse_event` too, those of
   the caller also. Only the thread that blocked may let go.
 - **`GetMouseMovePoints`** always knows 64 places, empty ones at 0, 0. For
@@ -2123,7 +2203,7 @@ Found on the way in every popup menu: the window that had the mouse captured doe
 `WM_CAPTURECHANGED` at the end, `WM_MENUSELECT` has `MF_MOUSESELECT` for the mouse, and the Enter that
 chooses an item no longer reaches the owner as a character (it would have been a new line here).
 
-Not copied: a clipboard with Unicode text alone enables Paste here, not on SE. SE opens the menu for
+A clipboard with Unicode text alone leaves Paste disabled. SE opens the menu for
 the real menu key only. Here a `WM_KEYUP` with `VK_APPS` that a program sends does it too.
 
 ### Buttons and the focus

@@ -160,6 +160,12 @@ list, so `EqualRgn` compares rectangles. There is no limit on their number.
 - **Solid colours on a 1-bit surface** whose palette is black and white
   are dithered: n = (r + 2g + b + 4)/16 of the 64 pixels of a tile are
   white, whole numbers.
+- On a monochrome device-dependent bitmap, `GetNearestColor` and
+  `SetPixel` for an RGB colour return black or white with the blue
+  component in the high byte. If blue is 255 they return the original
+  colour instead. `GetPixel` still reads the bit as black or white.
+  The transition for greys is from 126 to 127. The `solid-on-mono-2`
+  case in PATHPRB and the separate FORMATS probe check this on SE.
 
 ## A stretched monochrome bitmap
 

@@ -888,6 +888,19 @@ void test_paints(void)
     done = CreateEventA(NULL, TRUE, FALSE, NULL);
     HANDLE th = CreateThread(NULL, 0, painter, NULL, 0, &id);
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+#ifndef ALONE
+    /* GetDC keeps up to five returned DCs (obj.c). Fill the cache before
+     * measuring free handles so the first window cannot grow it. */
+    HDC cached[5];
+    for (int i = 0; i < 5; i++) {
+        cached[i] = GetDC(NULL);
+        if (!cached[i])
+            fail(248, "borrow a screen DC before the handle check");
+    }
+    for (int i = 0; i < 5; i++)
+        if (!ReleaseDC(NULL, cached[i]) || GetObjectType(cached[i]) != OBJ_DC)
+            fail(248, "return a screen DC to the cache");
+#endif
     HPEN first = CreatePen(PS_SOLID, 1, 1);
     DeleteObject(first);
     test_deleted(screen);

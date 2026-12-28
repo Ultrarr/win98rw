@@ -158,14 +158,15 @@ EXPORT_TURN int WINAPI FillRect(HDC dc, const RECT *r, HBRUSH b)
 FRAME_CODE EXPORT_TURN int WINAPI FrameRect(HDC dc, const RECT *r, HBRUSH b)
 {
     USER_TURN;
-    if (rc_empty(r) || GetObjectType(b) != OBJ_BRUSH)
+    /* one 0 wide has its sides, as on Windows 98 SE */
+    if (r->right < r->left || r->bottom <= r->top || GetObjectType(b) != OBJ_BRUSH)
         return 0;
     RECT e[4];
     rc_set(&e[0], r->left, r->top, r->right, r->top + 1);
     rc_set(&e[1], r->left, r->bottom - 1, r->right, r->bottom);
-    rc_set(&e[2], r->left, r->top, r->left + 1, r->bottom);
-    rc_set(&e[3], r->right - 1, r->top, r->right, r->bottom);
-    for (int i = 0; i < 4; i++)
+    rc_set(&e[2], r->left, r->top + 1, r->left + 1, r->bottom - 1);     /* without the corners */
+    rc_set(&e[3], r->right - 1, r->top + 1, r->right, r->bottom - 1);
+    for (int i = 0; i < (rc_h(r) > 2 ? 4 : 2); i++)
         FillRect(dc, &e[i], b);
     return 1;
 }
@@ -424,15 +425,14 @@ EXPORT_TURN BOOL WINAPI DrawStateA(HDC dc, HBRUSH br, DRAWSTATEPROC fn, LPARAM l
 {
     USER_TURN;
     UINT kind = flags & 0x000F, st = flags & 0x7FF0;
-    if (!cx || !cy) {
+    if (kind == DST_ICON)
+        icon_size((HICON)lp, &cx, &cy);
+    else if (!cx || !cy) {
         if (kind == DST_TEXT || kind == DST_PREFIXTEXT) {
             SIZE s;
             GetTextExtentPoint32A(dc, (LPCSTR)lp, wp ? (int)wp : (int)strlen((LPCSTR)lp), &s);
             if (!cx) cx = s.cx;
             if (!cy) cy = s.cy;
-        } else if (kind == DST_ICON) {
-            if (!cx) cx = 32;
-            if (!cy) cy = 32;
         } else if (kind == DST_BITMAP) {
             BITMAP b;
             if (GetObjectA((HBITMAP)lp, sizeof b, &b)) {

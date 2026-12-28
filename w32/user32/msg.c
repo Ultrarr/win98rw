@@ -984,20 +984,32 @@ EXPORT BOOL WINAPI GetInputState(void)
 
 /* -------------------------------------------- window messages by name */
 
-#define MAX_REGMSG 64
-static char regmsg[MAX_REGMSG][48];
+#define MAX_REGMSG 1024
+#define FIRST_REGMSG 0xC001u
+static char *regmsg[MAX_REGMSG];
 
 EXPORT UINT WINAPI RegisterWindowMessageA(LPCSTR name)
 {
     if (!name || !*name)
         return 0;
+    if (*name == '#') {                 /* a number, as with atoms */
+        UINT n = 0;
+        const char *p = name + 1;
+        while (*p >= '0' && *p <= '9' && n < 0xC000)
+            n = n * 10 + (UINT)(*p++ - '0');
+        if (p > name + 1 && !*p && n && n < 0xC000)
+            return n;
+    }
     for (int i = 0; i < MAX_REGMSG; i++) {
-        if (!regmsg[i][0]) {
-            strncpy_(regmsg[i], name, sizeof regmsg[i]);
-            return 0xC000 + (UINT)i;
+        if (!regmsg[i]) {
+            const unsigned n = strlen(name) + 1;
+            if (!(regmsg[i] = mem_alloc(n)))
+                return 0;
+            memcpy(regmsg[i], name, n);
+            return FIRST_REGMSG + (UINT)i;
         }
         if (!stricmp_(regmsg[i], name))
-            return 0xC000 + (UINT)i;
+            return FIRST_REGMSG + (UINT)i;
     }
     return 0;
 }
@@ -1006,8 +1018,7 @@ EXPORT UINT WINAPI RegisterClipboardFormatA(LPCSTR name) { return RegisterWindow
 /* the name of a registered message or clipboard format, NULL if none */
 const char *regmsg_name(UINT m)
 {
-    u32 i = m - 0xC000;
-    return m >= 0xC000 && i < MAX_REGMSG && regmsg[i][0] ? regmsg[i] : NULL;
+    return m >= FIRST_REGMSG && m - FIRST_REGMSG < MAX_REGMSG ? regmsg[m - FIRST_REGMSG] : NULL;
 }
 
 /* ------------------------------------------------------------- shell hook */

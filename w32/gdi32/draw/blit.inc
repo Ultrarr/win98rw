@@ -119,6 +119,18 @@ static void pack_row(u8 *p, int bpp, int x, int n, const u32 *v)
     }
 }
 
+/* v, a pixel of src with more than 8 bits, on a 1-bit surface (mono_light).
+ * One of 16 bits counts with the upper five of each colour, the lower three
+ * set. */
+static u32 mono_px_of(const struct surf *dst, const struct surf *src, u32 v)
+{
+    if (src->bpp == 16) {
+        u32 r = src->gmask == 0x7E0 ? v >> 11 & 31 : v >> 10 & 31, g = src->gmask == 0x7E0 ? v >> 6 & 31 : v >> 5 & 31, b = v & 31;
+        return mono_light(dst, RGB(r << 3 | 7, g << 3 | 7, b << 3 | 7));
+    }
+    return mono_light(dst, RGB(v >> 16 & 255, v >> 8 & 255, v & 255));
+}
+
 /* n pixel values of src, more than 8 bits each, become dst's: the colours
  * of a bitmap on dst (bmp_color). blt: BitBlt's rule from 16 bits to 24. */
 void conv_pixels(struct surf *dst, struct surf *src, int blt, u32 *v, int n)
@@ -131,7 +143,8 @@ void conv_pixels(struct surf *dst, struct surf *src, int blt, u32 *v, int n)
         for (int i = 0; i < n; i++) {
             if (v[i] != last) {
                 last = v[i];
-                to = blt && src->bpp == 16 && dst->bpp >= 24 ? blt_rgb16(src, last) : bmp_color(dst, px_rgb(src, last), 0);
+                to = blt && src->bpp == 16 && dst->bpp >= 24 ? blt_rgb16(src, last) :
+                     dst->bpp == 1 ? mono_px_of(dst, src, last) : bmp_color(dst, px_rgb(src, last), 0);
             }
             v[i] = to;
         }
@@ -611,6 +624,7 @@ struct blit_conv {
     COLORREF bk;                /* the source's background: white in a 1-bit surface */
     int index;                  /* rows are copied by index_rows */
     int wide;                   /* 8 bits to 16 and more: other operations by map_rows_op, too */
+    int keyed;                  /* onto a monochrome bitmap: bk is white, all else black */
 };
 /* n pixel values of c's source, more than 8 bits each, converted */
 static void conv_values(const struct blit_conv *c, u32 *v, int n)
@@ -908,10 +922,14 @@ static int same_table(const struct surf *a, const struct surf *b)
 
 /* How src's pixels become those of dd's surface. map: room for the table of
  * one with up to 8 bits, which may lie elsewhere until others run; raw: they
- * are the same. After own_forget. */
-static struct blit_conv conv_of(struct dc *dd, struct surf *src, struct dc *sdc, u32 *map, int raw)
+ * are the same; stretch: to another size. After own_forget. */
+static struct blit_conv conv_of(struct dc *dd, struct surf *src, struct dc *sdc, u32 *map, int raw, int stretch)
 {
     struct surf *ds = dd->s;
+    /* Onto a monochrome bitmap only what has the background colour of the
+     * source's DC is white. A DIB, a DIB section that is stretched and any
+     * picture on a DIB section of 1 bit go by how light they are (mono_light). */
+    int keyed = ds->bpp == 1 && !ds->plain && sdc && !(stretch && src->is_dib);
     /* a DC with a palette of its own: the source's colours as that
      * palette realized shows them */
     int two = src->bpp == 1 && !src->plain;     /* the DC's two colours */
@@ -922,9 +940,9 @@ static struct blit_conv conv_of(struct dc *dd, struct surf *src, struct dc *sdc,
     if (src->bpp <= 8 && !raw) {
         int n = 1 << src->bpp;
         /* the background as the source's own palette has it */
-        COLORREF bk = ds->bpp == 1 && src->pal_is_screen ? px_rgb(src, bmp_color(src, back, 1)) : back;
+        COLORREF bk = keyed && src->pal_is_screen ? px_rgb(src, bmp_color(src, back, 1)) : back;
         for (int i = 0; i < n; i++) {
-            if (ds->bpp == 1 && src->bpp > 1)   /* only the background is white */
+            if (keyed && src->bpp > 1)
                 map[i] = px_rgb(src, (u32)i) == bk;
             else if (two && ds->bpp != 1)
                 map[i] = dc_color(dd, i ? dd->bk : dd->text);
@@ -937,7 +955,7 @@ static struct blit_conv conv_of(struct dc *dd, struct surf *src, struct dc *sdc,
             }
         }
     }
-    return (struct blit_conv){ dd, src, src->bpp <= 8 && !raw ? table : NULL, NULL, raw, own, ~0u, back, 0, 0 };
+    return (struct blit_conv){ dd, src, src->bpp <= 8 && !raw ? table : NULL, NULL, raw, own, ~0u, back, 0, 0, keyed };
 }
 
 static u32 blit_value(const struct blit_conv *c, u32 v)
@@ -945,7 +963,7 @@ static u32 blit_value(const struct blit_conv *c, u32 v)
     struct surf *src = c->src, *ds = c->dd->s;
     if (c->raw) return v & c->raw_mask;
     if (c->map) return c->map[v];
-    if (ds->bpp == 1) return px_rgb(src, v) == c->bk ? 1 : 0;
+    if (ds->bpp == 1) return c->keyed ? px_rgb(src, v) == c->bk : mono_px_of(ds, src, v);
     if (src->bpp == 16 && ds->bpp >= 24) return blt_rgb16(src, v);
     if (c->own) return pal_screen_index(c->dd, px_rgb(src, v));
     return bmp_color(ds, px_rgb(src, v), 0);
@@ -1846,11 +1864,15 @@ static int band_stop(struct part *p, int dy, int bottom, int end)
 
 static inline __attribute__((always_inline)) void blit_over(struct dc *d, int x, int y, int w, int h)
 {
-    if (!*gdi_pictures)
+    if (!gdi_told(d))
         return;
     RECT r;
-    rc_set(&r, imin(x, x + w), imin(y, y + h), imax(x, x + w) + 1, imax(y, y + h) + 1);
-    gdi_over(d, &r);
+    rc_set(&r, imin(x, x + w), imin(y, y + h), imax(x, x + w), imax(y, y + h));
+    if (d->bounds & BOUNDS_ON)
+        bounds_add(d, &r);
+    r.right++;
+    r.bottom++;
+    gdi_over_picture(d, &r);
 }
 
 /* from's rectangles in bands (region.c). A DC's list is that of each visible
@@ -2315,7 +2337,7 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
     own_forget();
     /* the source pixel -> destination pixel table for palette sources */
     u32 map[256];
-    struct blit_conv conv = conv_of(dd, src, sdc, map, raw);
+    struct blit_conv conv = conv_of(dd, src, sdc, map, raw, sw != dw || sh != dh);
     conv.index = conv.map && indexed(ds, src);
     conv.wide = conv.index && src->bpp == 8 && ds->bpp >= 16;
     struct brush_fill f;
@@ -2603,7 +2625,7 @@ static BOOL blit16(struct dc *d, int dx, int dy, int dw, int dh, struct surf *sr
     u32 table[256];
     if (!pair16(from_src, d->s)) {
         own_forget();
-        conv = conv_of(d, from_src, sdc, table, same_table(from_src, d->s) || (src->bpp > 8 && src->bpp == d->s->bpp));
+        conv = conv_of(d, from_src, sdc, table, same_table(from_src, d->s) || (src->bpp > 8 && src->bpp == d->s->bpp), 1);
         if (t.on && conv.map && conv.map != table)
             conv.map = memcpy(table, conv.map, 4u << from_src->bpp);    /* others run in between */
         c = &conv;
@@ -2934,7 +2956,7 @@ BOOL stretch_blit(struct dc *d, int dx, int dy, int dw, int dh, struct surf *src
 }
 
 /* wait: the program's own code called, so others may run in between */
-static BOOL stretch_dcs(HDC hd, int x, int y, int w, int h, HDC hs, int sx, int sy, int sw, int sh, DWORD rop, int wait)
+static BOOL stretch_dcs(HDC hd, int x, int y, int w, int h, HDC hs, int sx, int sy, int sw, int sh, DWORD rop, int how, int wait)
 {
     struct part part = { 0 };
 again:;
@@ -2942,12 +2964,14 @@ again:;
     if (!d)
         return FALSE;
     struct dc *s = dc_get(hs);
-    if (!s && uses_src(rop >> 16 & 0xFF))
+    if (!s ? uses_src(rop >> 16 & 0xFF) : MF_IS_WMF(s))
         return FALSE;
     if (d->mf) {
-        mf_blt(d, x, y, w, h, s ? hs : NULL, sx, sy, sw, sh, rop, sw != w || sh != h);
+        if (!s && how == MF_STRETCHBLT)
+            return FALSE;
         wait = 0;
     }
+    MF(d, mf_blt(d, x, y, w, h, hs, sx, sy, sw, sh, rop, how));
     int X = lx(d, x), Y = ly(d, y), SX = s ? lx(s, sx) : 0, SY = s ? ly(s, sy) : 0;
     int dw = lx(d, x + w) - X, dh = ly(d, y + h) - Y;
     int iw = s ? lx(s, sx + sw) - SX : sw, ih = s ? ly(s, sy + sh) - SY : sh;
@@ -2960,7 +2984,7 @@ again:;
 EXPORT_TURN BOOL WINAPI StretchBlt(HDC hd, int x, int y, int w, int h, HDC hs, int sx, int sy, int sw, int sh, DWORD rop)
 {
     GDI_TURN;
-    return stretch_dcs(hd, x, y, w, h, hs, sx, sy, sw, sh, rop, turn_);
+    return stretch_dcs(hd, x, y, w, h, hs, sx, sy, sw, sh, rop, MF_STRETCHBLT, turn_);
 }
 
 /* win98rw, for USER32's DrawIconEx: an icon at its own size, the mask
@@ -3148,13 +3172,18 @@ EXPORT_TURN BOOL WINAPI BitBlt(HDC hd, int x, int y, int w, int h, HDC hs, int s
 {
     GDI_TURN;
     if (blit_quick(hd, x, y, w, h, hs, sx, sy, rop))
-        return h;
-    BOOL r = stretch_dcs(hd, x, y, w, h, hs, sx, sy, w, h, rop, turn_);
-    return r && h ? (h < 0 ? -h : h) : r;
+        return hs ? h : TRUE;
+    BOOL r = stretch_dcs(hd, x, y, w, h, hs, sx, sy, w, h, rop, MF_BITBLT, turn_);
+    return r && h && hs ? (h < 0 ? -h : h) : r;
 }
 
 EXPORT_TURN BOOL WINAPI MaskBlt(HDC hd, int x, int y, int w, int h, HDC hs, int sx, int sy, HBITMAP m, int mx, int my, DWORD rop)
 {
     GDI_TURN;
+    struct dc *d = dc_get(hd);
+    if (d && d->mf) {                   /* nor does Windows 98 record it */
+        SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+        return FALSE;
+    }
     return BitBlt(hd, x, y, w, h, hs, sx, sy, rop & 0xFFFFFF);
 }

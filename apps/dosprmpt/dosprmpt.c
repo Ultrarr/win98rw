@@ -507,8 +507,9 @@ static void clip_from_dos(HWND h)
                     memcpy(t, list + at + 6, len);
                     t[len] = 0;         /* text ends with its zero, whatever DOS gave */
                     GlobalUnlock(g);
-                    SetClipboardData(f, g);
+                    SetClipboardData(f, g);     /* which copies it */
                 }
+                GlobalFree(g);
             }
             at += 6 + len;
         }

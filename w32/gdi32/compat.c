@@ -76,7 +76,13 @@ EXPORT int WINAPI ExtEscape(HDC h, int code, int n, LPCSTR in, int no, LPSTR out
 {
     return escape(h, code, n, in, no, out, 1);
 }
-EXPORT int WINAPI Escape(HDC h, int code, int n, LPCSTR in, void *out) { return escape(h, code, n, in, 0, out, 0); }
+EXPORT int WINAPI Escape(HDC h, int code, int n, LPCSTR in, void *out)
+{
+    struct dc *d = dc_get(h);
+    if (d && MF_IS_WMF(d))
+        MF(d, mf_escape(d, code, n, in));
+    return escape(h, code, n, in, 0, out, 0);
+}
 
 /* ------------------------------------------------- RLE compressed DIBs
  * The encoding the SDK documents for BI_RLE8 and BI_RLE4: pairs of a
@@ -150,6 +156,8 @@ void rle_free(struct rle_dib *r)
 EXPORT int WINAPI SetArcDirection(HDC h, int dir)
 {
     struct dc *d = dc_get(h);
+    if (d && MF_IS_WMF(d))
+        return 0;
     if (!d || (dir != AD_COUNTERCLOCKWISE && dir != AD_CLOCKWISE)) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return 0;
@@ -162,7 +170,7 @@ EXPORT int WINAPI SetArcDirection(HDC h, int dir)
 EXPORT int WINAPI GetArcDirection(HDC h)
 {
     struct dc *d = dc_get(h);
-    return d ? (d->arcdir ? d->arcdir : AD_COUNTERCLOCKWISE) : 0;
+    return d && !MF_IS_WMF(d) ? (d->arcdir ? d->arcdir : AD_COUNTERCLOCKWISE) : 0;
 }
 EXPORT BOOL WINAPI SetColorAdjustment(HDC dc, const COLORADJUSTMENT *c) { return TRUE; }
 /* the extra space goes to the break characters (spaces) of the next
@@ -199,20 +207,4 @@ EXPORT BOOL WINAPI SetDeviceGammaRamp(HDC dc, LPVOID r)
     if (!d || d->s != &screen || !r || !disp_hosted())
         return FALSE;
     return W98RW_DispGamma(TRUE, r);
-}
-
-/* Bounds accumulation: never on here, so the bounds are always empty;
- * GetBoundsRect answers DCB_RESET (an empty rectangle), SetBoundsRect
- * the state before (reset, disabled). Half-Life's HL.EXE imports them. */
-EXPORT UINT WINAPI GetBoundsRect(HDC dc, LPRECT r, UINT flags)
-{
-    if (!dc || !r)
-        return 0;
-    r->left = r->top = r->right = r->bottom = 0;
-    return DCB_RESET;
-}
-
-EXPORT UINT WINAPI SetBoundsRect(HDC dc, const RECT *r, UINT flags)
-{
-    return dc ? DCB_RESET | DCB_DISABLE : 0;
 }

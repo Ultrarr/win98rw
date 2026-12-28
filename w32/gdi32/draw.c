@@ -167,6 +167,19 @@ static inline u32 near16_of(u32 rgb)
     return k;
 }
 
+/* Windows 98 SE on a surface of 1 bit: a colour goes by R + 2G + B, from 508
+ * on it is white, on a DIB section the lighter of its two colours. */
+static u32 mono_light(const struct surf *dst, COLORREF c)
+{
+#define LIGHT(R, G, B) ((R) + 2 * (G) + (B))
+    int white = LIGHT(GetRValue(c), GetGValue(c), GetBValue(c)) >= 508;
+    const RGBQUAD *p = dst->pal;
+    if (dst->plain && LIGHT(p[0].rgbRed, p[0].rgbGreen, p[0].rgbBlue) > LIGHT(p[1].rgbRed, p[1].rgbGreen, p[1].rgbBlue))
+        return (u32)!white;
+    return (u32)white;
+#undef LIGHT
+}
+
 /* At 16 bpp Windows 98 SE rounds a drawing colour down: half a step less,
  * not below 0, then the upper bits (CLRPROBE; 128 is 15 of 31, 255 is 31).
  * So do SetPixel, pens, text, hatches, the two colours of a monochrome
@@ -180,7 +193,28 @@ static u32 point_pixel(struct surf *s, COLORREF c)
         int b = GetBValue(c) - 4;
         c = RGB(r > 0 ? r : 0, g > 0 ? g : 0, b > 0 ? b : 0);
     }
+    if (s->bpp == 1 && !s->plain)
+        return mono_light(s, c);
     return px_color(s, c);
+}
+
+/* What the upper byte of a colour says to a surface that is not the 8-bit
+ * screen's, on Windows 98 SE: 01h, PALETTEINDEX: the colour of that entry of
+ * the DC's palette, entry 0 for one it does not have; 10h, DIBINDEX: the
+ * lower bits are the pixel (dc_color); anything else: an RGB colour. */
+#define DIB_PIXEL 0x10
+COLORREF dc_rgb(const struct dc *d, COLORREF c)
+{
+    if (c >> 24 == DIB_PIXEL)
+        return c;
+    if (c >> 24 == 1) {
+        const struct gobj *o = obj_get(d->pal ? d->pal : GetStockObject(DEFAULT_PALETTE), O_PAL);
+        if (o && o->u.pal->n) {
+            const PALETTEENTRY *e = &o->u.pal->e[(int)(c & 0xFFFF) < o->u.pal->n ? c & 0xFFFF : 0];
+            return RGB(e->peRed, e->peGreen, e->peBlue);
+        }
+    }
+    return c & 0xFFFFFF;
 }
 
 /* the 8-bit screen with its static colours (not SYSPAL_NOSTATIC) */
@@ -201,6 +235,11 @@ u32 dc_color(struct dc *d, COLORREF c)
             u32 v = c & 0x02000000 ? pal_table_index(d, c) : pal_screen_index(d, c);
             if (v != ~0u)
                 return v;
+        }
+        if (c >> 24 && !(d->s->bpp == 8 && d->s->pal_is_screen)) {
+            c = dc_rgb(d, c);
+            if (c >> 24)
+                return d->s->bpp < 24 ? c & ((1u << d->s->bpp) - 1) : c & 0xFFFFFF;
         }
         return point_pixel(d->s, c);
     }
@@ -751,7 +790,7 @@ void fill_rects(struct dc *d, const RECT *rc, int n, u32 v, int rop2)
     int hw = drv || (!drv_on && accel_on && s->is_screen && rop2 == R2_COPYPEN);
     if (rop2 == R2_NOP)
         return;
-    if (*gdi_pictures)
+    if (gdi_told(d))
         for (int i = 0; i < n; i++)
             gdi_over(d, &rc[i]);
     if (hw)
@@ -931,13 +970,19 @@ static const struct solid_brush *solid_brush(struct surf *s, COLORREF c)
     return b;
 }
 
+/* a brush's colour: PALETTEINDEX is looked up first, so that it is dithered too */
+static COLORREF brush_rgb(const struct dc *d, COLORREF c)
+{
+    return c >> 24 && !(d->s->bpp == 8 && d->s->pal_is_screen) ? dc_rgb(d, c) : c;
+}
+
 /* a brush that is one pixel value on d: 1 and *v */
 static int brush_plain(struct dc *d, HBRUSH hb, u32 *v)
 {
     struct gobj *o = obj_get(hb, O_BRUSH);
     if (!o || o->u.brush.style != BS_SOLID || o->u.brush.unfit)
         return 0;
-    const struct solid_brush *b = solid_brush(d->s, o->u.brush.color);
+    const struct solid_brush *b = solid_brush(d->s, brush_rgb(d, o->u.brush.color));
     if (!b || b->dither)
         return 0;
     *v = b->solid;
@@ -1042,7 +1087,8 @@ void prepare_brush(struct dc *d, HBRUSH hb, struct brush_fill *f)
     f->solid = 0;
     if (!b)
         return;
-    const struct solid_brush *known = b->style == BS_SOLID ? solid_brush(d->s, b->color) : NULL;
+    const COLORREF color = brush_rgb(d, b->color);
+    const struct solid_brush *known = b->style == BS_SOLID ? solid_brush(d->s, color) : NULL;
     if (known) {
         f->solid = known->solid;
         f->dither = known->dither;
@@ -1065,17 +1111,20 @@ void prepare_brush(struct dc *d, HBRUSH hb, struct brush_fill *f)
     }
     if (b->style == BS_PATTERN) {
         struct gobj *bmp = obj_get(b->pattern, O_BITMAP);
-        if (bmp)
+        if (bmp) {
             f->pattern = bmp->u.bmp;
+            if (f->pattern->w > 8 || f->pattern->h > 8) {   /* no brush of the driver's: the origin is the DC's now */
+                f->x = d->brush_x;
+                f->y = d->brush_y;
+            }
+        }
         f->bits = b->bits;
         f->look = look_number(d, o, f);
         if (bmp && b->dib && b->dib->use == DIB_PAL_COLORS && b->bits <= 8)
             pattern_palette(d, bmp->u.bmp, b->dib);
     } else if (b->style == BS_SOLID && d->s->bpp == 1) {
-        if (!(b->color & 0x03000000))
-            f->dither = brush_tile1(d->s, b->color, &f->solid, f->tile);
-    } else if (b->style == BS_SOLID && d->s->bpp == 16) {
-        f->dither = brush_tile16(d->s, b->color, &f->solid, f->tile) ? 4 : 0;
+        if (!(color >> 24))
+            f->dither = brush_tile1(d->s, color, &f->solid, f->tile);
     }
 }
 
@@ -1641,6 +1690,17 @@ static void fill_brush(struct dc *d, const RECT *rc, const struct brush_fill *f,
     }
 }
 
+/* SetPixel and GetNearestColor on a monochrome DDB return the blue
+ * byte of an RGB request in the high byte, except that blue 255 gives
+ * back the request itself. GetPixel reads the actual black or white. */
+static COLORREF point_answer(struct surf *s, COLORREF c, u32 v)
+{
+    COLORREF rgb = point_rgb(s, v);
+    if (s->bpp == 1 && !s->plain && !(c >> 24))
+        return GetBValue(c) == 255 ? c : rgb | (c & 0xFF0000) << 8;
+    return rgb;
+}
+
 EXPORT_TURN COLORREF WINAPI SetPixel(HDC h, int x, int y, COLORREF c)
 {
     GDI_TURN;
@@ -1649,16 +1709,16 @@ EXPORT_TURN COLORREF WINAPI SetPixel(HDC h, int x, int y, COLORREF c)
         return CLR_INVALID;
     MF3(d, MFO_SETPIXEL, x, y, c);
     begin(d);
-    u32 v = d->s->bpp == 8 && d->s->pal_is_screen ? dc_color(d, c) : point_pixel(d->s, c);
+    u32 v = dc_color(d, c);
     int X = lx(d, x), Y = ly(d, y);
-    if (*gdi_pictures) {
+    if (gdi_told(d)) {
         RECT at = { X, Y, X + 1, Y + 1 };
         gdi_over(d, &at);
     }
     if (!area_hit(&d->eff, X, Y))
         return CLR_INVALID;
     px_put(d->s, X, Y, v);
-    return point_rgb(d->s, v);
+    return point_answer(d->s, c, v);
 }
 EXPORT_TURN BOOL WINAPI SetPixelV(HDC h, int x, int y, COLORREF c) { GDI_TURN; return SetPixel(h, x, y, c) != CLR_INVALID; }
 
@@ -1670,6 +1730,8 @@ EXPORT_TURN COLORREF WINAPI GetPixel(HDC h, int x, int y)
     struct dc *d = dc_get(h);
     if (!d)
         return CLR_INVALID;
+    if (MF_IS_WMF(d))
+        return 0;
     int X = lx(d, x), Y = ly(d, y);
     if (!area_hit(&d->eff, X, Y))
         return CLR_INVALID;
@@ -1683,7 +1745,9 @@ EXPORT COLORREF WINAPI GetNearestColor(HDC h, COLORREF c)
     struct dc *d = dc_get(h);
     if (!d)
         return CLR_INVALID;
-    return point_rgb(d->s, static_screen(d->s) ? dc_color(d, c) : point_pixel(d->s, c));
+    if (MF_IS_WMF(d))
+        return 0;
+    return point_answer(d->s, c, dc_color(d, c));
 }
 
 /* Share the inline pixel and raster operation helpers above. */

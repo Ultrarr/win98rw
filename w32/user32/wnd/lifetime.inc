@@ -286,7 +286,7 @@ static void free_window(struct wnd *w)
     unlink_w(w);
     upd_window_gone(w);
     if (w->own.dc)
-        DeleteDC(w->own.dc);
+        gdi_hold_dc(w->own.dc, -1);
     if (w->own.rgn)
         DeleteObject(w->own.rgn);
     if (w->cls->own.h == w->h)
