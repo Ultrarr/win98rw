@@ -16,6 +16,8 @@ static void *grow_add(struct grow *g)
 {
     if (g->n == g->cap) {
         u32 c = g->cap ? g->cap * 2 : 64;
+        if (c <= g->cap || c > 0x7fffffffu / g->sz)
+            return NULL;
         void *p = mem_grow(g->p, c * g->sz);
         if (!p)
             return NULL;
@@ -47,11 +49,11 @@ static int ev_cmp(const struct sevt *a, const struct sevt *b)
     return ka - kb;
 }
 /* a stable merge sort: events at one time keep their file order */
-static void ev_sort(struct sevt *a, u32 n)
+static int ev_sort(struct sevt *a, u32 n)
 {
     struct sevt *t = mem_alloc(n * sizeof *t);
     if (!t)
-        return;
+        return 0;
     for (u32 w = 1; w < n; w *= 2)
         for (u32 lo = 0; lo < n - w; lo += 2 * w) {
             u32 mid = lo + w, hi = lo + 2 * w < n ? lo + 2 * w : n, i = lo, j = mid, k = 0;
@@ -64,6 +66,7 @@ static void ev_sort(struct sevt *a, u32 n)
             memcpy(a + lo, t, k * sizeof *t);
         }
     mem_free(t);
+    return 1;
 }
 
 HRESULT smf_parse(const u8 *mem, u32 size, struct smf *out)
@@ -72,6 +75,8 @@ HRESULT smf_parse(const u8 *mem, u32 size, struct smf *out)
     if (size < 14 || memcmp(mem, "MThd", 4) || be32(mem + 4) < 6)
         return DMUS_E_UNSUPPORTED_STREAM;
     u32 hlen = be32(mem + 4);
+    if (hlen > size - 8)
+        return DMUS_E_INVALIDFILE;
     u16 ntrk = be16(mem + 10), div = be16(mem + 12);
     u32 ppq = div;
     int smpte = 0;
@@ -88,7 +93,7 @@ HRESULT smf_parse(const u8 *mem, u32 size, struct smf *out)
     u32 pos = 8 + hlen;
     MUSIC_TIME len = 0;
     u8 bank[16][2] = { { 0 } };
-    for (u32 t = 0; t < ntrk && pos + 8 <= size; t++) {
+    for (u32 t = 0; t < ntrk && size - pos >= 8; t++) {
         u32 clen = be32(mem + pos + 4);
         const u8 *p = mem + pos + 8, *end = p + (clen < size - pos - 8 ? clen : size - pos - 8);
         int isTrk = !memcmp(mem + pos, "MTrk", 4);
@@ -125,20 +130,22 @@ HRESULT smf_parse(const u8 *mem, u32 size, struct smf *out)
                 if (type == 0x51 && n >= 3 && !smpte) {
                     u32 us = (u32)p[0] << 16 | (u32)p[1] << 8 | p[2];
                     DMUS_IO_TEMPO_ITEM *e = us ? grow_add(&tp) : NULL;
+                    if (us && !e)
+                        goto oom;
                     if (e) {
                         e->lTime = mt;
                         e->dblTempo = 60000000.0 / us;
                     }
                 } else if (type == 0x58 && n >= 2) {
                     DMUS_IO_TIMESIGNATURE_ITEM *e = grow_add(&ts);
-                    if (e) {
-                        e->lTime = mt;
-                        e->bBeatsPerMeasure = p[0] ? p[0] : 4;
-                        e->bBeat = (u8)(p[1] < 8 ? 1 << p[1] : 4);
-                        e->wGridsPerBeat = 4;
-                    }
+                    if (!e)
+                        goto oom;
+                    e->lTime = mt;
+                    e->bBeatsPerMeasure = p[0] ? p[0] : 4;
+                    e->bBeat = (u8)(p[1] < 8 ? 1 << p[1] : 4);
+                    e->wGridsPerBeat = 4;
                 } else if (type == 0x2F)
-                    p = end;
+                    n = end - p;
                 p += n;
                 if (mt > len)
                     len = mt;
@@ -149,18 +156,17 @@ HRESULT smf_parse(const u8 *mem, u32 size, struct smf *out)
                 if (n > (u32)(end - p))
                     n = (u32)(end - p);
                 struct sysx *e = grow_add(&sx);
-                if (e) {
-                    e->mt = mt;
-                    e->len = n + (st == 0xF0);
-                    e->data = mem_alloc(e->len);
-                    if (e->data) {
-                        u8 *d = e->data;
-                        if (st == 0xF0)
-                            *d++ = 0xF0;
-                        memcpy(d, p, n);
-                    } else
-                        sx.n--;
-                }
+                if (!e)
+                    goto oom;
+                e->mt = mt;
+                e->len = n + (st == 0xF0);
+                e->data = mem_alloc(e->len);
+                if (!e->data)
+                    goto oom;
+                u8 *d = e->data;
+                if (st == 0xF0)
+                    *d++ = 0xF0;
+                memcpy(d, p, n);
                 p += n;
                 run = 0;
                 continue;
@@ -186,7 +192,7 @@ HRESULT smf_parse(const u8 *mem, u32 size, struct smf *out)
             struct sevt *e = grow_add(&ev);
             u32 *l = grow_add(&lk);
             if (!e || !l)
-                break;
+                goto oom;
             *l = 0;
             memset(e, 0, sizeof *e);
             e->mt = mt;
@@ -218,6 +224,7 @@ HRESULT smf_parse(const u8 *mem, u32 size, struct smf *out)
             len = tend;
     }
     mem_free(lk.p);
+    lk.p = NULL;
     /* a channel playing notes before any program change starts on
      * program 0 */
     struct sevt *e = ev.p;
@@ -230,7 +237,7 @@ HRESULT smf_parse(const u8 *mem, u32 size, struct smf *out)
             seen |= bit;
             struct sevt *a = grow_add(&ev);
             if (!a)
-                break;
+                goto oom;
             e = ev.p;
             memset(a, 0, sizeof *a);
             a->pch = e[i].pch;
@@ -241,12 +248,20 @@ HRESULT smf_parse(const u8 *mem, u32 size, struct smf *out)
     for (u32 i = 0; i < ev.n; i++)
         if (((struct sevt *)ev.p)[i].dur < 0)
             ((struct sevt *)ev.p)[i].dur = 1;
-    if (ev.n)
-        ev_sort(ev.p, ev.n);
+    if (ev.n > 1 && !ev_sort(ev.p, ev.n))
+        goto oom;
     out->l[TK_SEQ] = (struct list){ ev.p, ev.n };
     out->l[TK_TEMPO] = (struct list){ tp.p, tp.n };
     out->l[TK_SIG] = (struct list){ ts.p, ts.n };
     out->l[TK_SYSEX] = (struct list){ sx.p, sx.n };
     out->length = len;
     return S_OK;
+oom:
+    mem_free(lk.p);
+    mem_free(ev.p);
+    mem_free(tp.p);
+    mem_free(ts.p);
+    free_sysex(sx.p, sx.n);
+    mem_free(sx.p);
+    return E_OUTOFMEMORY;
 }
