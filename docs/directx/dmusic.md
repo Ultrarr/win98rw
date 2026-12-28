@@ -273,6 +273,12 @@ SE called each matching track in order and returned the last one's
 result, including S_FALSE or success after a failure. Without a matching
 track SetParam returned DMUS_E_TRACK_NOT_FOUND. Download and Unload
 translate that result to S_OK, even when a track returned it.
+
+Segment.Clone on SE tried all three test tracks. If a track failed to
+clone or its copy failed to initialise, the segment still contained the
+other copies in their original groups and the result was S_FALSE. Even
+with all tracks missing the caller received a segment. A successful
+copy returning S_FALSE from its own Clone or Init was kept.
 `DMTEST` checks these results through the segment.
 
 A second segment plays a single 8 kHz PCM wave on channel 2. The

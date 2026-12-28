@@ -224,6 +224,7 @@ static HRESULT WINAPI s_clone(IDirectMusicSegment8 *t, MUSIC_TIME a, MUSIC_TIME 
     struct seg *s = sg(t), *n;
     if (!o)
         return E_POINTER;
+    *o = NULL;
     if (!(n = seg_new()))
         return E_OUTOFMEMORY;
     if (b <= a)
@@ -233,15 +234,21 @@ static HRESULT WINAPI s_clone(IDirectMusicSegment8 *t, MUSIC_TIME a, MUSIC_TIME 
     n->repeats = s->repeats;
     n->resolution = s->resolution;
     n->graph = com_ref(s->graph);
+    /* SE keeps the other tracks and returns the partial segment even
+     * if none of its tracks could be copied. */
+    HRESULT result = S_OK;
     for (u32 k = 0; k < s->ntr; k++) {
-        IDirectMusicTrack *c;
-        if (SUCCEEDED(IDirectMusicTrack_Clone(s->tr[k].t, a, b, &c))) {
-            s_insert(&n->iface, c, s->tr[k].group);
-            IDirectMusicTrack_Release(c);
+        IDirectMusicTrack *c = NULL;
+        if (FAILED(IDirectMusicTrack_Clone(s->tr[k].t, a, b, &c)) || !c) {
+            result = S_FALSE;
+            continue;
         }
+        if (FAILED(s_insert(&n->iface, c, s->tr[k].group)))
+            result = S_FALSE;
+        IDirectMusicTrack_Release(c);
     }
     *o = (IDirectMusicSegment *)&n->iface;
-    return S_OK;
+    return result;
 }
 static HRESULT WINAPI s_setstart(IDirectMusicSegment8 *t, MUSIC_TIME v)
 {
