@@ -6,6 +6,8 @@
  * Specification: docs/cleanroom/setupx.md.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "w16.h"
+#define PUT_PREFIX "SXR"
+#include "../common/putfile.h"
 
 /* return codes (RETERR) */
 #define OK 0
@@ -620,6 +622,34 @@ static int do_copy(const struct qent *q)
     return OK;
 }
 
+/* RenFiles works within one directory. Keep the destination aside
+ * until both the rename and the volume flush have succeeded. */
+static int do_rename(const struct qent *q)
+{
+    DWORD src = GetFileAttributesA(q->from), dst = GetFileAttributesA(q->to);
+    if (src == INVALID_FILE_ATTRIBUTES || (src & FILE_ATTRIBUTE_DIRECTORY))
+        return ERR_VCP_IOFAIL;
+    if (dst != INVALID_FILE_ATTRIBUTES && (dst & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY)))
+        return ERR_VCP_IOFAIL;
+    if (ieq(q->from, q->to))
+        return OK;
+    struct replaced files = { 0 };
+    char stranded[MAX_PATH];
+    int restored;
+    int ok = put_file(&files, q->from, q->to, 1, stranded);
+    if (ok)
+        ok = settle(&files, NULL, stranded, &restored);
+    if (files.names)
+        HeapFree(GetProcessHeap(), 0, files.names);
+    if (!ok) {
+        if (*stranded)
+            w16_log("SETUPX: original %s left at %s", q->to, stranded);
+        return ERR_VCP_IOFAIL;
+    }
+    trace("SETUPX: renamed %s to %s", q->from, q->to);
+    return OK;
+}
+
 static int do_q(const struct qent *q)
 {
     switch (q->op) {
@@ -632,11 +662,7 @@ static int do_q(const struct qent *q)
         trace("SETUPX: deleted %s%s", q->to, 0);
         return OK;
     case Q_REN:
-        DeleteFileA(q->to);
-        if (!MoveFileA(q->from, q->to))
-            return ERR_VCP_IOFAIL;
-        trace("SETUPX: renamed %s to %s", q->from, q->to);
-        return OK;
+        return do_rename(q);
     }
     return OK;
 }
@@ -769,7 +795,9 @@ static int ren_section(struct inf *in, const char *sect)
             continue;
         join(a, sizeof a, dir, old);
         join(b, sizeof b, dir, nw);
-        enqueue(Q_REN, 0, a, b);
+        int r = enqueue(Q_REN, 0, a, b);
+        if (r)
+            return r;
     }
     return OK;
 }
@@ -972,7 +1000,9 @@ static int gen_install(struct inf *in, const char *sect, u16 flags)
     int rc = OK;
     if (flags & GI_FILES) {
         rc = each(in, is, "CopyFiles", copy_section);
-        each(in, is, "RenFiles", ren_section);
+        int rr = each(in, is, "RenFiles", ren_section);
+        if (!rc)
+            rc = rr;
         each(in, is, "DelFiles", del_section);
     }
     if (flags & GI_INI)
