@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "../../common/joy.h"
+#include "../../w32/dinput/axis.h"
 
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { printf("joytest: FAIL: "); printf(__VA_ARGS__); printf("\n"); fails++; } } while (0)
@@ -160,6 +161,24 @@ static void scales(void)
     CHECK(joy_deadzone(0, 100) == 32768, "full dead zone");
 }
 
+static void directinput(void)
+{
+    int32_t last = INT32_MIN;
+    for (int i = 0; i <= 65535; i++) {
+        CHECK(di_axis(i, 0, 65535, 0, 10000) == i, "default axis %d", i);
+        int32_t x = di_axis(i, INT32_MIN, INT32_MAX, 0, 10000);
+        CHECK(x >= last, "full range reversed at %d", i);
+        if (!i || i == 32768 || i == 65535)
+            CHECK(x == (!i ? INT32_MIN : i == 32768 ? 0 : INT32_MAX), "full range at %d", i);
+        last = x;
+    }
+    CHECK(di_axis(0, -1000, 1000, 500, 9000) == -1000, "negative saturation");
+    CHECK(di_axis(65535, -1000, 1000, 500, 9000) == 1000, "positive saturation");
+    CHECK(di_axis(33000, -1000, 1000, 500, 9000) == 0, "axis dead zone");
+    CHECK(di_axis(65535, -1000, 1000, 10000, 10000) == 0, "full axis dead zone");
+    CHECK(di_axis(16384, -1000, 1000, 0, 10000) == -500, "half travel");
+}
+
 static void types(void)
 {
     uint32_t f, b;
@@ -186,6 +205,7 @@ int main(void)
     maps();
     types();
     scales();
+    directinput();
     if (fails)
         return 1;
     printf("joytest: PASS\n");

@@ -45,7 +45,7 @@ $(eval $(call hosttest_bin,msdtest,tests/host/msdtest.c))
 $(eval $(call hosttest_bin,pcctest,tests/host/pcctest.c,-Wno-int-to-pointer-cast))
 $(eval $(call hosttest_bin,banktest,tests/host/banktest.c))
 $(eval $(call hosttest_bin,cptest,tests/host/cptest.c,-Wno-unused-variable -I$(B),$(B)/cptab.h))
-$(eval $(call hosttest_bin,joytest,tests/host/joytest.c common/joy.c common/joymap.c,,$(wildcard common/*.h)))
+$(eval $(call hosttest_bin,joytest,tests/host/joytest.c common/joy.c common/joymap.c,,w32/dinput/axis.h $(wildcard common/*.h)))
 # the DirectSound mixer's integer and MMX kernels against the plain mixer
 $(eval $(call hosttest_bin,mixtest,tests/host/mixtest.c w32/dsound/mixk.c w32/dsound/mixmmx.c,,w32/dsound/mixk.h))
 # the same for the DirectMusic synthesizer's loops
