@@ -105,6 +105,34 @@ static void screen_dc(void)
         fail(128, "released screen DC stays a DC");
 }
 
+static void mono_pattern(HDC dc, HBITMAP bm, int w, int h)
+{
+    WORD rows[16], bits[8];
+    for (int y = 0; y < h; y++)
+        rows[y] = y & 1 ? 0xaaaa : 0x5555;
+    HBITMAP tile = CreateBitmap(w, h, 1, 1, rows);
+    HBRUSH brush = CreatePatternBrush(tile);
+    HGDIOBJ prev = SelectObject(dc, brush);
+    static const struct { COLORREF text, bk; WORD first, second; } small[] = {
+        { 0xffffff, 0, 0xaaaa, 0x5555 },
+        { 0x808080, 0xffffff, 0xffff, 0xffff },
+        { PALETTEINDEX(1), PALETTEINDEX(2), 0xaaaa, 0x5555 },
+        { PALETTEINDEX(0), PALETTEINDEX(255), 0, 0 }
+    };
+    for (unsigned i = 0; i < sizeof small / sizeof small[0]; i++) {
+        SetTextColor(dc, small[i].text);
+        SetBkColor(dc, small[i].bk);
+        int large = w > 8 || h > 8;
+        WORD first = large ? 0x5555 : small[i].first, second = large ? 0xaaaa : small[i].second;
+        if (!prev || !PatBlt(dc, 0, 0, 16, 8, WHITENESS) || !PatBlt(dc, 0, 0, 16, 8, PATCOPY) ||
+            GetBitmapBits(bm, sizeof bits, bits) != sizeof bits || bits[0] != first || bits[1] != second)
+            fail(128, "monochrome pattern size and DC colours");
+    }
+    if (prev) SelectObject(dc, prev);
+    if (brush) DeleteObject(brush);
+    if (tile) DeleteObject(tile);
+}
+
 static void mono_answers(void)
 {
     HDC dc = CreateCompatibleDC(NULL);
@@ -121,21 +149,9 @@ static void mono_answers(void)
             SetPixel(dc, 0, 0, cases[i].request) != cases[i].answer ||
             GetPixel(dc, 0, 0) != cases[i].pixel)
             fail(128, "monochrome pixel and returned colour");
-    static const WORD rows[8] = { 0x5555, 0xaaaa, 0x5555, 0xaaaa, 0x5555, 0xaaaa, 0x5555, 0xaaaa };
-    HBITMAP tile = CreateBitmap(16, 8, 1, 1, rows);
-    HBRUSH brush = CreatePatternBrush(tile);
-    HGDIOBJ prev = SelectObject(dc, brush);
-    WORD bits[8];
-    for (int i = 0; i < 2; i++) {
-        SetTextColor(dc, i ? 0x808080 : 0xffffff);
-        SetBkColor(dc, i ? 0xffffff : 0);
-        if (!prev || !PatBlt(dc, 0, 0, 16, 8, BLACKNESS) || !PatBlt(dc, 0, 0, 16, 8, PATCOPY) ||
-            GetBitmapBits(bm, sizeof bits, bits) != sizeof bits || bits[0] != rows[0] || bits[1] != rows[1])
-            fail(128, "monochrome pattern keeps both bits on a monochrome bitmap");
-    }
-    if (prev) SelectObject(dc, prev);
-    if (brush) DeleteObject(brush);
-    if (tile) DeleteObject(tile);
+    mono_pattern(dc, bm, 8, 8);
+    mono_pattern(dc, bm, 16, 8);
+    mono_pattern(dc, bm, 8, 16);
     if (old) SelectObject(dc, old);
     if (bm) DeleteObject(bm);
     DeleteDC(dc);
