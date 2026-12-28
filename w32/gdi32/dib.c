@@ -425,13 +425,18 @@ EXPORT_TURN int WINAPI SetDIBitsToDevice(HDC h, int x, int y, DWORD w, DWORD ht,
 {
     GDI_TURN;
     struct dc *md = dc_get(h);
-    if (md && md->mf && MF_IS_WMF(md) && bmi && bits) {
+    /* A short top-down band can draw rows beyond the first 'lines'
+     * in memory. Store those rows in the WMF, as for an EMF below. */
+    int wmf = md && md->mf && MF_IS_WMF(md);
+    if (wmf && bmi && bits && (bmi->bmiHeader.biSize < sizeof(BITMAPINFOHEADER) ||
+        bmi->bmiHeader.biSize > sizeof(BITMAPV5HEADER) || bmi->bmiHeader.biHeight >= 0 ||
+        lines >= 0u - (u32)bmi->bmiHeader.biHeight || rle_is(bmi))) {
         mf_dibtodev(md, x, y, (int)w, (int)ht, sx, sy, start, lines, bits, bmi, usage);
         return (int)lines;
     }
     if (md && md->mf && bmi && bits && bmi->bmiHeader.biSize >= sizeof(BITMAPINFOHEADER) &&
         bmi->bmiHeader.biSize <= sizeof(BITMAPV5HEADER) && !rle_is(bmi)) {
-        /* recorded as a StretchDIBits of the rows that are drawn: a DIB of these */
+        /* Record only the rows that are drawn, as a self-contained DIB. */
         struct { BITMAPV5HEADER h; RGBQUAD c[259]; } b;
         const BITMAPINFOHEADER *bh = &bmi->bmiHeader;
         u32 hs = bh->biSize, nc = bh->biClrUsed ? bh->biClrUsed : bh->biBitCount <= 8 ? 1u << bh->biBitCount : 0;
@@ -446,9 +451,15 @@ EXPORT_TURN int WINAPI SetDIBitsToDevice(HDC h, int x, int y, DWORD w, DWORD ht,
             memcpy((u8 *)&b + hs, (const u8 *)bmi + hs, tail);
             b.h.bV5Height = s.pitch < 0 ? n : -n;
             b.h.bV5SizeImage = 0;
-            mf_stretchdib(md, x, y + p.y + top - p.top, (int)w, n, sx, 0, (int)w, n,
-                          s.bits + (s.pitch < 0 ? top + n - 1 : top) * s.pitch, (BITMAPINFO *)&b, usage, SRCCOPY);
+            int dest = y + p.y + top - p.top;
+            const u8 *rows = s.bits + (s.pitch < 0 ? top + n - 1 : top) * s.pitch;
+            if (wmf)
+                mf_dibtodev(md, x, dest, (int)w, n, sx, 0, 0, (UINT)n, rows, (BITMAPINFO *)&b, usage);
+            else
+                mf_stretchdib(md, x, dest, (int)w, n, sx, 0, (int)w, n, rows, (BITMAPINFO *)&b, usage, SRCCOPY);
         }
+        if (wmf)
+            return (int)lines;
         return MF_QUIET(md, int, SetDIBitsToDevice(h, x, y, w, ht, sx, sy, start, lines, bits, bmi, usage));
     }
     if (rle_is(bmi)) {
