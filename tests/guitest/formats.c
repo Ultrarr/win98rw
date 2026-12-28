@@ -163,6 +163,13 @@ static void small_patterns(void)
             if (!old || !brushes[j] || prev != (i == 2 ? old : NULL) ||
                 GetCurrentObject(dc, OBJ_BRUSH) != (i == 2 ? brushes[j] : old) || (i != 2 && error != 3333))
                 fail(128, "selecting a small DDB or DIB pattern brush");
+            if (i == 0) {
+                HDC w = CreateMetaFileA(NULL), e = CreateEnhMetaFileA(NULL, NULL, NULL, NULL);
+                if (!w || !e || !SelectObject(w, brushes[j]) || SelectObject(e, brushes[j]))
+                    fail(128, "small pattern brush on WMF and EMF DCs");
+                if (w) DeleteMetaFile(CloseMetaFile(w));
+                if (e) DeleteEnhMetaFile(CloseEnhMetaFile(e));
+            }
             SelectObject(dc, old);
             DeleteObject(brushes[j]);
         }

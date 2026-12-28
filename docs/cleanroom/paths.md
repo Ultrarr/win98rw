@@ -152,7 +152,8 @@ list, so `EqualRgn` compares rectangles. There is no limit on their number.
 - A pattern narrower or shorter than 8 pixels makes a brush. On screen
   and memory DCs, `SelectObject` returns NULL and leaves both the current
   brush and the last error unchanged. `FORMATS` checks DDB and DIB
-  patterns at 7×8, 8×7 and 8×8.
+  patterns at 7×8, 8×7 and 8×8. The 7×8 selection also returns NULL on
+  an enhanced metafile DC. A WMF DC reports success instead.
 - `CreateDIBPatternBrushPt` and `CreateDIBPatternBrush` keep the DIB's own
   colours at every depth of the screen. With `DIB_PAL_COLORS` the indices
   are looked up in the palette of the DC at the time of drawing. A usage
