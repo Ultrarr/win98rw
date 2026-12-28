@@ -872,6 +872,12 @@ metafile that was never closed. What differs:
 
 [Icons made with `CreateIcon`](#less-common-exports) stay on both.
 
+A separate win98rw run of `GDIEND /T /B` fills the GDI handle table with
+pens. If `CreateDIBSection` cannot get a handle, both its return value
+and the bits pointer must be NULL. The same call must succeed after
+the pens are deleted. Run this last on the test disk because the shared
+table keeps its committed pages.
+
 ## A program's own stack overflow
 
 `STKPROBE.EXE` (`tools/stkprobe/stkprobe.c`) starts itself once for each
