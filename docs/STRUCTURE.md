@@ -73,10 +73,11 @@ third-party programs that were run: [GAMES.md](GAMES.md).
 5. Disks: the kernel drives IDE disks itself, with its own cache and FAT
    file system. DOS programs in every VM reach those drives through
    DOS's redirector interface, Win32 programs straight through the
-   kernel; CD-ROM drives too, with ISO 9660 through IFSMgr
-   ([cleanroom/isofs.md](cleanroom/isofs.md)); floppies stay with DOS
-   and the BIOS, unless a file system driver mounts them through IFSMgr
-   ([cleanroom/ifsmgr.md](cleanroom/ifsmgr.md)).
+   kernel. CD-ROM drives use [ISO 9660](cleanroom/isofs.md) through
+   [IFSMgr](cleanroom/ifsmgr.md). The kernel also drives supported
+   [diskette drives](cleanroom/disk.md#11-diskettes) with long file names.
+   DOS and the BIOS serve them with `W98RW_FLOPPY=OFF`, `W98RW_DISK=BIOS`
+   or when the kernel cannot take the controller.
 
 ### Address space
 

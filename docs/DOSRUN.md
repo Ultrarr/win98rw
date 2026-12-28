@@ -396,9 +396,12 @@ driver still mixes from the old address (DPMITEST check 19). The system
 client (Win32) keeps next fit.
 
 There is no VCPI in a DOS window, as in Windows 98; only a program that
-has the machine gets it ([VCPI.md](VCPI.md)). Not there yet:
-planar 16-colour graphics
-drawn from protected mode in a window (mode 13h and text work, the other
-VGA modes need full screen); a DJGPP program in the tests (no DJGPP
-binary in the build's downloads yet; DJGPP's calls are the same 0.9 ones
-DPMITEST makes).
+has the machine gets it ([VCPI.md](VCPI.md)).
+
+A DPMI program drawing in planar VGA memory first goes to full screen.
+Alt+Enter brings it back into the window, where the virtual VGA emulates
+the protected-mode accesses. [VESA modes and a few instructions](DOSGFX.md#left)
+still require full screen.
+
+The tests still lack a DJGPP program. There is no DJGPP binary in the
+build's downloads yet. DPMITEST makes the same DPMI 0.9 calls.

@@ -44,7 +44,7 @@ The numeric ranges are the limits enforced by the Control Panel.
 | `DISK` | `ON`, `BIOS` | kernel | `BIOS` leaves every drive and USB controller to DOS and the BIOS, even with `USB=ON` |
 | `IDEDMA` | `AUTO`, `ON`, `OFF` | kernel | DMA on IDE drives: where the BIOS set it up, always, never ([cleanroom/disk.md](cleanroom/disk.md)) |
 | `IDE32` | `AUTO`, `OFF` | kernel | PIO transfers of IDE drives in 32-bit units, where a test read at startup shows that the controller takes them ([cleanroom/disk.md](cleanroom/disk.md)) |
-| `FLOPPY` | `ON`, `OFF` | kernel | the kernel's own driver of the diskette drives, with long file names ([cleanroom/disk.md](cleanroom/disk.md#11-diskettes)). `OFF`: DOS and the BIOS serve them, names are 8.3 |
+| `FLOPPY` | `ON`, `OFF` | kernel | the kernel's own driver of the diskette drives, with long file names ([cleanroom/disk.md](cleanroom/disk.md#11-diskettes)). `OFF`: DOS and the BIOS serve them, names are 8.3. Close files and wait for writes to finish before changing disks. Inserting another disk can discard pending writes. |
 | `DISKWAIT` | `ON`, `OFF` | kernel | a Win32 thread or a DOS VM that waits for a read of the disk or CD lets the others run meanwhile ([cleanroom/disk.md](cleanroom/disk.md#10-waiting-for-the-disk-without-stopping-the-others)); `OFF`: the kernel waits inside the call, and everything waits with it |
 | `VCACHE` | 32–4096, default 256 | kernel | VCACHE's size in KiB |
 | `USB` | `ON`, `OFF` | kernel | `ON` enables the USB stack with `DISK=ON`. `OFF` leaves the controllers with the BIOS ([USB.md](USB.md#environment-variables)) |
@@ -149,6 +149,9 @@ Set the following before `W32RUN`. They use the Win32 lookup described above.
 | `W98RW_ACCEL_VLB=0` | Automatic | Disable [legacy local bus acceleration](testing/drivers.md#chip-drivers-on-the-laptops) while keeping PCI detection. |
 | `W98RW_ESCTRACE=1` | Off | Trace [display escapes and profile reads](testing/gart.md#agp-gart-on-86box) with `W98RW_TRACE` enabled. |
 | `W98RW_DRV16MORE=FILE.DRV` | None | WINMM loads [a second 16-bit driver](cleanroom/mmsystem-drivers.md) for MIDI output and the mixer. |
+
+A [tracing build of D3DRM](directx/d3drm.md#tests-and-debugging)
+(`RMTRACE=1`) also reads `W98RW_D3DRMTRACE`. It is off by default.
 
 The old `W98RW_W16PTR` override was removed in #446.
 [NE fixups 11 and 13](cleanroom/win16-display.md#ne-fixups-of-types-11-and-13)
