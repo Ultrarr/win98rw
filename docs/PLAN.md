@@ -56,7 +56,6 @@ integrity checks even where SE loses data.
 | 14 | DirectDraw · QEMU | Profile [video-to-video copies](directx/ddraw-games.md#cost-of-the-calls-games-make) in `w32/ddraw` and the Cirrus path. On the 486 the 8-bit 64×32 copy takes 33.6 µs against 25.6 on SE. | Repeat `DDCOST` at 640×480 in 8 and 16 bits with `486,tsc=on` and `-icount shift=5`. Close or explain the gap with identical pixels. Check `make check-ddraw`, `make test-ddraw` and `ACCTEST` in `make test TEST_GROUPS=video`. Report the simulated Worms frame separately from game timings. |
 | 18 | Sound · QEMU | Start [DirectMusic](directx/dmusic.md#segments) with a synthetic `DMSG` segment that selects a band and changes instrument. Then cover styles and chords, then wave tracks in `w32/dm`. | Compare events, instruments, timing and captured audio with SE for each track type. Add the cases to `DMTEST` and run `make test-sound-ac97`. |
 | 16 | Input · 86Box | Map the host keyboard to the [SB16 game port](testing/input.md#the-joystick-in-86box-and-on-a-laptop). Run `make check-input` and boot `input.img` with two axes, then four. | Compare centre, limits, buttons, saved calibration and reconnect in `joyGetPosEx` and DirectInput (`DITEST`). Check one DOS and one Windows game. QEMU has no game port. |
-| 17 | Kernel · QEMU, after 22 | Measure which KERNEL32 pages `w32/w32run.asm` needs before the pager works. Compare memory and launch times with the [486 baseline](BENCH.md#against-the-reference-27-december-2026) at 20 MiB before deferring any loads. | Measure the saving (80–90 KB is an estimate) and report launch cost. Keep the fixed base and test faults under memory pressure, including calls from the pager. Run `make test-kernel32`, `make test-dpmi`, `make test-start` and `make bench`. |
 
 #### Removable disks first
 
@@ -88,6 +87,12 @@ CPU=pmmx bash scripts/volswap.sh build/pmmx/logs
 |---|---|---|
 | 20 | 2 January 2027 | Rehearse a fresh [system disk](testing/boot.md) on the [86Box profiles](../86box/README.md#how-a-profile-differs-from-the-laptop) for the Libretto 20CT, 70CT and VAIO C1X. Record the commit, CPU substitutions, desktop boot, W98BENCH, sound, shutdown and `W98RW.LOG`. Run [PCMCIA](testing/pccard.md#on-86box) separately on a build with a CL-PD6722 or VG-469 and a disposable card image. |
 | 21 | If the queue finishes before 3 January 2027 | Repeat [games already working](GAMES.md) on their recorded profiles. Start with the second launch of Diablo and a race and exit in Colin McRae Rally. Compare picture, sound and speed with SE. Keep new games out of this run. |
+
+#### Deferred
+
+| ID | Task | When to reconsider |
+|---|---|---|
+| 17 | Keep loading KERNEL32 in full in `w32/w32run.asm` (Egor, 28 December 2026). | Revisit only if a low-memory workload shows real pressure. The estimated 80–90 KB saving is shared across processes. First measure [memory and start times](BENCH.md#against-the-reference-27-december-2026) and disk stalls. Any experiment must preserve the fixed base and avoid recursive faults in the pager. Check `make test-kernel32`, `make test-dpmi`, `make test-start` and `make bench`. |
 
 #### Candidates for the following queue
 
