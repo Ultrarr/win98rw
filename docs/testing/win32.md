@@ -110,6 +110,12 @@ The other comparisons in `FORMATS` cover these calls.
   takes the lower right pixel of each block. For a 4×4 bottom-up
   bitmap with green values numbered 1 to 16 in memory, the top row
   reads 10 and 12, the bottom row 2 and 4, in units of eight.
+- With a monochrome DDB selected, `PatBlt` with `PATCOPY` uses the
+  text and background colours for an 8×8 monochrome DDB pattern.
+  For `PALETTEINDEX` in the default palette the bit is the low bit
+  of the index, zero for an index past the end.
+  A wider or taller pattern keeps its bits even with those colours
+  reversed or both mapping to white.
 - A screen DC still reports `OBJ_DC` after `ReleaseDC`. GDI32 caches it
   with its drawing state reset.
 - `CreateDIBSection` takes 16-bit RGB565 masks and refuses the same
@@ -865,6 +871,15 @@ metafile that was never closed. What differs:
   metafile here, closed. When it exits, the file goes as on SE.
 
 [Icons made with `CreateIcon`](#less-common-exports) stay on both.
+
+A separate win98rw run of `GDIEND /T /B` fills the GDI handle table with
+pens. If `CreateDIBSection` cannot get a handle, both its return value
+and the bits pointer must be NULL. The same call must succeed after
+the pens are deleted. A memory DC needs two handles, one for the DC
+and one for its bitmap. With only one slot left, the call must fail
+and a palette must be able to take that slot. With two slots it must
+succeed. Run this last on the test disk because the shared table keeps
+its committed pages.
 
 ## A program's own stack overflow
 

@@ -105,6 +105,34 @@ static void screen_dc(void)
         fail(128, "released screen DC stays a DC");
 }
 
+static void mono_pattern(HDC dc, HBITMAP bm, int w, int h)
+{
+    WORD rows[16], bits[8];
+    for (int y = 0; y < h; y++)
+        rows[y] = y & 1 ? 0xaaaa : 0x5555;
+    HBITMAP tile = CreateBitmap(w, h, 1, 1, rows);
+    HBRUSH brush = CreatePatternBrush(tile);
+    HGDIOBJ prev = SelectObject(dc, brush);
+    static const struct { COLORREF text, bk; WORD first, second; } small[] = {
+        { 0xffffff, 0, 0xaaaa, 0x5555 },
+        { 0x808080, 0xffffff, 0xffff, 0xffff },
+        { PALETTEINDEX(1), PALETTEINDEX(2), 0xaaaa, 0x5555 },
+        { PALETTEINDEX(0), PALETTEINDEX(255), 0, 0 }
+    };
+    for (unsigned i = 0; i < sizeof small / sizeof small[0]; i++) {
+        SetTextColor(dc, small[i].text);
+        SetBkColor(dc, small[i].bk);
+        int large = w > 8 || h > 8;
+        WORD first = large ? 0x5555 : small[i].first, second = large ? 0xaaaa : small[i].second;
+        if (!prev || !PatBlt(dc, 0, 0, 16, 8, WHITENESS) || !PatBlt(dc, 0, 0, 16, 8, PATCOPY) ||
+            GetBitmapBits(bm, sizeof bits, bits) != sizeof bits || bits[0] != first || bits[1] != second)
+            fail(128, "monochrome pattern size and DC colours");
+    }
+    if (prev) SelectObject(dc, prev);
+    if (brush) DeleteObject(brush);
+    if (tile) DeleteObject(tile);
+}
+
 static void mono_answers(void)
 {
     HDC dc = CreateCompatibleDC(NULL);
@@ -121,6 +149,9 @@ static void mono_answers(void)
             SetPixel(dc, 0, 0, cases[i].request) != cases[i].answer ||
             GetPixel(dc, 0, 0) != cases[i].pixel)
             fail(128, "monochrome pixel and returned colour");
+    mono_pattern(dc, bm, 8, 8);
+    mono_pattern(dc, bm, 16, 8);
+    mono_pattern(dc, bm, 8, 16);
     if (old) SelectObject(dc, old);
     if (bm) DeleteObject(bm);
     DeleteDC(dc);
@@ -143,6 +174,39 @@ static void masks(void)
         DeleteObject(b);
         fail(128, "BGR565 DIB refused");
     }
+}
+
+static void small_patterns(void)
+{
+    HDC dc = CreateCompatibleDC(NULL);
+    HGDIOBJ old = GetCurrentObject(dc, OBJ_BRUSH);
+    for (int i = 0; i < 3; i++) {
+        int w = i == 0 ? 7 : 8, h = i == 1 ? 7 : 8;
+        struct { BITMAPINFOHEADER hdr; RGBQUAD pal[2]; DWORD bits[8]; } dib = {
+            { sizeof(BITMAPINFOHEADER), w, h, 1, 1, BI_RGB, 0, 0, 0, 0, 0 }, { { 0 } }, { 0 }
+        };
+        HBITMAP tile = CreateBitmap(w, h, 1, 1, NULL);
+        HBRUSH brushes[2] = { CreatePatternBrush(tile), CreateDIBPatternBrushPt(&dib, DIB_RGB_COLORS) };
+        for (int j = 0; j < 2; j++) {
+            SetLastError(3333);
+            HGDIOBJ prev = SelectObject(dc, brushes[j]);
+            DWORD error = GetLastError();
+            if (!old || !brushes[j] || prev != (i == 2 ? old : NULL) ||
+                GetCurrentObject(dc, OBJ_BRUSH) != (i == 2 ? brushes[j] : old) || (i != 2 && error != 3333))
+                fail(128, "selecting a small DDB or DIB pattern brush");
+            if (i == 0) {
+                HDC w = CreateMetaFileA(NULL), e = CreateEnhMetaFileA(NULL, NULL, NULL, NULL);
+                if (!w || !e || !SelectObject(w, brushes[j]) || SelectObject(e, brushes[j]))
+                    fail(128, "small pattern brush on WMF and EMF DCs");
+                if (w) DeleteMetaFile(CloseMetaFile(w));
+                if (e) DeleteEnhMetaFile(CloseEnhMetaFile(e));
+            }
+            SelectObject(dc, old);
+            DeleteObject(brushes[j]);
+        }
+        DeleteObject(tile);
+    }
+    DeleteDC(dc);
 }
 
 static void round_trip(void)
@@ -179,6 +243,7 @@ void test_formats(void)
     screen_dc();
     masks();
     mono_answers();
+    small_patterns();
     round_trip();
 }
 

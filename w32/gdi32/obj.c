@@ -154,10 +154,26 @@ static HFONT new_font(const LOGFONTA *lf)
     return h;
 }
 
-static void make_stock(void)
+static HPALETTE new_palette(int n)
+{
+    HGDIOBJ h = obj_new(O_PAL);
+    if (!h)
+        return NULL;
+    struct gobj *o = obj_get(h, O_PAL);
+    struct gpal *p = mem_alloc(sizeof *p);
+    if (!p) {
+        obj_free(o);
+        return NULL;
+    }
+    p->n = n;
+    o->u.pal = p;
+    return h;
+}
+
+static int make_stock(void)
 {
     if (stocks[WHITE_BRUSH])
-        return;
+        return 1;
     stocks[WHITE_BRUSH] = new_brush(BS_SOLID, RGB(255, 255, 255), 0, NULL);
     stocks[LTGRAY_BRUSH] = new_brush(BS_SOLID, RGB(192, 192, 192), 0, NULL);
     stocks[GRAY_BRUSH] = new_brush(BS_SOLID, RGB(128, 128, 128), 0, NULL);
@@ -187,10 +203,16 @@ static void make_stock(void)
     stocks[DEVICE_DEFAULT_FONT] = new_font(&lf);
     lf.lfHeight = -11;
     stocks[DEFAULT_GUI_FONT] = new_font(&lf);
-    HGDIOBJ p = obj_new(O_PAL);
-    struct gpal *gp = mem_alloc(sizeof *gp);
-    obj_get(p, 0)->u.pal = gp;
-    gp->n = 20;
+    for (int i = WHITE_BRUSH; i <= NULL_PEN; i++)
+        if (!stocks[i])
+            goto failed;
+    for (int i = OEM_FIXED_FONT; i <= DEFAULT_GUI_FONT; i++)
+        if (i != DEFAULT_PALETTE && !stocks[i])
+            goto failed;
+    HPALETTE p = new_palette(20);
+    if (!p)
+        goto failed;
+    struct gpal *gp = obj_get(p, O_PAL)->u.pal;
     for (int i = 0; i < 20; i++) {
         int k = i < 10 ? i : 236 + i;
         gp->e[i].peRed = screen_pal[k].rgbRed;
@@ -201,17 +223,26 @@ static void make_stock(void)
     for (int i = 0; i <= STOCK_LAST; i++)
         if (stocks[i])
             obj_get(stocks[i], 0)->stock = 1;
+    return 1;
+
+failed:
+    /* Only pens, brushes and fonts so far. Leave the next call a fresh start. */
+    for (int i = 0; i <= STOCK_LAST; i++)
+        if (stocks[i]) {
+            obj_free(obj_get(stocks[i], 0));
+            stocks[i] = NULL;
+        }
+    return 0;
 }
 
-HGDIOBJ stock(int i) { make_stock(); return stocks[i]; }
+HGDIOBJ stock(int i) { return make_stock() ? stocks[i] : NULL; }
 
 EXPORT HGDIOBJ WINAPI GetStockObject(int i)
 {
     if (i < 0 || i > STOCK_LAST)
         return NULL;
     disp_init();
-    make_stock();
-    return stocks[i];
+    return stock(i);
 }
 
 /* ------------------------------------------------------------ creation */
@@ -233,7 +264,8 @@ EXPORT HPEN WINAPI ExtCreatePen(DWORD style, DWORD width, const LOGBRUSH *lb, DW
 EXPORT HBRUSH WINAPI CreateSolidBrush(COLORREF c)
 {
     static const u8 st[] = { WHITE_BRUSH, LTGRAY_BRUSH, GRAY_BRUSH, BLACK_BRUSH };
-    make_stock();
+    if (!make_stock())
+        return NULL;
     for (int i = 0; i < 4; i++)
         if (obj_get(stocks[st[i]], O_BRUSH)->u.brush.color == c)
             return stocks[st[i]];
@@ -449,13 +481,11 @@ EXPORT HPALETTE WINAPI CreatePalette(const LOGPALETTE *lp)
 {
     if (!lp || lp->palNumEntries > 256)
         return NULL;
-    HGDIOBJ h = obj_new(O_PAL);
+    HPALETTE h = new_palette(lp->palNumEntries);
     if (!h)
         return NULL;
-    struct gpal *p = mem_alloc(sizeof *p);
-    p->n = lp->palNumEntries;
+    struct gpal *p = obj_get(h, O_PAL)->u.pal;
     memcpy(p->e, lp->palPalEntry, (unsigned)p->n * sizeof p->e[0]);
-    obj_get(h, 0)->u.pal = p;
     return h;
 }
 
@@ -690,7 +720,8 @@ static void dc_defaults(struct dc *d)
 static HDC dc_new(struct surf *s, int type)
 {
     disp_init();
-    make_stock();
+    if (!make_stock())
+        return NULL;
     HGDIOBJ h = obj_new(type);
     if (!h)
         return NULL;
@@ -728,6 +759,7 @@ EXPORT HDC WINAPI CreateDCA(LPCSTR drv, LPCSTR dev, LPCSTR out, const DEVMODEA *
 }
 EXPORT HDC WINAPI CreateICA(LPCSTR drv, LPCSTR dev, LPCSTR out, const DEVMODEA *dm) { return CreateDCA(drv, dev, out, dm); }
 
+static BOOL dc_destroy(HDC h);
 static struct surf *mono1x1;
 
 EXPORT HDC WINAPI CreateCompatibleDC(HDC h)
@@ -735,13 +767,20 @@ EXPORT HDC WINAPI CreateCompatibleDC(HDC h)
     struct dc *like = h ? dc_get(h) : NULL;
     if (h && (!like || MF_IS_WMF(like)))
         return NULL;
-    if (!mono1x1)
+    if (!mono1x1) {
         mono1x1 = surf_new(1, 1, 1, NULL, 0);
+        if (!mono1x1)
+            return NULL;
+    }
     HDC n = dc_new(mono1x1, O_MEMDC);
     if (!n)
         return NULL;
     struct dc *d = dc_get(n);
     HGDIOBJ b = obj_new(O_BITMAP);
+    if (!b) {
+        dc_destroy(n);
+        return NULL;
+    }
     obj_get(b, 0)->u.bmp = mono1x1;
     obj_get(b, 0)->stock = 1;
     d->bitmap = d->def_bitmap = b;
@@ -1121,9 +1160,9 @@ EXPORT_TURN HGDIOBJ WINAPI SelectObject(HDC h, HGDIOBJ o)
     switch (g->type) {
     case O_PEN: old = d->pen; d->pen = o; break;
     case O_BRUSH:
+        if (g->u.brush.unfit)           /* WMF records the selection and reports success */
+            return MF_IS_WMF(d) ? d->brush : NULL;
         old = d->brush;
-        if (g->u.brush.unfit)           /* the DC goes on with the one it has */
-            break;
         if (o != old) {                 /* the origin stays the brush's while it is selected */
             d->sel_x = d->brush_x;
             d->sel_y = d->brush_y;
