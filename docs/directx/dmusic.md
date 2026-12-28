@@ -75,6 +75,9 @@ Linear interpolation between samples (nearest sample on a 486). The loops
 over the samples are in `synk.c`, and in `synmmx.c` with MMX for stereo:
 two samples per step, the interpolation and the gains by `pmaddwd`. Both
 give the same to the bit (`tests/host/syntest.c`, `make check-sound`).
+The same target runs `dlbuildtest` with allocation failures while
+building a DLS download, including the first block (index zero) and
+growth for sample data. A failed block cancels the download.
 `voice_block` works out a voice's pitch and gains, and `synk_voice` leads
 it round its loop. [What a note costs against Windows 98
 SE](../testing/sound.md#the-cost-of-directsound-calls-against-windows-98-se). The

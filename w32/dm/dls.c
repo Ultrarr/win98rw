@@ -222,38 +222,21 @@ HRESULT collection_create(REFIID r, void **o)
 
 /* --------------------------------------------- download buffers */
 
-struct bld {
-    u8 *mem;
-    u32 size, cap, n;
-    u32 off[1024];
-};
+#include "dlbuild.h"
 
-static u32 add(struct bld *b, const void *d, u32 len)
+static void *discard(struct bld *b)
 {
-    if (b->n >= 1024)
-        return 0;
-    u32 at = (b->size + 3) & ~3u;
-    if (at + len > b->cap) {
-        u32 cap = (at + len) * 2 + 256;
-        u8 *m = mem_grow(b->mem, cap);
-        if (!m)
-            return 0;
-        b->mem = m;
-        b->cap = cap;
-    }
-    if (d)
-        memcpy(b->mem + at, d, len);
-    else
-        memset(b->mem + at, 0, len);
-    b->off[b->n] = at;
-    b->size = at + len;
-    return b->n++;
+    mem_free(b->mem);
+    mem_free(b);
+    return NULL;
 }
 
 static void *finish(struct bld *b, DWORD type, u32 dlid)
 {
     u32 head = sizeof(DMUS_DOWNLOADINFO) + b->n * sizeof(ULONG);
     head = (head + 7) & ~7u;
+    if (b->size > ~0u - head)
+        return discard(b);
     u8 *m = mem_alloc(head + b->size);
     if (m) {
         DMUS_DOWNLOADINFO *i = (DMUS_DOWNLOADINFO *)m;
@@ -266,8 +249,7 @@ static void *finish(struct bld *b, DWORD type, u32 dlid)
             o[k] = head + b->off[k];
         memcpy(m + head, b->mem, b->size);
     }
-    mem_free(b->mem);
-    mem_free(b);
+    discard(b);
     return m;
 }
 
@@ -287,17 +269,9 @@ void *dls_wave_buffer(struct coll *c, u32 w, u32 dlid, u32 append)
     memcpy(&wv.WaveformatEx, fmt.data, 16);
     wv.WaveformatEx.cbSize = 0;
     wv.ulWaveDataIdx = 1;
-    add(b, &wv, sizeof wv);
     u32 frame = wv.WaveformatEx.nBlockAlign ? wv.WaveformatEx.nBlockAlign : 1;
-    u32 i = add(b, NULL, sizeof(ULONG) + data.size + append * frame);
-    DMUS_WAVEDATA *wd = (DMUS_WAVEDATA *)(b->mem + b->off[i]);
-    wd->cbSize = data.size;
-    memcpy(wd->byData, data.data, data.size);
-    if (b->n != 2) {
-        mem_free(b->mem);
-        mem_free(b);
-        return NULL;
-    }
+    if (add(b, &wv, sizeof wv) == NO_INDEX || !add_samples(b, data.data, data.size, append, frame))
+        return discard(b);
     return finish(b, DMUS_DOWNLOADINFO_WAVE, dlid);
 }
 
@@ -366,10 +340,12 @@ static u32 add_art(struct bld *b, const struct chunk *parent)
         DMUS_ARTICULATION2 ar;
         memset(&ar, 0, sizeof ar);
         u32 ai = add(b, &ar, sizeof ar);
+        if (ai == NO_INDEX)
+            return NO_INDEX;
         CONNECTIONLIST out = { sizeof(CONNECTIONLIST), cl.cConnections };
         u32 li = add(b, NULL, sizeof out + cl.cConnections * sizeof(CONNECTION));
-        if (!ai || !li)
-            return first;
+        if (li == NO_INDEX)
+            return NO_INDEX;
         memcpy(b->mem + b->off[li], &out, sizeof out);
         memcpy(b->mem + b->off[li] + sizeof out, a.data + cl.cbSize, cl.cConnections * sizeof(CONNECTION));
         ((DMUS_ARTICULATION2 *)(b->mem + b->off[ai]))->ulArtIdx = li;
@@ -393,15 +369,16 @@ void *dls_inst_buffer(struct coll *c, u32 index, u32 patch, u32 dlid, const DMUS
     DMUS_INSTRUMENT di;
     memset(&di, 0, sizeof di);
     di.ulPatch = patch;
-    add(b, &di, sizeof di);
+    if (add(b, &di, sizeof di) == NO_INDEX)
+        return discard(b);
     u32 prev = 0, pos = 0;
     struct chunk rgn, s;
     RGNHEADER rh;
     WAVELINK wl;
     while (next_region(c, index, r, nr, &pos, &rgn, &rh, &wl)) {
         u32 ri = add(b, NULL, sizeof(DMUS_REGION));
-        if (!ri)
-            break;
+        if (ri == NO_INDEX)
+            return discard(b);
         DMUS_REGION *dr = (DMUS_REGION *)(b->mem + b->off[ri]);
         dr->RangeKey = rh.RangeKey;
         dr->RangeVelocity = rh.RangeVelocity;
@@ -425,6 +402,8 @@ void *dls_inst_buffer(struct coll *c, u32 index, u32 patch, u32 dlid, const DMUS
             dr->WSMP.usUnityNote = 60;
         }
         u32 art = add_art(b, &rgn);
+        if (art == NO_INDEX)
+            return discard(b);
         dr = (DMUS_REGION *)(b->mem + b->off[ri]);      /* add() may have moved it */
         dr->ulRegionArtIdx = art;
         if (prev)
@@ -434,6 +413,8 @@ void *dls_inst_buffer(struct coll *c, u32 index, u32 patch, u32 dlid, const DMUS
         prev = ri;
     }
     u32 g = add_art(b, &c->inst[index].ins);
+    if (g == NO_INDEX)
+        return discard(b);
     ((DMUS_INSTRUMENT *)(b->mem + b->off[0]))->ulGlobalArtIdx = g;
     return finish(b, DMUS_DOWNLOADINFO_INSTRUMENT2, dlid);
 }
