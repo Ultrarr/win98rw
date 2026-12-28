@@ -689,6 +689,7 @@ static int file_text(const char *name, const char *expected)
 
 /* a line continued with a backslash, a comment, "" in a quoted string,
  * a disk id the caller sets */
+#define SX_BLOCK "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
 static const char sx_inf[] =
     "[Version]\r\nSignature=\"$CHICAGO$\"\r\n\r\n"
     "[Install]\r\nCopyFiles=Files\r\nAddReg=Reg\r\nUpdateInis=Inis   ; comment\r\n\r\n"
@@ -696,13 +697,19 @@ static const char sx_inf[] =
     "[Names]\r\nNEW.DAT,OLD.DAT\r\n\r\n"
     "[MaskDest]\r\nRenFiles=WildDest\r\n[WildDest]\r\nNE?.DAT,OLD.DAT\r\n"
     "[MaskSrc]\r\nRenFiles=WildSrc\r\n[WildSrc]\r\nNEW.DAT,O*.DAT\r\n"
+    "[LongRen]\r\nRenFiles=TooLongR\r\n[TooLongR]\r\n%Long%,OLD.DAT\r\n"
+    "[LongDel]\r\nDelFiles=TooLongD\r\n[TooLongD]\r\n%Long%\r\n"
+    "[LongCopy]\r\nCopyFiles=TooLongC\r\n[TooLongC]\r\n%Long%,W16SX.INF,,4\r\n"
     "[DestinationDirs]\r\nFiles=40000,W16SX\r\nNames=40000,W16SX\r\n"
+    "TooLongR=40000,W16SX\r\nTooLongD=40000,W16SX\r\nTooLongC=40000,W16SX\r\n"
     "WildDest=40000,W16SX\r\nWildSrc=40000,W16SX\r\n\r\n"
     "[Files]\r\nW16SX.OUT,W16SX.INF,,0\r\n\r\n"
     "[Reg]\r\nHKLM,Software\\win98rw\\W16TEST, \\\r\n  Name,,\"%Greeting% %40000%\"\r\n"
     "HKLM,Software\\win98rw\\W16TEST,Bin,1,12,34\r\n\r\n"
     "[Inis]\r\n%40000%\\W16SX.INI,Sect,,\"Key=%Greeting%\"\r\n\r\n"
-    "[Strings]\r\nGreeting=\"hello, \"\"you\"\"\"\r\n";
+    "[Strings]\r\nGreeting=\"hello, \"\"you\"\"\"\r\n"
+    "Long=" SX_BLOCK SX_BLOCK SX_BLOCK SX_BLOCK "XXXXXXXXXXXX\r\n";
+#undef SX_BLOCK
 
 static u16 hiw(u32 v) { return (u16)(v >> 16); }
 
@@ -1666,6 +1673,23 @@ void __stdcall start(void)
             }
         }
         DeleteFileA(other);
+        /* The first 259 characters form a different, existing file. */
+        char prefix[MAX_PATH];
+        DWORD used = GetFullPathNameA("W16SX\\X", sizeof prefix, prefix, NULL);
+        if (!used || used >= sizeof prefix)
+            fail(164, "RenFiles prefix path", used);
+        memset(prefix + used, 'X', sizeof prefix - 1 - used);
+        prefix[sizeof prefix - 1] = 0;
+        put_file(prefix, "keep");
+        const char *long_ops[] = { "LongRen", "LongDel", "LongCopy" };
+        for (int i = 0; i < 3; i++) {
+            u32 sec = W16_MapLS2(long_ops[i], len(long_ops[i]) + 1);
+            u16 bad[4] = { hinf, hiw(sec), (u16)sec, 1 };
+            r = (u16)W16_CallProc(gen, bad, 4, 0);
+            if (r != 301 || !file_text(prefix, "keep") || !file_text(old, "replace"))
+                fail(165, "truncated file operation", r | (u32)i << 16);
+        }
+        DeleteFileA(prefix);
         HANDLE locked = CreateFileA(old, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
         r = (u16)W16_CallProc(gen, move, 4, 0);
         if (locked == INVALID_HANDLE_VALUE || !CloseHandle(locked) || r != 301 ||
