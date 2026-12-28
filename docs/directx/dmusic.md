@@ -191,6 +191,11 @@ classes we do not have yet are
 left out and the segment plays without them) or from a standard MIDI
 file (format 0 or 1).
 
+If DMSG track loading runs out of memory or exceeds the current
+32-track capacity, DMIME releases the tracks already inserted and
+returns `E_OUTOFMEMORY`. DMTEST checks the limit and reloads the same
+segment after an unsuccessful load.
+
 DMIME reads a `DMBT` band track from `DMSG`. Each `lbnd` item holds a
 `DMBD` band. An instrument (`bins`) with `DMUS_IO_INST_PATCH` sends a
 patch message on its performance channel, using the bank in `dwPatch`

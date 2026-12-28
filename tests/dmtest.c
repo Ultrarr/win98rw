@@ -275,8 +275,53 @@ static void check_chord_edits(void)
     IDirectMusicTrack_Release(track);
 }
 
+/* Exhaust the segment slots without relying on the guest heap size. */
+static void check_track_limit(void)
+{
+    IDirectMusicSegment8 *s;
+    IPersistStream *ps;
+    OK(40, create(&CLSID_DirectMusicSegment, "DMIME.DLL", &IID_IDirectMusicSegment8, (void **)&s), "segment for track limit");
+    OK(40, IDirectMusicSegment8_QueryInterface(s, &IID_IPersistStream, (void **)&ps), "segment stream");
+    for (int count = 33; count >= 32; count--) {
+        dn = 0;
+        int segment = open_ck("RIFF", "DMSG");
+        int tracks = open_ck("LIST", "trkl");
+        for (int i = 0; i < count; i++) {
+            int track = open_track(&CLSID_DirectMusicTempoTrack, i, "tetr", 1);
+            int tempo = open_ck("tetr", NULL);
+            put(sizeof(DMUS_IO_TEMPO_ITEM), 4);
+            close_ck(tempo);
+            close_ck(track);
+        }
+        close_ck(tracks);
+        close_ck(segment);
+        IStream *stream;
+        ULONG written;
+        LARGE_INTEGER zero = { 0 };
+        OK(40, CreateStreamOnHGlobal(NULL, TRUE, &stream), "segment memory stream");
+        OK(40, IStream_Write(stream, dls, dn, &written), "write segment");
+        CHECK(40, written == (ULONG)dn, "complete segment stream");
+        OK(40, IStream_Seek(stream, zero, STREAM_SEEK_SET, NULL), "rewind segment");
+        HRESULT hr = IPersistStream_Load(ps, stream);
+        IStream_Release(stream);
+        IDirectMusicTrack *t = NULL;
+        if (count == 33) {
+            CHECK(40, hr == E_OUTOFMEMORY, "segment dropped the last track");
+            CHECK(40, FAILED(IDirectMusicSegment8_GetTrack(s, &GUID_NULL, 1, 0, &t)) && !t, "partial segment");
+        } else {
+            CHECK(40, hr == S_OK, "reload segment at track limit");
+            OK(40, IDirectMusicSegment8_GetTrack(s, &CLSID_DirectMusicTempoTrack, 1, 31, &t), "last tempo track");
+            IDirectMusicTrack_Release(t);
+        }
+    }
+    IPersistStream_Release(ps);
+    IDirectMusicSegment8_Release(s);
+    dn = 0;
+}
+
 static void check_bands(void)
 {
+    check_track_limit();
     IDirectMusicPerformance p = { &probe_vt };
     static const GUID style_id = { 0x55425891, 0x76ae, 0x47ac, { 0x92, 0x51, 7, 8, 9, 10, 11, 12 } };
     int style = open_ck("RIFF", "DMST");
