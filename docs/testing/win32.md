@@ -2000,15 +2000,19 @@ Require `GDIGAP done`. Results: [loops and pictures](../BENCH.md#h08d-drawing), 
 GUITEST checks 246–249 ([paints.c](../../tests/guitest/paints.c)) draw next to a
 computing thread and one that wakes every millisecond. A program that only draws
 has to let the first one run. 104 pictures and 264 sets of random lines, shapes, fills and raster
-operations must come out as they do alone. Then a
-thread draws while another selects, deletes and makes DCs and bitmaps, and moves,
+operations must come out as they do alone. Check 247 verifies that each new
+brush is selected before drawing. The 24-bit tile is 8×8. The old 5×7
+tile was too small for selection and the test lost the rejected brush. Compare
+shape checksums only between builds with the same tile and random sequence.
+Then a thread draws while another selects, deletes and makes DCs and bitmaps, and moves,
 sizes and closes the window below another one. No new object and no other window may
 get any of its pixels, and no GDI object may be left. `PROBE=PAINTTEST scripts/wndgap.sh` runs these checks
 alone; the sums it prints compare the pixels of two builds (`-DMORE=n` added to the
 compiler's flags draws n times as many shapes). On SE a flood fill at 32 bits a pixel through
 many rectangles is a page fault, so PAINTTEST leaves that one out; GUITEST has it. Both
-probes also run from StartUp on Windows 98 SE, with their copy in `C:\`. There
-PAINTTEST prints all its sums and then ends with a `FAIL` after about 6 minutes: shape 0
+probes also run from StartUp on Windows 98 SE, with their copy in `C:\`. In the
+earlier SE run with the 5×7 tile, PAINTTEST printed all its sums and then
+ended with a `FAIL` after about 6 minutes: shape 0
 at 1 bit a pixel, drawn again beside busy threads, differs from the one drawn alone.
 The cause is not known, and the checks after it have not run on SE. The
 kernel with `-DTURN_ALWAYS` gives the CPU away at the end of every drawing
