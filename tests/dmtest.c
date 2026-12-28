@@ -237,6 +237,43 @@ static void write_ref(REFCLSID cls, REFGUID id)
     close_ck(obj);
 }
 
+static void check_chord_edits(void)
+{
+    IDirectMusicTrack *track = NULL;
+    OK(17, IDirectMusicSegment8_GetTrack(band_segment, &CLSID_DirectMusicChordTrack, 1, 0, &track), "chord track");
+    DMUS_CHORD_KEY key = { 0 };
+    MUSIC_TIME next = -1;
+    const MUSIC_TIME starts[] = { 384, 768, 900 };
+    for (int i = 0; i < 3; i++) {
+        IDirectMusicTrack *copy = NULL;
+        OK(17, IDirectMusicTrack_Clone(track, starts[i], 1152, &copy), "clone chord track");
+        OK(17, IDirectMusicTrack_GetParam(copy, &GUID_ChordParam, 0, &next, &key), "active chord in clone");
+        CHECK(17, key.wszName[0] == (i ? 'B' : 'A') && next == (i ? 0 : 384), "clone boundary");
+        IDirectMusicTrack_Release(copy);
+    }
+    key.wszName[0] = 'X';
+    OK(17, IDirectMusicTrack_SetParam(track, &GUID_ChordParam, 0, &key), "replace chord");
+    key.wszName[0] = 0;
+    OK(17, IDirectMusicTrack_GetParam(track, &GUID_ChordParam, 0, &next, &key), "read changed chord");
+    CHECK(17, key.wszName[0] == 'X' && next == 768, "replacement took effect");
+    key.wszName[0] = 'Y';
+    OK(17, IDirectMusicSegment8_SetParam(band_segment, &GUID_ChordParam, 1, 0, 384, &key), "insert chord");
+    key.wszName[0] = 'Z';
+    OK(17, IDirectMusicSegment8_SetParam(band_segment, &GUID_ChordParam, 1, DMUS_SEG_ALLTRACKS, 900, &key),
+       "append chord");
+    key.bSubChordCount = DMUS_MAXSUBCHORD + 1;
+    CHECK(17, IDirectMusicSegment8_SetParam(band_segment, &GUID_ChordParam, 1, 0, 384, &key) == E_INVALIDARG,
+          "segment returns the track error");
+    CHECK(17, IDirectMusicSegment8_SetParam(band_segment, &GUID_ChordParam, 1, DMUS_SEG_ALLTRACKS, 0, NULL) == E_POINTER,
+          "all tracks report failure");
+    const MUSIC_TIME times[] = { 383, 384, 768, 900 }, gaps[] = { 1, 384, 132, 0 };
+    for (int i = 0; i < 4; i++) {
+        OK(17, IDirectMusicTrack_GetParam(track, &GUID_ChordParam, times[i], &next, &key), "read edited track");
+        CHECK(17, key.wszName[0] == "XYBZ"[i] && next == gaps[i], "edited track stays ordered");
+    }
+    IDirectMusicTrack_Release(track);
+}
+
 static void check_bands(void)
 {
     IDirectMusicPerformance p = { &probe_vt };
@@ -365,6 +402,7 @@ static void check_bands(void)
               key.bSubChordCount == 1 && key.SubChordList[0].bChordRoot == 3 + second &&
               key.SubChordList[0].dwChordPattern == 0x91 && next == (second ? 0 : 768 - times[i]), "chord and next");
     }
+    check_chord_edits();
     say("DMTEST: style and chord parameters: PASS\r\n");
     say("DMTEST: DMSG band changes: PASS\r\n");
 }

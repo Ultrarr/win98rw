@@ -200,22 +200,27 @@ static HRESULT WINAPI s_setparam(IDirectMusicSegment8 *t, REFGUID g, DWORD group
 {
     struct seg *s = sg(t);
     int any = 0;
+    HRESULT result = S_OK;
     if (!g)
         return E_POINTER;
     for (u32 k = 0; k < s->ntr; k++) {
         if (!has_param(&s->tr[k], groups, g))
             continue;
-        if (i != DMUS_SEG_ALLTRACKS && i--)
+        if (i != DMUS_SEG_ALLTRACKS) {
+            if (!i)
+                return IDirectMusicTrack_SetParam(s->tr[k].t, g, mt, v);
+            i--;
             continue;
-        IDirectMusicTrack_SetParam(s->tr[k].t, g, mt, v);
+        }
+        HRESULT hr = IDirectMusicTrack_SetParam(s->tr[k].t, g, mt, v);
+        if (FAILED(hr) && SUCCEEDED(result))
+            result = hr;
         any = 1;
-        if (i != DMUS_SEG_ALLTRACKS)
-            break;
     }
     /* a segment with no band takes the downloads as done */
     if (!any && dl_param(g))
         return S_OK;
-    return any ? S_OK : DMUS_E_TRACK_NOT_FOUND;
+    return any ? result : DMUS_E_TRACK_NOT_FOUND;
 }
 
 static struct seg *seg_new(void);

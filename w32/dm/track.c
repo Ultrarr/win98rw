@@ -361,12 +361,41 @@ static HRESULT WINAPI t_getparam(IDirectMusicTrack8 *t, REFGUID g, MUSIC_TIME mt
     return S_OK;
 }
 
+/* Replace the effective chord at this time or insert one before
+ * the next change, keeping the list ordered for first_at(). */
+static HRESULT set_chord(struct list *l, MUSIC_TIME mt, const DMUS_CHORD_KEY *key)
+{
+    if (!key)
+        return E_POINTER;
+    if (key->bSubChordCount > DMUS_MAXSUBCHORD)
+        return E_INVALIDARG;
+    struct chord *p = l->p;
+    u32 i = mt == MT_MAX ? l->n : first_at(l, sizeof *p, mt + 1);
+    if (i && p[i - 1].mt == mt) {
+        p[i - 1].key = *key;
+        return S_OK;
+    }
+    if (l->n >= 0x7fffffffu / sizeof *p)
+        return E_OUTOFMEMORY;
+    p = mem_grow(p, (l->n + 1) * sizeof *p);
+    if (!p)
+        return E_OUTOFMEMORY;
+    l->p = p;
+    memmove(p + i + 1, p + i, (l->n - i) * sizeof *p);
+    p[i].mt = mt;
+    p[i].key = *key;
+    l->n++;
+    return S_OK;
+}
+
 static HRESULT WINAPI t_setparam(IDirectMusicTrack8 *t, REFGUID g, MUSIC_TIME mt, void *v)
 {
     struct track *k = tk(t);
     if (!g)
         return E_POINTER;
-    if (k->kind == TK_CHORD || k->kind == TK_STYLE || t_supported(t, g) != S_OK)
+    if (k->kind == TK_CHORD && same_guid(g, &GUID_ChordParam))
+        return set_chord(&k->a, mt, v);
+    if (k->kind == TK_STYLE || t_supported(t, g) != S_OK)
         return DMUS_E_SET_UNSUPPORTED;
     if (same_guid(g, &GUID_DisableTempo) || same_guid(g, &GUID_DisableTimeSig))
         k->off = 1;
@@ -393,19 +422,24 @@ static HRESULT WINAPI t_setparam(IDirectMusicTrack8 *t, REFGUID g, MUSIC_TIME mt
 static HRESULT WINAPI t_addnote(IDirectMusicTrack8 *t, REFGUID g) { return E_NOTIMPL; }
 static HRESULT WINAPI t_remnote(IDirectMusicTrack8 *t, REFGUID g) { return E_NOTIMPL; }
 
-/* the items from a to b, their times from a */
-static void list_part(struct list *to, const struct list *from, u32 sz, MUSIC_TIME a, MUSIC_TIME b)
+/* Times in the copy are relative to a. A chord already in effect
+ * at a continues from zero unless a new chord starts exactly there. */
+static int list_part(struct list *to, const struct list *from, u32 sz, MUSIC_TIME a, MUSIC_TIME b, int chord)
 {
-    if (!from->n || !(to->p = mem_alloc(from->n * sz)))
-        return;
-    for (u32 i = 0; i < from->n; i++) {
-        MUSIC_TIME *mt = item_time(from, sz, i);
-        if (*mt >= a && *mt < b) {
-            MUSIC_TIME *n = item_time(to, sz, to->n++);
-            memcpy(n, mt, sz);
-            *n -= a;
-        }
+    u32 start = first_at(from, sz, a), end = first_at(from, sz, b);
+    if (chord && start && a < b && (start == from->n || *item_time(from, sz, start) > a))
+        start--;
+    if (start >= end)
+        return 1;
+    if (!(to->p = mem_alloc((end - start) * sz)))
+        return 0;
+    to->n = end - start;
+    memcpy(to->p, item_time(from, sz, start), to->n * sz);
+    for (u32 i = 0; i < to->n; i++) {
+        MUSIC_TIME *mt = item_time(to, sz, i);
+        *mt = *mt < a ? 0 : *mt - a;
     }
+    return 1;
 }
 
 static struct track *track_new(u32 kind);
@@ -418,8 +452,11 @@ static HRESULT WINAPI t_clone(IDirectMusicTrack8 *t, MUSIC_TIME a, MUSIC_TIME b,
         b = MT_MAX;
     if (!(n = track_new(k->kind)))
         return E_OUTOFMEMORY;
-    list_part(&n->a, &k->a, item_size[k->kind], a, b);
-    list_part(&n->cv, &k->cv, CURVE_SIZE, a, b);
+    if (!list_part(&n->cv, &k->cv, CURVE_SIZE, a, b, 0) ||
+        !list_part(&n->a, &k->a, item_size[k->kind], a, b, k->kind == TK_CHORD)) {
+        t_release(&n->iface);
+        return E_OUTOFMEMORY;
+    }
     if (k->kind == TK_SYSEX)
         for (u32 i = 0; i < n->a.n; i++) {
             struct sysx *e = (struct sysx *)n->a.p + i;
