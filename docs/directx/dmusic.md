@@ -75,6 +75,11 @@ Linear interpolation between samples (nearest sample on a 486). The loops
 over the samples are in `synk.c`, and in `synmmx.c` with MMX for stereo:
 two samples per step, the interpolation and the gains by `pmaddwd`. Both
 give the same to the bit (`tests/host/syntest.c`, `make check-sound`).
+`sysextest` fails each allocation in turn while cloning system exclusive
+events. A failed clone releases only its own copies and leaves the
+source track usable. Loading a `syex` track also reports out of memory
+instead of accepting a partial list.
+
 The same target runs `dlbuildtest` with allocation failures while
 building a DLS download, including the first block (index zero) and
 growth for sample data. A failed block cancels the download.
