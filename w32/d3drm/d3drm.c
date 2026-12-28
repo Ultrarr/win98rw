@@ -2,7 +2,7 @@
  * Implementation of IDirect3DRM Interface
  *
  * Copyright 2010, 2012 Christian Costa
- * Copyright 2011 André Hentschel
+ * Copyright 2011 AndrГ© Hentschel
  * Copyright 2016 Aaryaman Vasishta
  *
  * This library is free software; you can redistribute it and/or
@@ -877,19 +877,7 @@ static HRESULT WINAPI d3drm2_CreateAnimation(IDirect3DRM2 *iface, IDirect3DRMAni
 
 static HRESULT WINAPI d3drm2_CreateAnimationSet(IDirect3DRM2 *iface, IDirect3DRMAnimationSet **set)
 {
-    struct d3drm *d3drm = impl_from_IDirect3DRM2(iface);
-    IDirect3DRMAnimationSet2 *set2;
-    HRESULT hr;
-
-    TRACE("iface %p, set %p.\n", iface, set);
-
-    if (!set)
-        return D3DRMERR_BADVALUE;
-    if (FAILED(hr = d3drm_animation_set_create(&set2, &d3drm->IDirect3DRM_iface)))
-        return hr;
-    hr = IDirect3DRMAnimationSet2_QueryInterface(set2, &IID_IDirect3DRMAnimationSet, (void **)set);
-    IDirect3DRMAnimationSet2_Release(set2);
-    return hr;
+    return d3drm1_CreateAnimationSet(&impl_from_IDirect3DRM2(iface)->IDirect3DRM_iface, set);
 }
 
 static HRESULT WINAPI d3drm2_CreateTexture(IDirect3DRM2 *iface,
@@ -1045,18 +1033,8 @@ static HRESULT WINAPI d3drm2_CreateShadow(IDirect3DRM2 *iface, IDirect3DRMVisual
         IDirect3DRMLight *light, D3DVALUE px, D3DVALUE py, D3DVALUE pz, D3DVALUE nx, D3DVALUE ny, D3DVALUE nz,
         IDirect3DRMVisual **shadow)
 {
-    struct d3drm *d3drm = impl_from_IDirect3DRM2(iface);
-    struct d3drm_shadow *object;
-    HRESULT hr;
-
-    TRACE("iface %p, visual %p, light %p, px %.8e, py %.8e, pz %.8e, nx %.8e, ny %.8e, nz %.8e, shadow %p.\n",
-            iface, visual, light, px, py, pz, nx, ny, nz, shadow);
-
-    if (FAILED(hr = create_shadow(&d3drm->IDirect3DRM_iface, (IUnknown *)visual, light,
-            px, py, pz, nx, ny, nz, &object)))
-        return hr;
-    *shadow = (IDirect3DRMVisual *)&object->IDirect3DRMShadow_iface;
-    return D3DRM_OK;
+    return d3drm1_CreateShadow(&impl_from_IDirect3DRM2(iface)->IDirect3DRM_iface, visual, light,
+            px, py, pz, nx, ny, nz, shadow);
 }
 
 static HRESULT WINAPI d3drm2_CreateViewport(IDirect3DRM2 *iface, IDirect3DRMDevice *device,
@@ -1168,24 +1146,8 @@ static HRESULT WINAPI d3drm2_Load(IDirect3DRM2 *iface, void *source, void *objec
         DWORD iid_count, D3DRMLOADOPTIONS flags, D3DRMLOADCALLBACK load_cb, void *load_ctx,
         D3DRMLOADTEXTURECALLBACK load_tex_cb, void *load_tex_ctx, IDirect3DRMFrame *parent_frame)
 {
-    struct d3drm *d3drm = impl_from_IDirect3DRM2(iface);
-    IDirect3DRMFrame3 *parent_frame3 = NULL;
-    HRESULT hr = D3DRM_OK;
-
-    TRACE("iface %p, source %p, object_id %p, iids %p, iid_count %lu, flags %#lx, "
-            "load_cb %p, load_ctx %p, load_tex_cb %p, load_tex_ctx %p, parent_frame %p.\n",
-            iface, source, object_id, iids, iid_count, flags,
-            load_cb, load_ctx, load_tex_cb, load_tex_ctx, parent_frame);
-
-    if (parent_frame)
-        hr = IDirect3DRMFrame_QueryInterface(parent_frame, &IID_IDirect3DRMFrame3, (void **)&parent_frame3);
-    if (SUCCEEDED(hr))
-        hr = d3drm_load(&d3drm->IDirect3DRM3_iface, source, iids, iid_count,
-                flags, load_cb, load_ctx, load_tex_cb, load_tex_ctx, parent_frame3, FALSE);
-    if (parent_frame3)
-        IDirect3DRMFrame3_Release(parent_frame3);
-
-    return hr;
+    return d3drm1_Load(&impl_from_IDirect3DRM2(iface)->IDirect3DRM_iface, source, object_id, iids, iid_count,
+            flags, load_cb, load_ctx, load_tex_cb, load_tex_ctx, parent_frame);
 }
 
 static HRESULT WINAPI d3drm2_Tick(IDirect3DRM2 *iface, D3DVALUE tick)
