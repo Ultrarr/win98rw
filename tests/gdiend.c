@@ -284,18 +284,29 @@ static void bitmap_limit(void)
     enum { LIMIT = 16384 };            /* at most 16 bits, handles are multiples of four */
     HPEN *pens = HeapAlloc(GetProcessHeap(), 0, LIMIT * sizeof *pens);
     CHECK(pens, "allocate the list of pens");
+    CHECK(GetStockObject(DEFAULT_PALETTE), "stock objects before filling the table");
     unsigned n = 0;
     while (n < LIMIT && (pens[n] = CreatePen(PS_SOLID, 1, 0)))
         n++;
     BITMAPINFO bi = { { sizeof(BITMAPINFOHEADER), 2, 2, 1, 32, BI_RGB, 0, 0, 0, 0, 0 }, { { 0 } } };
     void *bits = (void *)1;
     HBITMAP b = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
-    unsigned used = n;
+    CHECK(n >= 2 && n < LIMIT, "fill the GDI handle table");
+    CHECK(!b && !bits, "DIB section without a handle must return no bits");
+    LOGPALETTE lp = { 0x300, 1, { { 1, 2, 3, 0 } } };
+    CHECK(!CreatePalette(&lp), "no handle for a palette");
+    CHECK(DeleteObject(pens[--n]), "free one slot");
+    CHECK(!CreateCompatibleDC(NULL), "one slot cannot hold a DC and its bitmap");
+    HPALETTE pal = CreatePalette(&lp);
+    PALETTEENTRY entry;
+    CHECK(pal && GetPaletteEntries(pal, 0, 1, &entry) == 1 && entry.peGreen == 2, "reuse the DC slot");
+    CHECK(DeleteObject(pal) && DeleteObject(pens[--n]), "free two slots");
+    HDC dc = CreateCompatibleDC(NULL);
+    CHECK(dc && GetCurrentObject(dc, OBJ_BITMAP), "two slots hold a DC and its bitmap");
+    CHECK(DeleteDC(dc), "release the DC and its bitmap");
     while (n)
         DeleteObject(pens[--n]);
     HeapFree(GetProcessHeap(), 0, pens);
-    CHECK(used && used < LIMIT, "fill the GDI handle table");
-    CHECK(!b && !bits, "DIB section without a handle must return no bits");
     b = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
     CHECK(b && bits, "DIB section after freeing the pens");
     DeleteObject(b);

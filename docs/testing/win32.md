@@ -875,8 +875,11 @@ metafile that was never closed. What differs:
 A separate win98rw run of `GDIEND /T /B` fills the GDI handle table with
 pens. If `CreateDIBSection` cannot get a handle, both its return value
 and the bits pointer must be NULL. The same call must succeed after
-the pens are deleted. Run this last on the test disk because the shared
-table keeps its committed pages.
+the pens are deleted. A memory DC needs two handles, one for the DC
+and one for its bitmap. With only one slot left, the call must fail
+and a palette must be able to take that slot. With two slots it must
+succeed. Run this last on the test disk because the shared table keeps
+its committed pages.
 
 ## A program's own stack overflow
 
