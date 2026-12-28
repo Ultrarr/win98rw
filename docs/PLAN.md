@@ -53,7 +53,7 @@ integrity checks even where SE loses data.
 | ID | Lane | First step | What closes the task |
 |---|---|---|---|
 | 18 | Sound · QEMU | `DMTEST` checks [DirectMusic band changes](directx/dmusic.md#segments) in a synthetic `DMSG`. Compare the events and captured test tone with SE. Then cover styles and chords, then wave tracks in `w32/dm`. | Compare events, instruments, timing and captured audio with SE for each track type. Add the cases to `DMTEST` and run `make test-sound-ac97`. |
-| 16 | Input · 86Box | Map the host keyboard to the [SB16 game port](testing/input.md#the-joystick-in-86box-and-on-a-laptop). Run `make check-input` and boot `input.img` with two axes, then four. | Compare centre, limits, buttons, saved calibration and reconnect in `joyGetPosEx` and DirectInput (`DITEST`). Check one DOS and one Windows game. QEMU has no game port. |
+| 16 | Input · 86Box | `make check-input` and the [unplugged case](testing/input.md#start-with-a-saved-controller-unplugged) on SB16 are covered. For live input, map a host joystick or virtual HID gamepad to the [game port](testing/input.md#the-joystick-in-86box-and-on-a-laptop). Repeat with two axes, then four. | Compare centre, limits, buttons, saved calibration and reconnect in `joyGetPosEx` and DirectInput (`DITEST`). Check one DOS and one Windows game. QEMU has no game port. |
 
 #### Removable disks first
 
