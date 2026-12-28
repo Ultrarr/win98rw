@@ -8,7 +8,7 @@ in each process:
 |---|---|---|---|
 | `DMUSIC.DLL` | 71000000h | `IDirectMusic8`, ports, music buffers, the master clock, DLS collections and their instruments | `dmusic.c`, `port.c`, `dls.c` |
 | `DMSYNTH.DLL` | 71200000h | the software synthesizer (`IDirectMusicSynth8`) and its sink into DirectSound (`IDirectMusicSynthSink`) | `synth.c`, `syneng.c`, `syndl.c`, `syngm.c`, `syntab.c` |
-| `DMIME.DLL` | 71400000h | the performance, audiopaths, segments and segment states, tool graphs, the sequence, tempo, time signature and system exclusive tracks, standard MIDI files | `perf.c`, `seg.c`, `track.c`, `smf.c`, `graph.c` |
+| `DMIME.DLL` | 71400000h | the performance, audiopaths, segments and segment states, tool graphs, the sequence, tempo, time signature, system exclusive and band tracks, standard MIDI files | `perf.c`, `seg.c`, `track.c`, `smf.c`, `graph.c` |
 | `DMLOADER.DLL` | 71600000h | the loader with its file and memory streams | `loader.c`, `stream.c` |
 
 Every DLL links `w32/lib/com.c` (class factory, `DllGetClassObject`) and
@@ -176,9 +176,23 @@ maps and styles are not either).
 A segment loads from a segment file (`RIFF DMSG`: the header with
 length, repeats, start and loop points and resolution, and the tracks,
 each made from its class and loaded from its own chunk; tracks of
-classes we do not have yet, such as the band, style and chord tracks, are
+classes we do not have yet, such as the style and chord tracks, are
 left out and the segment plays without them) or from a standard MIDI
 file (format 0 or 1).
+
+DMIME reads a `DMBT` band track from `DMSG`. Each `lbnd` item holds a
+`DMBD` band. An instrument (`bins`) with `DMUS_IO_INST_PATCH` sends a
+patch message on its performance channel, using the bank in `dwPatch`
+when `DMUS_IO_INST_BANKSELECT` is set. The track reuses the sequence
+track's instrument downloads and honours the auto-download header.
+Our choice for timing is `bdih`'s band time or `bd2h`'s physical time
+plus the playback offset. The interval includes its start and excludes
+its end. Items must be in time order.
+
+This covers instrument changes during forward playback. Restoring a
+previous band on seek, instrument reassignment, note ranges, pan,
+volume, transpose, standalone band objects and references to external
+collections in a band remain open.
 
 A MIDI file becomes up to four tracks (our choices where the
 documentation leaves it open):
@@ -205,14 +219,23 @@ default GM collection; `GUID_Unload` takes them back.
 
 ## Testing
 
+`DMTEST` builds a `DMSG` with two bands and captures the patch
+messages before synthesis. It checks the virtual track, channel, bank,
+instrument and time across adjacent `Play` intervals, with the second
+band exactly on the boundary. The sequence track of the same segment
+has one test tone after the change and no program change of its own.
+
 `W32RUN DMTEST` (on `sound.img`, which QEMU runs with the WSS codec and
 with AC'97, each with an AdLib) checks the ports, loads a MIDI file and a
 DLS collection from memory through the loader, and plays: a D5 on the
 flute (587 Hz, the built-in GM set) on the software synthesizer, with a
 tempo change in the segment that the measured length of the segment
 shows; a C4 of the DLS collection's sine instrument (1837 Hz), downloaded
-through the segment, on the synthesizer; the D5 again on the FM port.
+through the MIDI segment, on the synthesizer. It unloads the instrument,
+downloads it through the band track and plays the same test tone via
+the `DMSG` on another channel. The D5 plays again on the FM port.
 `scripts/test-qemu.sh` finds 587 Hz and 1837 Hz in the codec's recording
-and 587 Hz in the AdLib's. DMTEST prints the synthesizer's CPU load.
+with at least 900 ms of the two 1837 Hz tones together, and 587 Hz in
+the AdLib's. DMTEST prints the synthesizer's CPU load.
 
 On the laptops: see "DirectMusic" in [../TESTING.md](../TESTING.md).

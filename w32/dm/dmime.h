@@ -1,6 +1,6 @@
 /* DMIME.DLL inside: the performance (perf.c), tool graphs (graph.c),
  * segments and segment states (seg.c), standard MIDI files (smf.c) and
- * the sequence, tempo, time signature and system exclusive tracks
+ * the sequence, tempo, time signature, system exclusive and band tracks
  * (track.c). See docs/directx/dmusic.md.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #ifndef DMIME_INT_H
@@ -33,8 +33,9 @@ int graph_index(struct graph *g, IDirectMusicTool *t);  /* -1: not in g */
 
 /* What a track plays: items that start with their music time, in order. A
  * sequence (struct sevt), tempos (DMUS_IO_TEMPO_ITEM), time signatures
- * (DMUS_IO_TIMESIGNATURE_ITEM), system exclusive messages (struct sysx). */
-enum { TK_SEQ, TK_TEMPO, TK_SIG, TK_SYSEX, TK_KINDS };
+ * (DMUS_IO_TIMESIGNATURE_ITEM), system exclusive messages (struct sysx),
+ * band changes (patch events in struct sevt). */
+enum { TK_SEQ, TK_TEMPO, TK_SIG, TK_SYSEX, TK_BAND, TK_KINDS };
 struct list {
     void *p;
     u32 n;
@@ -45,6 +46,7 @@ HRESULT seqtrack_create(REFIID r, void **out);
 HRESULT tempotrack_create(REFIID r, void **out);
 HRESULT timesigtrack_create(REFIID r, void **out);
 HRESULT sysextrack_create(REFIID r, void **out);
+HRESULT bandtrack_create(REFIID r, void **out);
 int dl_param(REFGUID g);                 /* a parameter about downloading instruments? */
 
 struct sevt {                           /* a sequence track event */
