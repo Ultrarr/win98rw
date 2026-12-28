@@ -51,6 +51,16 @@ static void close_ck(int at)
         dls[dn++] = 0;
 }
 
+/* The SE port needs names and an articulation to download the instrument. */
+static void sine_name(void)
+{
+    int info = open_ck("LIST", "INFO");
+    int name = open_ck("INAM", NULL);
+    fcc("Sin");                         /* including the terminator */
+    close_ck(name);
+    close_ck(info);
+}
+
 #define WAVE_N 1200
 /* returns its size */
 static int make_dls(void)
@@ -80,6 +90,14 @@ static int make_dls(void)
     close_ck(c);
     close_ck(rgn);
     close_ck(lrgn);
+    int art = open_ck("LIST", "lart");
+    c = open_ck("art1", NULL);
+    put(8, 4); put(1, 4);               /* header size, one connection */
+    put(0, 2); put(0, 2); put(1, 2);    /* constant gain */
+    put(0, 2); put(0, 4);               /* no transform, 0 dB */
+    close_ck(c);
+    close_ck(art);
+    sine_name();
     close_ck(ins);
     close_ck(lins);
     c = open_ck("ptbl", NULL);
@@ -94,6 +112,7 @@ static int make_dls(void)
     for (int i = 0; i < WAVE_N; i++)
         put((unsigned)(sine((unsigned)((i % 12) * 65536 / 12)) / 2), 2);
     close_ck(c);
+    sine_name();
     close_ck(wave);
     close_ck(wvpl);
     close_ck(riff);
