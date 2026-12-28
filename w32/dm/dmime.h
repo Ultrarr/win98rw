@@ -35,7 +35,7 @@ int graph_index(struct graph *g, IDirectMusicTool *t);  /* -1: not in g */
  * sequence (struct sevt), tempos (DMUS_IO_TEMPO_ITEM), time signatures
  * (DMUS_IO_TIMESIGNATURE_ITEM), system exclusive messages (struct sysx),
  * band changes (patch events in struct sevt). */
-enum { TK_SEQ, TK_TEMPO, TK_SIG, TK_SYSEX, TK_BAND, TK_KINDS };
+enum { TK_SEQ, TK_TEMPO, TK_SIG, TK_SYSEX, TK_BAND, TK_CHORD, TK_STYLE, TK_KINDS };
 struct list {
     void *p;
     u32 n;
@@ -46,6 +46,9 @@ HRESULT seqtrack_create(REFIID r, void **out);
 HRESULT tempotrack_create(REFIID r, void **out);
 HRESULT timesigtrack_create(REFIID r, void **out);
 HRESULT sysextrack_create(REFIID r, void **out);
+HRESULT style_create(REFIID r, void **out);
+HRESULT styletrack_create(REFIID r, void **out);
+HRESULT chordtrack_create(REFIID r, void **out);
 HRESULT bandtrack_create(REFIID r, void **out);
 int dl_param(REFGUID g);                 /* a parameter about downloading instruments? */
 
