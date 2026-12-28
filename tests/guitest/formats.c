@@ -53,6 +53,47 @@ static void cursor_copy(void)
     DestroyCursor(c);
 }
 
+static void half_size(void)
+{
+    struct { BITMAPINFOHEADER h; DWORD colors[2]; } bi = {
+        { sizeof(BITMAPINFOHEADER), 4, 4, 1, 16, BI_RGB, 0, 0, 0, 0, 0 },
+        { 0, 0xffffff }
+    };
+    HDC dc = CreateCompatibleDC(NULL);
+    for (int mono = 0; mono <= 1; mono++) {
+        bi.h.biBitCount = mono ? 1 : 16;
+        void *bits = NULL;
+        HBITMAP src = CreateDIBSection(NULL, (BITMAPINFO *)&bi, DIB_RGB_COLORS, &bits, NULL, 0);
+        if (!src || !bits) {
+            fail(128, "source for CopyImage");
+            break;
+        }
+        if (mono) {
+            DWORD *p = bits;
+            p[0] = 0xf0; p[1] = 0x70; p[2] = 0xd0; p[3] = 0xf0;
+        } else {
+            for (int i = 0; i < 16; i++)
+                ((WORD *)bits)[i] = (WORD)((i + 1) << 5);
+        }
+        HBITMAP dst = CopyImage(src, IMAGE_BITMAP, 2, 2, LR_CREATEDIBSECTION);
+        BITMAP bm;
+        if (!dst || !GetObjectA(dst, sizeof bm, &bm) || bm.bmBitsPixel != (mono ? 1 : 24))
+            fail(128, "depth of a half-size DIB");
+        else {
+            HGDIOBJ old = SelectObject(dc, dst);
+            if (GetPixel(dc, 0, 0) != (mono ? 0xffffff : 0x5000) ||
+                GetPixel(dc, 1, 0) != (mono ? 0 : 0x6000) ||
+                GetPixel(dc, 0, 1) != (mono ? 0 : 0x1000) ||
+                GetPixel(dc, 1, 1) != (mono ? 0xffffff : 0x2000))
+                fail(128, mono ? "monochrome reduction" : "RGB555 reduction");
+            SelectObject(dc, old);
+        }
+        if (dst) DeleteObject(dst);
+        DeleteObject(src);
+    }
+    DeleteDC(dc);
+}
+
 static void screen_dc(void)
 {
     HDC dc = GetDC(NULL);
@@ -109,6 +150,7 @@ void test_formats(void)
 {
     text_formats();
     cursor_copy();
+    half_size();
     screen_dc();
     masks();
     round_trip();

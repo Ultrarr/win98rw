@@ -18,3 +18,10 @@ For a plain WMF the reader records its playback instead.
 recorder, which reports `DT_METAFILE`, and the pixels of the converted
 picture. The [comparison setup](../testing/win32.md#the-clipboard)
 describes the standalone run.
+
+Wine's `test_emf_ExtTextOut_on_path` stopped on SE at the call to
+`ExtTextOutA` with a count of −1. On win98rw the signed lengths used
+in the drawing code must be nonnegative. The ANSI and wide entry points
+reject a negative count before reading the string or changing the
+recording. GUITEST checks the return values and the bounds after
+subsequent drawing. The invalid call stays out of the SE probe.

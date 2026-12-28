@@ -149,7 +149,7 @@ static HBITMAP mono_of(HBITMAP b, const BITMAP *bm, int y, int h)
 }
 
 /* rows y to y + sh of src at the size of b, as Windows sizes pictures of
- * more than 8 bits: half the size is the mean of 2 by 2 pixels, else each
+ * 24 or 32 bits: half the size is the mean of 2 by 2 pixels, else each
  * pixel is between its neighbours, the edges staying the edges. To less
  * than half Windows only picks pixels; here it is halved first. */
 static void smooth(HBITMAP b, int w, int h, HBITMAP src, const BITMAP *bm, int y, int sh)
@@ -249,10 +249,10 @@ static HBITMAP picture(HBITMAP src, int y, int sh, int w, int h, int as)
         b = CreateDIBSection(dc, (BITMAPINFO *)&bi, DIB_RGB_COLORS, &to, NULL, 0);
     }
     ReleaseDC(NULL, dc);
-    if (b && !same && bpp > 8)
+    if (b && !same && bpp >= 24)
         smooth(b, w, h, src, &bm, y, sh);
     else if (b)
-        onto(b, 0, w, h, src, y, bm.bmWidth, sh, COLORONCOLOR);
+        onto(b, 0, w, h, src, y, bm.bmWidth, sh, bpp == 1 ? BLACKONWHITE : COLORONCOLOR);
     return b;
 }
 

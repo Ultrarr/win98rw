@@ -1141,6 +1141,10 @@ moved:
 EXPORT_TURN BOOL WINAPI ExtTextOutA(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UINT n, const INT *dx)
 {
     GDI_TURN;
+    /* The drawing paths take a signed count. Reject a negative length
+     * before preparing the font or writing any part of a record. */
+    if ((int)n < 0)
+        return FALSE;
     struct dc *d = opt || dx ? NULL : dc_get(h);
     return (d && text_plain(d, x, y, (const u8 *)s, (int)n)) || text_out(h, x, y, opt, rc, s, n, dx, turn_);
 }
@@ -1148,6 +1152,8 @@ EXPORT_TURN BOOL WINAPI ExtTextOutA(HDC h, int x, int y, UINT opt, const RECT *r
 EXPORT_TURN BOOL WINAPI TextOutA(HDC h, int x, int y, LPCSTR s, int n)
 {
     GDI_TURN;
+    if (n < 0)
+        return FALSE;
     struct dc *d = dc_get(h);
     return (d && text_plain(d, x, y, (const u8 *)s, n)) || text_out(h, x, y, MF_TEXTOUT, NULL, s, (UINT)n, NULL, turn_);
 }
@@ -1240,6 +1246,8 @@ static char *w_to_a(LPCWSTR s, int n, char *buf, int size)
 EXPORT_TURN BOOL WINAPI ExtTextOutW(HDC h, int x, int y, UINT opt, const RECT *rc, LPCWSTR s, UINT n, const INT *dx)
 {
     GDI_TURN;
+    if ((int)n < 0)
+        return FALSE;
     char b[512];
     if (n > sizeof b) n = sizeof b;
     return ExtTextOutA(h, x, y, opt, rc, w_to_a(s, (int)n, b, sizeof b), n, dx);
