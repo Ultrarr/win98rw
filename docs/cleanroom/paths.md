@@ -149,8 +149,10 @@ list, so `EqualRgn` compares rectangles. There is no limit on their number.
 - `CreateBrushIndirect`: `BS_PATTERN8X8` is a pattern brush, styles 4, 9,
   10 and 11 draw black, and the DIB styles fail with
   `ERROR_INVALID_HANDLE` for what is no memory handle.
-- A pattern smaller than 8×8 makes a brush, but selecting it leaves the
-  DC drawing with the brush it had.
+- A pattern narrower or shorter than 8 pixels makes a brush. On screen
+  and memory DCs, `SelectObject` returns NULL and leaves both the current
+  brush and the last error unchanged. `FORMATS` checks DDB and DIB
+  patterns at 7×8, 8×7 and 8×8.
 - `CreateDIBPatternBrushPt` and `CreateDIBPatternBrush` keep the DIB's own
   colours at every depth of the screen. With `DIB_PAL_COLORS` the indices
   are looked up in the palette of the DC at the time of drawing. A usage

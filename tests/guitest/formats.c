@@ -145,6 +145,32 @@ static void masks(void)
     }
 }
 
+static void small_patterns(void)
+{
+    HDC dc = CreateCompatibleDC(NULL);
+    HGDIOBJ old = GetCurrentObject(dc, OBJ_BRUSH);
+    for (int i = 0; i < 3; i++) {
+        int w = i == 0 ? 7 : 8, h = i == 1 ? 7 : 8;
+        struct { BITMAPINFOHEADER hdr; RGBQUAD pal[2]; DWORD bits[8]; } dib = {
+            { sizeof(BITMAPINFOHEADER), w, h, 1, 1, BI_RGB, 0, 0, 0, 0, 0 }, { { 0 } }, { 0 }
+        };
+        HBITMAP tile = CreateBitmap(w, h, 1, 1, NULL);
+        HBRUSH brushes[2] = { CreatePatternBrush(tile), CreateDIBPatternBrushPt(&dib, DIB_RGB_COLORS) };
+        for (int j = 0; j < 2; j++) {
+            SetLastError(3333);
+            HGDIOBJ prev = SelectObject(dc, brushes[j]);
+            DWORD error = GetLastError();
+            if (!old || !brushes[j] || prev != (i == 2 ? old : NULL) ||
+                GetCurrentObject(dc, OBJ_BRUSH) != (i == 2 ? brushes[j] : old) || (i != 2 && error != 3333))
+                fail(128, "selecting a small DDB or DIB pattern brush");
+            SelectObject(dc, old);
+            DeleteObject(brushes[j]);
+        }
+        DeleteObject(tile);
+    }
+    DeleteDC(dc);
+}
+
 static void round_trip(void)
 {
     HDC dc = GetDC(NULL);
@@ -179,6 +205,7 @@ void test_formats(void)
     screen_dc();
     masks();
     mono_answers();
+    small_patterns();
     round_trip();
 }
 

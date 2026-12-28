@@ -1121,9 +1121,9 @@ EXPORT_TURN HGDIOBJ WINAPI SelectObject(HDC h, HGDIOBJ o)
     switch (g->type) {
     case O_PEN: old = d->pen; d->pen = o; break;
     case O_BRUSH:
-        old = d->brush;
         if (g->u.brush.unfit)           /* the DC goes on with the one it has */
-            break;
+            return NULL;
+        old = d->brush;
         if (o != old) {                 /* the origin stays the brush's while it is selected */
             d->sel_x = d->brush_x;
             d->sel_y = d->brush_y;
