@@ -221,6 +221,7 @@ struct vol {
     u8 rm;                          /* on a removable medium (kfs_vol looks at it) */
     u8 none;                        /* VOL_...: a drive letter without a volume for now */
     u8 gen;                         /* another number for every mount */
+    u8 away;                        /* previous drive's device + 1 for detached open files */
     u32 died;                       /* vtd_ms when it went */
     u32 bootsum;                    /* fat_bootsum of its boot sector: is it the same disk? */
 };

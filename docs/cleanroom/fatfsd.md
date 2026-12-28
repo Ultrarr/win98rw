@@ -154,8 +154,10 @@ A USB disk that says it is removable (QEMU `usb-storage`, `removable=on`)
 goes to the FSDs like a second IDE partition when its letter is in
 `W98RW_FATFSD`. [VOLSWAP.EXE](../../tools/volswap/volswap.c) changes the disk
 under a program and [`scripts/volswap.sh`](../../scripts/volswap.sh) swaps the
-file behind QEMU's drive, then checks both disks with `fsck.fat` and compares
-every file. On 2026-12-23 FAT12, FAT16 and FAT32 passed with the kernel's own
+file behind QEMU's drive, then checks both disks with `fsck.fat`. The
+[open-file checks](disk.md#11-diskettes) apply to the kernel and built-in
+FSD. With stock VFAT the checker compares the original and closed control
+files and checks for files written to the wrong disk. On 2026-12-23 FAT12, FAT16 and FAT32 passed with the kernel's own
 file system, with the built-in FSD and with the stock VFAT, the latter alone and
 with VOLTRACK and DISKTSD. Before, the own file system went on writing to
 whatever disk was in the drive and damaged the second one.
@@ -177,11 +179,16 @@ takes the medium for unknown: nothing is written until the boot sector has
 been read and compared. Until 2026-12-25 it went on as if nothing had
 changed and wrote the first disk's directory and FAT to the second.
 
-Ours answers the same. Differences:
+The kernel and built-in FAT FSD differ in these cases.
 
 - SE writes a closed file up to a few seconds later. A disk pulled out
   before that lacks it. All three file systems here write a removable
-  disk out when a file is closed or a name is changed.
+  disk out when a file is closed or a name is changed. Our two FAT paths
+  also wait for each successful file write. A handle on an absent volume
+  gets error 21 with zero bytes read or written and works again when the
+  original medium returns. The built-in FSD checks its mounted volume
+  before using the handle. The kernel checks the [file entry](disk.md#11-diskettes)
+  when reattaching a handle.
 - SE puts up a blue screen (*Disk Write Error*, or a request to put the
   disk back). VFAT's message goes to our log and is answered.
 - The built-in FSD goes on with an open file when its disk returns.

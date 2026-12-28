@@ -650,6 +650,8 @@ static int redirector(struct regs *r)
     }
     case 0x08: case 0x09: {         /* read, write CX bytes at the DTA */
         u32 pos = peek32(V(esdi + 0x15)), n = r->ecx & 0xFFFF, done = 0, size = 0;
+        if (!fsd && vols[f->vol].rm && (k = file_media(f)) != 0)
+            break;
         if (fsd && !own && !(fn == 0x08 && vvga_planar((uptr)dta, n))) {
             if (fsd_call(r, fn == 0x08 ? FSD_READ : FSD_WRITE, h, pos, (void *)V(dta), n, &done, &k, NULL))
                 return 1;
@@ -674,6 +676,8 @@ static int redirector(struct regs *r)
             write_paced(vols[f->vol].dev, done);
         } else
             k = node_truncate(f, pos);
+        if (!k && !fsd && fn == 0x09 && vols[f->vol].rm)
+            k = kfs_fsd_commit(f);
         if (!k) {
             poke32(V(esdi + 0x15), pos + done);
             SET16(r->ecx, done);

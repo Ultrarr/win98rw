@@ -156,7 +156,8 @@ def check(where, log):
         if not ok:
             bad.append(what)
     with open(log, 'rb') as f:
-        lines = [m.decode('latin-1').rstrip() for m in re.findall(rb'VOLSWAP: ([^\n]*)', f.read())]
+        trace = f.read()
+        lines = [m.decode('latin-1').rstrip() for m in re.findall(rb'VOLSWAP: ([^\n]*)', trace)]
     want(lines and lines[-1] == 'done', 'the probe did not end')
     part, name = {}, None
     for line in lines:
@@ -165,19 +166,50 @@ def check(where, log):
             part[name] = []
         elif name:
             part[name].append(line)
-    for title in ('1 disk A', '2 disk B', '2 disk A again', "3 disk B, A's files open", '3 disk A again', '3 closed',
-                  '4 disk B', '6 disk A'):
+    absent = os.environ.get('VOLSWAP_MODE') == 'absent'
+    titles = ['1 disk A', '2 disk B', '2 disk A again']
+    if not absent:
+        titles += ["3 disk B, A's files open", '3 disk A again', '3 closed', '4 disk B', '6 disk A']
+    for title in titles:
         n = re.search('disk ([AB])', title)
         n = n[1] if n else 'A'
         text = '\n'.join(part.get(title, []))
         want(f'type 2 volume 1 [DISK{n}] 1111000{n.lower()} [FAT' in text, f'{title}: not the volume of disk {n}')
         want(f'[this is disk {n}]' in text, f'{title}: not the files of disk {n}')
     empty = '\n'.join(part.get('5 no disk', []))
-    for line in ('type 2 volume 0 [] 00000000 [] error 21', 'space 0, 0 clusters of 0, error 15', 'search fails, error 21',
-                 'open NOWHERE.TXT: fails, error 21'):
+    errors = ['type 2 volume 0 [] 00000000 [] error 21', 'space 0, 0 clusters of 0, error 15', 'search fails, error 21']
+    if not absent:
+        errors.append('open NOWHERE.TXT: fails, error 21')
+    for line in errors:
         want(line in empty, f'5 no disk: not "{line}"')
-    for n, new, gone in (('A', {'A-CLOSED.TXT': b'c' * 3000}, 'OLD.TXT'),
-                         ('B', {'B-NEW.TXT': b'b' * 5000, 'B-TWO.TXT': b'B' * 40000}, None)):
+    a = {'A-CLOSED.TXT': b'c' * 3000}
+    b = {'B-NEW.TXT': b'b' * 5000}
+    if not absent:
+        b['B-TWO.TXT'] = b'B' * 40000
+    # The stock VFAT has its own write-back and error policy. Check the
+    # stronger guarantees for the kernel and its built-in FAT driver.
+    if not os.environ.get('VFAT'):
+        def expect(line, count=1):
+            want(lines.count('  ' + line) == count, f'expected {count} occurrence(s) of "{line}"')
+
+        want(not re.search(rb'\b[1-9]\d* sectors not written', trace), 'pending sectors lost')
+        expect("write 20000 to A's: 1 count 20000 error 0", 1 if absent else 2)
+        expect("read A's DATA.BIN at 0: 1 count 16 [A data 00000000 ] error 0")
+        expect("close A's DATA.BIN: 1 error 0")
+        expect("close A's: 1 error 0", 1 if absent else 2)
+        a['A-OPEN.TXT'] = b'o' * 20000
+        if absent:
+            expect('write after eject: 0 count 0 error 21')
+            expect('read after eject at 100000: 0 count 0 [] error 21')
+        else:
+            expect("write 20000 more to A's: 0 count 0 error 21")
+            expect("read A's DATA.BIN at 100000: 0 count 0 [] error 21")
+            expect("write 100 more to A's: 0 count 0 error 21")
+            expect("read A's DATA.BIN at 200000: 1 count 16 [A data 00200000 ] error 0")
+            expect("write 100 to A's: 1 count 100 error 0")
+            a['A-OPEN.TXT'] += b'r' * 100
+            a['A-LATE.TXT'] = b'l' * 20000
+    for n, new, gone in (('A', a, 'OLD.TXT'), ('B', b, None)):
         img = f'{where}/{n.lower()}.img@@{start * 512}'
         with open(img.split('@')[0], 'rb') as f, open(f'{where}/part', 'wb') as g:
             f.seek(start * 512)
