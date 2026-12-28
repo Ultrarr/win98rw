@@ -51,6 +51,10 @@ static void cursor_copy(void)
         DestroyIcon(small);
     }
     DestroyCursor(c);
+    if (LoadCursorA(NULL, MAKEINTRESOURCEA(0)) || LoadCursorA(NULL, MAKEINTRESOURCEA(1)) ||
+        LoadCursorA(NULL, MAKEINTRESOURCEA(32640)) || LoadCursorA(NULL, MAKEINTRESOURCEA(32641)) ||
+        LoadCursorA(NULL, MAKEINTRESOURCEA(32647)) || !LoadCursorA(NULL, IDC_ARROW))
+        fail(128, "missing system cursor returned the arrow");
 }
 
 static void half_size(void)
@@ -99,6 +103,27 @@ static void screen_dc(void)
     HDC dc = GetDC(NULL);
     if (!dc || !ReleaseDC(NULL, dc) || GetObjectType(dc) != OBJ_DC)
         fail(128, "released screen DC stays a DC");
+}
+
+static void mono_answers(void)
+{
+    HDC dc = CreateCompatibleDC(NULL);
+    HBITMAP bm = CreateBitmap(16, 8, 1, 1, NULL);
+    HGDIOBJ old = SelectObject(dc, bm);
+    static const struct { COLORREF request, answer, pixel; } cases[] = {
+        { 0x7e7e7e, 0x7e000000, 0 },
+        { 0x7f7f7f, 0x7fffffff, 0xffffff },
+        { 0xff0000, 0xff0000, 0 },
+        { 0xff8000, 0xff8000, 0xffffff }
+    };
+    for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++)
+        if (!old || GetNearestColor(dc, cases[i].request) != cases[i].answer ||
+            SetPixel(dc, 0, 0, cases[i].request) != cases[i].answer ||
+            GetPixel(dc, 0, 0) != cases[i].pixel)
+            fail(128, "monochrome pixel and returned colour");
+    if (old) SelectObject(dc, old);
+    if (bm) DeleteObject(bm);
+    DeleteDC(dc);
 }
 
 static void masks(void)
@@ -153,6 +178,7 @@ void test_formats(void)
     half_size();
     screen_dc();
     masks();
+    mono_answers();
     round_trip();
 }
 

@@ -959,7 +959,7 @@ static const struct { const char *name; DWORD se, ours; } refs[] = {
     { "null", 0xeb25dcfc, 0xeb25dcfc },
     { "solid-on-mono-0", 0x50728b6d, 0x50728b6d },
     { "solid-on-mono-1", 0x9dc84128, 0x9dc84128 },
-    { "solid-on-mono-2", 0x77f8efa9, 0x50728b6d },
+    { "solid-on-mono-2", 0x77f8efa9, 0x77f8efa9 },
     { "stretch-16-0000cc-0", 0x798ec2d7, 0x798ec2d7 },
     { "stretch-16-0000cc-1", 0x798ec2d7, 0x798ec2d7 },
     { "stretch-16-0000cc-2", 0x798ec2d7, 0x798ec2d7 },

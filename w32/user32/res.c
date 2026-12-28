@@ -1121,13 +1121,15 @@ void draw_stock_icon(HDC dc, int x, int y, int id)
 /* ----------------------------------------------------------------- cursors */
 
 /* LoadCursor(NULL, IDC_*): USER32's resources (user32.rc), with the ids
- * Windows gives them; one of those with no picture here gives the arrow */
+ * Windows gives them. Only 32631 lacks a picture here and uses the arrow. */
 static HCURSOR sys_cursor(u32 id)
 {
     if (id < 32512 || id > 32651)
         return NULL;
     HCURSOR h = load_image(USER_INST, MAKEINTRESOURCEA(id), 32, 32, 1, 1);
-    return h ? h : id >= 32631 ? load_image(USER_INST, MAKEINTRESOURCEA(32512), 32, 32, 1, 1) : NULL;
+    if (!h && id == 32631)
+        h = load_image(USER_INST, MAKEINTRESOURCEA(32512), 32, 32, 1, 1);
+    return h;
 }
 
 EXPORT HCURSOR WINAPI LoadCursorA(HINSTANCE h, LPCSTR name)

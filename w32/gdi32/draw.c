@@ -1690,6 +1690,17 @@ static void fill_brush(struct dc *d, const RECT *rc, const struct brush_fill *f,
     }
 }
 
+/* SetPixel and GetNearestColor on a monochrome DDB return the blue
+ * byte of an RGB request in the high byte, except that blue 255 gives
+ * back the request itself. GetPixel reads the actual black or white. */
+static COLORREF point_answer(struct surf *s, COLORREF c, u32 v)
+{
+    COLORREF rgb = point_rgb(s, v);
+    if (s->bpp == 1 && !s->plain && !(c >> 24))
+        return GetBValue(c) == 255 ? c : rgb | (c & 0xFF0000) << 8;
+    return rgb;
+}
+
 EXPORT_TURN COLORREF WINAPI SetPixel(HDC h, int x, int y, COLORREF c)
 {
     GDI_TURN;
@@ -1707,7 +1718,7 @@ EXPORT_TURN COLORREF WINAPI SetPixel(HDC h, int x, int y, COLORREF c)
     if (!area_hit(&d->eff, X, Y))
         return CLR_INVALID;
     px_put(d->s, X, Y, v);
-    return point_rgb(d->s, v);
+    return point_answer(d->s, c, v);
 }
 EXPORT_TURN BOOL WINAPI SetPixelV(HDC h, int x, int y, COLORREF c) { GDI_TURN; return SetPixel(h, x, y, c) != CLR_INVALID; }
 
@@ -1736,7 +1747,7 @@ EXPORT COLORREF WINAPI GetNearestColor(HDC h, COLORREF c)
         return CLR_INVALID;
     if (MF_IS_WMF(d))
         return 0;
-    return point_rgb(d->s, dc_color(d, c));
+    return point_answer(d->s, c, dc_color(d, c));
 }
 
 /* Share the inline pixel and raster operation helpers above. */

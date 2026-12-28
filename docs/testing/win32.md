@@ -564,6 +564,11 @@ documentation:
   cross, the up arrow and 32649 to 32651, copies the picture and leaves
   the caller its cursor (the documentation says it is destroyed).
   `SPI_SETCURSORS` brings the old ones back.
+  `LoadCursorA` finds no system resource for 0, 1, 32632 through
+  32641 or 32647. Even though `SetSystemCursor` accepts 32641, it
+  does not install a cursor there. APIPROBE records a zero hotspot
+  when `GetIconInfo` fails because SE leaves varying values in its
+  output on failure. The success flag is checked separately.
 - **`BlockInput`** holds back `keybd_event` and `mouse_event` too, those of
   the caller also. Only the thread that blocked may let go.
 - **`GetMouseMovePoints`** always knows 64 places, empty ones at 0, 0. For

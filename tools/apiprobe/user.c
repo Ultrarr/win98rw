@@ -262,7 +262,7 @@ static void cursors(void)
         g2 = DestroyCursor(c);
         const char *e2 = err();
         say("API user system cursor %d: %d %s same handle %d now the new %d info %d hot %ld destroy %d %s", ids[i], r, e, old == now,
-            now == c, g, ii.xHotspot, g2, e2);
+            now == c, g, g ? ii.xHotspot : 0, g2, e2);
         if (g) {
             DeleteObject(ii.hbmMask);
             if (ii.hbmColor)
