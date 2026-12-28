@@ -86,6 +86,8 @@ static struct fnode *node_get(u32 vi, const struct dpos *p, const struct dirent 
             f->refs = 1;
             f->vol = (u8)vi;
             f->pos = *p;
+            if (vols[vi].rm)
+                memcpy(f->alias, e->name, sizeof f->alias);
             f->attr = e->attr;
             f->first = dent_clus(e, &vols[vi]);
             f->size = e->size;
@@ -175,7 +177,7 @@ static void node_unhold(struct fnode *f)
 int node_sync(struct fnode *f)
 {
     if (vols[f->vol].dead)
-        return 0;                   /* media_change told what was lost */
+        return 0;                   /* never update another disk through a detached node */
     if (!(f->flags & F_DIRTY)) {
         node_unhold(f);
         return 0;
@@ -281,9 +283,12 @@ static int rm_sync(u32 vi)
     if (!v->rm || v->dead || v->none)
         return 0;
     int k = fat_flush_info(v);
+    /* A successful rename, mkdir or delete must survive immediate eject
+     * too. Start with the data track, then wait for the remaining tables. */
     if (disk_is_fd(v->dev)) {
-        bc_fd_finish(v->dev);       /* by itself; the file's data come first */
-        return 0;
+        if (!bc_fd_dirty(v->dev))
+            return k ? E_GEN : 0;
+        bc_fd_finish(v->dev);
     }
     return bc_write_out(v->dev) || k ? E_GEN : 0;
 }
@@ -991,11 +996,20 @@ int kfs_fsd_read(void *n, u32 pos, void *buf, u32 len, u32 *done) { return node_
 int kfs_fsd_write(void *n, u32 pos, const void *buf, u32 len, u32 *done)
 {
     int k = node_write(n, pos, buf, len, done);
-    write_paced(vols[((struct fnode *)n)->vol].dev, *done);
+    struct vol *v = &vols[((struct fnode *)n)->vol];
+    if (!k && *done && v->rm && kfs_fsd_commit(n)) {
+        *done = 0;                  /* fatfsd reports a nonzero count as a short success */
+        return E_GEN;
+    }
+    write_paced(v->dev, *done);
     return k;
 }
 
-int kfs_fsd_trunc(void *n, u32 size) { return node_truncate(n, size); }
+int kfs_fsd_trunc(void *n, u32 size)
+{
+    int k = node_truncate(n, size);
+    return !k && vols[((struct fnode *)n)->vol].rm ? kfs_fsd_commit(n) : k;
+}
 
 void kfs_fsd_info(void *n, struct dirent *e)
 {

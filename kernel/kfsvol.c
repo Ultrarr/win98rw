@@ -92,6 +92,7 @@ static void vol_add(struct vol *v)
     v->drive = 0xFF;
     v->dead = 0;
     v->rm = disk_is_fd(v->dev) || (v->dev >= DISK_USB0 && v->dev < DISK_IOS0 && usbmsd_removable(v->dev - DISK_USB0));
+    v->away = 0;
     v->gen = ++gen;
     if (v == &vols[nvols])
         nvols++;
@@ -428,9 +429,33 @@ static void fd_mount(u32 dev)
             bc_fd_first(dev, vols[i].data);
 }
 
-/* Another disk is in the drive: its volumes take the old one's letters.
- * What was still to be written to the old one is lost, never written to
- * this one. */
+/* The boot sector identifies a candidate, not necessarily the same disk.
+ * A directory slot may have been reused, even on the original disk. Only
+ * resume files whose entries still agree. Rebuild cluster runs on demand. */
+static COLD void resume_files(struct vol *v)
+{
+    for (u32 i = 0; i < nodes_top; i++) {
+        struct fnode *f = &nodes[i];
+        if (!f->used)
+            continue;
+        const struct vol *old = &vols[f->vol];
+        if (!old->dead || old->away != v->dev + 1 || old->start != v->start || old->serial != v->serial ||
+            !old->bootsum || old->bootsum != v->bootsum || f->pos.sec < v->start ||
+            f->pos.sec - v->start >= v->sectors)
+            continue;
+        struct dirent e;
+        if (fat_get_dirent(v, &f->pos, &e) || !e.name[0] || e.attr != f->attr ||
+            !mem_same(e.name, f->alias, sizeof f->alias) || dent_clus(&e, v) != f->first ||
+            e.size != f->size || e.cdate != f->cdate || e.ctime != f->ctime || e.ctime_ms != f->cms ||
+            e.date != f->date || e.time != f->time || node_find((u32)(v - vols), &f->pos))
+            continue;
+        f->ck = f->cc = f->nrun = 0;
+        f->vol = (u8)(v - vols);
+    }
+}
+
+/* Another disk takes the drive letters. Retain the identity of clean
+ * open files until the original disk returns or the caller closes them. */
 static COLD void media_change(u32 dev)
 {
     u8 let[FAT_MAX_VOL];
@@ -441,6 +466,7 @@ static COLD void media_change(u32 dev)
             if (v->drive < 26)
                 let[nl++] = v->drive;
             vol_die(v);
+            v->away = (u8)(dev + 1);
         }
         before[i] = !v->dead;
     }
@@ -451,8 +477,11 @@ static COLD void media_change(u32 dev)
         }
     u32 lost = bc_drop(dev);
     for (u32 i = 0; i < nvols; i++)
-        if (vols[i].dev == dev)
+        if (vols[i].dev == dev) {
+            if (lost)
+                vols[i].away = 0;
             vols[i].dev = DISK_NONE;    /* its number is the new disk's */
+        }
     kprintf("kfs: another disk in %s%u: %u files were open, %u sectors not written\n", disk_kind(dev), disk_no(dev), open, lost);
     if (disk_is_fd(dev))
         fd_mount(dev);
@@ -463,6 +492,8 @@ static COLD void media_change(u32 dev)
             add_none(dev);
         for (u32 i = 0; i < nvols; i++)
             if (!before[i] && !vols[i].dead && vols[i].dev == dev && vols[i].drive == 0xFF) {
+                if (!vols[i].none)
+                    resume_files(&vols[i]);
                 if (k < nl)
                     own_letter_at(&vols[i], let[k]);
                 else
@@ -671,6 +702,17 @@ static void media_look(u32 dev)
     media_change(dev);
 }
 
+/* A read or write through an old handle may be the first use after a
+ * swap. media_look can detach f or attach it to a freshly mounted volume. */
+COLD int file_media(const struct fnode *f)
+{
+    const struct vol *v = &vols[f->vol];
+    if (v->away || !v->dead)
+        media_look(v->away ? (u32)v->away - 1 : v->dev);
+    v = &vols[f->vol];
+    return v->dead || v->none ? E_NOTREADY : 0;
+}
+
 void kfs_disk_added(u32 dev)
 {
     if (!kfs_on) {
@@ -703,6 +745,8 @@ void kfs_disk_gone(u32 dev)
         usb_boot_disks &= ~(1u << (dev - DISK_USB0));
     for (u32 i = 0; i < nvols; i++) {
         struct vol *v = &vols[i];
+        if (v->away == dev + 1)
+            v->away = 0;            /* the drive itself went away */
         if (v->dev != dev || v->dead)
             continue;
         if (v->drive < 26) {

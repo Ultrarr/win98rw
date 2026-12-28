@@ -42,7 +42,7 @@ damage, preserve the [H01 test order](testing/win32.md#wine-sequence-through-d3d
 
 #### Work without physical devices
 
-As of 28 December 2026, start with **22**. Numbers identify tasks in the
+As of 28 December 2026, start with **14**. Numbers identify tasks in the
 27 December 2026 to 3 January 2027 queue. Read the open rows in priority order.
 Use separate build directories and disposable disk copies for independent
 lanes. Keep one task per pull request. Compare with Windows 98 SE on the
@@ -52,34 +52,23 @@ integrity checks even where SE loses data.
 
 | ID | Lane | First step | What closes the task |
 |---|---|---|---|
-| 22 | Kernel · QEMU | [Protect pending writes on a disk change](cleanroom/disk.md#11-diskettes). Start with the [missing checks](#removable-disks-first) before changing `kernel/kfsvol.c` and `kernel/bcache.c`. | A returned disk resumes open files. A missing disk produces a visible recovery choice or error. No silent loss or writes to the wrong disk on floppy or USB. |
 | 14 | DirectDraw · QEMU | Profile [video-to-video copies](directx/ddraw-games.md#cost-of-the-calls-games-make) in `w32/ddraw` and the Cirrus path. On the 486 the 8-bit 64×32 copy takes 33.6 µs against 25.6 on SE. | Repeat `DDCOST` at 640×480 in 8 and 16 bits with `486,tsc=on` and `-icount shift=5`. Close or explain the gap with identical pixels. Check `make check-ddraw`, `make test-ddraw` and `ACCTEST` in `make test TEST_GROUPS=video`. Report the simulated Worms frame separately from game timings. |
 | 18 | Sound · QEMU | Start [DirectMusic](directx/dmusic.md#segments) with a synthetic `DMSG` segment that selects a band and changes instrument. Then cover styles and chords, then wave tracks in `w32/dm`. | Compare events, instruments, timing and captured audio with SE for each track type. Add the cases to `DMTEST` and run `make test-sound-ac97`. |
 | 16 | Input · 86Box | Map the host keyboard to the [SB16 game port](testing/input.md#the-joystick-in-86box-and-on-a-laptop). Run `make check-input` and boot `input.img` with two axes, then four. | Compare centre, limits, buttons, saved calibration and reconnect in `joyGetPosEx` and DirectInput (`DITEST`). Check one DOS and one Windows game. QEMU has no game port. |
 
 #### Removable disks first
 
-Run the existing controls in the [build environment](BUILD.md) with a
-Pentium MMX guest and 32 MiB of RAM.
+Repeat the [diskette](cleanroom/disk.md#11-diskettes) and
+[USB](cleanroom/fatfsd.md#removable-disks) checks on disposable images.
+The default swaps at once, `wait` waits five seconds before each change,
+and `absent` ejects A after a write and leaves it out.
 
 ```sh
 make CPU=pmmx images
-CPU=pmmx bash scripts/volswap.sh build/pmmx/logs
+for mode in normal wait absent; do
+    CPU=pmmx VOLSWAP_MODE=$mode bash scripts/volswap.sh "build/pmmx/logs/$mode" || exit 1
+done
 ```
-
-1. Extend [the checker](../scripts/volswap.py) to compare `A-OPEN.TXT`
-   and `A-LATE.TXT` byte for byte against the writes reported successful.
-   Record read, write and close results on the original handles. A pass
-   today can miss lost data in both files.
-2. Compare immediate changes with `VOLSWAP /W A:` (five seconds before
-   each change). Test an empty drive, A → B → A and cancellation when A
-   never returns. Let the host change disks even if the guest is waiting
-   for A. Save both images and the SE and win98rw logs before fixing the
-   kernel. The current runner always returns A and omits `/W`.
-3. After the fix, repeat on the diskette and USB (`D:`, FAT12/16/32).
-   Check both images with `fsck.fat` and compare file contents. Require
-   intact filesystems even on cancellation. Keep `floppy-names` and
-   `make check-kernel` as regression checks.
 
 #### Scheduled runs
 
@@ -133,6 +122,7 @@ resume in an emulator if a driver that blocks in `DeviceIoControl` is found.
 | 13 | Kernel | [Long names on floppies](cleanroom/disk.md#11-diskettes) | Done (#892): the kernel drives the diskette controller itself, so files on diskettes have long names and all their times, for DOS and Windows programs. Changed, protected, full and damaged disks answer as on SE. Real drives are [left for the laptops](plan/hardware.md). | Files written on one system and read on the other, changing the disk, write protection, a damaged disk, DOS programs that use INT 13h. | `kernel/kfs*.c`, `kernel/lfn.c`, `kernel/subst.c` |
 | 15 | Windows | [Drawing through the Cirrus driver](testing/gd5429.md) | Done (#894): on the GD5429 at 16 bits [hatches take 27 % less time than on SE, `Rectangle` half](testing/gd5429.md#one-bit-patterns-and-repeated-fills), `PATINVERT` still 25 % more (was 45). DIBs of 4 to 32 bits take at most 5 % longer than on SE there, most less, [those of 4 bits](BENCH.md#whole-dibs-of-4-and-16-bits) half as long as before. Paint programs, charts, selections. | The probes of these tables, `DRAWSUM` unchanged. | `w32/gdi32` |
 | 19 | Measure | Documentation against the code | Done (#897) on 28 December. Updated diskette and DOS graphics support, DirectX, Wine limits, test diagnostics and [Setup recovery](SETUP.md#what-it-does-to-the-disk). | Checked the open plan rows against the code. Hardware and game results still require the listed profiles. | `docs` |
+| 22 | Kernel | [Removable disks](#removable-disks-first) | Win32 waits for writes to removable FAT volumes. A missing disk gives error 21. The original handles work when the disk returns. | QEMU Pentium MMX, 32 MiB, diskette and USB FAT12/32 via KFS and FAT16 via the built-in FSD. Compare both images and the original handles in all three modes. Physical drives remain open. | `kernel/kfs*.c`, `kernel/ifsmgr.c`, `scripts/volswap.*` |
 
 #### Completed checks from 25 December
 

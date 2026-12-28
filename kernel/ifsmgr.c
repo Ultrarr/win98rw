@@ -805,8 +805,13 @@ int ifs_rw(u32 h, u32 pos, void *buf, u32 n, int write, u32 *done)
     if (!ih)
         return 6;
     /* The drive said another disk may be in: is it still the file's? */
-    if (ivol[ih->drive].removable && !ios_drive_cd(ih->drive) && (ih->v->vrp->event_flags & VRP_ef_media))
-        ready(ih->drive);
+    if (ivol[ih->drive].removable && !ios_drive_cd(ih->drive)) {
+        if (fatfsd_is(ih->v->vf)) {
+            if (!ready(ih->drive) || ivol[ih->drive].v != ih->v)
+                return 21;
+        } else if (ih->v->vrp->event_flags & VRP_ef_media)
+            ready(ih->drive);
+    }
     if (write ? !(ih->mode & 3) : (ih->mode & 3) == 1)
         return 5;
     struct ioreq ir;
