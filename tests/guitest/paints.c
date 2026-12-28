@@ -323,7 +323,12 @@ static void tools(HDC dc, int style, int width, int kind, HBITMAP tile)
 {
     HBRUSH b = kind == 0 ? CreateSolidBrush(colour()) : kind == 1 ? CreateHatchBrush(rnd(6), colour()) : CreatePatternBrush(tile);
     DeleteObject(SelectObject(dc, CreatePen(style, width, colour())));
-    DeleteObject(SelectObject(dc, b));
+    HGDIOBJ old = SelectObject(dc, b);
+    if (!b || !old || GetCurrentObject(dc, OBJ_BRUSH) != b) {
+        DeleteObject(b);
+        fail(247, "selecting a brush to draw shapes");
+    }
+    DeleteObject(old);
     SetBkColor(dc, colour());
     SetTextColor(dc, colour());
     SetBrushOrgEx(dc, rnd(8), rnd(8), NULL);
@@ -338,16 +343,16 @@ static void draw_shapes(HDC screen, int bpp, HRGN clip, DWORD out[SHAPES])
     HBITMAP bmp = section(screen, bpp, &bits), pic = section(screen, 24, &from);
     HBITMAP pic8 = section(screen, 8, &bits8), pic1 = section(screen, 1, &bits1);
     struct dib t = bi24;
-    t.h.biWidth = 5;
-    t.h.biHeight = 7;
+    /* SE rejects smaller patterns at SelectObject. */
+    t.h.biWidth = t.h.biHeight = 8;
     HBITMAP tile = CreateDIBSection(screen, (BITMAPINFO *)&t, DIB_RGB_COLORS, (void **)&tilebits, NULL, 0);
     if (!dc || !src || !bmp || !pic || !pic8 || !pic1 || !tile)
         fail(247, "bitmaps to draw shapes on");
     HGDIOBJ od = SelectObject(dc, bmp), os = SelectObject(src, pic);
     DWORD size = (DWORD)((W * bpp + 31) / 32 * 4 * H);
     seed = 7;
-    for (int i = 0; i < 16 * 7; i++)
-        tilebits[i] = (BYTE)(i % 16 < 15 ? rnd(256) : 0);
+    for (int i = 0; i < 8 * 8 * 3; i++)
+        tilebits[i] = (BYTE)rnd(256);
     StretchDIBits(src, 0, 0, W, H, 0, 0, PW, PH, photo, (BITMAPINFO *)&bi32, DIB_RGB_COLORS, SRCCOPY);
     SelectObject(src, pic8);
     StretchDIBits(src, 0, 0, W, H, 0, 0, PW, PH, photo8, (BITMAPINFO *)&bi8, DIB_RGB_COLORS, SRCCOPY);
