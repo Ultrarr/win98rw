@@ -50,7 +50,11 @@ blit waits for the one before it; `GetBltStatus` answers
 ## DirectDraw
 
 `hal.c` starts from the HEL's table (`struct dd_driver chip = hel`) and
-replaces `Blt`, `Lock`, `Flip` and `GetBltStatus`. In hardware:
+replaces `Lock`, `Flip` and `GetBltStatus`. For `Blt` and `BltFast`,
+`surfblt.c` calls `chip_blt` directly with the validated rectangles and
+colour keys. Only hosted drivers need a `DDHAL_BLTDATA` packet. GDI32
+checks both memory spans under its accelerator lock before starting a
+copy. The chip handles these operations:
 
 - colour and depth fills (`DDBLT_COLORFILL`, `DDBLT_DEPTHFILL`) of video
   memory surfaces;
@@ -59,8 +63,9 @@ replaces `Blt`, `Lock`, `Flip` and `GetBltStatus`. In hardware:
   `DDBLT_KEYSRCOVERRIDE`, `DDBLTFAST_SRCCOLORKEY`) where the chip has one.
 
 Stretching, mirroring, destination keys, raster operations other than
-`SRCCOPY`, and anything in system memory go to the HEL's callbacks after
-`sync`. On this path the HEL and GDI32's VBE code handle mode
+`SRCCOPY`, and copies from system to video memory go to `hel_blt` after
+`dd_sync`. Copies to system memory go straight to the HEL, waiting for
+the chip if either surface can be in video memory. On this path the HEL and GDI32's VBE code handle mode
 setting and palettes. For mode changes through an installed Windows 98
 driver see [DX-10](plan.md#dx-10-hosting-native-windows-98-drivers).
 Flipping (the display start) uses the chip driver's

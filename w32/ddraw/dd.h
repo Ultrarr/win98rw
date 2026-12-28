@@ -105,7 +105,7 @@ struct dd_driver {
     const DWORD *fourcc;            /* the FourCC formats its overlays take */
     DWORD nfourcc;
 };
-extern struct dd_driver hel;
+extern struct dd_driver hel, chip;
 /* the driver the front end calls: a chip driver's table (DX-5) or a hosted
  * Windows 98 HAL's (DX-10), &hel when there is none. A chip driver fills
  * in what its hardware does and leaves the rest to the HEL's callbacks. */
@@ -418,6 +418,8 @@ static inline int key_range(const DDCOLORKEY *k)
     return k && k->dwColorSpaceLowValue != k->dwColorSpaceHighValue;
 }
 
+int chip_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT *sr, DWORD flags,
+             const DDBLTFX *fx, struct blt_keys keys);
 int pixels_open(struct surface *s, struct bsurf *b);    /* 1: b is the driver's Lock, pixels_close ends it */
 void pixels_close(struct surface *s);
 DWORD PASCAL hel_Blt(LPDDHAL_BLTDATA d);

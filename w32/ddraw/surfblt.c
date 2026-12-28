@@ -1,5 +1,5 @@
 /* DDRAW.DLL for win98rw: Blt and BltFast. The checks and the clipping are
- * here; the display driver's table (hal_blt) or the HEL (hel_blt) copies.
+ * here; the chip, a hosted driver (hal_blt) or the HEL (hel_blt) copies.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 /* games call it for every sprite: full optimisation */
@@ -63,6 +63,17 @@ static inline HRESULT finish(struct surface *d, const RECT *dr, HRESULT hr, int 
     return hr;
 }
 
+/* The chip can decline a request even on two video surfaces. Wait for
+ * its previous operation before letting the CPU touch either surface. */
+static inline HRESULT chip_or_hel(struct surface *d, const RECT *dr, struct surface *s, const RECT *sr,
+                                  DWORD flags, const DDBLTFX *fx, struct blt_keys keys)
+{
+    if (chip_blt(d, dr, s, sr, flags, fx, keys))
+        return DD_OK;
+    dd_sync();
+    return hel_blt(d, dr, s, sr, flags, fx, keys, NULL);
+}
+
 static HRESULT do_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT *sr,
                       DWORD flags, const DDBLTFX *fx, struct clip_iter *clips)
 {
@@ -90,7 +101,9 @@ static HRESULT do_blt(struct surface *d, const RECT *dr, struct surface *s, cons
         if (ddrv != &hel && (cards_reach(d) || cards_reach(s)))
             dd_sync();
         hr = hel_blt(d, dr, s, sr, flags, fx, keys, clips);
-    } else
+    } else if (ddrv == &chip)
+        hr = chip_or_hel(d, dr, s, sr, flags, fx, keys);
+    else
         hr = hal_blt(d, dr, s, sr, flags, fx);
     return finish(d, dr, hr, held, s ? FPS_DRAWN : FPS_CLEARED);
 }
@@ -325,13 +338,22 @@ HRESULT WINAPI s_BltFast(void *This, DWORD x, DWORD y, void *src_iface, RECT *sr
     }
     /* Games that keep their pictures in video memory make a hundred or
      * more of these a frame (Worms Armageddon). */
-    if ((d->lcl.ddsCaps.dwCaps & s->lcl.ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY) && native_copies(s, flags)) {
-        int held = pointer_hold(d, &dr, s, &sr);
-        HRESULT hr;
-        if (native_copy(d, &dr, s, &sr, flags, &hr))
-            return finish(d, &dr, hr, held, FPS_DRAWN);
-        if (held)
-            hel_pointer_back();
+    if (d->lcl.ddsCaps.dwCaps & s->lcl.ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY) {
+        if (ddrv == &chip) {
+            struct blt_keys keys = blt_keys(d, s, flags, NULL);
+            if (!keys.dst && !key_range(keys.src)) {
+                int held = pointer_hold(d, &dr, s, &sr);
+                HRESULT hr = chip_or_hel(d, &dr, s, &sr, flags, NULL, keys);
+                return finish(d, &dr, hr, held, FPS_DRAWN);
+            }
+        } else if (native_copies(s, flags)) {
+            int held = pointer_hold(d, &dr, s, &sr);
+            HRESULT hr;
+            if (native_copy(d, &dr, s, &sr, flags, &hr))
+                return finish(d, &dr, hr, held, FPS_DRAWN);
+            if (held)
+                hel_pointer_back();
+        }
     }
     return do_blt(d, &dr, s, &sr, flags, NULL, NULL);
 }

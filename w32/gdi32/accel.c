@@ -135,14 +135,13 @@ static BOOL WINAPI a_copy(DWORD doff, DWORD dpitch, DWORD soff, DWORD spitch, in
 {
     if (!tested)
         selftest_locked();
-    DWORD can = (flags & W98RW_ACCEL_SRCKEY) ? acc.srckey_bpp : acc.copy_bpp;
-    if (bypp < 1 || bypp > 4 || !(can & (1u << bypp)) || !fits(doff, dpitch, w * bypp, h) ||
-        !fits(soff, spitch, w * bypp, h))
+    if (bypp < 1 || bypp > 4)
         return FALSE;
+    /* Test both spans once, under the lock that keeps the mode stable. */
     lock();
-    can = (flags & W98RW_ACCEL_SRCKEY) ? acc.srckey_bpp : acc.copy_bpp;
-    BOOL ok = accel_on && (can & (1u << bypp)) && fits(doff, dpitch, w * bypp, h) &&
-              fits(soff, spitch, w * bypp, h) && ops.copy(doff, dpitch, soff, spitch, bypp, w, h, flags, key);
+    DWORD can = (flags & W98RW_ACCEL_SRCKEY) ? acc.srckey_bpp : acc.copy_bpp;
+    BOOL ok = accel_on && (can & (1u << bypp)) && fits_in(doff, dpitch, w * bypp, h) &&
+              fits_in(soff, spitch, w * bypp, h) && ops.copy(doff, dpitch, soff, spitch, bypp, w, h, flags, key);
     if (ok)
         pending = 1;
     unlock();
