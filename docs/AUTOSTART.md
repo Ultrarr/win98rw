@@ -69,4 +69,6 @@ Known differences:
 
 `AUTOTEST.EXE` (`tests/autostart/`) in the `system` group of
 `make test`: programs, batch files and shortcuts in each place on a copy of
-the system disk, long names, a hidden file. Boxes and Shift were checked by hand.
+the system disk, long names, a hidden file. The copies share a named mutex
+while writing their debug lines. The test requires all 14 records, in any
+order, including the two refusals. Boxes and Shift were checked by hand.
