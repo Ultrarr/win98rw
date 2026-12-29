@@ -99,6 +99,30 @@ adds the locale and OEM text. The OEM copy reads back as the same ASCII
 string. Unicode text must be supplied explicitly. GUITEST also checks
 that a supplied Unicode string survives closing and reopening the clipboard.
 
+More rules of SE, which `APIPROBE /G:clipb` checks:
+
+- **Who has it open.** `OpenClipboard` succeeds again for the window that has it open, from any
+  thread, and fails for any other window, for 0 too. The other calls work for any thread
+  while it is open. They fail without a last error.
+- **Formats.** The order is that in which they came. When the clipboard is closed, Windows adds
+  what it can make: `CF_LOCALE`, `CF_OEMTEXT` and `CF_TEXT` from text, `CF_DIB` and `CF_BITMAP`
+  from each other, the two metafile formats from each other. It never adds
+  `CF_UNICODETEXT`. A second `SetClipboardData` of a format takes the first one's place.
+- **Whose memory.** `SetClipboardData` copies memory, and the handle stays the program's; bitmaps,
+  palettes and enhanced metafiles go in themselves. `GetClipboardData` gives a copy of a size that divides by 32.
+  A format of the range `CF_PRIVATEFIRST` wants real memory too.
+- **Promises.** `SetClipboardData(f, 0)` answers 0 and promises the format. The owner gets
+  `WM_RENDERFORMAT` when somebody asks for it or for a format made from it, and the viewers hear nothing of that. A window that is
+  destroyed gets `WM_RENDERALLFORMATS`, and what it does not render goes.
+- **Viewers.** `WM_DRAWCLIPBOARD` comes when the clipboard is closed after a change, not at the
+  change. `SetClipboardViewer` refuses a window that is none.
+
+Left as they are: a metafile picture made from an enhanced metafile has its size here, 0 by 0 on SE;
+a window destroyed while it has the clipboard open and owns it hears `WM_RENDERALLFORMATS`
+there; `GetClipboardData` in a thread without it sets the last error to 0 there. A
+`GMEM_MOVEABLE` handle is its memory's address here, so programs cannot see the difference
+between handle and pointer that Wine's `test_string_data` looks for.
+
 ### Icons and pictures
 
 The other comparisons in `FORMATS` cover these calls.
@@ -124,6 +148,23 @@ The other comparisons in `FORMATS` cover these calls.
   and clear the bits pointer.
 - An [enhanced metafile DC](../cleanroom/metafile-dc.md) reports a display.
   The description survives conversion to a WMF and back.
+
+More rules of SE, which `APIPROBE /G:icons` checks:
+
+- **`CreateIconIndirect`** wants a mask. An icon's hot spot is its middle, whatever the structure says; a cursor keeps its own. A 1-bit colour bitmap gives an icon of 1 bit:
+  `GetIconInfo` then gives one bitmap twice as high and no colour bitmap. A colour section
+  keeps its depth.
+- **`CopyImage` of a bitmap** makes a new one, with `LR_COPYRETURNORG` too. 1 bit stays 1 bit, the desktop's depth gives a
+  device bitmap, any other depth a DIB section of the same depth. `LR_CREATEDIBSECTION` always gives a section, of
+  24 bits for more than 8. `LR_MONOCHROME` makes white what is bright, green counting twice.
+- **`CopyImage` of an icon** gives the same handle only with `LR_COPYRETURNORG` and the size it
+  has. The hot spot is scaled with the picture.
+- **Handles that are none.** `DestroyIcon` and `DestroyCursor` answer TRUE, `CopyIcon` and
+  `GetIconInfo` fail, none sets a last error. The pointer that is shown can be destroyed: the arrow takes its place.
+- **`GetCursorInfo`** wants the right `cbSize`. `DrawState` draws an icon at its own size.
+
+Left as they are: the pointer and `ShowCursor`'s count belong to a thread on SE
+([H20](../plan/win32.md#h-stability-and-compatibility), postponed), and an icon 0 by 0 has a mask one pixel high there, ours two.
 
 ### Wine comparisons by function
 
@@ -306,7 +347,8 @@ the main run and in `make test-apis`. Without switches it also writes
 `C:\APIPROBE.LOG`; group names (`stubs`, `process`, `memory`, `pipes`,
 `gdi`, `colours`, `fot`, `files`, `protect`, `drives`, `owner`, `share`,
 `locks`, `lockbox`, `masks`, `times`, `attr`, `view`, `mfile`, `subst`, `levels`, `user`, `events`,
-`classes`, `settings`, `fibers`, and `spool`, `printer` and `modem` for a
+`classes`, `settings`, `fibers`, `bounds`, `pics`, `dclife`, `records`
+([metafiles, bounds and pictures](../cleanroom/metafile-dc.md)), `clipb`, `icons`, and `spool`, `printer` and `modem` for a
 machine [without a printer and a modem](../cleanroom/no-printer.md)) run only those. `/D:x` lets `share`, `attr`,
 `view`, `mfile`, `locks`, `masks` and `times` work on drive x instead of C:. `subst` and `locks` also start `APIPROBD.COM`, which has to lie next
 to it (both in the root of C: or on the `PATH`).

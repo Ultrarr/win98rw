@@ -1260,6 +1260,18 @@ void WINAPI start(void)
         events(has_text(cmd, ":ao") ? "ao" : has_text(cmd, ":ai") ? "ai" : has_text(cmd, ":rules") ? "r" : "");
     if (group(cmd, "classes"))
         classes();
+    if (group(cmd, "bounds"))
+        bounds();
+    if (group(cmd, "pics"))
+        pics();
+    if (group(cmd, "dclife"))
+        dclife();
+    if (group(cmd, "records"))
+        mfrecords();
+    if (group(cmd, "clipb"))
+        clipb();
+    if (group(cmd, "icons"))
+        icons();
     if (group(cmd, "settings"))
         settings();
     if (group(cmd, "spool"))

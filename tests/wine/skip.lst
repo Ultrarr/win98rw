@@ -92,7 +92,8 @@ user32 class test_comctl32_class       Windows 98 fails it too: it tests COMCTL3
 user32 class test_uxtheme               Windows 98 has no UXTHEME.DLL (it crashes there)
 user32 class test_wndproc_forwards     Windows 98 crashes in it too (no RtlImageDirectoryEntryToData: the export table it reads is never found)
 user32 clipboard test_messages          Windows 98 hangs in it too
-user32 cursoricon test_monochrome_icon  Windows 98 hangs in it too
+user32 clipboard test_data_handles      Windows 98 hangs in it too
+user32 cursoricon test_child_process    Windows 98 hangs in it too
 user32 dialog test_IsDialogMessage       Windows 98 hangs in it too (CreateWindowExW is a stub there: it waits for a message to a window that was not made)
 user32 dde test_dde_aw_transaction      Windows 98 crashes in it too
 user32 edit test_fontsize               Windows 98 hangs in it too
@@ -108,11 +109,20 @@ ddraw d3d BackBuffer3DCreateSurfaceTest  Windows 98 SE makes the back buffer wit
 
 # gdi32
 gdi32 bitmap test_createdibitmap        Windows 98 crashes in it too
+gdi32 dc test_DC_bitmap                 Windows 98 stops in it too (the whole system)
+gdi32 dc test_boundsrect                Windows 98 crashes in it too (SetLayout does nothing there); APIPROBE's group bounds checks what it does
 gdi32 font test_AddFontMemResource     Windows 98 fails it too: it tests AddFontMemResourceEx (Windows 2000), which Windows 98 lacks
 gdi32 font test_GetCharWidthI          Windows 98 fails it too: it tests GetCharWidthI (Windows 2000), which Windows 98 lacks
 gdi32 font test_GetFontUnicodeRanges   Windows 98 fails it too: it tests GetFontUnicodeRanges (Windows 2000), which Windows 98 lacks
 gdi32 font test_GetGlyphIndices        Windows 98 fails it too: it tests GetGlyphIndicesW (Windows 2000), which Windows 98 lacks
 gdi32 font test_long_names             Windows 98 fails it too: it tests fonts added with AddFontResourceExA (Windows 2000), which Windows 98 lacks
+gdi32 metafile test_emf_AlphaBlend      Windows 98 crashes in it too
+gdi32 metafile test_emf_BitBlt          Windows 98 crashes in it too
+gdi32 metafile test_emf_ExtTextOut_on_path  Windows 98 stops in it too (the whole system)
+gdi32 metafile test_emf_SetDIBitsToDevice  Windows 98 crashes in it too
+gdi32 metafile test_emf_StretchDIBits   Windows 98 stops in it too (the whole system)
+gdi32 metafile test_emf_blit            Windows 98 stops in it too (the whole system)
+gdi32 metafile test_PlayMetaFile        Windows 98 stops in it too (the whole system)
 
 # comctl32
 comctl32 imagelist test_loadimage       Windows 98 crashes in it too (no ImageList_GetFlags: it calls a null pointer)

@@ -39,3 +39,9 @@ void spooler(void);                         /* nodev.c */
 void printer(void);
 void modem(void);
 void nodev_fault(EXCEPTION_POINTERS *e);
+void bounds(void);                          /* pictures.c */
+void pics(void);
+void dclife(void);
+void mfrecords(void);                         /* records.c */
+void clipb(void);                           /* clipb.c */
+void icons(void);                           /* icons.c */

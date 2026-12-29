@@ -1,4 +1,4 @@
-# Wine's conformance tests on Windows 98 (scripts/winetest-ref.sh): DirectX 2026-12-01 (ddraw 2026-12-27), system DLLs 2026-12-11, those with parts left out since 2026-12-23; user32 dde 2026-12-27
+# Wine's conformance tests on Windows 98 (scripts/winetest-ref.sh): DirectX 2026-12-01 (ddraw 2026-12-27), system DLLs 2026-12-11, those with parts left out since 2026-12-23; user32 clipboard, cursoricon, dde, gdi32 dc, metafile 2026-12-27
 DDRAW_T.EXE d3d 0 300
 DDRAW_T.EXE ddraw1 crash 300
 DDRAW_T.EXE ddraw2 crash 300
@@ -57,9 +57,9 @@ KERNEL32_T.EXE virtual 1 300
 KERNEL32_T.EXE volume 124 300
 USER32_T.EXE broadcast 10 300
 USER32_T.EXE class crash 300
-USER32_T.EXE clipboard timeout 300
+USER32_T.EXE clipboard 157 300
 USER32_T.EXE combo 57 300
-USER32_T.EXE cursoricon timeout 300
+USER32_T.EXE cursoricon 906 300
 USER32_T.EXE dce 11 300
 USER32_T.EXE dde 129 300
 USER32_T.EXE dialog 27 300
@@ -82,14 +82,14 @@ USER32_T.EXE wsprintf 0 300
 GDI32_T.EXE bitmap crash 300
 GDI32_T.EXE brush 100 300
 GDI32_T.EXE clipping 6 300
-GDI32_T.EXE dc crash 300
+GDI32_T.EXE dc 63 300
 GDI32_T.EXE dib timeout 300
 GDI32_T.EXE font crash 300
 GDI32_T.EXE gdiobj 4 300
 GDI32_T.EXE generated 0 300
 GDI32_T.EXE icm 8 300
 GDI32_T.EXE mapping 9 300
-GDI32_T.EXE metafile crash 300
+GDI32_T.EXE metafile timeout 300
 GDI32_T.EXE palette 1048 300
 GDI32_T.EXE path 67 300
 GDI32_T.EXE pen 704 300
