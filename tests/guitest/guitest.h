@@ -74,6 +74,9 @@ void test_tabsizes(void);
 void test_framectl(void);
 void test_scrolbar(void);
 
+/* hotkeys.c */
+void test_hotkeys(void);
+
 /* typing.c */
 void test_typing(void);
 

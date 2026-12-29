@@ -304,6 +304,7 @@ extern DWORD input_blocker;             /* BlockInput: the thread that holds inp
 extern ULONG_PTR pointer_extra;
 void pointer_place(int x, int y);       /* for GetMouseMovePoints */
 void rare_end(DWORD pid, DWORD tid);
+void hotkeys_gone(HWND h, DWORD pid, DWORD tid);     /* hotkey.c: of a window, or of a thread or process that ended */
 void colours_end(DWORD pid);            /* draw.c: SetSysColorsTemp */
 
 /* WinEvents (winevent.c): event of object obj (OBJID_*) of window h, or of

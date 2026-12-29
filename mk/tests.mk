@@ -74,6 +74,8 @@ $(eval $(call probe,DINSPEED,dinspeed/dinspeed,,dinput dxguid))
 $(eval $(call probe,JOYPROBE,joyprobe/joyprobe,,winmm dinput dxguid advapi32))
 # The foreground lock and the taskbar's buttons (docs/TESTING.md).
 $(eval $(call probe,TASKPROB,taskprobe/taskprobe))
+# Hot keys and the Windows key's combinations (docs/testing/shell.md).
+$(eval $(call probe,HOTKPROB,hotkprob/hotkprob))
 # What a program's windows get when it ends (docs/testing/win32.md).
 $(eval $(call probe,EXITPROB,exitprobe/exitprobe))
 # A program's own stack overflow (docs/testing/win32.md).

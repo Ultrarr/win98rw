@@ -239,8 +239,13 @@ void post_key(struct wnd *t, UINT m, int vk, LPARAM lp)
  * are: a key's character, the command of a menu */
 void post_first(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
-    if (!post(h, m, wp, lp))
-        return;
+    if (post(h, m, wp, lp))
+        last_before_keys();
+}
+
+/* the message posted last, before the keys its thread has not read */
+void last_before_keys(void)
+{
     int last = qlen - 1, at = 0;
     DWORD tid = Q(last)->tid;
     while (at < last && !(Q(at)->key && Q(at)->tid == tid))
@@ -1064,6 +1069,7 @@ PROCESS_END void msg_end(DWORD pid, DWORD tid)
     hooks_thread_end(pid, tid);
     ev_end(pid, tid);
     rare_end(pid, tid);
+    hotkeys_gone(NULL, pid, tid);
     if (tid) {
         struct qs *e = qs_of(tid, 0);
         if (e)

@@ -50,6 +50,7 @@ extern int qlen;                        /* messages waiting */
 int post_to(HWND h, DWORD pid, DWORD tid, UINT m, WPARAM wp, LPARAM lp);
 void post_key(struct wnd *t, UINT m, int vk, LPARAM lp);
 void last_to(int at);                   /* the message posted last goes before the one at place at */
+void last_before_keys(void);
 void yield(void);
 void display_poll(void);
 extern HWND shell_hook;
@@ -80,6 +81,9 @@ int kin_down(u8 d);
 void kin_repeat(void);
 void bios_kbd_flush(void);
 void kbd_poll_bios(void);
+
+/* hotkey.c */
+int hotkey_down(int vk, u8 shifts, int win);
 
 /* mouse.c */
 extern int mouse_btn;                   /* the buttons down: 1 left, 2 right, 4 middle */
