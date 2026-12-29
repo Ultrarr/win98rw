@@ -183,7 +183,7 @@ about speaker quality. The machines stand in for laptops.
 | Profile and 86Box build | Wave device and completion | W98BENCH elapsed, clock | DOS |
 |---|---|---|---|
 | 20CT, 486SP3C, AMD DX4-75, 20 MiB, GD5428 VLB, 9001 | PC Speaker, 1025 ms | 107.29 s, 99.72% | yes |
-| 70CT, TX97, Tillamook 166, 32 MiB, C&T 69000, 9001 | Yamaha OPL3-SA3, 1025 ms | stopped waiting at the first GDI section twice | untested |
+| 70CT, TX97, Tillamook 166, 32 MiB, C&T 69000, 9001 | Yamaha OPL3-SA3, 1025 ms | reached `gdi.arial` on the longer run | untested |
 | Same 70CT with `W98RW_ACCEL=0` | Yamaha OPL3-SA3, 1025 ms | 83.40 s, 100.02% / 100.03% | yes |
 | C1X, SL-56A5, Tillamook 266, 64 MiB, GD5446 PCI, 11669 | PC Speaker, 1039 ms | 94.08 s, 99.98% | yes |
 | Same C1X with `ess_es1688` | ESS AudioDrive ES1688, 1029 ms | 94.08 s, 99.98% | yes |
@@ -196,10 +196,21 @@ Read back `C:\W98RW.LOG` after shutdown.
 - On the 70CT the log identified PCI 102C:00C0 and reserved sound ports
   530h–537h. With the default display driver both reports reached
   `win.list` and the GDI heading. Neither had a `gdi.fill` result after
-  625 and 650 seconds of host time respectively. Setting `W98RW_ACCEL=0`
-  before W32RUN on the same profile gave a 1679.56 µs fill and the
-  report completed. Keep the default accelerated timing open. The
-  timeouts do not establish a guest hang.
+  625 and 650 seconds of host time respectively. A third run with the
+  same stock benchmark reached `gdi.fill` (6.65 µs), `gdi.small`,
+  `gdi.lines`, `gdi.text` and `gdi.arial` (4.50 ms). At 922 seconds of
+  host time there was no `gdi.scroll` result yet. Allow longer for a
+  full run. Setting `W98RW_ACCEL=0` before W32RUN on the same profile
+  gave a 1679.56 µs fill and the report completed.
+
+  The times in the report use the guest clock. In a separate diagnostic
+  run, time batches of 1, 2, 4, …, 4096 calls to `draw_fill` with
+  [round_of](../../tools/w98bench/w98bench.c) and log each batch.
+  The last 4096 fills took 25.68 ms in the guest. The host saw about
+  10 seconds between the last two log updates. The stock benchmark
+  doubles the batch size until it reaches 300 ms of guest time or
+  the iteration limit, then repeats that batch twice. A long wait for
+  the first result alone cannot establish a guest hang.
 - On the C1X build 9001 saved the TX97 at 233 MHz (3.5×) and dropped
   the sound card. Build 11669 retained the ES1869 on the SL-56A5 at
   266 MHz. The local ROM set lacked `ESS1869.BIN`. Both runs logged
