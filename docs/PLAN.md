@@ -77,7 +77,7 @@ done
 | ID | When | Run and evidence |
 |---|---|---|
 | 20 | Rehearsed 29 December 2026 | [Fresh CI disks on 86Box](testing/boot.md#laptop-profiles-on-29-december-2026) reached the desktop on the 20CT, 70CT and C1X stand-ins. W98BENCH and return to DOS passed with acceleration disabled on the 70CT. Retest the default C&T path, the 20CT mouse on build 9001 and ES1869 sound with its PnP ROM. [CL-PD6722](testing/pccard.md#cold-boot-on-29-december-2026) passed the separate cold boot, write and host readback. |
-| 21 | If the queue finishes before 3 January 2027 | Repeat [games already working](GAMES.md) on their recorded profiles. Start with the second launch of Diablo and a race and exit in Colin McRae Rally. Compare picture, sound and speed with SE. Keep new games out of this run. |
+| 21 | Repeated 29 December 2026 | [Diablo](GAMES.md#game-regressions-on-29-december-2026) saved, loaded and restarted. Compared the same Warrior on win98rw and SE. Dungeon Keeper and both NFS controls passed. Check the Worms exit on SE. [Colin McRae Rally](GAMES.md#rally-on-the-29-december-build) drove and quit through both menus with status 13. SE requested the original disc. Keep the stage comparison open until a suitable disc is available. |
 
 #### Deferred
 
