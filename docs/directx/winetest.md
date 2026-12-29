@@ -262,9 +262,10 @@ The historical SE measurements below used the earlier tests.
   [SysPager](../testing/win32.md#syspager) the six measurements run.
   On 29 December 2026 the initial window implementation gave 229
   failures. After the child notification conversions, two local runs
-  of the 486 build on QEMU Pentium III gave 24 failures. One concerns
-  the message sequence when changing the visible child. The other 23
-  involve Unicode class registration, window creation and the checks
+  of the 486 build on QEMU Pentium III gave 24 failures. Bringing the
+  selected child to the top restored the missing WM_WINDOWPOSCHANGED
+  when switching back to a visible child. Two more runs gave 23
+  failures involving Unicode class registration, window creation and the checks
   that use those windows. SE itself does not deliver the test's
   SendMessageW in the list-view probe. PAGETEST checks the Unicode
   payloads via SendMessageA on both systems.
@@ -337,7 +338,7 @@ The [current CI limits](../../tests/wine/winetest.lst) can change after a
 measurement. For `user32:input` the table records 526 failures on
 23 December. The limit became 638 in #768 on 24 December. The runner
 accepts a count up to and including the limit. With the SE checks above,
-the limits for bitmap, dib and pager are 312810, 2752 and 24 respectively.
+the limits for bitmap, dib and pager are 312810, 2752 and 23 respectively.
 The dce and monitor limits remain 1 and 86.
 
 | DLL | Test: win98rw / Windows 98 |

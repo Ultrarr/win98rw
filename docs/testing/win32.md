@@ -2909,9 +2909,16 @@ On 29 December the extended PAGETEST ran on the same SE and win98rw
 profiles. Both checksums above stayed the same. The text checks fail
 directly and do not contribute to the sums.
 
-Remaining differences include repeated horizontal PGM_SETPOS requests
-that can change the position reported by SE without moving the child.
-Win98rw keeps the displayed position. Drag and drop remains open.
+The child switch and position records gave `9966159A` on both systems.
+Selecting a hidden sibling brings it to the top without showing it.
+Switching back raises the visible child and sends WM_WINDOWPOSCHANGED
+even when its size and coordinates stay the same.
+
+On the horizontal pager, set position 20 twice, then 221 twice (content
+width 220). PGM_GETPOS reports 20, 0, 20, 0 while the child stays at
+x = −20. Setting 30 twice gives 30, 20 with the child at x = −30.
+Only the moves trigger PGN_CALCSIZE. The vertical pager keeps reporting
+the displayed position for the same requests. Drag and drop remains open.
 See the [Wine run](../directx/winetest.md#the-system-dlls).
 
 #### WinEvents of the controls
