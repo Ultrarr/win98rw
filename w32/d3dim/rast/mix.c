@@ -7,7 +7,7 @@
  * most common states (with and without a texture, specular colour and fog, on
  * a 565 target with depth) and are looked at for each pixel in the others,
  * where the processor predicts them. What is left for
- * span_generic: several texture stages, texture operations other than
+ * pass.c: several texture stages, texture operations other than
  * the ones of stage_form, stencil, 32-bit depth, border colours, sizes that
  * are not powers of two and targets of 24 bits.
  *
@@ -266,7 +266,7 @@ static int alpha_run(DWORD func, int ref, int *lo, int *hi)
     return 1;
 }
 
-/* works the states out for mix_run; 0 if they need span_generic.
+/* works the states out for mix_run; 0 if they need pass.c.
  * col, alpha: where stage 0 takes them from (enum source) */
 int mix_pick(struct swctx *c, int col, int alpha)
 {
@@ -332,6 +332,7 @@ int mix_pick(struct swctx *c, int col, int alpha)
         }
     }
     PX_END();
+    c->one_colour = col == SRC_TEX && alpha == SRC_TEX;
     c->mixf = f;
     return 1;
 }

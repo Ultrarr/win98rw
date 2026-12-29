@@ -1,4 +1,4 @@
-/* VOLSWAP.EXE [/T] [/W] [D:] - what Win32 programs see, and what reaches the
+/* VOLSWAP.EXE [/T] [/W] [/N] [D:] - what Win32 programs see, and what reaches the
  * disks, when the medium of a drive for removable disks is changed or taken
  * out, on Windows 98 and win98rw (docs/cleanroom/fatfsd.md, "Removable
  * disks").
@@ -9,6 +9,7 @@
  * file behind the drive and compares both disks afterwards: nothing meant
  * for A may be on B. Both hold WHO.TXT and DATA.BIN, with other contents
  * and at other places. Without D: the first removable drive from D: on.
+ * /N takes A out with two handles open and never puts it back.
  * /W waits 5 s before each change: Windows 98 writes a diskette late, and
  * asks for the first disk again when it is gone before that.
  * No CRT. SPDX-License-Identifier: GPL-2.0-or-later */
@@ -17,7 +18,7 @@
 #include "../../tests/lib/guest.h"
 
 static char drv = 'D';
-static BOOL slow;
+static BOOL slow, absent;
 static char buf[65536];
 
 static void __cdecl note(const char *f, ...)
@@ -138,6 +139,8 @@ void __stdcall start(void)
             d = (char)(c[-1] & 0xDF);
         else if (*c == '/' && (c[1] & 0xDF) == 'W')
             slow = TRUE;
+        else if (*c == '/' && (c[1] & 0xDF) == 'N')
+            absent = TRUE;
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
     if (d)
         drv = d;
@@ -165,6 +168,17 @@ void __stdcall start(void)
     wr("20000 to A's", a, 'o', 20000);
     HANDLE ar = op("DATA.BIN", GENERIC_READ, OPEN_EXISTING);
     rd("A's DATA.BIN", ar, 0);
+    if (absent) {
+        disk("eject");
+        wr("after eject", a, 'x', 100);
+        rd("after eject", ar, 100000);
+        shut("A's DATA.BIN", ar);
+        shut("A's", a);
+        look("5 no disk");
+        note("@DISK end");
+        note("done");
+        ExitProcess(0);
+    }
     disk("load B");
     wr("20000 more to A's", a, 'p', 20000);
     rd("A's DATA.BIN", ar, 100000);

@@ -25,6 +25,7 @@ group video && for m in $(machines 486:20 pentium3:64); do
     edu=()
     [[ $cpu == pentium3 ]] && edu=(-device edu)
     shot_start "cirrus-$id"
+    # AVITEST /S draws videos with their picture in video memory
     # GUITEST runs twice, DXTEST three times and DOSPRMPT /T here (86 s on a
     # fast machine by 23.12, before DOSPRMPT)
     # the CD is for GFXTEST, which reads it into planar video memory
@@ -39,9 +40,10 @@ group video && for m in $(machines 486:20 pentium3:64); do
     fi
     has 'KDRVTEST: PASS' 'gdi: accelerator Cirrus Logic CL-GD5446' 'gdi: hardware cursor at ' \
         'ddraw: chip driver for Cirrus Logic CL-GD5446' 'DXTEST: device Cirrus Logic CL-GD5446' 'DXTEST: PASS' 'D3DTEST: PASS' \
-        'OVLTEST: .* drawn by the CPU: PASS' 'DXTEST: accelerator set by W98RW_ACCEL=compat: PASS' \
+        'AVITEST: PASS' 'OVLTEST: .* drawn by the CPU: PASS' 'DXTEST: accelerator set by W98RW_ACCEL=compat: PASS' \
         'DXTEST: chip driver set by W98RW_DDHAL=0: PASS' 'ddraw: Cirrus Logic CL-GD5446 not used (emulation only)' \
         'gdi: VBE 1.2 mode .*, banked window a0000' \
+        'GFXTEST: full screen RCL and RCR: PASS' \
         "GFXTEST: a CD's file and sector read into four planes" 'DOSPRMPT: PASS' 'ALL TESTS DONE'
     never 'mini-VDD .* PNP_NEW_DEVNODE'     # W98RW_VDD_PNP=0 on this disk
     times 2 'GUITEST: PASS'

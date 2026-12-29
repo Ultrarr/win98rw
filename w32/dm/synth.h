@@ -105,6 +105,7 @@ struct syn {
     s32 *acc;                           /* the mix of one block: stereo */
     synk_run run;                       /* the loops for this CPU and the channels */
     synk_clip clip;
+    struct synverb *verb;
     u8 mmx;
     struct swave builtin[10];           /* the generated waves */
     u32 voices_on, lost;
@@ -112,6 +113,7 @@ struct syn {
 };
 
 int syn_init(struct syn *s, u32 rate, u32 chans, u32 groups, u32 voices);
+int syn_reverb(struct syn *s, int enable);
 void syn_done(struct syn *s);
 void syn_groups(struct syn *s, u32 groups);
 void syn_reset(struct syn *s);

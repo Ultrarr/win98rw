@@ -199,23 +199,23 @@ static HRESULT WINAPI s_getparam(IDirectMusicSegment8 *t, REFGUID g, DWORD group
 static HRESULT WINAPI s_setparam(IDirectMusicSegment8 *t, REFGUID g, DWORD groups, DWORD i, MUSIC_TIME mt, void *v)
 {
     struct seg *s = sg(t);
-    int any = 0;
+    HRESULT result = DMUS_E_TRACK_NOT_FOUND;
     if (!g)
         return E_POINTER;
     for (u32 k = 0; k < s->ntr; k++) {
         if (!has_param(&s->tr[k], groups, g))
             continue;
-        if (i != DMUS_SEG_ALLTRACKS && i--)
+        if (i != DMUS_SEG_ALLTRACKS) {
+            if (!i)
+                return IDirectMusicTrack_SetParam(s->tr[k].t, g, mt, v);
+            i--;
             continue;
-        IDirectMusicTrack_SetParam(s->tr[k].t, g, mt, v);
-        any = 1;
-        if (i != DMUS_SEG_ALLTRACKS)
-            break;
+        }
+        /* ALLTRACKS keeps going after a failure. The last matching
+         * track supplies the exact result, including S_FALSE. */
+        result = IDirectMusicTrack_SetParam(s->tr[k].t, g, mt, v);
     }
-    /* a segment with no band takes the downloads as done */
-    if (!any && dl_param(g))
-        return S_OK;
-    return any ? S_OK : DMUS_E_TRACK_NOT_FOUND;
+    return result;
 }
 
 static struct seg *seg_new(void);
@@ -224,6 +224,7 @@ static HRESULT WINAPI s_clone(IDirectMusicSegment8 *t, MUSIC_TIME a, MUSIC_TIME 
     struct seg *s = sg(t), *n;
     if (!o)
         return E_POINTER;
+    *o = NULL;
     if (!(n = seg_new()))
         return E_OUTOFMEMORY;
     if (b <= a)
@@ -233,15 +234,21 @@ static HRESULT WINAPI s_clone(IDirectMusicSegment8 *t, MUSIC_TIME a, MUSIC_TIME 
     n->repeats = s->repeats;
     n->resolution = s->resolution;
     n->graph = com_ref(s->graph);
+    /* SE keeps the other tracks and returns the partial segment even
+     * if none of its tracks could be copied. */
+    HRESULT result = S_OK;
     for (u32 k = 0; k < s->ntr; k++) {
-        IDirectMusicTrack *c;
-        if (SUCCEEDED(IDirectMusicTrack_Clone(s->tr[k].t, a, b, &c))) {
-            s_insert(&n->iface, c, s->tr[k].group);
-            IDirectMusicTrack_Release(c);
+        IDirectMusicTrack *c = NULL;
+        if (FAILED(IDirectMusicTrack_Clone(s->tr[k].t, a, b, &c)) || !c) {
+            result = S_FALSE;
+            continue;
         }
+        if (FAILED(s_insert(&n->iface, c, s->tr[k].group)))
+            result = S_FALSE;
+        IDirectMusicTrack_Release(c);
     }
     *o = (IDirectMusicSegment *)&n->iface;
-    return S_OK;
+    return result;
 }
 static HRESULT WINAPI s_setstart(IDirectMusicSegment8 *t, MUSIC_TIME v)
 {
@@ -294,13 +301,19 @@ static HRESULT WINAPI s_compose(IDirectMusicSegment8 *t, MUSIC_TIME mt, IDirectM
 {
     return E_NOTIMPL;
 }
+/* Only the convenience methods translate TRACK_NOT_FOUND to success. */
+static HRESULT set_path(IDirectMusicSegment8 *t, REFGUID g, IUnknown *path)
+{
+    HRESULT hr = s_setparam(t, g, 0xFFFFFFFF, DMUS_SEG_ALLTRACKS, 0, path);
+    return hr == DMUS_E_TRACK_NOT_FOUND ? S_OK : hr;
+}
 static HRESULT WINAPI s_download(IDirectMusicSegment8 *t, IUnknown *path)
 {
-    return s_setparam(t, &GUID_DownloadToAudioPath, 0xFFFFFFFF, DMUS_SEG_ALLTRACKS, 0, path);
+    return set_path(t, &GUID_DownloadToAudioPath, path);
 }
 static HRESULT WINAPI s_unload(IDirectMusicSegment8 *t, IUnknown *path)
 {
-    return s_setparam(t, &GUID_UnloadFromAudioPath, 0xFFFFFFFF, DMUS_SEG_ALLTRACKS, 0, path);
+    return set_path(t, &GUID_UnloadFromAudioPath, path);
 }
 
 static const IDirectMusicSegment8Vtbl seg_vt = {
@@ -321,24 +334,30 @@ static HRESULT load_midi(struct seg *s, const u8 *mem, u32 size)
     if (FAILED(hr))
         return hr;
     for (u32 i = 0; i < sizeof order; i++) {
-        IDirectMusicTrack *t = track_from_smf(order[i], &f);
-        if (t) {
-            s_insert(&s->iface, t, 1);
-            IDirectMusicTrack_Release(t);
+        struct list *l = &f.l[order[i]];
+        if (SUCCEEDED(hr) && l->n) {
+            IDirectMusicTrack *t = track_from_smf(order[i], &f);
+            hr = t ? s_insert(&s->iface, t, 1) : E_OUTOFMEMORY;
+            if (t)
+                IDirectMusicTrack_Release(t);
         }
-        list_free(order[i], &f.l[order[i]]);
+        list_free(order[i], l);
+    }
+    if (FAILED(hr)) {
+        s_clear(s);
+        return hr;
     }
     s->length = f.length > 0 ? f.length : 1;
     return S_OK;
 }
 
-static void load_track(struct seg *s, const struct chunk *form, IStream *src)
+static HRESULT load_track(struct seg *s, const struct chunk *form, IStream *src)
 {
     struct chunk c, data;
     DMUS_IO_TRACK_HEADER h;
     DMUS_IO_TRACK_EXTRAS_HEADER x = { 0, 0 };
     if (!riff_find(form, DMUS_FOURCC_TRACK_CHUNK, 0, &c))
-        return;
+        return S_OK;
     chunk_get(&c, &h, sizeof h);
     if (riff_find(form, DMUS_FOURCC_TRACK_EXTRAS_CHUNK, 0, &c))
         chunk_get(&c, &x, sizeof x);
@@ -350,21 +369,19 @@ static void load_track(struct seg *s, const struct chunk *form, IStream *src)
             hdr = h.ckid ? 8 : 12;
         }
     if (!found)
-        return;
+        return S_OK;
     IDirectMusicTrack *t;
-    if (FAILED(dm_create(&h.guidClassID, &IID_IDirectMusicTrack, (void **)&t)))
-        return;                         /* a class we do not have: the segment plays without it */
+    HRESULT hr = dm_create(&h.guidClassID, &IID_IDirectMusicTrack, (void **)&t);
+    if (FAILED(hr))
+        return hr;
     IPersistStream *ps;
-    HRESULT hr = IDirectMusicTrack_QueryInterface(t, &IID_IPersistStream, (void **)&ps);
+    hr = IDirectMusicTrack_QueryInterface(t, &IID_IPersistStream, (void **)&ps);
     if (SUCCEEDED(hr)) {
-        IDirectMusicLoader *l = NULL;
-        IDirectMusicGetLoader *gl;
-        if (src && IStream_QueryInterface(src, &IID_IDirectMusicGetLoader, (void **)&gl) == S_OK) {
-            IDirectMusicGetLoader_GetLoader(gl, &l);
-            IDirectMusicGetLoader_Release(gl);
-        }
+        IDirectMusicLoader *l;
+        hr = stream_loader(src, &l);    /* tracks without references need no loader */
         IStream *st;
-        hr = stream_new(l, NULL, data.data - hdr, data.size + hdr, &st);
+        if (hr != E_OUTOFMEMORY)
+            hr = stream_new(l, NULL, data.data - hdr, data.size + hdr, &st);
         if (SUCCEEDED(hr)) {
             hr = IPersistStream_Load(ps, st);
             IStream_Release(st);
@@ -373,9 +390,13 @@ static void load_track(struct seg *s, const struct chunk *form, IStream *src)
             IDirectMusicLoader_Release(l);
         IPersistStream_Release(ps);
     }
-    if (SUCCEEDED(hr) && SUCCEEDED(s_insert(&s->iface, t, h.dwGroup ? h.dwGroup : 1)))
-        s->tr[s->ntr - 1].flags = x.dwFlags;
+    if (SUCCEEDED(hr)) {
+        hr = s_insert(&s->iface, t, h.dwGroup ? h.dwGroup : 1);
+        if (SUCCEEDED(hr))
+            s->tr[s->ntr - 1].flags = x.dwFlags;
+    }
     IDirectMusicTrack_Release(t);
+    return hr;
 }
 
 static HRESULT load_dmsg(struct seg *s, const struct chunk *form, IStream *src)
@@ -398,8 +419,12 @@ static HRESULT load_dmsg(struct seg *s, const struct chunk *form, IStream *src)
         struct chunk t;
         u32 pos = 0;
         while (riff_next(&c, &pos, &t))
-            if (t.id == ID_RIFF && t.type == DMUS_FOURCC_TRACK_FORM)
-                load_track(s, &t, src);
+            /* Unsupported tracks remain optional. Resource exhaustion
+             * must not turn a supported track into a silent omission. */
+            if (t.id == ID_RIFF && t.type == DMUS_FOURCC_TRACK_FORM && load_track(s, &t, src) == E_OUTOFMEMORY) {
+                s_clear(s);
+                return E_OUTOFMEMORY;
+            }
     }
     /* tempo tracks first, as the performance plays them */
     for (u32 k = 1; k < s->ntr; k++)

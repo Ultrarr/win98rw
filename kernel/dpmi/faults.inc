@@ -77,6 +77,12 @@ static int irq16_push(struct regs *r, u8 vec)
 {
     int v86 = (r->eflags & EFL_VM) != 0;
     u16 hs = (u16)H->pmvec_sel[vec];
+    /* A DOS extender in VM 1 can install USE16 code that still expects
+     * a 32-bit DPMI frame (DOS/4GW returns with IRETD). Only the
+     * Windows client, identified by KERNEL32's exception dispatcher,
+     * runs Win16 interrupt handlers on behalf of 32-bit programs. */
+    if (H->cl.bits32 && !H->exc_eip)
+        return 0;
     if (DOSHOST || !sel_host16 || sel_big(hs) || H->ni16 == NELEM(H->i16))
         return 0;
     u16 ss;

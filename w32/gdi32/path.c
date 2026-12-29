@@ -686,7 +686,7 @@ EXPORT HRGN WINAPI PathToRegion(HDC h)
 EXPORT BOOL WINAPI SelectClipPath(HDC h, int mode)
 {
     struct dc *d = dc_get(h);
-    if (!d)
+    if (!d || MF_IS_WMF(d))
         return FALSE;
     if (mode < RGN_AND || mode > RGN_COPY)
         return FALSE;

@@ -35,7 +35,12 @@ static const struct { const GUID *c; const char *dll; } where[] = {
     { &CLSID_DirectMusicSegmentTriggerTrack, "DMIME.DLL" },
     { &CLSID_DirectMusicAudioPathConfig, "DMIME.DLL" },
     { &CLSID_DirectMusicBand, "DMBAND.DLL" },
-    { &CLSID_DirectMusicBandTrack, "DMBAND.DLL" },
+    { &CLSID_DirectSoundWave, "DMIME.DLL" },
+    { &CLSID_DirectMusicWaveTrack, "DMIME.DLL" },
+    { &CLSID_DirectMusicStyle, "DMIME.DLL" },
+    { &CLSID_DirectMusicStyleTrack, "DMIME.DLL" },
+    { &CLSID_DirectMusicChordTrack, "DMIME.DLL" },
+    { &CLSID_DirectMusicBandTrack, "DMIME.DLL" },
 };
 
 HRESULT dm_create(REFCLSID c, REFIID r, void **out)
@@ -411,6 +416,11 @@ static HRESULT WINAPI ps_load(IPersistStream *t, IStream *s)
     u32 size;
     if (!s)
         return E_POINTER;
+    if (o->load_stream) {
+        HRESULT hr = o->load_stream(o->of, s);
+        if (hr != S_FALSE)
+            return hr;
+    }
     HRESULT hr = stream_read_all(s, &mem, &size);
     if (FAILED(hr))
         return hr;

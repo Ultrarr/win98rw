@@ -35,6 +35,7 @@ static void (WINAPI *gdi_vis_part)(HDC, const RECT *, int);
 static volatile u32 vis_gen = 1;
 void (WINAPI *gdi_reset_dc)(HDC);
 HWND (WINAPI *gdi_dc_window)(HDC);
+BOOL (WINAPI *gdi_hold_dc)(HDC, int);
 void (WINAPI *gdi_cursor)(int, int, int);
 void (WINAPI *gdi_text_ahead)(HDC, LPCSTR, int);
 BOOL (WINAPI *gdi_text_info)(HDC, LPCSTR, int, struct w98rw_text *);
@@ -150,6 +151,7 @@ void gdi_link(void)
         { &gdi_set_vis, "W98RW_GdiSetVis" },
         { &gdi_reset_dc, "W98RW_GdiResetDC" },
         { &gdi_dc_window, "W98RW_GdiDCWindow" },
+        { &gdi_hold_dc, "W98RW_GdiHoldDC" },
         { &gdi_cursor, "W98RW_GdiCursor" },
         { &gdi_text_ahead, "W98RW_GdiTextAhead" },
         { &gdi_text_info, "W98RW_GdiTextInfo" },

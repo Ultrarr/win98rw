@@ -314,6 +314,9 @@ static int ifs_commit_parts(struct regs *r, u32 h, int *k)
  * without the number).
  * 1: r is someone else now. After ROOM_TRIES (others keep the cache full)
  * or without a background write-back write_paced writes, as ever. */
+/* EDI on resuming a removable write. The bytes are already copied and
+ * counted in ECX. Only finish the commit, never repeat the write. */
+#define WRITE_OUT 0x40000000u
 #define ROOM_WAIT 0x80000000u
 #define ROOM_TRIES 32               /* our choice */
 #define ROOM_MORE 1024              /* our choice: 512 KiB */
@@ -964,7 +967,25 @@ void kfs_vendor_call(struct regs *r)
             k = E_ACC;
             break;
         }
-        if ((k = range_no(&nodes[h->node], r->ebx, range_win32(), h->pos, n, wr)) != 0) {
+        struct fnode *f = &nodes[h->node];
+        if (wr && kio_ctx.kind == KIO_THREAD && (r->edi & 0xFFFF0000u) == WRITE_OUT &&
+            (r->edx & (BC_COMMIT | BC_PARTS)) == (BC_COMMIT | BC_PARTS)) {
+            u32 dev = BC_PARTS_DEV(r->edx);
+            if ((u16)r->edi != (u16)h->gen || !vols[f->vol].rm || vols[f->vol].dead || vols[f->vol].dev != dev) {
+                k = E_NOTREADY;
+                break;
+            }
+            r->ecx = n;
+            if (commit_parts(r, &r->edx, dev, 0, &k))
+                return;
+            r->edx = 1;
+            break;
+        }
+        if (vols[f->vol].rm && (k = file_media(f)) != 0) {
+            r->ecx = 0;
+            break;
+        }
+        if ((k = range_no(f, r->ebx, range_win32(), h->pos, n, wr)) != 0) {
             r->ecx = 0;
             break;
         }
@@ -980,7 +1001,6 @@ void kfs_vendor_call(struct regs *r)
             k = W98RW_E_BUFFER;     /* never a kernel fault */
             break;
         }
-        struct fnode *f = &nodes[h->node];
         bc_hint(r->edx > n ? r->edx / 512 : 0);    /* this call is part of a bigger one */
         if (!wr)
             KIO_TRY(r, (done = 0, k = node_read(f, h->pos, (u8 *)p, n, &done)), { bc_hint(0); return; });
@@ -1020,6 +1040,12 @@ void kfs_vendor_call(struct regs *r)
         bc_hint(0);
         h->pos += done;
         r->ecx = done;
+        if (wr && !k && vols[f->vol].rm && (done || !n)) {
+            r->edi = WRITE_OUT | (u16)h->gen;
+            r->edx = 0;
+            if (commit_parts(r, &r->edx, vols[f->vol].dev, 0, &k))
+                return;
+        }
         break;
     }
     case W98RW_FS_SEEK:

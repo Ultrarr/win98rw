@@ -281,8 +281,15 @@ void test_gdi_metafiles(void)
 #define CLEAR() PatBlt(m, 0, 0, 100, 100, WHITENESS)
     /* an enhanced metafile: a black square and a red line */
     HDC e = CreateEnhMetaFileA(NULL, NULL, NULL, "GUITEST\0square\0");
-    if (!e || GetObjectType(e) != OBJ_ENHMETADC || GetDeviceCaps(e, TECHNOLOGY) != DT_METAFILE)
+    if (!e || GetObjectType(e) != OBJ_ENHMETADC || GetDeviceCaps(e, TECHNOLOGY) != DT_RASDISPLAY)
         fail(138, "CreateEnhMetaFileA");
+    /* SE faults on this call. Reject it without extending the bounds. */
+    RECT invalid = { 0, 0, 5, 5 };
+    int step = 3;
+    if (ExtTextOutA(e, 0, 0, ETO_OPAQUE, &invalid, "x", (UINT)-1, &step) ||
+        ExtTextOutW(e, 0, 0, ETO_OPAQUE, &invalid, L"x", (UINT)-1, &step) ||
+        TextOutA(e, 0, 0, "x", -1) || TextOutW(e, 0, 0, L"x", -1))
+        fail(138, "negative text length accepted");
     /* its visible area is the screen; the one of a new memory DC a pixel */
     RECT vis;
     if (GetClipBox(e, &vis) != SIMPLEREGION || vis.right != GetSystemMetrics(SM_CXSCREEN) || !PtVisible(e, 5, 5) ||
@@ -349,6 +356,8 @@ void test_gdi_metafiles(void)
     HeapFree(GetProcessHeap(), 0, bits);
     /* a Windows metafile, played with the target's own mapping */
     HDC w = CreateMetaFileA(NULL);
+    if (!w || GetDeviceCaps(w, TECHNOLOGY) != DT_METAFILE)
+        fail(140, "the technology of a WMF recorder");
     SelectObject(w, GetStockObject(BLACK_BRUSH));
     Rectangle(w, 10, 10, 40, 40);
     HMETAFILE wmf = CloseMetaFile(w);

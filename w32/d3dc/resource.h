@@ -109,6 +109,44 @@ static void obj_done(struct obj *o)
 
 /* ---------------------------------------------------------------- surfaces */
 
+/* CPU-only resources can hold formats the display device cannot draw.
+ * Width and height count pixels, size counts bytes per storage block. */
+struct storage_block { UINT w, h, size; };
+
+static struct storage_block storage_block(DWORD fmt)
+{
+    switch (fmt) {
+    case D3DFMT_DXT1:
+        return (struct storage_block){ 4, 4, 8 };
+    case D3DFMT_DXT2: case D3DFMT_DXT3: case D3DFMT_DXT4: case D3DFMT_DXT5:
+        return (struct storage_block){ 4, 4, 16 };
+    case D3DFMT_YUY2: case D3DFMT_UYVY:
+        return (struct storage_block){ 1, 1, 2 };
+    }
+    const struct fmt_info *f = fmt_find(fmt);
+    return (struct storage_block){ 1, 1, f && (f->flags & FI_TEXTURE) ? f->bpp / 8 : 0 };
+}
+
+static UINT storage_pitch(struct storage_block b, UINT w) { return ((w + b.w - 1) / b.w * b.size + 3) & ~3u; }
+
+/* a side of a box begins and ends between blocks, or at the volume's edge */
+static int block_side(UINT from, UINT to, UINT size, UINT block)
+{
+    return from < to && to <= size && !(from % block) && (!(to % block) || to == size);
+}
+
+static UINT storage_size(struct storage_block b, UINT w, UINT h)
+{
+    return storage_pitch(b, w) * ((h + b.h - 1) / b.h);
+}
+
+/* SE requires whole DXT blocks at creation, but rounds up each smaller
+ * mip level. The side limit also bounds the total allocation. */
+static int storage_ok(struct storage_block b, UINT w, UINT h)
+{
+    return b.size && w && h && w <= 4096 && h <= 4096 && !(w % b.w) && !(h % b.h);
+}
+
 static HRESULT WINAPI s_QueryInterface(SurfaceIface *This, REFIID riid, void **out)
 {
 #if D3D_VER == 8
@@ -152,7 +190,7 @@ static HRESULT WINAPI s_GetDesc(SurfaceIface *This, D3DSURFACE_DESC *d)
     d->Usage = r->usage;
     d->Pool = (D3DPOOL)r->pool;
 #if D3D_VER == 8
-    d->Size = fmt_pitch(r->fmt, r->w) * r->h;
+    d->Size = r->mem ? r->size : fmt_pitch(r->fmt, r->w) * r->h;
 #else
     d->MultiSampleQuality = 0;
 #endif
@@ -181,6 +219,20 @@ static HRESULT WINAPI s_LockRect(SurfaceIface *This, D3DLOCKED_RECT *lr, const R
     if (r->lock_count || s->dc ||
         (s->implicit && (r->usage & D3DUSAGE_RENDERTARGET) && !(s->o.c.dev->pp.Flags & D3DPRESENTFLAG_LOCKABLE_BACKBUFFER)))
         return D3DERR_INVALIDCALL;
+    if (D3D_VER == 8 && r->mem) {
+        struct storage_block b = storage_block(r->fmt);
+        if (rc && (!block_side(rc->left, rc->right, r->w, b.w) ||
+                   !block_side(rc->top, rc->bottom, r->h, b.h)))
+            return D3DERR_INVALIDCALL;
+        /* Texture locks accept partial blocks and use the containing block. */
+        const RECT *box = part ? part : rc;
+        UINT pitch = storage_pitch(b, r->w);
+        UINT offset = box ? (UINT)box->top / b.h * pitch + (UINT)box->left / b.w * b.size : 0;
+        lr->Pitch = (INT)pitch;
+        lr->pBits = (void *)((ULONG_PTR)r->mem + offset);
+        r->lock_count = 1;
+        return D3D_OK;
+    }
     void *bits;
     int pitch;
     if (FAILED(be_lock(r->surf, rc, (flags & D3DLOCK_READONLY) != 0, &bits, &pitch))) {
@@ -200,7 +252,8 @@ static HRESULT WINAPI s_UnlockRect(SurfaceIface *This)
     struct surf *s = surf_from(This);
     if (!s->o.r.lock_count)
         return D3D_VER == 8 && s->container && s->container->r.type == RES_TEXTURE ? D3D_OK : D3DERR_INVALIDCALL;
-    be_unlock(s->o.r.surf);
+    if (s->o.r.surf)
+        be_unlock(s->o.r.surf);
     s->o.r.lock_count = 0;
 #if D3D_VER == 9
     if (s->container && !s->level)
@@ -211,7 +264,10 @@ static HRESULT WINAPI s_UnlockRect(SurfaceIface *This)
 
 static void surf_destroy(struct obj *o)
 {
-    be_surf_release(o->r.surf);
+    if (o->r.mem)
+        mem_free(o->r.mem);
+    else
+        be_surf_release(o->r.surf);
     obj_done(o);
 }
 
@@ -253,6 +309,26 @@ HRESULT surf_create(struct dev *d, DWORD w, DWORD h, DWORD fmt, int kind, DWORD 
         return D3DERR_INVALIDCALL;
     *out = NULL;
     const struct fmt_info *f = fmt_find(fmt);
+    if (D3D_VER == 8 && !f && kind == BE_PLAIN && pool == D3DPOOL_SYSTEMMEM) {
+        struct storage_block b = storage_block(fmt);
+        if (!storage_ok(b, w, h))
+            return D3DERR_INVALIDCALL;
+        UINT size = storage_size(b, w, h);
+        BYTE *mem = mem_alloc(size);
+        if (!mem)
+            return E_OUTOFMEMORY;
+        struct surf *s = surf_new(d, 0);
+        if (!s) {
+            mem_free(mem);
+            return E_OUTOFMEMORY;
+        }
+        surf_set(s, NULL, w, h, fmt, usage, pool);
+        s->o.r.mem = mem;
+        s->o.r.size = size;
+        obj_made(&s->o);
+        *out = (SurfaceIface *)s;
+        return D3D_OK;
+    }
     if (!w || !h || !f || pool > D3DPOOL_SCRATCH)
         return D3DERR_INVALIDCALL;
     int depth = (f->flags & FI_DEPTH) != 0;
@@ -353,7 +429,13 @@ static HRESULT build_texture(struct dev *d, UINT faces, UINT w, UINT h, UINT lev
                              D3DPOOL pool, struct tex **out)
 {
     const struct fmt_info *f = fmt_find(fmt);
-    if (!w || !h || !f || !(f->flags & FI_TEXTURE) || pool > D3DPOOL_SCRATCH || (usage & D3DUSAGE_DEPTHSTENCIL))
+    int cpu = D3D_VER == 8 && !f && faces == 1 && pool == D3DPOOL_SCRATCH && !usage;
+    struct storage_block b = { 0 };
+    if (cpu) {
+        b = storage_block(fmt);
+        if (!storage_ok(b, w, h))
+            return D3DERR_INVALIDCALL;
+    } else if (!w || !h || !f || !(f->flags & FI_TEXTURE) || pool > D3DPOOL_SCRATCH || (usage & D3DUSAGE_DEPTHSTENCIL))
         return D3DERR_INVALIDCALL;
     int target = (usage & D3DUSAGE_RENDERTARGET) != 0;
     if (target && (!(f->flags & FI_TARGET) || pool != D3DPOOL_DEFAULT))
@@ -365,17 +447,20 @@ static HRESULT build_texture(struct dev *d, UINT faces, UINT w, UINT h, UINT lev
     if (!levels)
         levels = full;
 
-    HRESULT hr;
-    dc_send_textures(&d->dc);
-    int kind = target ? BE_TEXTURE_RT : BE_TEXTURE;
-    be_surf *root = faces == 6 ? be_cube_create(d->dc.be, w, fmt, kind, (int)levels, &hr)
-                               : be_surf_create(d->dc.be, w, h, fmt, kind, (int)levels, &hr);
-    if (!root)
-        return hr == DC_OUTOFMEMORY ? E_OUTOFMEMORY : D3DERR_OUTOFVIDEOMEMORY;
     struct tex *t = mem_alloc(sizeof *t + faces * levels * sizeof t->levels[0]);
-    if (!t) {
-        be_surf_release(root);
+    if (!t)
         return E_OUTOFMEMORY;
+    be_surf *root = NULL;
+    if (!cpu) {
+        HRESULT hr;
+        dc_send_textures(&d->dc);
+        int kind = target ? BE_TEXTURE_RT : BE_TEXTURE;
+        root = faces == 6 ? be_cube_create(d->dc.be, w, fmt, kind, (int)levels, &hr)
+                          : be_surf_create(d->dc.be, w, h, fmt, kind, (int)levels, &hr);
+        if (!root) {
+            mem_free(t);
+            return hr == DC_OUTOFMEMORY ? E_OUTOFMEMORY : D3DERR_OUTOFVIDEOMEMORY;
+        }
     }
     t->o.r = (struct dc_res){ .type = faces == 6 ? RES_CUBETEXTURE : RES_TEXTURE, .surf = root, .fmt = fmt, .w = w, .h = h,
                               .usage = usage, .pool = pool, .levels = levels };
@@ -383,8 +468,9 @@ static HRESULT build_texture(struct dev *d, UINT faces, UINT w, UINT h, UINT lev
     be_surf *level = NULL;
     for (UINT i = 0; i < faces * levels; i++) {
         UINT n = i % levels;
-        level = n ? be_next_mip(level) : be_cube_face(root, (int)(i / levels));
-        if (!level) {
+        if (root)
+            level = n ? be_next_mip(level) : be_cube_face(root, (int)(i / levels));
+        if (root && !level) {
             be_surf_release(t->o.r.surf);
             mem_free(t);
             return E_OUTOFMEMORY;
@@ -396,6 +482,22 @@ static HRESULT build_texture(struct dev *d, UINT faces, UINT w, UINT h, UINT lev
         surf_set(s, level, w >> n ? w >> n : 1, h >> n ? h >> n : 1, fmt, usage, pool);
         s->container = &t->o;
         s->level = (int)n;
+        if (cpu) {
+            s->o.r.size = storage_size(b, s->o.r.w, s->o.r.h);
+            t->o.r.size += s->o.r.size;
+        }
+    }
+    if (cpu) {
+        BYTE *mem = mem_alloc(t->o.r.size);
+        if (!mem) {
+            mem_free(t);
+            return E_OUTOFMEMORY;
+        }
+        t->o.r.mem = mem;
+        for (UINT i = 0; i < levels; i++) {
+            t->levels[i].o.r.mem = mem;
+            mem += t->levels[i].o.r.size;
+        }
     }
     *out = t;
     return D3D_OK;
@@ -525,32 +627,6 @@ static HRESULT WINAPI ct_AddDirtyRect(CubeIface *This, D3DCUBEMAP_FACES face, co
 #define VOL(t) ((struct vol *)(t))
 #define VOLTEX(t) ((struct voltex *)(t))
 
-/* A volume can have formats that the device does not draw: the unit that is
- * stored, in pixels, and its size in bytes; 0: no format for one. */
-struct vol_block { UINT w, h, size; };
-
-static struct vol_block vol_block(DWORD fmt)
-{
-    switch (fmt) {
-    case D3DFMT_DXT1:
-        return (struct vol_block){ 4, 4, 8 };
-    case D3DFMT_DXT2: case D3DFMT_DXT3: case D3DFMT_DXT4: case D3DFMT_DXT5:
-        return (struct vol_block){ 4, 4, 16 };
-    case D3DFMT_YUY2: case D3DFMT_UYVY:
-        return (struct vol_block){ 1, 1, 2 };
-    }
-    const struct fmt_info *f = fmt_find(fmt);
-    return (struct vol_block){ 1, 1, f && (f->flags & FI_TEXTURE) ? f->bpp / 8 : 0 };
-}
-
-static UINT vol_pitch(struct vol_block b, UINT w) { return ((w + b.w - 1) / b.w * b.size + 3) & ~3u; }
-
-/* a side of a box begins and ends between blocks, or at the volume's edge */
-static int vol_side(UINT from, UINT to, UINT size, UINT block)
-{
-    return from < to && to <= size && !(from % block) && (!(to % block) || to == size);
-}
-
 static HRESULT WINAPI v_QueryInterface(VolumeIface *This, REFIID riid, void **out)
 {
     return QUERY(&DX(IID_IDirect3DVolume));
@@ -587,13 +663,13 @@ static HRESULT WINAPI v_LockBox(VolumeIface *This, D3DLOCKED_BOX *lb, const D3DB
     struct dc_res *r = &OBJ(This)->r;
     if (!lb)
         return D3DERR_INVALIDCALL;
-    struct vol_block k = vol_block(r->fmt);
-    if (r->lock_count || (b && (!vol_side(b->Left, b->Right, r->w, k.w) || !vol_side(b->Top, b->Bottom, r->h, k.h) ||
-                                !vol_side(b->Front, b->Back, VOL(This)->depth, 1)))) {
+    struct storage_block k = storage_block(r->fmt);
+    if (r->lock_count || (b && (!block_side(b->Left, b->Right, r->w, k.w) || !block_side(b->Top, b->Bottom, r->h, k.h) ||
+                                !block_side(b->Front, b->Back, VOL(This)->depth, 1)))) {
         *lb = (D3DLOCKED_BOX){ 0 };
         return D3DERR_INVALIDCALL;
     }
-    lb->RowPitch = (INT)vol_pitch(k, r->w);
+    lb->RowPitch = (INT)storage_pitch(k, r->w);
     lb->SlicePitch = lb->RowPitch * (INT)((r->h + k.h - 1) / k.h);
     lb->pBits = r->mem;
     if (b)
@@ -666,13 +742,12 @@ static void voltex_destroy(struct obj *o)
 HRESULT voltex_create(struct dev *d, UINT w, UINT h, UINT depth, UINT levels, DWORD usage, D3DFORMAT fmt, D3DPOOL pool,
                       VolumeTextureIface **out)
 {
-    struct vol_block b = vol_block(fmt);
+    struct storage_block b = storage_block(fmt);
     if (!out || (D3D_VER == 8 && !fmt))
         return D3DERR_INVALIDCALL;
     *out = NULL;
-    if (!w || !h || !depth || w > 4096 || h > 4096 || depth > 4096 || !b.size ||
-        pool != D3DPOOL_SCRATCH || (usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL | D3DUSAGE_WRITEONLY)) ||
-        w % b.w || h % b.h)
+    if (!storage_ok(b, w, h) || !depth || depth > 4096 ||
+        pool != D3DPOOL_SCRATCH || (usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL | D3DUSAGE_WRITEONLY)))
         return D3DERR_INVALIDCALL;
     UINT m = w > h ? w : h, full = full_chain(m > depth ? m : depth);
     if (levels > full)
@@ -691,7 +766,7 @@ HRESULT voltex_create(struct dev *d, UINT w, UINT h, UINT depth, UINT levels, DW
         v->depth = depth >> i ? depth >> i : 1;
         v->o.r = (struct dc_res){ .type = RES_VOLUME, .fmt = fmt, .w = w >> i ? w >> i : 1, .h = h >> i ? h >> i : 1,
                                   .usage = usage, .pool = pool, .levels = 1 };
-        ULONGLONG size = (ULONGLONG)(vol_pitch(b, v->o.r.w) * ((v->o.r.h + b.h - 1) / b.h)) * v->depth;
+        ULONGLONG size = (ULONGLONG)storage_size(b, v->o.r.w, v->o.r.h) * v->depth;
         v->o.r.size = (DWORD)size;
         total += size;
     }

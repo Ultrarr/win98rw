@@ -216,8 +216,8 @@ a count between runs of the same code:
   the later tests ran with narrow caption buttons. A test that is worse
   only in the full list usually shows a bug of ours all the same: icons of
   ended programs filled a table of 256.
-- The compiler. `virtual` (a handle), `font` (widths, after
-  `GetCharABCWidthsI`, which Windows 98 lacks) and `pager` (rectangles)
+- The compiler. `virtual` (a handle) and `font` (widths, after
+  `GetCharABCWidthsI`, which Windows 98 lacks)
   read their own variables that a failed call never set. The records are
   those of the toolchain container.
 
@@ -230,6 +230,45 @@ tests stops the build instead of losing the change. It is for set-up
 only, never for a check. `comctl32 tab` is changed for the same reason
 although it goes on: `GetTextMetricsW` fails, and the test compared
 every width with what was on the stack.
+
+### Windows 98 SE expectations
+
+For the system tests, [winese.py](../../tools/winese.py) runs after the
+setup edits on the pinned Wine 11.0 sources. It changes the following
+checks in the generated tree. A missing edit location stops the build.
+The historical SE measurements below used the earlier tests.
+
+- `user32:dce` saves the resolution and colour count of the screen DC and
+  expects the same values after release. The window cache DC is a separate
+  case. In `monitor`, SE reports zero for DESKTOPHORZRES, DESKTOPVERTRES
+  and VREFRESH. The ordinary HORZRES and VERTRES checks still use the mode.
+- `gdi32:bitmap` and `dib` distinguish the [return colour](../cleanroom/paths.md)
+  from the pixel on a monochrome DDB. For plain RGB the pixel is white
+  from R + 2G + B = 508. SetPixel and GetNearestColor return that pixel with
+  B in the high byte, except that B = 255 returns the request. The SE
+  comparison covered all 58,320 RGB cases of the bitmap loop and 8,704
+  plain RGB calls on the two DDB destinations in dib. Palette requests and
+  DIB section pixels keep their existing checks.
+- `gdi32:dib` checks that CreateDIBSection rejects six mask triples with
+  both the handle and bits pointer null. There are three source and four
+  destination cases. Each unavailable source consumes one reference image
+  and one bounds entry so that the next supported drawing is compared with
+  its own reference. [FORMATS](../testing/win32.md#icons-and-pictures)
+  exercises the masks independently.
+- `comctl32:pager` keeps the failures for missing controls and the message
+  checks. When creation fails it reports the six dependent size checks as
+  skips instead of comparing uninitialised rectangles. With a window,
+  each measurement requires GetWindowRect to succeed. With
+  [SysPager](../testing/win32.md#syspager) the six measurements run.
+  On 29 December 2026 the initial window implementation gave 229
+  failures. After the child notification conversions, two local runs
+  of the 486 build on QEMU Pentium III gave 24 failures. Bringing the
+  selected child to the top restored the missing WM_WINDOWPOSCHANGED
+  when switching back to a visible child. Two more runs gave 23
+  failures involving Unicode class registration, window creation and the checks
+  that use those windows. SE itself does not deliver the test's
+  SendMessageW in the list-view probe. PAGETEST checks the Unicode
+  payloads via SendMessageA on both systems.
 
 ## What they find today
 
@@ -249,7 +288,7 @@ The failures of `device` by line (Wine 11.0), most of them in Direct3D 8's:
 
 | Lines of d3d8 `device.c` | Failures | What |
 |---|---|---|
-| 6563 | 322 | image surfaces and scratch textures in DXT, YUY2 and UYVY: refused |
+| 6563 | 322 | image surfaces and scratch textures in DXT, YUY2 and UYVY were refused. [Storage and lock checks](d3d8.md#dxt-and-packed-yuv-storage) now pass on the SE reference device and win98rw. This count predates that change. |
 | 9091, 9130 | 183 | the levels of a texture do not follow each other in memory |
 | 2785 to 2824, 3131 to 4785 | 95 | window messages, styles and focus around a full-screen device, a device window that is not the focus window |
 | 10039, 10042 | 62 | textures of the default pool can be locked, Windows refuses |
@@ -295,9 +334,16 @@ on win98rw, then what Windows 98 gives. A count is the number of
 failures; Windows 98 fails many of Wine's tests too, since they are
 written against later Windows versions.
 
+The [current CI limits](../../tests/wine/winetest.lst) can change after a
+measurement. For `user32:input` the table records 526 failures on
+23 December. The limit became 638 in #768 on 24 December. The runner
+accepts a count up to and including the limit. With the SE checks above,
+the limits for bitmap, dib and pager are 312810, 2752 and 23 respectively.
+The dce and monitor limits remain 1 and 86.
+
 | DLL | Test: win98rw / Windows 98 |
 |---|---|
-| kernel32 | `actctx` 0 / 0, `atom` 98306 / timeout, `change` 148 / 148, `codepage` 109 / 500, `comm` 0 / 0, `console` 98 / timeout, `debugger` 3 / crash, `directory` 7 / crash, `drive` 4 / 56, `environ` 240 / 244, `fiber` 0 / 0, `file` 37458 / crash, `format_msg` 12 / 402, `generated` 0 / 0, `heap` 3636 / crash, `loader` 9 / crash, `locale` 570 / timeout, `mailslot` 41 / 56, `module` 17 / crash, `path` 99477 / timeout, `pipe` 0 / 0, `power` 0 / 0, `process` 419 / 450, `profile` 183 / 181, `resource` 0 / 0, `sync` 26 / crash, `thread` 20 / crash, `time` 41 / 42, `timer` 4 / 5, `toolhelp` 0 / 0, `version` 2 / 66, `virtual` 2316 (Windows 98 fails at the same lines; three come from a handle the test never set), `volume` 96 / 124 |
+| kernel32 | `actctx` 0 / 0, `atom` 98306 / timeout, `change` 148 / 148, `codepage` 109 / 500, `comm` 0 / 0, `console` 98 / timeout, `debugger` 3 / crash, `directory` 7 / crash, `drive` 4 / 56, `environ` 240 / 244, `fiber` 0 / 0, `file` 37458 / crash, `format_msg` 12 / 402, `generated` 0 / 0, `heap` 3636 / crash, `loader` 9 / crash, `locale` 570 / timeout, `mailslot` 41 / 56, `module` 17 / crash, `path` 99477 / timeout, `pipe` 0 / 0, `power` 0 / 0, `process` 419 / 450, `profile` 183 / 181, `resource` 0 / 0, `sync` 26 / crash, `thread` 20 / crash, `time` 41 / 42, `timer` 4 / 5, `toolhelp` 0 / 0, `version` 2 / 66, `virtual` 2316 / 1 (the SE entry is from [win98.lst](../../tests/wine/win98.lst), three come from a handle the test never set), `volume` 96 / 124 |
 | user32 | `broadcast` 10 / 10, `class` 128 / crash, `clipboard` 427 / timeout, `combo` 35 / 57, `cursoricon` 1236 / timeout, `dce` 1 / 11, `dde` 28 / 129 (measured again on 2026-12-27: the 0 written here before was a child's; 531 of our 776 tests run there), `dialog` 78 / 27 (Windows 98 ends in it before the rest: `CreateWindowExW` is a stub there; most of ours are in the functions after that), `edit` 27 / 38 (Windows 98 without the two functions that hang or crash there), `generated` 0 / 0, `input` 526 / timeout (3 of them: `SetForegroundWindow(NULL)`, after a `CreateWindowW` that fails, gives FALSE), `listbox` 82 / 120, `menu` 410 / timeout (its functions one by one: 462), `monitor` 86 / 110, `msg` 1044 / 0 (that may be a child's count: it was measured before the runner looked at the process id; run alone it crashes there), `resource` 2 / 3, `scroll` 12 / 12, `static` 30 / 45, `sysparams` 50 / 78, `text` 603 / 542, `uitools` 0 / 0, `win` 2029 / crash, `winstation` 0 / 0, `wsprintf` 0 / 0 |
 | gdi32 | `bitmap` 349619 / crash, `brush` 34 / 100, `clipping` 6 / 6, `dc` 1133 / crash, `dib` 3516 / timeout, `font` 285 / crash, `gdiobj` 3 / 4, `generated` 0 / 0, `icm` 7 / 8, `mapping` 9 / 9 (the mapping modes have Windows 98's extents since #701), `metafile` 2555 / crash, `palette` 1526 / 1048, `path` 66 / 67, `pen` 417 / 704 |
 | comctl32 | `animate` 0 / 1, `button` 3 / 3, `combo` 70 / 72 (three of them print a rectangle that was never set: `GetWindowRect(NULL)` fails, as there), `datetime` 4 / 4, `dpa` 4 / 3, `edit` 3 / 3, `header` 3 / 4, `imagelist` 37 / 208, `ipaddress` 21 / 23, `listbox` 3 / 3, `listview` 11 / 37, `misc` 84 / timeout, `monthcal` 7 / 3, `mru` 0 / 3, `pager` 378 / 342, `progress` 3 / 3, `propsheet` 5 / 9, `rebar` 16 / 441, `static` 3 / 3, `status` 13 / 23, `subclass` 0 / 62, `syslink` 3 / 3, `tab` 60 / 0, `taskdialog` 3 / 3, `toolbar` 30 / 31, `tooltips` 21 / 30, `trackbar` 4 / 3 (the fourth is the test disk, which has no taskbar: a window that becomes active moves in front of the windows below a topmost one, and its owner hears of that only where there is one), `treeview` 10 / 11, `updown` 3 / 3 |

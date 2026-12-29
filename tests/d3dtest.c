@@ -901,6 +901,121 @@ static void t_mixed_states(IDirectDraw7 *dd, IDirect3DDevice7 *dev, IDirectDrawS
     IDirectDrawSurface7_Release(t);
 }
 
+/* Two textures and the operations of the second stage, next to the SDK's formulas (one colour each, so filters and
+ * coordinates do not matter), on a 565 target. SE's device rounds down, leaves out a second MODULATE without a texture and
+ * draws something else for ADDSMOOTH: those two are printed there, not checked. */
+static void t_stages(IDirectDraw7 *dd, IDirect3DDevice7 *dev, IDirectDrawSurface7 *rt)
+{
+    enum { T = D3DTA_TEXTURE, C = D3DTA_CURRENT, D = D3DTA_DIFFUSE, F = D3DTA_TFACTOR, INV = D3DTA_COMPLEMENT };
+    static const struct { BYTE op, a1, a2, lin; } st[] = {
+        { D3DTOP_MODULATE, T, C, 0 }, { D3DTOP_MODULATE, T, C, 1 }, { D3DTOP_MODULATE2X, T, C, 0 }, { D3DTOP_MODULATE4X, T, C, 1 },
+        { D3DTOP_ADD, T, C, 0 }, { D3DTOP_ADDSIGNED, T, C, 0 }, { D3DTOP_SELECTARG1, T, C, 0 }, { D3DTOP_SELECTARG2, T, C, 1 },
+        { D3DTOP_SUBTRACT, T, C, 0 }, { D3DTOP_BLENDDIFFUSEALPHA, T, C, 0 }, { D3DTOP_BLENDFACTORALPHA, T, C, 1 },
+        { D3DTOP_MODULATE, T | INV, C, 0 }, { D3DTOP_MODULATE, C, F, 0 }, { D3DTOP_ADD, T, D, 0 }, { D3DTOP_ADDSMOOTH, T, C, 0 },
+    };
+    const DWORD one = 0xC68242, two = 0x84C363, dif = 0x80C0A0E0, fac = 0x40FF8040;
+    IDirectDrawSurface7 *t[2];
+    for (int k = 0; k < 2; k++) {
+        t[k] = mk7(dd, 8, 8, 16, DDSCAPS_TEXTURE);
+        fill7(t[k], 8, 8, k ? 0x860C : 0xC408);
+        HR(IDirect3DDevice7_SetTexture(dev, (DWORD)k, t[k]), D3D_OK);
+    }
+    rs(dev, D3DRENDERSTATE_TEXTUREFACTOR, fac);
+    tss(dev, 0, D3DTSS_COLOROP, D3DTOP_MODULATE);
+    tss(dev, 1, D3DTSS_TEXCOORDINDEX, 0);
+    for (int i = 0; i < (int)(sizeof st / sizeof *st); i++) {
+        struct tl v[6];
+        DWORD want = 0;
+        tss(dev, 1, D3DTSS_COLOROP, st[i].op);
+        tss(dev, 1, D3DTSS_COLORARG1, st[i].a1);
+        tss(dev, 1, D3DTSS_COLORARG2, st[i].a2);
+        tss(dev, 1, D3DTSS_MAGFILTER, st[i].lin ? D3DTFG_LINEAR : D3DTFG_POINT);
+        tss(dev, 1, D3DTSS_MINFILTER, st[i].lin ? D3DTFN_LINEAR : D3DTFN_POINT);
+        clear(dev, 0);
+        quad(v, 0, 0, 32, 32, 0.5f, dif);
+        draw(dev, D3DPT_TRIANGLELIST, v, 6);
+        for (int k = 0; k < 3; k++) {
+            int cur = chan(one, k) * chan(dif, k) / 255, a[2], r;
+            for (int j = 0; j < 2; j++) {
+                int n = j ? st[i].a2 : st[i].a1, w = n & D3DTA_SELECTMASK;
+                a[j] = w == T ? chan(two, k) : w == D ? chan(dif, k) : w == F ? chan(fac, k) : cur;
+                if (n & INV) a[j] = 255 - a[j];
+            }
+            int w = st[i].op == D3DTOP_BLENDDIFFUSEALPHA ? chan(dif, 3) : chan(fac, 3), m = a[0] * a[1] / 255;
+            switch (st[i].op) {
+            case D3DTOP_MODULATE: r = m; break;
+            case D3DTOP_MODULATE2X: r = m * 2; break;
+            case D3DTOP_MODULATE4X: r = m * 4; break;
+            case D3DTOP_ADD: r = a[0] + a[1]; break;
+            case D3DTOP_ADDSIGNED: r = a[0] + a[1] - 128; break;
+            case D3DTOP_SELECTARG1: r = a[0]; break;
+            case D3DTOP_SELECTARG2: r = a[1]; break;
+            case D3DTOP_SUBTRACT: r = a[0] - a[1]; break;
+            case D3DTOP_ADDSMOOTH: r = a[0] + a[1] - m; break;
+            default: r = (a[0] * w + a[1] * (255 - w)) / 255; break;
+            }
+            want |= (DWORD)(r < 0 ? 0 : r > 255 ? 255 : r) << k * 8;
+        }
+        DWORD got = rgb_at(rt, 9, 20, 16);
+        if (!on_w98rw && (st[i].op == D3DTOP_ADDSMOOTH || st[i].a2 == F)) {
+            note("stage 1, case %d: %06x, the formula gives %06x", i, (unsigned)got, (unsigned)want);
+            continue;
+        }
+        CHECK(near_rgb(got, want, st[i].op == D3DTOP_MODULATE4X ? 24 : 12), "stage 1, case %d: %06x, want %06x", i, (unsigned)got, (unsigned)want);
+    }
+    tss(dev, 1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+    tss(dev, 1, D3DTSS_MAGFILTER, D3DTFG_POINT);
+    tss(dev, 1, D3DTSS_MINFILTER, D3DTFN_POINT);
+    for (int k = 0; k < 2; k++) {
+        HR(IDirect3DDevice7_SetTexture(dev, (DWORD)k, NULL), D3D_OK);
+        IDirectDrawSurface7_Release(t[k]);
+    }
+}
+
+/* A shadow by a stencil volume, the usual way: faces that change nothing but the stencil (blending ZERO, ONE), counted up and
+ * down with wrapping, then a dark square where the count is not 0. */
+static void t_shadow(IDirect3DDevice7 *dev, IDirectDrawSurface7 *rt, IDirectDrawSurface7 *z)
+{
+    struct tl v[6];
+    HR(IDirect3DDevice7_Clear(dev, 0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL, 0x808080, 1.0f, 0), D3D_OK);
+    rs(dev, D3DRENDERSTATE_STENCILWRITEMASK, 0xFFFFFFFF);
+    rs(dev, D3DRENDERSTATE_STENCILENABLE, TRUE);
+    rs(dev, D3DRENDERSTATE_STENCILFUNC, D3DCMP_ALWAYS);
+    rs(dev, D3DRENDERSTATE_STENCILFAIL, D3DSTENCILOP_KEEP);
+    rs(dev, D3DRENDERSTATE_STENCILZFAIL, D3DSTENCILOP_KEEP);
+    rs(dev, D3DRENDERSTATE_ZFUNC, D3DCMP_LESSEQUAL);
+    rs(dev, D3DRENDERSTATE_ZWRITEENABLE, FALSE);
+    rs(dev, D3DRENDERSTATE_ALPHABLENDENABLE, TRUE);
+    rs(dev, D3DRENDERSTATE_SRCBLEND, D3DBLEND_ZERO);
+    rs(dev, D3DRENDERSTATE_DESTBLEND, D3DBLEND_ONE);
+    /* down first: 0 wraps to 255 */
+    rs(dev, D3DRENDERSTATE_STENCILPASS, D3DSTENCILOP_DECR);
+    quad(v, 0, 0, 32, 64, 0.5f, 0xFFFF0000);
+    draw(dev, D3DPT_TRIANGLELIST, v, 6);
+    CHECK(z_at(z, 10, 10, 4) == 0xFFFFFFFF && z_at(z, 40, 10, 4) == 0xFFFFFF00, "volume down: %x %x", (unsigned)z_at(z, 10, 10, 4),
+          (unsigned)z_at(z, 40, 10, 4));
+    rs(dev, D3DRENDERSTATE_STENCILPASS, D3DSTENCILOP_INCR);
+    quad(v, 16, 0, 48, 64, 0.5f, 0xFFFF0000);
+    draw(dev, D3DPT_TRIANGLELIST, v, 6);
+    CHECK(z_at(z, 20, 10, 4) == 0xFFFFFF00 && z_at(z, 40, 10, 4) == 0xFFFFFF01, "volume up: %x %x", (unsigned)z_at(z, 20, 10, 4),
+          (unsigned)z_at(z, 40, 10, 4));
+    PIX(rt, 10, 10, 0x808080, 8);               /* the picture is as it was */
+    PIX(rt, 40, 10, 0x808080, 8);
+    rs(dev, D3DRENDERSTATE_STENCILPASS, D3DSTENCILOP_KEEP);
+    rs(dev, D3DRENDERSTATE_STENCILFUNC, D3DCMP_NOTEQUAL);
+    rs(dev, D3DRENDERSTATE_STENCILREF, 0);
+    rs(dev, D3DRENDERSTATE_SRCBLEND, D3DBLEND_SRCALPHA);
+    rs(dev, D3DRENDERSTATE_DESTBLEND, D3DBLEND_INVSRCALPHA);
+    quad(v, 0, 0, 64, 64, 0.1f, 0x80000000);
+    draw(dev, D3DPT_TRIANGLELIST, v, 6);
+    PIX(rt, 10, 10, 0x404040, 10);
+    PIX(rt, 20, 10, 0x808080, 8);
+    PIX(rt, 40, 10, 0x404040, 10);
+    PIX(rt, 56, 10, 0x808080, 8);
+    rs(dev, D3DRENDERSTATE_ALPHABLENDENABLE, FALSE);
+    rs(dev, D3DRENDERSTATE_ZWRITEENABLE, TRUE);
+}
+
 static void t_dx7_more(void)
 {
     IDirectDraw7 *dd = NULL;
@@ -931,6 +1046,7 @@ static void t_dx7_more(void)
     rs(dev, D3DRENDERSTATE_CULLMODE, D3DCULL_NONE);
     struct tl v[6];
     t_mixed_states(dd, dev, rt);
+    t_stages(dd, dev, rt);
 
     /* mipmaps: 16x16 red, 8x8 green, 4x4 blue */
     if (have_mip) {
@@ -1408,6 +1524,7 @@ static void t_dx7_more(void)
         rs(dev, D3DRENDERSTATE_ZFUNC, D3DCMP_ALWAYS);
         draw(dev, D3DPT_TRIANGLELIST, v, 6);
         CHECK((z_at(z, 10, 10, 4) & 0xFF) == 1, "stencil write mask: %x", (unsigned)z_at(z, 10, 10, 4));
+        t_shadow(dev, rt, z);
         rs(dev, D3DRENDERSTATE_STENCILENABLE, FALSE);
         HR(IDirect3DDevice7_EndScene(dev), D3D_OK);
         CHECK(IDirect3DDevice7_Release(dev) == 0, "stencil device still referenced");

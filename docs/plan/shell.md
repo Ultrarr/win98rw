@@ -51,8 +51,9 @@ Done:
 - Graphics in the DOS window: a virtual VGA for modes 4-6, 0Dh-13h and
   mode X, planar memory and the video BIOS emulated, Alt+Enter both ways
   (#155, [DOSGFX.md](../DOSGFX.md)); mode sets of DPMI programs, which go
-  to the full screen when they draw planar graphics from protected mode
-  (#194); what games probe: the retrace bit by the clock (#221), the
+  to full screen on the first access to planar video memory from protected
+  mode (#194) and can return to the window with Alt+Enter (#891).
+  What games probe: the retrace bit by the clock (#221), the
   VGA's registers read back (#226), the VBE window function and
   protected-mode table (#202, #224), files read into EGA memory (#222).
 - The desktop's mouse without a DOS driver: USER32 reads the kernel's PS/2
@@ -78,7 +79,7 @@ Done:
 | ID | State | Next result |
 |---|---|---|
 | H06 | [QEMU SB16 passed](../testing/drivers.md#h06-driver-update-and-reboot) | `make test-shell` verified Update Driver, cancellation, allocated resources and profiles 0001 and 0002 across five boots on 486, also in the [Docker toolchain](https://github.com/Ultrarr/win98rw/actions/runs/51106541293). |
-| H07 | Mode 03h text, mouse cursor and INT 33h queries match Windows 98 SE | [H07 comparison](../MOUSE.md#h07-comparison-with-windows-98-se) confirms INT 10h AX=0083h preserves text. With the pointer shown, the cell reads 1E58h in the window, 6158h full screen and 1E58h after the second 55 ms Alt+Enter. [MOUSTEST /C](../MOUSE.md#int-33h-capability-queries) checks the button count and wheel query. Other video BIOSes and serial mice remain untested here. Forced full screen for planar and VESA modes remains a [known limit](../PLAN.md#known-problems). |
+| H07 | Mode 03h text, mouse cursor and INT 33h queries match Windows 98 SE | [H07 comparison](../MOUSE.md#h07-comparison-with-windows-98-se) confirms INT 10h AX=0083h preserves text. With the pointer shown, the cell reads 1E58h in the window, 6158h full screen and 1E58h after the second 55 ms Alt+Enter. [MOUSTEST /C](../MOUSE.md#int-33h-capability-queries) checks the button count and wheel query. Other video BIOSes and serial mice remain untested here. After #891, repeat Alt+Enter with planar VGA too. [VESA and some planar instructions](../DOSGFX.md#left) still need full screen. |
 | H30 | Done ([#774](https://github.com/Ultrarr/win98rw/pull/774)) | [FM cross-drive move](../testing/shell.md#fm-copy-and-move-failures). Skipped, failed and copied entries are told apart. After one flush only the copied sources go. Skipped files, their parent folders and entries missed by a failed enumeration stay. |
 | H31 | Done ([#774](https://github.com/Ultrarr/win98rw/pull/774)) | [FM replacement](../testing/shell.md#fm-copy-and-move-failures). The new copy is made next to the existing file, which goes only once the new one has its name. The old bytes and attributes survive a failure or cancellation, also of a same-drive rename. |
 | H32 | Done ([#772](https://github.com/Ultrarr/win98rw/pull/772)) | [W98AGENT file CRC](../W98LINK.md#read-errors-during-a-file-crc): a failed read is answered with its error, in W98SYNC too. Checked on the host with every read failing in turn, not with a disk error in the guest. |

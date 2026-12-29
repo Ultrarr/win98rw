@@ -19,6 +19,7 @@
  *   animate.c   SysAnimate32
  *   monthcal.c  SysMonthCal32
  *   datetime.c  SysDateTimePick32
+ *   pager.c     SysPager
  * This one also has what several of them use (cc.h). mru.c and dpa.c are
  * the DLL's lists for programs: MRU, DPA and DSA.
  *
@@ -304,6 +305,7 @@ static const struct {
     { ANIMATE_CLASSA, animate_proc, CS_DBLCLKS, COLOR_3DFACE + 1 },
     { MONTHCAL_CLASSA, monthcal_proc, CS_DBLCLKS, COLOR_WINDOW + 1 },
     { DATETIMEPICK_CLASSA, datetime_proc, CS_DBLCLKS, COLOR_WINDOW + 1 },
+    { WC_PAGESCROLLERA, pager_proc, CS_DBLCLKS, 0 },
 };
 
 static void register_classes(void)

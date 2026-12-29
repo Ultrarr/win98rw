@@ -40,14 +40,73 @@ bus and profile tested.
 A reproducible kernel panic, hang or data loss takes priority. For heap
 damage, preserve the [H01 test order](testing/win32.md#wine-sequence-through-d3d9-stateblock).
 
-Everything in this queue (27 December 2026 to 3 January 2027) is done
-in QEMU, 86Box or Bochs. Tasks of different lanes touch different code
-and can run side by side; tasks of one lane go one after another, in the
-order of the numbers. One task is one pull request, compared with
-Windows 98 SE on the same profile. When a task shows that SE does no
-better, write that down and close it.
+#### Work without physical devices
 
-| Order | Lane | Task | What it gives | What to verify | Code |
+The order agreed on 29 December 2026 is **18** (DirectMusic), **26**
+(SysPager), **25** (DOS graphics), **23** (Direct3D 8), **24** (Setup),
+**20** (bootable disks) and **21** (game regressions). Keep the original
+IDs of the 27 December 2026 to 3 January 2027 queue.
+Use separate build directories and disposable disk copies for independent
+lanes. Keep one task per pull request. Compare with Windows 98 SE on the
+same profile and record the build, driver, settings and result. If SE has
+the same limitation, document it and close the comparison. Keep data
+integrity checks even where SE loses data.
+
+| ID | Lane | First step | What closes the task |
+|---|---|---|---|
+| 18 | Sound · QEMU | `DMTEST` checks [DirectMusic band changes](directx/dmusic.md#segments) in a synthetic `DMSG`. The patch events and test tone were [checked against SE](directx/dmusic.md#testing). Style and chord parameters passed. The [wave comparison](directx/dmusic.md#testing) covers sequential variations, loops, offsets and streaming. The same DLS patch plays [pattern notes](directx/dmusic.md#testing) with alternating velocities and a chord-relative pitch. | DMTEST checks events and recorded tones. The port now applies [reverb](directx/dmusic.md#testing). SE and win98rw both play the scheduled 250 ms tones with effects off. The recorded tails still differ with effects on. |
+| 26 | COMCTL32 · QEMU | [SysPager](testing/win32.md#syspager) now runs the GUITEST cases on both axes. PAGETEST matched Windows 98 SE for child geometry, buttons, mouse, timers and child notifications including tooltips and date formats. | [Wine pager](directx/winetest.md#the-system-dlls) fell from 229 to 23 failures in local tests. Child order and repeated positions now match SE on both axes. Drag and drop remains open. |
+| 16 | Input · 86Box | [Virtual joystick checks](testing/input.md#virtual-joystick-on-the-sdl-backend) passed on SB16, including two and four axes, buttons, calibration, reconnect, Doom II in a DOS window and Quake II. | Emulator checks complete. Physical HID hotplug and laptop game ports remain hardware checks. |
+
+#### Removable disks first
+
+Repeat the [diskette](cleanroom/disk.md#11-diskettes) and
+[USB](cleanroom/fatfsd.md#removable-disks) checks on disposable images.
+The default swaps at once, `wait` waits five seconds before each change,
+and `absent` ejects A after a write and leaves it out.
+
+```sh
+make CPU=pmmx images
+for mode in normal wait absent; do
+    CPU=pmmx VOLSWAP_MODE=$mode bash scripts/volswap.sh "build/pmmx/logs/$mode" || exit 1
+done
+```
+
+#### Scheduled runs
+
+| ID | When | Run and evidence |
+|---|---|---|
+| 20 | Rehearsed 29 December 2026 | [Fresh CI disks on 86Box](testing/boot.md#laptop-profiles-on-29-december-2026) reached the desktop on the 20CT, 70CT and C1X stand-ins. The 70CT completed W98BENCH and returned to DOS with acceleration both on and off. Allow at least 75 minutes on a similar host for the accelerated run. Retest the 20CT mouse on build 9001 and ES1869 sound with its PnP ROM. [CL-PD6722](testing/pccard.md#cold-boot-on-29-december-2026) passed the separate cold boot, write and host readback. |
+| 21 | Repeated 29 December 2026 | [Diablo](GAMES.md#game-regressions-on-29-december-2026) saved, loaded and restarted. Compared the same Warrior on win98rw and SE. Dungeon Keeper and both NFS controls passed. Worms stayed in the menu after Escape on both systems. Quit returned 1215 on each. The new recording played to completion on win98rw. [Colin McRae Rally](GAMES.md#rally-on-the-29-december-build) drove and quit through both menus with status 13. SE requested the original disc. Keep the stage comparison open until a suitable disc is available. |
+
+#### Deferred
+
+| ID | Task | When to reconsider |
+|---|---|---|
+| 17 | Keep loading KERNEL32 in full in `w32/w32run.asm` (Egor, 28 December 2026). | Revisit only if a low-memory workload shows real pressure. The estimated 80–90 KB saving is shared across processes. First measure [memory and start times](BENCH.md#against-the-reference-27-december-2026) and disk stalls. Any experiment must preserve the fixed base and avoid recursive faults in the pager. Check `make test-kernel32`, `make test-dpmi`, `make test-start` and `make bench`. |
+
+#### Emulator and host checks after SysPager
+
+The checks below preceded the disk and game runs on 29 December.
+
+| ID | Where | First test and decision |
+|---|---|---|
+| 23 | QEMU · [Direct3D 8](directx/winetest.md#what-is-left-of-direct3d-8-and-9) | [DXT, YUY2 and UYVY storage](directx/d3d8.md#dxt-and-packed-yuv-storage) passed the SE reference device in 86Box and win98rw in QEMU. D3D8TEST checks creation, sizes, pitches, locks and lifetime. D3D8TEST and D3D9TEST passed on VBE and W16H555. The historical 322 failures are not a post-change count. |
+| 24 | Host and QEMU · [Setup](SETUP.md#tests) | `make check-setup` injects delete failures during rollback, checks warnings, backups and the first-start marker, and verifies selection across three pages up to entry 32. `make test-setup` runs the host checks and the eight disposable disk scenarios. |
+| 25 | QEMU · [DOS graphics](DOSGFX.md#tests) | `kernel/vvga.c` handles RCL and RCR on planar memory. [GFXTEST](DOSGFX.md#tests) compares both carry inputs with register results on VGA and in the window. DOSPRMPT checks pixels in mode 12h and mode X, including DPMI. Passed locally on QEMU 486 and Pentium III. The main and video groups cover the window and video also runs the full-screen reference. |
+
+#### What still needs hardware
+
+Leave [laptop checks](plan/hardware.md#checks-waiting-for-a-laptop) open
+for real BIOS boot, battery and lid events, LCD output, dock ports, sound
+and drive timing. A successful rehearsal covers only the emulated devices.
+[D04](plan/display.md#d-radeon-and-mobility) needs an RV100 command
+processor missing from QEMU. [G10](plan/vxd.md#blocking-vxd-calls) can
+resume in an emulator if a driver that blocks in `DeviceIoControl` is found.
+
+#### Completed checks from the 27 December queue
+
+| ID | Lane | Task | Result | Checks | Code |
 |---|---|---|---|---|---|
 | 1 | Measure | Speed of `main` against the [reference of 25 December](BENCH.md#against-the-reference-27-december-2026) | Done (#883): nothing in the CI bench is more than 5 % worse. W98BENCH found small heap blocks, messages to another process, the clock and program starts; corrected. The new reference is of 27 December. | `make bench` on the pinned QEMU, W98BENCH and W98BNCHX on both systems. Every row more than 5 % worse gets its cause. | `docs/bench`; a fix goes to the lane that owns the code |
 | 2 | Kernel | [DOS programs started by a console program](testing/dos.md#dos-programs-of-console-programs) | Done (#880): they have a DOS machine of their own, the desktop goes on, and output, exit code and redirection are as on SE. They ran in VM 1 and the desktop waited until they ended. Batch files, compilers and unpackers do this. | A console program starts a long DOS program: the desktop stays alive, output, exit code and redirection as on SE. | `w32/kernel32/start.c`, `kernel/vm.c`, DOSPRMPT |
@@ -58,23 +117,16 @@ better, write that down and close it.
 | 7 | Windows | [Controls and DDE worse than SE](directx/winetest.md#the-system-dlls) | Done (#888): `uitools`, `header`, `progress`, `trackbar` and `updown` are level with SE. `dde` never was worse: SE has 129 failures, not 0. The [sorted list](BENCH.md#against-the-reference-27-december-2026) is 22 % faster than SE's. | Counts not above SE's, `test-user32`, `test-shell`. Run `dde` on SE again first: its count there is doubtful. | `w32/user32`, `w32/comctl32` |
 | 8 | Sound | [Hardware buffers of DirectSound](testing/sound.md#hardware-buffers-against-windows-98-se) | Done (#890): sounds go to the [driver's own buffers](directx/dsound.md#hardware-buffers) on SBPCI128 and Yamaha DS-XG and start after 2 to 7 ms (SE 3 to 9) instead of 29 to 39. | `DSHWPROB` on both cards in 86Box on both systems: the same capabilities, rules and times. Quake II and Unreal Gold play without a gap. Left: StarCraft and a [check on the YMF744](plan/hardware.md#checks-waiting-for-a-laptop). | `w32/dsound/hw.c`, `kernel/dsound.c` |
 | 9 | Kernel | [DOS graphics in a window](DOSGFX.md#left) | Done (#891): Dangerous Dave 2, Flashback and Doom II play in a window and after Alt+Enter both ways; mode 0Fh, split screen, panning and drawing from protected mode work there. SE stops or garbles all three games in a window and refuses VESA modes, so those stay full screen. | `GFXTEST`, `DOSWTEST`, both games in a window and after Alt+Enter, against SE. | `kernel/vvga.c`, DOSPRMPT |
-| 10 | Direct3D | [Several textures and stencil](directx/d3d.md) in software | These pixels still take 300 to 900 clocks, plain ones about 120. Light maps in one pass and shadows use them. | The pixel table against SE, `D3DTEST` and `GLSOFT`, since `tri.c` is shared. Start after the OpenGL and Direct3D comparison ends. | `w32/d3dim`, `w32/w98gl` |
-| 11 | Windows | Tests without a count on SE | `cursoricon` 1236, `clipboard` 427, `dc` 1133, `dib` 3516, `metafile` 2555: SE crashes or runs out of time, so nobody knows which failures are ours. | Run function by function on SE, put its own failures aside, fix the rest. | `w32/user32`, `w32/gdi32` |
-| 12 | Sound | [Video at its own size](directx/video.md#speed-against-windows-98-se) | A Cinepak frame on an 8-bit screen takes 4.4 ms against 2.4, on a 486 at 16 bits 9.8 against 6.2, and playing starts after 105 ms against 35. Intros of games. | The same tables on both systems, `AVITEST`, pictures equal. | `w32/msvfw32`, `w32/quartz`, `w32/avifil32` |
+| 10 | Direct3D | [Several textures and stencil](directx/d3d.md) in software | Done (#895): [30 to 350 clocks a pixel](directx/d3d.md#several-textures-and-stencil) instead of 280 to 2200, SE takes 80 to 1200. Light maps in one pass and shadows use them. Only squares of 8 pixels with stencil and no texture are still slower than SE's, by a sixth to a quarter. | The pixel table against SE, `D3DTEST` and `GLSOFT`, since `tri.c` is shared. Start after the OpenGL and Direct3D comparison ends. | `w32/d3dim`, `w32/w98gl` |
+| 11 | Windows | [Tests without a count on SE](testing/win32.md#the-clipboard) | Done (#896). [Compared by function](testing/win32.md#wine-comparisons-by-function) on SE and win98rw. Fixed clipboard formats, cursor copies, bitmap reduction, DC reuse and metafile recording. `FORMATS` agrees on both systems. The comparable functions in four groups have fewer failures in total here. `dib` assumes a bitmap format both systems reject. Differences remain in individual functions, including cursor visibility across threads. | Keep the per-function counts. Revisit cross-thread `ShowCursor` if an application needs it ([H20](plan/win32.md#h-stability-and-compatibility)). | `w32/user32`, `w32/gdi32` |
+| 12 | Sound | [Video at its own size](directx/video.md#speed-against-windows-98-se) | Done (#893): [the picture is in video memory](directx/video.md#a-picture-in-video-memory) and Cinepak is faster. A frame on an 8-bit screen takes 2.0 ms against 2.4 on SE (4.4 before), on a 486 at 16 bits 6.4 against 6.8 (9.8), and playing starts after 20 ms against 35 (105). | The same tables on both systems, `AVITEST`, pictures equal. | `w32/msvfw32`, `w32/quartz`, `w32/avifil32` |
 | 13 | Kernel | [Long names on floppies](cleanroom/disk.md#11-diskettes) | Done (#892): the kernel drives the diskette controller itself, so files on diskettes have long names and all their times, for DOS and Windows programs. Changed, protected, full and damaged disks answer as on SE. Real drives are [left for the laptops](plan/hardware.md). | Files written on one system and read on the other, changing the disk, write protection, a damaged disk, DOS programs that use INT 13h. | `kernel/kfs*.c`, `kernel/lfn.c`, `kernel/subst.c` |
-| 14 | Direct3D | [Blits of our own chip driver](directx/ddraw-games.md#cost-of-the-calls-games-make) | A copy inside video memory takes 33.6 µs against 25.6 on a 486, a frame of Worms 8.97 ms against 6.84. Used where no Windows 98 driver is installed. Stretches on a 486 are up to 5.7 times slower than SE's. | `DDCOST` and `ACCTEST` on both systems, pictures equal. | `w32/ddraw`, chip code of the kernel |
-| 15 | Windows | [Drawing through the Cirrus driver](testing/gd5429.md) | At 16 bits hatches take 48 to 58 % longer than on SE, `PATINVERT` 40 %, `Rectangle` 30 %; DIBs of 4 and 16 bits [up to twice](BENCH.md#whole-dibs-of-4-and-16-bits). Paint programs, charts, selections. | The probes of these tables, `DRAWSUM` unchanged. | `w32/gdi32` |
-| 16 | Sound | [Joystick in 86Box](directx/dinput.md) (DX-4) | The game port has never been seen working outside of our own tests. | An analog stick with 2 and 4 axes on both systems: calibration, `joyGetPosEx`, DirectInput, one DOS and one Windows game. | `kernel/input.c`, `w32/winmm/joy.c`, `w32/dinput` |
-| 17 | Kernel | [KERNEL32 loaded in parts](plan/hardware.md#i-performance) | W32RUN loads all of it. 80 to 90 KB of memory could be saved, which counts with 8 to 20 MB. | Memory and start times of the bench, `test-w32`, page faults inside KERNEL32 under low memory. | `w32/w32run.asm`, `kernel/dpmi` |
-| 18 | Sound | [DirectMusic bands, styles and wave tracks](directx/dmusic.md) | Games that compose their music from styles are silent. | Segments made for the test, `DMTEST`, notes and instruments against SE. | `w32/dm` |
-| 19 | Measure | Documentation against the code | Several pages still describe work that is done; the last review was on 24 December. | Each open item checked in the code. | `docs` |
-| 20 | Measure | [Disks for the laptops](testing/boot.md) (on 2 January) | Egor gets a build that has passed a rehearsal. | A fresh build on the 86Box machines like the 20CT, 70CT and C1X: boot, W98BENCH, sound, `PCCARD`, shutdown, the log. Then the [laptop checks](plan/hardware.md#checks-waiting-for-a-laptop). | None |
-| 21 | Measure | Games again, if the queue ends before 3 January | Much code changes in a week: finds what became worse or slower. Chosen by Egor on 27 December. | The games of [GAMES.md](GAMES.md) that already work, on a fresh build next to Windows 98 SE, picture, sound and speed. No new games. | A fix goes to the lane that owns the code |
-| 22 | Kernel | [A diskette swapped before all is written](cleanroom/disk.md#11-diskettes) | What was not written yet is dropped and the program is not told. SE keeps it and asks for the old disk on a blue screen. On SE files left open also go on when their disk comes back after another one; here they give error 31. | `VOLSWAP A:` without and with `/W` on both systems, `fsck.fat` and every file of both disks, a disk that never comes back. A USB drive has the same gap. | `kernel/kfsvol.c`, `kernel/bcache.c`, `kernel/fdc.c` |
+| 14 | DirectDraw | [Video copies](directx/ddraw-games.md#cost-of-the-calls-games-make) | On the QEMU 486 with Cirrus, 64×32 `BltFast` takes 24.1/24.3 µs at 8/16 bpp against the recorded 25.6/25.1 on SE. | `DDCOST` at 640×480, `486,tsc=on` and `-icount shift=5`. Synthetic Worms frame 6.63 ms at 8 bpp. Check pixels with `ACCTEST` and `DXTEST`. | `w32/ddraw`, `w32/gdi32/accel.c` |
+| 15 | Windows | [Drawing through the Cirrus driver](testing/gd5429.md) | Done (#894): on the GD5429 at 16 bits [hatches take 27 % less time than on SE, `Rectangle` half](testing/gd5429.md#one-bit-patterns-and-repeated-fills), `PATINVERT` still 25 % more (was 45). DIBs of 4 to 32 bits take at most 5 % longer than on SE there, most less, [those of 4 bits](BENCH.md#whole-dibs-of-4-and-16-bits) half as long as before. Paint programs, charts, selections. | The probes of these tables, `DRAWSUM` unchanged. | `w32/gdi32` |
+| 19 | Measure | Documentation against the code | Done (#897) on 28 December. Updated diskette and DOS graphics support, DirectX, Wine limits, test diagnostics and [Setup recovery](SETUP.md#what-it-does-to-the-disk). | Checked the open plan rows against the code. Hardware and game results still require the listed profiles. | `docs` |
+| 22 | Kernel | [Removable disks](#removable-disks-first) | Win32 waits for writes to removable FAT volumes. A missing disk gives error 21. The original handles work when the disk returns. | QEMU Pentium MMX, 32 MiB, diskette and USB FAT12/32 via KFS and FAT16 via the built-in FSD. Compare both images and the original handles in all three modes. Physical drives remain open. | `kernel/kfs*.c`, `kernel/ifsmgr.c`, `scripts/volswap.*` |
 
-The first four to run: 1, 2, 3 and 4. Lane Windows starts when 1 ends.
-
-The queue of 25 December is done:
+#### Completed checks from 25 December
 
 | Order | Task | What to verify |
 |---|---|---|
@@ -85,9 +137,7 @@ The queue of 25 December is done:
 | 5 | [I · speed on the 486](plan/hardware.md#i-performance) | Done ([#833](https://github.com/Ultrarr/win98rw/pull/833)). [Very short strings](BENCH.md#text-and-waking-a-thread-on-the-486) take as long as on SE, and [opening and reading files](BENCH.md#saved-reference-of-25-december-2026) less than on 23 December. `GetTickCount` stays slower than SE on purpose: it has steps of 1 ms, SE's of 5. Compare each change with the [I09 reference](BENCH.md#i09-on-the-pinned-qemu). |
 | 6 | [K · hardware 3D](plan/directx.md#k-hardware-3d) | Done ([#835](https://github.com/Ultrarr/win98rw/pull/835)). In 86Box [ten cards and drivers](cleanroom/d3dhal.md#cards-compared) draw as on SE, except for a few [known differences](cleanroom/d3dhal.md#what-still-differs). |
 
-The device and game checks below can run independently. Use
-separate disk copies and build directories. Compare with Windows 98 SE
-on the same profile.
+#### Device and game controls
 
 | Where | Start here | What decides the next step |
 |---|---|---|
@@ -199,7 +249,10 @@ registry, one program stopping the others. Done (#69–#74):
   unloads.
 - The registry reaches the disk two seconds after the last change (ten
   after the first while a program keeps writing), when a program that
-  uses it ends and on `RegFlushKey`. Names over 255 characters and values
+  uses it ends and on `RegFlushKey`. A change during a save stays pending
+  for the next flush. Concurrent saves share a guard, so a competing
+  explicit flush can return `ERROR_BUSY`. If the writer exits during I/O, a
+  later save can take over. Names over 255 characters and values
   over 65535 bytes are refused: the hive format has 16-bit lengths.
 - For DOS opens KERNEL32 requests 100 handles and the images set
   `FILES=40`. Win32 opens on the kernel's own disks use a separate
@@ -251,9 +304,11 @@ Left:
 - [x] The first text in a monochrome bitmap. Done ([#800](https://github.com/Ultrarr/win98rw/pull/800)): it [stops others](BENCH.md#the-first-text-in-a-monochrome-bitmap) for 5 ms instead of 88.
 - [x] First starts from a slow disk or CD. Done ([#683](https://github.com/Ultrarr/win98rw/pull/683)): [a program found along PATH, a font's first text
   and loads from a CD](BENCH.md#first-starts-path-fonts-and-cds) stop others for 3 to 17 ms instead of 36 to 1010, SE 10 to 24.
-- [ ] VxD waits can service interrupts and events but
-  cannot suspend a ring-0 thread. A long call in shared DLL code can
-  hold up all Win32 threads. See the [ordered work](#responsiveness-on-the-486).
+- [ ] The general VxD wait services interrupts and events while holding
+  the caller in ring 0. [Blocking file system calls](plan/vxd.md#blocking-vxd-calls)
+  can already park their own stack, and an application-time callback
+  can sleep through MSGSRV. Other long synchronous calls in shared DLL
+  code can still hold up all Win32 threads. See the [ordered work](#responsiveness-on-the-486).
 
 ## Known problems
 

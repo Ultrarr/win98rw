@@ -8,7 +8,7 @@ in each process:
 |---|---|---|---|
 | `DMUSIC.DLL` | 71000000h | `IDirectMusic8`, ports, music buffers, the master clock, DLS collections and their instruments | `dmusic.c`, `port.c`, `dls.c` |
 | `DMSYNTH.DLL` | 71200000h | the software synthesizer (`IDirectMusicSynth8`) and its sink into DirectSound (`IDirectMusicSynthSink`) | `synth.c`, `syneng.c`, `syndl.c`, `syngm.c`, `syntab.c` |
-| `DMIME.DLL` | 71400000h | the performance, audiopaths, segments and segment states, tool graphs, the sequence, tempo, time signature and system exclusive tracks, standard MIDI files | `perf.c`, `seg.c`, `track.c`, `smf.c`, `graph.c` |
+| `DMIME.DLL` | 71400000h | the performance, audiopaths, segments and segment states, tool graphs, the sequence, tempo, time signature, system exclusive, band, chord, style and wave tracks, standard MIDI files | `perf.c`, `perfif.c`, `apath.c`, `seg.c`, `track.c`, `style.c`, `wave.c`, `smf.c`, `graph.c` |
 | `DMLOADER.DLL` | 71600000h | the loader with its file and memory streams | `loader.c`, `stream.c` |
 
 Every DLL links `w32/lib/com.c` (class factory, `DllGetClassObject`) and
@@ -75,6 +75,17 @@ Linear interpolation between samples (nearest sample on a 486). The loops
 over the samples are in `synk.c`, and in `synmmx.c` with MMX for stereo:
 two samples per step, the interpolation and the gains by `pmaddwd`. Both
 give the same to the bit (`tests/host/syntest.c`, `make check-sound`).
+`sysextest` fails each allocation in turn while cloning system exclusive
+events. A failed clone releases only its own copies and leaves the
+source track usable. Loading a `syex` track also reports out of memory
+instead of accepting a partial list.
+
+The same target runs `dlbuildtest` with allocation failures while
+building a DLS download, including the first block (index zero) and
+growth for sample data. A failed block cancels the download.
+The port loads each distinct wave needed by the selected regions once.
+DMTEST checks 129 waves across 127 keys and verifies that including
+a key whose wave has no sample data fails the whole download.
 `voice_block` works out a voice's pitch and gains, and `synk_voice` leads
 it round its loop. [What a note costs against Windows 98
 SE](../testing/sound.md#the-cost-of-directsound-calls-against-windows-98-se). The
@@ -82,10 +93,20 @@ output goes through the sink into a looping DirectSound buffer of 0.5 s,
 written 80 ms ahead (`SET W98RW_DMLATENCY=` 20 to 400 ms) by a thread
 every 10 ms.
 
-Limits, our choice: up to 64 voices (32 by default), 64 channel groups,
-22050 Hz by default (up to 48000 Hz); no filter, no reverb or chorus
-(the flags are accepted). 8-bit and 16-bit PCM waves; of a stereo wave
-the first channel.
+The synth enables `DMUS_EFFECT_REVERB` by default. Use
+`DMUS_PORTPARAMS_EFFECTS` with zero flags for dry output or set
+`GUID_DMUS_PROP_Effects` on the open port. Disabling reverb discards
+the delay lines. A reset also clears their contents. The
+[reverb](../../w32/dm/synverb.h) takes the mix before clipping and
+feeds four delays back through a Hadamard matrix. It uses integer
+arithmetic and about 9 KiB at 22050 Hz. The allocation occurs when
+enabling the effect, outside the render loop. The algorithm and delay
+times are ours. There is one effect for the whole port. Per-instrument
+DLS sends, chorus and filters remain unsupported.
+
+The port has up to 64 voices (32 by default), 64 channel groups and a
+default rate of 22050 Hz (up to 48000 Hz). It takes 8-bit and 16-bit
+PCM waves and uses the first channel of a stereo wave.
 
 GM.DLS cannot be shipped. A patch nothing was downloaded for plays from a
 built-in GM set of ours: 16 families of generated single-cycle waves with
@@ -169,16 +190,96 @@ audiopath itself), and `CreateAudioPath` from a configuration makes a
 standard stereo path.
 
 `MIDIToMusic`, `MusicToMIDI` and `Invalidate` are not done yet (chord
-maps and styles are not either).
+maps and interval-based pitch conversion are not either).
 
 ## Segments
 
 A segment loads from a segment file (`RIFF DMSG`: the header with
 length, repeats, start and loop points and resolution, and the tracks,
 each made from its class and loaded from its own chunk; tracks of
-classes we do not have yet, such as the band, style and chord tracks, are
+classes we do not have yet are
 left out and the segment plays without them) or from a standard MIDI
 file (format 0 or 1).
+
+If DMSG track loading runs out of memory or exceeds the current
+32-track capacity, DMIME releases the tracks already inserted and
+returns `E_OUTOFMEMORY`. DMTEST checks the limit and reloads the same
+segment after an unsuccessful load.
+
+DMIME reads a `DMBT` band track from `DMSG`. Each `lbnd` item holds a
+`DMBD` band. An instrument (`bins`) with `DMUS_IO_INST_PATCH` sends a
+patch message on its performance channel, using the bank in `dwPatch`
+when `DMUS_IO_INST_BANKSELECT` is set. The track reuses the sequence
+track's instrument downloads and honours the auto-download header.
+Our choice for timing is `bdih`'s band time or `bd2h`'s physical time
+plus the playback offset. The interval includes its start and excludes
+its end. Items must be in time order.
+
+This covers instrument changes during forward playback. Restoring a
+previous band on seek, instrument reassignment, note ranges, pan,
+volume, transpose, standalone band objects and references to external
+collections in a band remain open.
+
+A chord track (`cord`) provides `GUID_ChordParam`. Each `crdb` holds a
+chord with its name, time and subchords. The high byte of `crdh` is
+the key and the low 24 bits are the scale. A style track (`sttr`)
+resolves `DMRF` references through its stream's loader. The style
+object (`DMST`, hosted by DMIME) reads the time signature and tempo
+from `styh`. The track returns the active style or its time signature.
+The style also reads parts (`part`), [notes](https://documentation.help/DirectMusic/dmusiostylenote.htm),
+patterns (`pttn`) and part references (`pref`). Part GUIDs are resolved
+after all the parts have loaded. A bad stride or incomplete note record
+fails the load before the previous score is replaced. EnumPattern reads
+the pattern name. GetEmbellishmentLength reports bounds in measures.
+
+The style track schedules normal patterns from each style change. It
+checks the groove range and cycles through matching patterns in file
+order. This order is our choice. Each part repeats on its own measure
+boundary. The note's grid and signed offset give the event time. A note
+can use the part's mode or override it. Fixed pitches and pitches relative
+to the key or active subchord go through the same performance graph as
+sequence notes. Chord and scale interval pitches, chord-specific variation
+filters, command tracks, motifs, chord maps and style bands remain open.
+
+Styles and waves share the five [variation modes](https://documentation.help/DirectMusic/dmusvariationttypes.htm).
+The random choices use the playback seed, part group and pass. This
+keeps a choice stable across adjacent Play calls. A nonzero lock ID
+shares the draw among parts with matching masks and modes. The precise
+random sequence is ours. The host test covers sparse masks, wraparound,
+random starts, no immediate repeats and drawing a whole row without
+replacement. With three choices in random-row mode the SE graph probe
+reported velocities 100, 90, 80 and then 90, 80, 100.
+
+On a music-time wave track (`wavt`) in sequential mode, playback starts
+with the lowest enabled variation bit of each part. Each segment loop advances
+one enabled bit, wrapping at the end. The part and item masks must
+both contain the selected bit. A loop at the end of a scheduling
+interval still advances the variation in the next interval.
+
+A `DirectSoundWave` provides 8- or 16-bit mono or stereo PCM. The
+[wave item](https://documentation.help/DirectMusic/dmusiowaveitemheader.htm)
+gives start and duration in ticks, but the start offset in 100 ns units.
+On SE the offset also shortens the time left to play. Loop points are
+inclusive sample frames. A streaming [wave header](https://documentation.help/DirectMusic/dmusiowaveheader.htm)
+makes the source play to its tail even if the item specifies a loop.
+The item's streaming flag alone did not suppress loops on SE.
+
+Each voice owns a DirectSound buffer at the combined track, part and
+item volume. DMIME refills the played portion every 20 ms and releases
+the buffer on stop or flush. The default ring holds 250 ms. We accept
+read-ahead requests from 100 ms to one second and cap larger ones.
+For seekable, cloneable files and streams, DMIME skips the sample data
+at load time if marked streaming or over 256 KiB. Each playback reads
+through its own clone. Memory descriptors, streams tied to a loader,
+non-cloneable sources and waves with more than 64 KiB of recognised
+metadata use the memory reader. These limits are our choices.
+
+Clock-time segments, pitch changes and retaining waves across segment
+invalidation remain open.
+
+DMIME reports an allocation failure while reading or attaching MIDI
+tracks without publishing a partially loaded segment. `smftest` in
+`make check-sound` fails each parser allocation and checks cleanup.
 
 A MIDI file becomes up to four tracks (our choices where the
 documentation leaves it open):
@@ -193,6 +294,8 @@ documentation leaves it open):
   signature meta events (4 grids a beat), **system exclusive** from the
   F0/F7 events.
 
+Events from different tracks are merged in time order. Equal-time
+tempo, time signature and system exclusive events keep file order.
 Ticks become music time (768 a quarter note). A file in SMPTE time plays
 its ticks as quarter notes at 120 beats a minute. The segment's length is
 the end of its longest track.
@@ -205,14 +308,122 @@ default GM collection; `GUID_Unload` takes them back.
 
 ## Testing
 
+On Windows 98 SE with DirectX 8.1 a performance graph tool saw both
+patches on PChannel 2, program 73 (bank 3, 5) and then 80 (bank 0, 0)
+384 ticks later. The second event plays at its physical time (384),
+while a `GUID_BandParam` query switches at its logical time (400).
+
+For comparison the test collection names both the instrument and wave
+and supplies a constant 0 dB articulation. Without these fields SE
+returned `DMUS_E_INVALIDOFFSET` on explicit download, then
+`DMUS_E_NOARTICULATION` with just the names. In a separate run with
+the named instrument and articulation, the SE probe used the same
+band segment and collection, connected and downloaded via the segment,
+activated the synth port and played the segment without a separate
+instrument download. `GUID_Download` returned `S_FALSE`. On QEMU,
+Pentium MMX, 32 MiB, Cirrus and SB16, `wavcheck.py` detected 1837 Hz
+for 900 ms in the SE recording (band only) and 1200 ms in win98rw
+(MIDI and band together). The check establishes tone selection, not
+equal release times.
+
+On SE the chord track returned the first chord at ticks 0 and 767
+with 768 and 1 ticks to the next event. Ticks 768 and 900 returned
+the second chord with no next event. The style reference returned
+the loaded style itself, 3/4, six grids per beat and tempo 120.
+On SE a clone starting at 384 kept the first chord at its local time
+zero, with 384 ticks until the second. Editing the chord at zero
+succeeded and the new name came back. We also test insertion, appending
+and rejected changes. For SetParam with DMUS_SEG_ALLTRACKS,
+SE called each matching track in order and returned the last one's
+result, including S_FALSE or success after a failure. Without a matching
+track SetParam returned DMUS_E_TRACK_NOT_FOUND. Download and Unload
+translate that result to S_OK, even when a track returned it.
+
+Segment.Clone on SE tried all three test tracks. If a track failed to
+clone or its copy failed to initialise, the segment still contained the
+other copies in their original groups and the result was S_FALSE. Even
+with all tracks missing the caller received a segment. A successful
+copy returning S_FALSE from its own Clone or Init was kept.
+`DMTEST` checks these results through the segment.
+
+The wave segment plays twice on channel 2. DMTEST checks that each
+pass sends one message at tick 192 plus the track offset. It also
+checks the wrap and a second playback state. The part mask is 0xA.
+On SE a five-pass probe selected bits 1, 3, 1, 3, 1 (numbered from 0).
+
+The first source is an 8 kHz streaming wave. The test replaces silence
+in its IStream after loading and releases the caller's reference.
+The second is a memory wave. Both items specify frames 800 through
+804 as the loop. The second starts 100 ms into the sample and plays
+for the remainder of 1152 ticks at 120 BPM. Extending the loop by one
+frame changed 1600 Hz to 1333 Hz on SE, confirming the inclusive end.
+
+On 29 December 2026 the same synthetic segment and samples ran on
+QEMU with Cirrus, Pentium MMX, 32 MiB and SB16 on both systems.
+The SE probe used DirectX 8.1 and the Windows SB16 driver. The win98rw
+build targeted 486. Durations are dominant 20 ms windows in QEMU audio.
+
+| System | Stream at 1333 Hz | Loop at 1600 Hz |
+|---|---:|---:|
+| Windows 98 SE 4.10.2222 | 400 ms | 680 ms |
+| win98rw, SB16 | 400 ms | 640 ms |
+| win98rw, 486 with 20 MiB and AC'97 | 380 ms | 660 ms |
+
+The sound checks require at least 270 ms and 500 ms respectively.
+
+`DMTEST` builds a `DMSG` with two bands and captures the patch
+messages before synthesis. It checks the virtual track, channel, bank,
+instrument and time across adjacent `Play` intervals, with the second
+band exactly on the boundary. The sequence track of the same segment
+has one test tone after the change and no program change of its own.
+
+The style uses 3/4 at 120 BPM and six grids per beat. Grid 13 plus
+17 ticks puts the first pattern note at tick 1681. In the SE graph
+probe the next three followed at intervals of 2304 ticks. Velocities
+alternated between 80 and 90, with duration 384 ticks. A fixed value
+of 69 and a chord-relative 65 over root 4 both gave MIDI 69. DMTEST
+checks those fields across split Play intervals and plays two measures.
+
+On 29 December 2026, QEMU with Pentium MMX, Cirrus, 32 MiB and SB16
+recorded the two 3090 Hz test pulses on the same DLS instrument.
+On Windows 98 SE with DirectX 8.1 they occupied 300 and 360 ms of
+dominant 20 ms windows after explicit instrument download. The 486
+build of win98rw gave 260 and 260 ms on both SB16 and AC'97 before
+the synth applied the reverb it advertised.
+
+The repeat kept the same notes and varied the port settings. On SE
+both the port flags and the effects property initially returned 1.
+Setting the property to zero after activation succeeded and read back
+zero. Count the dominant 20 ms windows in each pulse, including the
+tail. These counts vary with level and the capture window boundaries.
+
+| 29 December, QEMU | First pulse | Second pulse |
+|---|---:|---:|
+| SE, SB16, default | 340 ms | 340 ms |
+| SE, SB16, explicit reverb | 340 ms | 400 ms |
+| SE, SB16, effects off at creation | 260 ms | 240 ms |
+| SE, SB16, effects off after activation | 240 ms | 240 ms |
+| win98rw, SB16, default | 300 ms | 320 ms |
+| win98rw, SB16, effects off at creation | 240 ms | 240 ms |
+| win98rw, AC'97, default | 260 ms | 260 ms |
+
+The scheduled length stays at 250 ms. The sound check requires
+350 ms in total. DMTEST also renders straight into memory, cuts the
+voice with All Sound Off and checks the tail separately from the dry
+signal, including disabling and re-enabling the effect. The host
+`syntest` checks impulse decay at 8000, 22050 and 48000 Hz.
+
 `W32RUN DMTEST` (on `sound.img`, which QEMU runs with the WSS codec and
 with AC'97, each with an AdLib) checks the ports, loads a MIDI file and a
 DLS collection from memory through the loader, and plays: a D5 on the
 flute (587 Hz, the built-in GM set) on the software synthesizer, with a
 tempo change in the segment that the measured length of the segment
 shows; a C4 of the DLS collection's sine instrument (1837 Hz), downloaded
-through the segment, on the synthesizer; the D5 again on the FM port.
-`scripts/test-qemu.sh` finds 587 Hz and 1837 Hz in the codec's recording
-and 587 Hz in the AdLib's. DMTEST prints the synthesizer's CPU load.
+through the MIDI segment, on the synthesizer. It unloads the instrument,
+downloads it through the band track and plays the same test tone via
+the `DMSG` on another channel. The D5 plays again on the FM port.
+`scripts/test-qemu.sh` checks 587 Hz, 1333 Hz, 1600 Hz, 1837 Hz and 3090 Hz in the
+codec's recording with at least 900 ms of the two 1837 Hz tones together, and 587 Hz in
+the AdLib's. DMTEST prints the synthesizer's CPU load.
 
 On the laptops: see "DirectMusic" in [../TESTING.md](../TESTING.md).

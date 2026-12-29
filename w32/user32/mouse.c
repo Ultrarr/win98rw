@@ -453,7 +453,7 @@ EXPORT BOOL WINAPI SetCursorPos(int x, int y)
 }
 EXPORT BOOL WINAPI GetCursorInfo(PCURSORINFO ci)
 {
-    if (!ci)
+    if (!ci || ci->cbSize != sizeof *ci)
         return FALSE;
     mouse_init();
     ci->flags = cursor_count >= 0 ? CURSOR_SHOWING : 0;

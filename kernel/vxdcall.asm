@@ -10,18 +10,23 @@
         global  vxd_call, vxd_call_f, regsvc_common, regsvc_common4, csvc_common, vxdcall_text, vxdcall_end, k_setjmp, k_longjmp, k_stack_switch, nt_ret_tab, k_localize_stack
 
 vxdcall_text:
-; u32 vxd_call(u32 proc, struct cregs *c)
-; Calls a VxD procedure with EAX, EBX, ECX, EDX, ESI, EDI, EBP from *c and
-; stores them back afterwards. Returns EFLAGS as the procedure left them.
-vxd_call:
+; The callback frame is identical, except that vxd_call_f supplies
+; EFLAGS to the VxD. Keep the return path inline in both entries.
+%macro call_vxd_proc 1
         push    ebp
         push    ebx
         push    esi
         push    edi
         mov     eax, [esp + 20]
         mov     ecx, [esp + 24]
+%if %1
+        mov     edx, [esp + 28]
+%endif
         push    ecx
         push    eax
+%if %1
+        push    edx                     ; flags, proc, c
+%endif
         mov     eax, [ecx]
         mov     ebx, [ecx + 4]
         mov     edx, [ecx + 12]
@@ -29,6 +34,9 @@ vxd_call:
         mov     edi, [ecx + 20]
         mov     ebp, [ecx + 24]
         mov     ecx, [ecx + 8]
+%if %1
+        popfd
+%endif
         call    [esp]
         pushfd
         cli
@@ -50,50 +58,19 @@ vxd_call:
         pop     ebp
         cld
         ret
+%endmacro
+
+; u32 vxd_call(u32 proc, struct cregs *c)
+; Calls a VxD procedure with EAX, EBX, ECX, EDX, ESI, EDI, EBP from *c and
+; stores them back afterwards. Returns EFLAGS as the procedure left them.
+vxd_call:
+        call_vxd_proc 0
 
 ; u32 vxd_call_f(u32 proc, struct cregs *c, u32 eflags)
 ; The same, with EFLAGS set as given on entry (a callback that is told
 ; something in CF or ZF, as Call_When_VM_Returns' is).
 vxd_call_f:
-        push    ebp
-        push    ebx
-        push    esi
-        push    edi
-        mov     eax, [esp + 20]
-        mov     ecx, [esp + 24]
-        mov     edx, [esp + 28]
-        push    ecx
-        push    eax
-        push    edx                     ; flags, proc, c
-        mov     eax, [ecx]
-        mov     ebx, [ecx + 4]
-        mov     edx, [ecx + 12]
-        mov     esi, [ecx + 16]
-        mov     edi, [ecx + 20]
-        mov     ebp, [ecx + 24]
-        mov     ecx, [ecx + 8]
-        popfd
-        call    [esp]
-        pushfd
-        cli
-        push    ecx
-        mov     ecx, [esp + 12]         ; ecx, flags, proc, c
-        mov     [ecx], eax
-        mov     [ecx + 4], ebx
-        mov     [ecx + 12], edx
-        mov     [ecx + 16], esi
-        mov     [ecx + 20], edi
-        mov     [ecx + 24], ebp
-        pop     eax
-        mov     [ecx + 8], eax
-        pop     eax                     ; flags
-        add     esp, 8
-        pop     edi
-        pop     esi
-        pop     ebx
-        pop     ebp
-        cld
-        ret
+        call_vxd_proc 1
 
 ; Register-based VMM services. Each service's thunk (vmm.c) is
 ;       push id ; push handler ; jmp regsvc_common

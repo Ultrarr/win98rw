@@ -66,7 +66,7 @@ $(eval $(call system_dll,DMUSIC.DLL,0x71000000,w32/dm/dmusic.c w32/dm/port.c w32
 $(eval $(call pe_objects,SYNENG,w32/dm/syneng.c w32/dm/synk.c w32/dm/synmmx.c,$(GUIFLAGS)))
 $(B)/obj/SYNENG/w32/dm/synmmx.o: private PE_EXTRA := -mmmx
 $(eval $(call system_dll,DMSYNTH.DLL,0x71200000,w32/dm/synth.c w32/dm/syngm.c w32/dm/syndl.c w32/dm/syntab.c $(DMCOMMON),ole32,$(SYNENG_OBJS),-fdata-sections))
-$(eval $(call system_dll,DMIME.DLL,0x71400000,$(addprefix w32/dm/,perf.c perfif.c apath.c seg.c track.c smf.c graph.c stream.c) $(DMCOMMON),ole32,,-fdata-sections))
+$(eval $(call system_dll,DMIME.DLL,0x71400000,$(addprefix w32/dm/,perf.c perfif.c apath.c seg.c track.c style.c wave.c smf.c graph.c stream.c) $(DMCOMMON),ole32,,-fdata-sections))
 $(eval $(call system_dll,DMLOADER.DLL,0x71600000,w32/dm/loader.c w32/dm/stream.c $(DMCOMMON),advapi32 ole32,,-fdata-sections))
 
 DMDLLS := $(B)/DMUSIC.DLL $(B)/DMSYNTH.DLL $(B)/DMIME.DLL $(B)/DMLOADER.DLL

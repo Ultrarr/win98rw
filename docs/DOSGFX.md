@@ -64,7 +64,7 @@ the VGA's logic against the four planes:
   compare and don't care).
 
 The instructions: MOV (all forms), MOVS, STOS, LODS, CMPS and SCAS with
-REP, REPE and REPNE, shifts and rotates (not through carry), the ALU
+REP, REPE and REPNE, shifts and rotates (including RCL and RCR through carry), the ALU
 group (ADD, OR, ADC, SBB, AND, SUB, XOR, CMP) with registers and
 immediates, TEST, XCHG, INC, DEC, NOT, NEG, MOVZX, MOVSX, with segment,
 operand size and address size prefixes. A REP string instruction is one
@@ -258,6 +258,18 @@ to the full screen, waits there for a key in protected mode, and draws on
 in the window. It also empties the key buffer, which must end. DOSPRMPT
 checks the pixels of the picture it gets. `DOSWTEST` checks that a mode
 the window cannot show (VESA 101h) still waits for the full screen.
+On the Cirrus test disk, `GFXTEST /R /T` runs before W98RW and checks
+RCL and RCR directly on VGA in mode 12h and mode X. The same routine
+runs in the DOS window (V86 in both modes, DPMI in mode X). It compares
+byte, word and doubleword memory operands with register results for
+both incoming carry values, checks neighbouring bytes and compares
+CF, SF, ZF, AF and PF, plus OF for one bit. The counts include zero,
+a whole turn through carry and a masked count of 32. DOSPRMPT checks
+the resulting 81h and 20h on all four planes as pixels, including
+after a full-screen switch. The initial switch on drawing in protected
+mode remains deliberate. These checks passed locally on QEMU 486 with
+Cirrus and Pentium III with standard VGA using the 486 build.
+
 The probes that ran on SE are in the private helpers repository,
 `templates/qemu/dosgfx`.
 
@@ -266,7 +278,6 @@ The probes that ran on SE are in the private helpers repository,
 - Text mode details while graphics are on: INT 10h AH=08h (read a
   character) returns 0; pixel panning of a text mode is not shown.
 - VESA modes in a window: not planned, Windows 98 SE refuses them too.
-- RCL and RCR on planar memory still take the full screen.
 - A graphics cursor drawn by the mouse driver (full screen).
 - Speed of planar drawing a byte at a time in a window: each access is a
   page fault. Full screen is not affected.

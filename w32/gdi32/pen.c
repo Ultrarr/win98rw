@@ -511,11 +511,17 @@ void fill98(struct dc *d, const POINT *p, const INT *counts, int npoly, int mode
 {
     if (f->empty)
         return;
-    if (*gdi_pictures && !s) {          /* s: a wide pen's, which said it */
+    if (gdi_told(d)) {
         int n = 0;
         for (int i = 0; i < npoly; i++)
             n += counts[i];
-        gdi_over_points(d, p, n);
+        if (n > 0) {                    /* the box itself; an outline adds its own */
+            RECT box = { p->x, p->y, p->x, p->y };
+            for (int i = 1; i < n; i++)
+                rc_set(&box, imin(box.left, p[i].x), imin(box.top, p[i].y),
+                       imax(box.right, p[i].x), imax(box.bottom, p[i].y));
+            gdi_over(d, &box);
+        }
     }
     fill_rows(d, p, counts, npoly, mode, f, s, t, NULL);
 }
@@ -570,8 +576,8 @@ int stroke_start(struct dc *d, struct stroke *s, const POINT *at, int n)
     stroke_look(s, d, p);
     if (at && s->w == 1)
         gdi_over_points(d, at, n);
-    else
-        gdi_over(d, NULL);
+    else if (s->w == 1)
+        gdi_over(d, NULL);              /* a wide one: wide_end */
     if (s->w == 1 && on_chip(d->s)) {
         gdi_chip(d->s);
         s->chip = 1;
@@ -1638,6 +1644,11 @@ static void wide_end(struct stroke *s)
     for (int i = 0; i < s->np; i++)
         rc_set(&box, imin(box.left, s->pts[i].x), imin(box.top, s->pts[i].y),
                imax(box.right, s->pts[i].x), imax(box.bottom, s->pts[i].y));
+    if (gdi_told(s->d)) {
+        int one = s->w != 3 && s->w != 5;       /* as Windows 98 tells these two */
+        RECT all = { box.left + left, box.top + top, box.right + right + one, box.bottom + bottom + one };
+        gdi_over(s->d, &all);
+    }
     int ox = s->t ? s->t->ox : 0, oy = s->t ? s->t->oy : 0;
     struct cover c = { NULL, 0, imax(box.left + left, s->vx0 - ox), imin(box.right + right, s->vx1 - ox),
                        imax(box.top + top, s->vy0 - oy), 0 };

@@ -154,10 +154,26 @@ static HFONT new_font(const LOGFONTA *lf)
     return h;
 }
 
-static void make_stock(void)
+static HPALETTE new_palette(int n)
+{
+    HGDIOBJ h = obj_new(O_PAL);
+    if (!h)
+        return NULL;
+    struct gobj *o = obj_get(h, O_PAL);
+    struct gpal *p = mem_alloc(sizeof *p);
+    if (!p) {
+        obj_free(o);
+        return NULL;
+    }
+    p->n = n;
+    o->u.pal = p;
+    return h;
+}
+
+static int make_stock(void)
 {
     if (stocks[WHITE_BRUSH])
-        return;
+        return 1;
     stocks[WHITE_BRUSH] = new_brush(BS_SOLID, RGB(255, 255, 255), 0, NULL);
     stocks[LTGRAY_BRUSH] = new_brush(BS_SOLID, RGB(192, 192, 192), 0, NULL);
     stocks[GRAY_BRUSH] = new_brush(BS_SOLID, RGB(128, 128, 128), 0, NULL);
@@ -187,10 +203,16 @@ static void make_stock(void)
     stocks[DEVICE_DEFAULT_FONT] = new_font(&lf);
     lf.lfHeight = -11;
     stocks[DEFAULT_GUI_FONT] = new_font(&lf);
-    HGDIOBJ p = obj_new(O_PAL);
-    struct gpal *gp = mem_alloc(sizeof *gp);
-    obj_get(p, 0)->u.pal = gp;
-    gp->n = 20;
+    for (int i = WHITE_BRUSH; i <= NULL_PEN; i++)
+        if (!stocks[i])
+            goto failed;
+    for (int i = OEM_FIXED_FONT; i <= DEFAULT_GUI_FONT; i++)
+        if (i != DEFAULT_PALETTE && !stocks[i])
+            goto failed;
+    HPALETTE p = new_palette(20);
+    if (!p)
+        goto failed;
+    struct gpal *gp = obj_get(p, O_PAL)->u.pal;
     for (int i = 0; i < 20; i++) {
         int k = i < 10 ? i : 236 + i;
         gp->e[i].peRed = screen_pal[k].rgbRed;
@@ -201,17 +223,26 @@ static void make_stock(void)
     for (int i = 0; i <= STOCK_LAST; i++)
         if (stocks[i])
             obj_get(stocks[i], 0)->stock = 1;
+    return 1;
+
+failed:
+    /* Only pens, brushes and fonts so far. Leave the next call a fresh start. */
+    for (int i = 0; i <= STOCK_LAST; i++)
+        if (stocks[i]) {
+            obj_free(obj_get(stocks[i], 0));
+            stocks[i] = NULL;
+        }
+    return 0;
 }
 
-HGDIOBJ stock(int i) { make_stock(); return stocks[i]; }
+HGDIOBJ stock(int i) { return make_stock() ? stocks[i] : NULL; }
 
 EXPORT HGDIOBJ WINAPI GetStockObject(int i)
 {
     if (i < 0 || i > STOCK_LAST)
         return NULL;
     disp_init();
-    make_stock();
-    return stocks[i];
+    return stock(i);
 }
 
 /* ------------------------------------------------------------ creation */
@@ -224,7 +255,7 @@ EXPORT HPEN WINAPI CreatePenIndirect(const LOGPEN *l) { return new_pen((int)l->l
 EXPORT HPEN WINAPI ExtCreatePen(DWORD style, DWORD width, const LOGBRUSH *lb, DWORD n, const DWORD *st)
 {
     DWORD s = style & PS_STYLE_MASK;
-    if (!lb || s == PS_USERSTYLE || s > PS_USERSTYLE || lb->lbStyle == BS_HATCHED)
+    if (!lb || s >= PS_USERSTYLE || lb->lbStyle != BS_SOLID)    /* Windows 98 takes no other brush */
         return NULL;
     int w = (style & PS_GEOMETRIC) ? (int)width : 0;
     return new_pen((int)s, w, lb->lbColor, w, style & ~PS_STYLE_MASK);
@@ -233,7 +264,8 @@ EXPORT HPEN WINAPI ExtCreatePen(DWORD style, DWORD width, const LOGBRUSH *lb, DW
 EXPORT HBRUSH WINAPI CreateSolidBrush(COLORREF c)
 {
     static const u8 st[] = { WHITE_BRUSH, LTGRAY_BRUSH, GRAY_BRUSH, BLACK_BRUSH };
-    make_stock();
+    if (!make_stock())
+        return NULL;
     for (int i = 0; i < 4; i++)
         if (obj_get(stocks[st[i]], O_BRUSH)->u.brush.color == c)
             return stocks[st[i]];
@@ -449,13 +481,11 @@ EXPORT HPALETTE WINAPI CreatePalette(const LOGPALETTE *lp)
 {
     if (!lp || lp->palNumEntries > 256)
         return NULL;
-    HGDIOBJ h = obj_new(O_PAL);
+    HPALETTE h = new_palette(lp->palNumEntries);
     if (!h)
         return NULL;
-    struct gpal *p = mem_alloc(sizeof *p);
-    p->n = lp->palNumEntries;
+    struct gpal *p = obj_get(h, O_PAL)->u.pal;
     memcpy(p->e, lp->palPalEntry, (unsigned)p->n * sizeof p->e[0]);
-    obj_get(h, 0)->u.pal = p;
     return h;
 }
 
@@ -609,6 +639,9 @@ void dc_update(struct dc *d)
  * per message that paints). */
 #define DC_SPARE 4
 static struct dc *dc_spare[DC_SPARE];
+#define DC_RESTING 5                    /* window DCs that wait for the next GetDC (dc_rest) */
+static HDC resting[DC_RESTING];
+static int nresting;
 static int dc_nspare;
 
 static struct dc *dc_alloc(void)
@@ -687,7 +720,8 @@ static void dc_defaults(struct dc *d)
 static HDC dc_new(struct surf *s, int type)
 {
     disp_init();
-    make_stock();
+    if (!make_stock())
+        return NULL;
     HGDIOBJ h = obj_new(type);
     if (!h)
         return NULL;
@@ -716,7 +750,7 @@ EXPORT HDC WINAPI CreateDCA(LPCSTR drv, LPCSTR dev, LPCSTR out, const DEVMODEA *
     if (!name)
         return NULL;
     if (stricmp_(name, "\\\\.\\DISPLAY1") && (!drv || stricmp_(drv, "DISPLAY"))) {
-        if (drv && stricmp_(drv, "WINSPOOL"))
+        if (drv && stricmp_(drv, "WINSPOOL") && drv[0] != '\\')
             SetLastError(ERROR_FILE_NOT_FOUND);     /* no such driver */
         return NULL;
     }
@@ -725,37 +759,58 @@ EXPORT HDC WINAPI CreateDCA(LPCSTR drv, LPCSTR dev, LPCSTR out, const DEVMODEA *
 }
 EXPORT HDC WINAPI CreateICA(LPCSTR drv, LPCSTR dev, LPCSTR out, const DEVMODEA *dm) { return CreateDCA(drv, dev, out, dm); }
 
+static BOOL dc_destroy(HDC h);
 static struct surf *mono1x1;
 
 EXPORT HDC WINAPI CreateCompatibleDC(HDC h)
 {
-    if (!mono1x1)
+    struct dc *like = h ? dc_get(h) : NULL;
+    if (h && (!like || MF_IS_WMF(like)))
+        return NULL;
+    if (!mono1x1) {
         mono1x1 = surf_new(1, 1, 1, NULL, 0);
+        if (!mono1x1)
+            return NULL;
+    }
     HDC n = dc_new(mono1x1, O_MEMDC);
     if (!n)
         return NULL;
     struct dc *d = dc_get(n);
     HGDIOBJ b = obj_new(O_BITMAP);
+    if (!b) {
+        dc_destroy(n);
+        return NULL;
+    }
     obj_get(b, 0)->u.bmp = mono1x1;
     obj_get(b, 0)->stock = 1;
     d->bitmap = d->def_bitmap = b;
     return n;
 }
 
-EXPORT_TURN BOOL WINAPI DeleteDC(HDC h)
+static void saves_free(struct dc *d)
 {
-    GDI_TURN;
+    while (d->save_next) {
+        struct dc *n = d->save_next;
+        d->save_next = n->save_next;
+        dc_free(n);
+    }
+}
+
+static BOOL dc_destroy(HDC h)
+{
     struct gobj *o = obj_get(h, O_DC);
     if (!o)
         return FALSE;
     struct dc *d = o->u.dc;
     if (d->mf)
         mf_dc_deleted(d);
-    while (d->save_next) {
-        struct dc *n = d->save_next;
-        d->save_next = n->save_next;
-        dc_free(n);
-    }
+    if (d->user == USER_RESTS)
+        for (int i = 0; i < nresting; i++)
+            if (resting[i] == h) {
+                resting[i] = resting[--nresting];
+                break;
+            }
+    saves_free(d);
     if (d->def_bitmap)
         obj_free(obj_get(d->def_bitmap, 0));
     dc_free(d);
@@ -763,15 +818,76 @@ EXPORT_TURN BOOL WINAPI DeleteDC(HDC h)
     return TRUE;
 }
 
+/* A window's DC that comes back is kept for the next GetDC, as Windows 98
+ * does: its handle stays a DC meanwhile, which shows nothing. No process
+ * owns it. */
+static BOOL dc_rest(HDC h)
+{
+    if (nresting >= DC_RESTING)
+        return dc_destroy(h);
+    struct gobj *o = obj_get(h, O_DC);
+    struct dc *d = o->u.dc;
+    saves_free(d);
+    path_free(d);
+    meta_free(d);
+    mem_free(d->part);
+    d->part = NULL;
+    memset(d, 0, __builtin_offsetof(struct dc, vis));
+    d->vis.n = d->clip.n = 0;
+    d->self = h;
+    d->s = &screen;
+    dc_defaults(d);
+    dc_update(d);
+    d->user = USER_RESTS;
+    /* A drawing call that yielded with this DC must stop even if the
+     * next window has already borrowed the very same handle. */
+    o->serial = ++obj_serial;
+    o->pid = 0;
+    resting[nresting++] = h;
+    return TRUE;
+}
+
+EXPORT_TURN BOOL WINAPI DeleteDC(HDC h)
+{
+    GDI_TURN;
+    struct gobj *o = obj_get(h, O_DC);
+    switch (o ? o->u.dc->user : USER_NOT) {
+    case USER_NOT: return dc_destroy(h);
+    case USER_LENT: return dc_rest(h);
+    default: return TRUE;               /* GetDC's: nothing happens to it */
+    }
+}
+
 /* USER32: a DC on the screen with its visible region (screen coordinates)
- * and the position of its (0,0) */
+ * and the position of its (0,0). DeleteDC gives it back. */
 EXPORT HDC WINAPI W98RW_GdiScreenDC(HWND hwnd)
 {
-    HDC h = CreateDCA("DISPLAY", NULL, NULL, NULL);
-    struct dc *d = dc_get(h);
-    if (d)
-        d->hwnd = hwnd;
+    HDC h = nresting ? resting[--nresting] : CreateDCA("DISPLAY", NULL, NULL, NULL);
+    struct gobj *o = obj_get(h, O_DC);
+    if (!o)
+        return NULL;
+    o->u.dc->user = USER_LENT;
+    o->u.dc->hwnd = hwnd;
+    o->pid = GetCurrentProcessId();
     return h;
+}
+
+/* USER32: 1: a program gets this DC, so DeleteDC leaves it alone until it
+ * comes back (0). -1: the window or the class that keeps it is gone.
+ * FALSE: it was not a program's. */
+EXPORT BOOL WINAPI W98RW_GdiHoldDC(HDC h, int how)
+{
+    struct gobj *o = obj_get(h, O_DC);
+    if (!o)
+        return FALSE;
+    struct dc *d = o->u.dc;
+    if (how < 0)
+        return dc_destroy(h);
+    if (how) {
+        d->user = USER_HELD;
+        return TRUE;
+    }
+    return d->user == USER_HELD && dc_rest(h);
 }
 
 FRAME_CODE static void vis_part_cut(struct dc *d)
@@ -864,9 +980,86 @@ EXPORT void WINAPI W98RW_GdiOverHook(const volatile u32 *n, int (WINAPI *hear)(H
     gdi_pictures = n;
 }
 
+/* SetBoundsRect: r in surface coordinates is added to what was drawn. NULL,
+ * for lines one pixel wide, whose ends nobody looks at: all of the clip
+ * region's box or, without one, of the surface, as on Windows 98. */
+void bounds_add(struct dc *d, const RECT *r)
+{
+    RECT x, *b = &d->bounds_rc;
+    if (!r && d->has_clip)
+        x = d->clip.box;
+    else {
+        rc_set(&x, 0, 0, d->s->w, d->s->h);
+        if (r)
+            x = *r;
+        rc_off(&x, -d->org_x, -d->org_y);
+    }
+    if (x.left >= x.right || x.top >= x.bottom)
+        return;
+    if (d->bounds & BOUNDS_SET)
+        rc_set(&x, imin(x.left, b->left), imin(x.top, b->top), imax(x.right, b->right), imax(x.bottom, b->bottom));
+    *b = x;
+    d->bounds |= BOUNDS_SET;
+}
+
+/* 0: no DC. The rectangle is cut to the surface that the DC has now. */
+EXPORT UINT WINAPI GetBoundsRect(HDC h, LPRECT r, UINT flags)
+{
+    struct dc *d = dc_get(h);
+    if (!d)
+        return 0;
+    RECT x, all;
+    rc_set(&all, -d->org_x, -d->org_y, d->s->w - d->org_x, d->s->h - d->org_y);
+    int set = d->bounds & BOUNDS_SET && rc_and(&x, &d->bounds_rc, &all);
+    if (!set)
+        rc_set(&x, 0, 0, 0, 0);         /* Windows 98 leaves rubbish */
+    else {
+        x.left = dpx(d, x.left);
+        x.top = dpy(d, x.top);
+        x.right = dpx(d, x.right);
+        x.bottom = dpy(d, x.bottom);
+    }
+    if (r)
+        *r = x;
+    if (flags & DCB_RESET)
+        d->bounds &= ~BOUNDS_SET;
+    return set ? DCB_SET : DCB_RESET;
+}
+
+/* The answer is the state before. SaveDC and RestoreDC do not know it. */
+EXPORT UINT WINAPI SetBoundsRect(HDC h, const RECT *r, UINT flags)
+{
+    struct dc *d = dc_get(h);
+    if (!d)
+        return 0;
+    UINT was = (d->bounds & BOUNDS_SET ? DCB_SET : DCB_RESET) | (d->bounds & BOUNDS_ON ? DCB_ENABLE : DCB_DISABLE);
+    if (flags & DCB_ENABLE)
+        d->bounds |= BOUNDS_ON;
+    else if (flags & DCB_DISABLE)
+        d->bounds &= ~BOUNDS_ON;
+    if (flags & DCB_RESET)
+        d->bounds &= ~BOUNDS_SET;
+    if (r && flags & DCB_ACCUMULATE) {      /* DCB_SET is DCB_RESET and this */
+        RECT x;
+        lrect(d, &x, r->left, r->top, r->right, r->bottom);
+        if (r->left < r->right && r->top < r->bottom)
+            bounds_add(d, &x);
+    }
+    return was;
+}
+
 void gdi_over_(struct dc *d, const RECT *r)
 {
+    if (d->bounds & BOUNDS_ON)
+        bounds_add(d, r);
+    gdi_over_picture(d, r);
+}
+
+void gdi_over_picture(struct dc *d, const RECT *r)
+{
     RECT box, x;
+    if (!*gdi_pictures || !d->s->is_screen)
+        return;
     if (d->vis_track) {
         if (!d->over_gen || d->over_gen != d->vis_gen) {
             d->over = pictures_hear(d->hwnd, NULL);
@@ -899,10 +1092,13 @@ void gdi_over_(struct dc *d, const RECT *r)
     }
 }
 
+/* the points of a line one pixel wide */
 void gdi_over_points(struct dc *d, const POINT *p, int n)
 {
-    if (!*gdi_pictures || !d->s->is_screen || n < 1)
+    if (!gdi_told(d) || n < 1)
         return;
+    if (d->bounds & BOUNDS_ON)
+        bounds_add(d, NULL);
     RECT r = { p->x, p->y, p->x, p->y };
     for (; n > 0; n--, p++) {
         r.left = imin(r.left, p->x);
@@ -956,14 +1152,17 @@ EXPORT_TURN HGDIOBJ WINAPI SelectObject(HDC h, HGDIOBJ o)
     if (d->mf) {
         if (g->type == O_BITMAP)
             return NULL;            /* a metafile DC takes no bitmap */
-        mf_select(d, o);
+        if (g->type != O_PAL)
+            mf_select(d, o);
+        if (MF_IS_WMF(d) && g->type == O_RGN)
+            return (HGDIOBJ)NULLREGION;
     }
     switch (g->type) {
     case O_PEN: old = d->pen; d->pen = o; break;
     case O_BRUSH:
+        if (g->u.brush.unfit)           /* WMF records the selection and reports success */
+            return MF_IS_WMF(d) ? d->brush : NULL;
         old = d->brush;
-        if (g->u.brush.unfit)           /* the DC goes on with the one it has */
-            break;
         if (o != old) {                 /* the origin stays the brush's while it is selected */
             d->sel_x = d->brush_x;
             d->sel_y = d->brush_y;
@@ -1042,7 +1241,7 @@ PROCESS_END_ENTRY EXPORT void WINAPI W98RW_ProcessEnd(DWORD pid)
         if (o->pid == pid) {
             if (!files)
                 mf_lose_file(o);
-            DeleteDC(I2H(i));
+            dc_destroy(I2H(i));
             continue;
         }
         struct gobj *b = o->type == O_MEMDC ? obj_get(o->u.dc->bitmap, O_BITMAP) : NULL;
@@ -1093,7 +1292,7 @@ EXPORT DWORD WINAPI GetObjectType(HGDIOBJ h)
 EXPORT HGDIOBJ WINAPI GetCurrentObject(HDC h, UINT t)
 {
     struct dc *d = dc_get(h);
-    if (!d)
+    if (!d || MF_IS_WMF(d))
         return NULL;
     switch (t) {
     case OBJ_PEN: return d->pen;
@@ -1182,21 +1381,22 @@ EXPORT DWORD WINAPI GdiSetBatchLimit(DWORD n) { return 1; }
 /* --------------------------------------------------------------- state */
 
 #define DC_OR(ret) struct dc *d = dc_get(h); if (!d) return ret
+#define DC_ASK(ret) DC_OR(ret); if (MF_IS_WMF(d)) return ret
 
 EXPORT COLORREF WINAPI SetTextColor(HDC h, COLORREF c) { DC_OR(CLR_INVALID); MF1(d, MFO_SETTEXTCOLOR, c); COLORREF o = d->text; d->text = c; return o; }
-EXPORT COLORREF WINAPI GetTextColor(HDC h) { DC_OR(CLR_INVALID); return d->text; }
+EXPORT COLORREF WINAPI GetTextColor(HDC h) { DC_ASK(CLR_INVALID); return d->text; }
 EXPORT COLORREF WINAPI SetBkColor(HDC h, COLORREF c) { DC_OR(CLR_INVALID); MF1(d, MFO_SETBKCOLOR, c); COLORREF o = d->bk; d->bk = c; return o; }
-EXPORT COLORREF WINAPI GetBkColor(HDC h) { DC_OR(CLR_INVALID); return d->bk; }
+EXPORT COLORREF WINAPI GetBkColor(HDC h) { DC_ASK(CLR_INVALID); return d->bk; }
 EXPORT int WINAPI SetBkMode(HDC h, int m) { DC_OR(0); MF1(d, MFO_SETBKMODE, m); int o = d->bkmode; d->bkmode = m; return o; }
-EXPORT int WINAPI GetBkMode(HDC h) { DC_OR(0); return d->bkmode; }
+EXPORT int WINAPI GetBkMode(HDC h) { DC_ASK(0); return d->bkmode; }
 EXPORT int WINAPI SetROP2(HDC h, int m) { DC_OR(0); MF1(d, MFO_SETROP2, m); int o = d->rop2; d->rop2 = m; return o; }
-EXPORT int WINAPI GetROP2(HDC h) { DC_OR(0); return d->rop2; }
+EXPORT int WINAPI GetROP2(HDC h) { DC_ASK(0); return d->rop2; }
 EXPORT UINT WINAPI SetTextAlign(HDC h, UINT a) { DC_OR(GDI_ERROR); MF1(d, MFO_SETTEXTALIGN, a); UINT o = (UINT)d->align; d->align = (int)a; return o; }
-EXPORT UINT WINAPI GetTextAlign(HDC h) { DC_OR(GDI_ERROR); return (UINT)d->align; }
+EXPORT UINT WINAPI GetTextAlign(HDC h) { DC_ASK(GDI_ERROR); return (UINT)d->align; }
 EXPORT int WINAPI SetStretchBltMode(HDC h, int m) { DC_OR(0); MF1(d, MFO_SETSTRETCHBLTMODE, m); int o = d->stretch; d->stretch = m; return o; }
-EXPORT int WINAPI GetStretchBltMode(HDC h) { DC_OR(0); return d->stretch; }
+EXPORT int WINAPI GetStretchBltMode(HDC h) { DC_ASK(0); return d->stretch; }
 EXPORT int WINAPI SetPolyFillMode(HDC h, int m) { DC_OR(0); MF1(d, MFO_SETPOLYFILLMODE, m); int o = d->polyfill; d->polyfill = m; return o; }
-EXPORT int WINAPI GetPolyFillMode(HDC h) { DC_OR(0); return d->polyfill; }
+EXPORT int WINAPI GetPolyFillMode(HDC h) { DC_ASK(0); return d->polyfill; }
 /* Quotient and remainder of a * b / d, with 0 < d <= 2^31. */
 u32 scale_div(u32 a, u32 b, u32 d, u32 *rem)
 {
@@ -1251,7 +1451,7 @@ EXPORT int WINAPI SetMapMode(HDC h, int m)
         { 100, { 325, 325, 254, -254 } }, { 1000, { 1625, 1625, 127, -127 } }, { 1440, { 2340, 2340, 127, -127 } },
     };
     DC_OR(0);
-    if (m < MM_TEXT || m > MM_ANISOTROPIC)
+    if (!MF_IS_WMF(d) && (m < MM_TEXT || m > MM_ANISOTROPIC))
         return 0;
     MF1(d, MFO_SETMAPMODE, m);
     int o = d->mapmode;
@@ -1275,30 +1475,38 @@ EXPORT int WINAPI SetMapMode(HDC h, int m)
     }
     return o;
 }
-EXPORT int WINAPI GetMapMode(HDC h) { DC_OR(0); return d->mapmode; }
+EXPORT int WINAPI GetMapMode(HDC h) { DC_ASK(0); return d->mapmode; }
 EXPORT int WINAPI SetTextCharacterExtra(HDC h, int e) { DC_OR(0x80000000); MF1(d, MFO_SETTEXTCHAREXTRA, e); int o = dwx(d, d->extra); d->extra = lwx(d, e); return o; }
-EXPORT int WINAPI GetTextCharacterExtra(HDC h) { DC_OR(0x80000000); return dwx(d, d->extra); }
+EXPORT int WINAPI GetTextCharacterExtra(HDC h) { DC_OR(0x80000000); if (MF_IS_WMF(d)) return 0; return dwx(d, d->extra); }
 EXPORT int WINAPI SetRelAbs(HDC h, int m) { DC_OR(0); MF1(d, MFO_SETRELABS, m); int o = d->relabs; d->relabs = m; return o; }
 EXPORT BOOL WINAPI SetBrushOrgEx(HDC h, int x, int y, POINT *o)
 {
     DC_OR(FALSE);
-    MF2(d, MFO_SETBRUSHORG, x, y);
     if (o) { o->x = d->brush_x; o->y = d->brush_y; }
+    MF2(d, MFO_SETBRUSHORG, x, y);
     d->brush_x = (short)x;          /* 16 bits of each, as on Windows 98 */
     d->brush_y = (short)y;
     return TRUE;
 }
-EXPORT BOOL WINAPI GetBrushOrgEx(HDC h, POINT *o) { DC_OR(FALSE); o->x = d->brush_x; o->y = d->brush_y; return TRUE; }
-EXPORT BOOL WINAPI GetCurrentPositionEx(HDC h, POINT *p) { DC_OR(FALSE); *p = d->cur; return TRUE; }
+EXPORT BOOL WINAPI GetBrushOrgEx(HDC h, POINT *o) { DC_ASK(FALSE); o->x = d->brush_x; o->y = d->brush_y; return TRUE; }
+EXPORT BOOL WINAPI GetCurrentPositionEx(HDC h, POINT *p) { DC_ASK(FALSE); *p = d->cur; return TRUE; }
 
-#define ORG_FN(name, fx, fy, op) \
+#define ORG_FN(name, fx, fy, op, opoff) \
 EXPORT BOOL WINAPI Set##name##OrgEx(HDC h, int x, int y, POINT *o) \
-{ DC_OR(FALSE); MF2(d, op, x, y); if (o) { o->x = d->fx; o->y = d->fy; } d->fx = x; d->fy = y; return TRUE; } \
-EXPORT BOOL WINAPI Get##name##OrgEx(HDC h, POINT *o) { DC_OR(FALSE); o->x = d->fx; o->y = d->fy; return TRUE; } \
+{ DC_OR(FALSE); if (o) { o->x = d->fx; o->y = d->fy; } MF2(d, op, x, y); d->fx = x; d->fy = y; return TRUE; } \
+EXPORT BOOL WINAPI Get##name##OrgEx(HDC h, POINT *o) { DC_ASK(FALSE); o->x = d->fx; o->y = d->fy; return TRUE; } \
 EXPORT BOOL WINAPI Offset##name##OrgEx(HDC h, int x, int y, POINT *o) \
-{ DC_OR(FALSE); MF2(d, op, d->fx + x, d->fy + y); if (o) { o->x = d->fx; o->y = d->fy; } d->fx += x; d->fy += y; return TRUE; }
-ORG_FN(Viewport, vp_x, vp_y, MFO_SETVIEWPORTORG)
-ORG_FN(Window, win_x, win_y, MFO_SETWINDOWORG)
+{ \
+    DC_OR(FALSE); \
+    if (o) { o->x = d->fx; o->y = d->fy; } \
+    if (MF_IS_WMF(d)) \
+        MF2(d, opoff, x, y); \
+    MF2(d, op, d->fx + x, d->fy + y); \
+    d->fx += x; d->fy += y; \
+    return TRUE; \
+}
+ORG_FN(Viewport, vp_x, vp_y, MFO_SETVIEWPORTORG, MFO_OFFSETVIEWPORTORG)
+ORG_FN(Window, win_x, win_y, MFO_SETWINDOWORG, MFO_OFFSETWINDOWORG)
 
 /* MM_ISOTROPIC: the viewport extent shrinks on one axis so that a
  * logical unit is as wide as it is high, keeping its signs */
@@ -1315,9 +1523,15 @@ static void iso_fix(struct dc *d)
         d->vey = d->vey < 0 ? -v : v;
     }
 }
-static BOOL set_ext(struct dc *d, int view, int x, int y, SIZE *o)
+static void old_ext(const struct dc *d, int view, SIZE *o)
 {
-    if (o) { o->cx = view ? d->vex : d->wex; o->cy = view ? d->vey : d->wey; }
+    if (o) {
+        o->cx = view ? d->vex : d->wex;
+        o->cy = view ? d->vey : d->wey;
+    }
+}
+static BOOL set_ext(struct dc *d, int view, int x, int y)
+{
     if (d->mapmode != MM_ISOTROPIC && d->mapmode != MM_ANISOTROPIC)
         return TRUE;                /* fixed in the other modes, and not an error */
     if (!x || !y)
@@ -1327,37 +1541,39 @@ static BOOL set_ext(struct dc *d, int view, int x, int y, SIZE *o)
     iso_fix(d);
     return TRUE;
 }
-EXPORT BOOL WINAPI SetViewportExtEx(HDC h, int x, int y, SIZE *o) { DC_OR(FALSE); MF2(d, MFO_SETVIEWPORTEXT, x, y); return set_ext(d, 1, x, y, o); }
-EXPORT BOOL WINAPI SetWindowExtEx(HDC h, int x, int y, SIZE *o) { DC_OR(FALSE); MF2(d, MFO_SETWINDOWEXT, x, y); return set_ext(d, 0, x, y, o); }
-EXPORT BOOL WINAPI GetViewportExtEx(HDC h, SIZE *o) { DC_OR(FALSE); o->cx = d->vex; o->cy = d->vey; return TRUE; }
-EXPORT BOOL WINAPI GetWindowExtEx(HDC h, SIZE *o) { DC_OR(FALSE); o->cx = d->wex; o->cy = d->wey; return TRUE; }
+EXPORT BOOL WINAPI SetViewportExtEx(HDC h, int x, int y, SIZE *o) { DC_OR(FALSE); old_ext(d, 1, o); MF2(d, MFO_SETVIEWPORTEXT, x, y); return set_ext(d, 1, x, y); }
+EXPORT BOOL WINAPI SetWindowExtEx(HDC h, int x, int y, SIZE *o) { DC_OR(FALSE); old_ext(d, 0, o); MF2(d, MFO_SETWINDOWEXT, x, y); return set_ext(d, 0, x, y); }
+EXPORT BOOL WINAPI GetViewportExtEx(HDC h, SIZE *o) { DC_ASK(FALSE); o->cx = d->vex; o->cy = d->vey; return TRUE; }
+EXPORT BOOL WINAPI GetWindowExtEx(HDC h, SIZE *o) { DC_ASK(FALSE); o->cx = d->wex; o->cy = d->wey; return TRUE; }
 EXPORT BOOL WINAPI ScaleViewportExtEx(HDC h, int xn, int xd, int yn, int yd, SIZE *o)
 {
     DC_OR(FALSE);
     if (!xd || !yd)
         return FALSE;
+    old_ext(d, 1, o);
     MF4(d, MFO_SCALEVIEWPORTEXT, xn, xd, yn, yd);
-    return set_ext(d, 1, mdiv(d->vex, xn, xd), mdiv(d->vey, yn, yd), o);
+    return set_ext(d, 1, mdiv(d->vex, xn, xd), mdiv(d->vey, yn, yd));
 }
 EXPORT BOOL WINAPI ScaleWindowExtEx(HDC h, int xn, int xd, int yn, int yd, SIZE *o)
 {
     DC_OR(FALSE);
     if (!xd || !yd)
         return FALSE;
+    old_ext(d, 0, o);
     MF4(d, MFO_SCALEWINDOWEXT, xn, xd, yn, yd);
-    return set_ext(d, 0, mdiv(d->wex, xn, xd), mdiv(d->wey, yn, yd), o);
+    return set_ext(d, 0, mdiv(d->wex, xn, xd), mdiv(d->wey, yn, yd));
 }
-EXPORT BOOL WINAPI GetDCOrgEx(HDC h, POINT *p) { DC_OR(FALSE); p->x = d->org_x; p->y = d->org_y; return TRUE; }
+EXPORT BOOL WINAPI GetDCOrgEx(HDC h, POINT *p) { DC_ASK(FALSE); p->x = d->org_x; p->y = d->org_y; return TRUE; }
 
 EXPORT BOOL WINAPI LPtoDP(HDC h, POINT *p, int n)
 {
-    DC_OR(FALSE);
+    DC_ASK(FALSE);
     for (int i = 0; i < n; i++) { p[i].x = lpx(d, p[i].x); p[i].y = lpy(d, p[i].y); }
     return TRUE;
 }
 EXPORT BOOL WINAPI DPtoLP(HDC h, POINT *p, int n)
 {
-    DC_OR(FALSE);
+    DC_ASK(FALSE);
     for (int i = 0; i < n; i++) { p[i].x = dpx(d, p[i].x); p[i].y = dpy(d, p[i].y); }
     return TRUE;
 }
@@ -1382,6 +1598,8 @@ EXPORT_TURN BOOL WINAPI RestoreDC(HDC h, int level)
 {
     GDI_TURN;
     DC_OR(FALSE);
+    if (MF_IS_WMF(d))
+        MF1(d, MFO_RESTOREDC, level);       /* any number */
     if (level < 0)
         level = d->saved + level + 1;
     if (level < 1 || level > d->saved)
@@ -1389,12 +1607,14 @@ EXPORT_TURN BOOL WINAPI RestoreDC(HDC h, int level)
     MF1(d, MFO_RESTOREDC, level - d->saved - 1);   /* relative, as metafiles keep it */
     while (d->saved >= level && d->save_next) {
         struct dc *c = d->save_next;
-        int ox = d->org_x, oy = d->org_y;
+        int ox = d->org_x, oy = d->org_y, bounds = d->bounds;
+        RECT bounds_rc = d->bounds_rc;
         HWND w = d->hwnd;
         path_free(d);
         meta_free(d);
         memcpy(d, c, __builtin_offsetof(struct dc, vis));   /* the visible region stays USER's */
         d->org_x = ox; d->org_y = oy; d->hwnd = w;
+        d->bounds = bounds; d->bounds_rc = bounds_rc;
         area_copy(&d->clip, &c->clip);
         c->path = NULL;                 /* they are d's now */
         c->meta = NULL;
@@ -1404,6 +1624,8 @@ EXPORT_TURN BOOL WINAPI RestoreDC(HDC h, int level)
         dc_free(c);
         dc_update(d);
     }
+    if (d->mf)
+        mf_restored(d);
     return TRUE;
 }
 
@@ -1461,15 +1683,20 @@ EXPORT int WINAPI SetMetaRgn(HDC h)
     return clip_done(d);
 }
 
-/* r NULL takes the clip region away; what is no region changes nothing */
-static int clip_select(struct dc *d, HRGN r, int mode)
+/* r NULL takes the clip region away; what is no region changes nothing.
+ * whole: SelectClipRgn, not ExtSelectClipRgn */
+static int clip_select(struct dc *d, HRGN r, int mode, int whole)
 {
     struct area *x = rgn(r);
     if (!x && (r || mode != RGN_COPY))
         return ERROR;
+    if (MF_IS_WMF(d)) {
+        if (!d->mf || !r || !whole)
+            return ERROR;           /* only SelectClipRgn with a region is recorded */
+        mf_cliprgn(d, r, mode);
+        return NULLREGION;
+    }
     MF(d, mf_cliprgn(d, r, mode));
-    if (d->rec == REC_WMF)
-        return ERROR;
     if (d->rec && !r && !d->has_clip)
         return NULLREGION;
     if (!x) {
@@ -1489,14 +1716,13 @@ EXPORT_TURN int WINAPI SelectClipRgn(HDC h, HRGN r)
 {
     GDI_TURN;
     DC_OR(ERROR);
-    int kind = clip_select(d, r, RGN_COPY);
-    return d->rec == REC_WMF && rgn(r) ? NULLREGION : kind;
+    return clip_select(d, r, RGN_COPY, 1);
 }
 EXPORT_TURN int WINAPI ExtSelectClipRgn(HDC h, HRGN r, int mode)
 {
     GDI_TURN;
     DC_OR(ERROR);
-    return clip_select(d, r, mode);
+    return clip_select(d, r, mode, 0);
 }
 
 static int clip_rect(struct dc *d, int l, int t, int r, int b, int mode)
@@ -1617,6 +1843,8 @@ EXPORT HPALETTE WINAPI SelectPalette(HDC h, HPALETTE p, BOOL bg)
     if (!pal(p))
         return NULL;
     HPALETTE o = d->pal;
+    if (d->mf)
+        mf_select(d, p);
     d->pal = p;
     d->pal_bg = bg != 0;
     return o;
@@ -1653,6 +1881,7 @@ static void pal_changed(struct gpal *p)
 
 static u32 pe_rgb(const PALETTEENTRY *e) { return (u32)RGB(e->peRed, e->peGreen, e->peBlue); }
 static u32 rq_rgb(const RGBQUAD *q) { return (u32)RGB(q->rgbRed, q->rgbGreen, q->rgbBlue); }
+static u32 rq_all(const RGBQUAD *q) { u32 v; __builtin_memcpy(&v, q, sizeof v); return v; }
 static int pal_is_static(int j) { return nostatic ? j == 0 || j == 255 : j < 10 || j >= 246; }
 
 static void place(const struct gpal *p, u8 *used, u32 *hw, u8 *slot, u8 *own)
@@ -1961,10 +2190,10 @@ void pal_words(const struct dc *d, const RGBQUAD *q, int n, int screen, WORD *w)
 static int pal_load(const RGBQUAD *q)
 {
     int lo = 0, hi = 255;
-    while (lo < 256 && !memcmp(&q[lo], &screen_pal[lo], sizeof q[0])) lo++;
+    while (lo < 256 && rq_all(&q[lo]) == rq_all(&screen_pal[lo])) lo++;
     if (lo == 256)
         return 0;
-    while (!memcmp(&q[hi], &screen_pal[hi], sizeof q[0])) hi--;
+    while (rq_all(&q[hi]) == rq_all(&screen_pal[hi])) hi--;
     disp_set_pal(lo, hi - lo + 1, &q[lo]);
     W98RW_GdiPalettePid = GetCurrentProcessId();
     return 1;
@@ -1974,8 +2203,17 @@ static int pal_load(const RGBQUAD *q)
  * foreground (or DirectDraw's) and to those realized behind it since: a
  * palette in the background never changes them. */
 static u8 claimed[256];
+/* The palette whose claim that is, when nothing else has claimed a place
+ * since, and screen_pal_gen then: to realize it again does nothing
+ * (a video does so at every frame). */
+static const struct gpal *settled;
+static u32 settled_gen;
 
-void pal_claim(int all) { memset(claimed, all, sizeof claimed); }
+void pal_claim(int all)
+{
+    memset(claimed, all, sizeof claimed);
+    settled = NULL;
+}
 
 /* A palette selected with bForceBackground (Smacker realizes a black one
  * so): its entries share the colours that are there and take only places
@@ -2003,6 +2241,7 @@ static UINT realize_behind(struct gpal *p)
         p->bg_slot[i] = slot[i];
         if (own[i]) {
             claimed[slot[i]] = 1;
+            settled = NULL;
             q[slot[i]] = pe_quad(p->e[i]);
         }
     }
@@ -2048,18 +2287,25 @@ EXPORT UINT WINAPI RealizePalette(HDC h)
     int behind = d->hwnd && in_foreground && !in_foreground(d->hwnd);
     if (!behind && d->pal_bg)
         return d->s->is_screen ? realize_behind(p) : 0;
+    if (!behind && p == settled && p->realized == PAL_FRONT && p->mapped && p->map_nostatic == nostatic &&
+        settled_gen == screen_pal_gen) {
+        pal_cur = d->pal;
+        return 0;
+    }
     pal_place(p);
     UINT n = realized_now(p, behind ? PAL_BEHIND : PAL_FRONT);
     if (behind)
         return n;
     RGBQUAD q[256];
     memcpy(q, screen_pal, sizeof q);
-    memset(claimed, 0, sizeof claimed);
+    pal_claim(0);
     for (int i = 0; i < p->n; i++)
         if (p->own[i])
             claimed[p->slot[i]] = 1, q[p->slot[i]] = pe_quad(p->e[i]);
     int changed = pal_load(q);
     p->map_gen = screen_pal_gen;    /* only its own entries changed, no static colour */
+    settled = p;
+    settled_gen = screen_pal_gen;
     pal_cur = d->pal;
     if (changed && d->hwnd && palette_tell)
         palette_tell(d->hwnd);
@@ -2077,7 +2323,7 @@ EXPORT int WINAPI W98RW_GdiPaletteProcessEnd(DWORD pid)
         return 0;
     W98RW_GdiPalettePid = 0;
     nostatic = 0;
-    memset(claimed, 0, sizeof claimed);
+    pal_claim(0);
     if (!screen.pal_is_screen || screen.bpp != 8)
         return 0;
     disp_default_pal();
@@ -2098,7 +2344,7 @@ EXPORT UINT WINAPI SetSystemPaletteUse(HDC h, UINT u)
         pal_load(q);
     }
     if (on != nostatic)
-        memset(claimed, 0, sizeof claimed);
+        pal_claim(0);
     nostatic = on;
     return o;
 }
@@ -2106,6 +2352,8 @@ EXPORT UINT WINAPI GetSystemPaletteUse(HDC h) { return nostatic ? SYSPAL_NOSTATI
 EXPORT UINT WINAPI GetSystemPaletteEntries(HDC h, UINT first, UINT n, PALETTEENTRY *e)
 {
     struct dc *d = dc_get(h);
+    if (d && MF_IS_WMF(d))
+        return 0;
     if (!d)
         return 0;
     if (!e)
@@ -2188,6 +2436,7 @@ EXPORT BOOL WINAPI AnimatePalette(HPALETTE h, UINT first, UINT n, const PALETTEE
         if (hw && p->own[first + k])
             q[p->slot[first + k]] = pe_quad(e[k]);
     }
+    settled = NULL;                     /* its colours are to be loaded when it is realized */
     mem_free(p->map15);
     p->map15 = NULL;
     if (hw) {
@@ -2213,12 +2462,14 @@ EXPORT int WINAPI GetDeviceCaps(HDC h, int i)
     struct dc *d = dc_get(h);
     if (h && !d)
         return 0;                       /* deleted, or no DC at all */
+    if (d && MF_IS_WMF(d))
+        return i == TECHNOLOGY ? DT_METAFILE : 0;
     struct surf *s = d ? d->s : &screen;
     if (d && d->def_bitmap)
         s = &screen;                    /* memory DCs report the display */
     switch (i) {
     case DRIVERVERSION: return 0x400;
-    case TECHNOLOGY: return d && d->mf ? DT_METAFILE : DT_RASDISPLAY;
+    case TECHNOLOGY: return DT_RASDISPLAY;     /* an enhanced metafile's too */
     case HORZSIZE: return s->w * 254 / 960;
     case VERTSIZE: return s->h * 254 / 960;
     case HORZRES: return s->w;
@@ -2241,10 +2492,7 @@ EXPORT int WINAPI GetDeviceCaps(HDC h, int i)
     case LOGPIXELSX: case LOGPIXELSY: return 96;
     case SIZEPALETTE: return s->bpp <= 8 ? 256 : 0;
     case NUMRESERVED: return s->bpp <= 8 ? 20 : 0;
-    case COLORRES: return s->bpp <= 8 ? 18 : 24;
-    case VREFRESH: return 60;
-    case DESKTOPHORZRES: return screen.w;
-    case DESKTOPVERTRES: return screen.h;
+    case COLORRES: return s->bpp <= 8 ? 18 : 0;     /* Windows 98 has VREFRESH and DESKTOPHORZRES 0 too */
     case BLTALIGNMENT: return 0;
     }
     return 0;

@@ -22,7 +22,7 @@
 ; Then text mode 3 again: the vertical retrace bit of 3DAh follows the
 ; clock, MOV EAX,CR0 works in V86 mode, the VBE window function keeps
 ; interrupts on, the VGA registers read back, and GFXTEST: PASS.
-; Usage: GFXTEST [/T]
+; Usage: GFXTEST [/T] [/R for the full-screen rotate checks alone]
 ;
 ; SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -33,6 +33,17 @@
 start:
         cld
         call    parse_args
+        mov     si, 81h
+        movzx   cx, byte [80h]
+.arg:   jcxz    .normal
+        lodsb
+        or      al, 20h
+        cmp     al, 'r'
+        jne     .next
+        cmp     byte [si - 2], '/'
+        je      reference
+.next:  loop    .arg
+.normal:
         mov     si, msg_start
         call    print
 
@@ -376,6 +387,8 @@ start:
         mov     dx, 3C4h
         mov     ax, 0F02h
         out     dx, ax
+        call    rotates
+        jne     gfail
         mov     ah, 2                   ; 'B' in yellow at the top left
         xor     bx, bx
         xor     dx, dx
@@ -401,22 +414,13 @@ start:
         call    getkey
 
         ; ------------------------------------------------ mode X
-        mov     ax, 0013h
-        int     10h
-        mov     dx, 3C4h
-        mov     ax, 0604h               ; chain-4 off
-        out     dx, ax
-        mov     dx, 3D4h
-        mov     ax, 0014h               ; no doubleword mode
-        out     dx, ax
-        mov     ax, 0E317h              ; byte mode
-        out     dx, ax
-        push    0A000h
-        pop     es
+        call    mode_x
         call    clear_x
         call    strings
         jne     gfail
         call    clear_x
+        call    rotates
+        jne     gfail
         mov     dx, 3C4h
         mov     ax, 0202h               ; plane 1: pixel (5, 3)
         out     dx, ax
@@ -624,6 +628,104 @@ rmw:    out     dx, al
         dec     dx
         ret
 
+; Compare register and planar memory forms, including the flags the
+; instruction leaves alone. OF is defined only for a single bit.
+%macro rotate 5
+%rep 2
+        mov     ebx, 894140C1h
+        mov     dword [es:di], ebx
+        mov     cl, %4
+        cmp     ax, ax
+%if carry
+        stc
+%endif
+        %1      %3, %5
+        pushf
+        cmp     ax, ax
+%if carry
+        stc
+%endif
+        %1      %2 [es:di], %5
+        pushf
+        pop     dx
+        pop     ax
+        xor     ax, dx
+%if %4 == 1
+        test    ax, 08D5h               ; OF SF ZF AF PF CF
+%else
+        test    ax, 00D5h
+%endif
+        jnz     .bad
+        cmp     [es:di], ebx            ; also check the neighbouring bytes
+        jne     .bad
+%assign carry 1 - carry
+%endrep
+%endmacro
+
+; ES maps A000h. With all four planes enabled and no set/reset, each
+; byte gives eight pixels in mode 12h, four in mode X. Leave two markers.
+rotates:
+        mov     di, 120 * 80
+%macro direction 1
+%assign carry 0
+        rotate  %1, byte, bl, 1, 1
+        rotate  %1, word, bx, 1, cl
+        rotate  %1, dword, ebx, 1, 1
+        rotate  %1, byte, bl, 9, cl
+        rotate  %1, word, bx, 17, 17
+        rotate  %1, dword, ebx, 31, cl
+        rotate  %1, byte, bl, 32, 32
+        rotate  %1, word, bx, 5, 5
+        rotate  %1, dword, ebx, 0, cl
+%endmacro
+        direction rcl
+        direction rcr
+        mov     dword [es:di], 41C0h
+        stc
+        rcl     byte [es:di], 1
+        clc
+        rcr     byte [es:di + 1], 1
+        cmp     word [es:di], 2081h
+        jne     .bad
+        xor     ax, ax
+        ret
+.bad:   mov     al, 28
+        test    al, al
+        ret
+
+; /R runs the very same checks on the card before W98RW starts.
+reference:
+        mov     ax, 0012h
+        int     10h
+        push    0A000h
+        pop     es
+        call    rotates
+        jne     gfail
+        call    mode_x
+        call    rotates
+        jne     gfail
+        mov     ax, 0003h
+        int     10h
+        mov     si, msg_rot
+        call    print
+        xor     al, al
+        jmp     finish
+
+mode_x:
+        mov     ax, 0013h
+        int     10h
+        mov     dx, 3C4h
+        mov     ax, 0604h               ; chain-4 off
+        out     dx, ax
+        mov     dx, 3D4h
+        mov     ax, 0014h               ; no doubleword mode
+        out     dx, ax
+        mov     ax, 0E317h              ; byte mode
+        out     dx, ax
+        push    0A000h
+        pop     es
+        ret
+
 ; the first 64 KiB of all four planes empty (ES = A000h)
 clear_x:
         mov     dx, 3C4h
@@ -776,17 +878,7 @@ sq:     mov     dx, 3C4h
 ; screen; the second half is drawn after the way back into the window, by
 ; the kernel's emulator. ZF or the test's number in AL.
 pmdraw:
-        mov     ax, 0013h
-        int     10h
-        mov     ax, 0604h
-        call    sq
-        mov     dx, 3D4h
-        mov     ax, 0014h
-        out     dx, ax
-        mov     ax, 0E317h
-        out     dx, ax
-        push    0A000h
-        pop     es
+        call    mode_x
         call    clear_x
         push    es
         mov     ax, 1687h
@@ -819,11 +911,16 @@ pmdraw:
         mov     al, 41h
         mov     cx, 10 * 80
         rep     stosb
+        mov     bp, 28
+        call    rotates
+        jne     .back
         mov     byte [es:199 * 80], 0A1h        ; marker (0-3, 199)
         mov     si, msg_readyp1
         call    e9
         xor     ax, ax
         int     16h
+        call    rotates
+        jne     .back
         mov     di, 20 * 80             ; rows 20-29: the window
         mov     al, 42h
         mov     cx, 10 * 80
@@ -969,7 +1066,7 @@ e9:     push    ax
 
 %include "common.inc"
 
-fails   dw      0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20, f21, f22, f23, f24, f25, f26, f27
+fails   dw      0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20, f21, f22, f23, f24, f25, f26, f27, f28
 f1      db      "GFXTEST: FAIL 1: mode 4 not set", 13, 10, 0
 f2      db      "GFXTEST: FAIL 2: mode 4 pixel read", 13, 10, 0
 f3      db      "GFXTEST: FAIL 3: no mouse in mode 13h", 13, 10, 0
@@ -1009,6 +1106,8 @@ fcount      dw  0
 count       dw  0
 handle      dw  0
 
+f28     db      "GFXTEST: FAIL 28: rotate through carry on planar memory", 13, 10, 0
+msg_rot db      "GFXTEST: full screen RCL and RCR: PASS", 13, 10, 0
 msg_start   db  "GFXTEST: graphics in a DOS window", 13, 10, 0
 msg_cd      db  "GFXTEST: a CD's file and sector read into four planes", 13, 10, 0
 msg_ready4  db  "GFXTEST: mode 4 READY", 13, 10, 0

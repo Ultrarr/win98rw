@@ -34,10 +34,12 @@ COM side does not change. The front end calls the driver `ddrv` points at
 (`&hel` when there is no other); `GetCaps` reports `ddrv`'s caps as the
 driver's and the HEL's as the emulation's, and `GetBltStatus`/
 `GetFlipStatus` ask the driver. The chip driver (`hal.c`, [hal.md](hal.md))
-is the HEL's table with the blits the chip can do in hardware.
+uses the HEL's table for most operations. For video destinations the
+front end passes rectangles and keys directly to `chip_blt`. If the chip
+declines, `dd_sync` waits for the previous blit before `hel_blt` draws.
 With the HEL alone, and with any driver when the destination is in system
 memory, where no driver draws, `Blt` and `BltFast` pass validated rectangles
-and keys straight to `hel_blt`. Hardware callbacks that fall back to software
+and keys straight to `hel_blt`. Hosted driver callbacks that fall back to software
 use the same routine after unpacking the driver packet.
 Attachments (flip chains, mipmap levels, an attached depth buffer) are
 also listed the DDK's way, in each surface's `lpAttachList`

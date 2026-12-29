@@ -84,6 +84,89 @@ or `SET W98RW_VIDEO=800x600x16` before starting (the video card needs
 such a VBE mode; without the variable the mode of the control panel's
 Display page is used, 640x480x8 at first).
 
+### The clipboard
+
+Build `make build/FORMATS.EXE` for the comparison on Windows 98 SE.
+This is the same code as the checks in
+[`GUITEST`](../../tests/guitest/formats.c). Run on a disposable desktop
+because it empties the clipboard. The standalone program prints each
+difference and then `FORMATS: done` to port E9h. The comparison used
+QEMU, Pentium III, 64 MiB and Cirrus VGA, with the Pentium MMX build
+of the win98rw DLLs.
+
+With ANSI text alone, the open clipboard holds one format. Closing it
+adds the locale and OEM text. The OEM copy reads back as the same ASCII
+string. Unicode text must be supplied explicitly. GUITEST also checks
+that a supplied Unicode string survives closing and reopening the clipboard.
+
+### Icons and pictures
+
+The other comparisons in `FORMATS` cover these calls.
+
+- `CopyImage` with `LR_COPYRETURNORG` returns the same 32×32 cursor at
+  its own size. At 16×16 the new handle describes an icon.
+- At half size, a monochrome DIB keeps a black pixel if any pixel in
+  the 2×2 block was black. An RGB555 DIB becomes a 24-bit DIB and
+  takes the lower right pixel of each block. For a 4×4 bottom-up
+  bitmap with green values numbered 1 to 16 in memory, the top row
+  reads 10 and 12, the bottom row 2 and 4, in units of eight.
+- With a monochrome DDB selected, `PatBlt` with `PATCOPY` uses the
+  text and background colours for an 8×8 monochrome DDB pattern.
+  For `PALETTEINDEX` in the default palette the bit is the low bit
+  of the index, zero for an index past the end.
+  A wider or taller pattern keeps its bits even with those colours
+  reversed or both mapping to white.
+- A screen DC still reports `OBJ_DC` and the same resolution and colour
+  count after `ReleaseDC`. DESKTOPHORZRES, DESKTOPVERTRES and VREFRESH
+  are zero. GDI32 caches the DC with its drawing state reset.
+- `CreateDIBSection` takes 16-bit RGB565 masks. Reversed RGB565, both
+  orders of 4:4:4 and 6:6:6, reversed RGB888 and RGB101010 return NULL
+  and clear the bits pointer.
+- An [enhanced metafile DC](../cleanroom/metafile-dc.md) reports a display.
+  The description survives conversion to a WMF and back.
+
+### Wine comparisons by function
+
+On 28 December 2026, a local diagnostic build of the Wine 11.0 tests
+logged the failure counter before and after each top-level function.
+The five test sources used the project's compatibility headers and a
+GUI launcher with output on port E9h. After a stop on SE, reboot and
+omit the function that stopped to reach later ones. The comparison
+uses one result per function, including functions that skip all checks.
+It uses neither the child exit code nor a count from a partial function.
+QEMU ran a Pentium III with 64 MiB, Cirrus VGA on SE and standard VGA
+on win98rw. The different displays and the launcher can affect results.
+These are local diagnostics, separate from the [full Wine runs](../directx/winetest.md#the-system-dlls).
+
+| Group | Functions compared | Failures on win98rw | Failures on SE |
+| --- | ---: | ---: | ---: |
+| dc | 14 | 46 | 67 |
+| clipboard | 5 | 145 | 152 |
+| cursoricon | 14 | 880 | 884 |
+| metafile | 20 | 347 | 439 |
+
+SE stopped in `test_boundsrect`, `test_data_handles` and
+`test_child_process`, respectively. The `cursoricon` count can vary
+with the pointer. Both systems passed all 68 checks in
+`test_Image_StretchMode`. There were ten failures on win98rw before
+the change to half-size bitmaps. Cursor visibility across threads
+still differs in `test_ShowCursor`.
+
+The metafile comparison covers the first 20 functions that completed
+through `test_emf_extpen`. SE stopped in `test_emf_BitBlt`,
+`test_emf_ExtTextOut_on_path`, `test_emf_blit` and
+`test_emf_StretchDIBits`. The win98rw run reached the end of all 50
+functions (1323 failures). The numbers include comparisons with
+NT metafile records. In particular, `test_ExtTextOut` runs more checks
+here than on SE.
+
+The single `dib` function has no comparable total. It writes through
+the result of creating a 32-bit DIB with ten bits per colour without
+checking for failure. A separate probe with masks 3FF00000h, 000FFC00h
+and 000003FFh returned a null bitmap on both systems.
+
+### Drawing checks
+
 GUITEST /T checks 153–157 compare the initial 8 bpp system palette
 and [16-bit GDI pixels](../cleanroom/ati-base.md#gdi-pixel-colours) with
 Windows 98 SE. Check the result of SetPixel, GetPixel and
@@ -489,6 +572,11 @@ documentation:
   cross, the up arrow and 32649 to 32651, copies the picture and leaves
   the caller its cursor (the documentation says it is destroyed).
   `SPI_SETCURSORS` brings the old ones back.
+  `LoadCursorA` finds no system resource for 0, 1, 32632 through
+  32641 or 32647. Even though `SetSystemCursor` accepts 32641, it
+  does not install a cursor there. APIPROBE records a zero hotspot
+  when `GetIconInfo` fails because SE leaves varying values in its
+  output on failure. The success flag is checked separately.
 - **`BlockInput`** holds back `keybd_event` and `mouse_event` too, those of
   the caller also. Only the thread that blocked may let go.
 - **`GetMouseMovePoints`** always knows 64 places, empty ones at 0, 0. For
@@ -786,6 +874,15 @@ metafile that was never closed. What differs:
 
 [Icons made with `CreateIcon`](#less-common-exports) stay on both.
 
+A separate win98rw run of `GDIEND /T /B` fills the GDI handle table with
+pens. If `CreateDIBSection` cannot get a handle, both its return value
+and the bits pointer must be NULL. The same call must succeed after
+the pens are deleted. A memory DC needs two handles, one for the DC
+and one for its bitmap. With only one slot left, the call must fail
+and a palette must be able to take that slot. With two slots it must
+succeed. Run this last on the test disk because the shared table keeps
+its committed pages.
+
 ## A program's own stack overflow
 
 `STKPROBE.EXE` (`tools/stkprobe/stkprobe.c`) starts itself once for each
@@ -967,7 +1064,8 @@ stateblock, not the rest of the Wine suite.
 
 ### Wine system DLL entries
 
-The other 100 entries of [winetest.lst](../../tests/wine/winetest.lst) are
+Entry 24 is `D3D9_T.EXE visual`. The remaining 100 entries of
+[winetest.lst](../../tests/wine/winetest.lst) are
 Wine's tests of KERNEL32, USER32, GDI32 and COMCTL32 (H01). They ran in
 every Full CI run, but 12 of them had `crash` or `timeout` as their
 expected result, which hid what came after. They were run with
@@ -1904,15 +2002,19 @@ Require `GDIGAP done`. Results: [loops and pictures](../BENCH.md#h08d-drawing), 
 GUITEST checks 246–249 ([paints.c](../../tests/guitest/paints.c)) draw next to a
 computing thread and one that wakes every millisecond. A program that only draws
 has to let the first one run. 104 pictures and 264 sets of random lines, shapes, fills and raster
-operations must come out as they do alone. Then a
-thread draws while another selects, deletes and makes DCs and bitmaps, and moves,
+operations must come out as they do alone. Check 247 verifies that each new
+brush is selected before drawing. The 24-bit tile is 8×8. The old 5×7
+tile was too small for selection and the test lost the rejected brush. Compare
+shape checksums only between builds with the same tile and random sequence.
+Then a thread draws while another selects, deletes and makes DCs and bitmaps, and moves,
 sizes and closes the window below another one. No new object and no other window may
 get any of its pixels, and no GDI object may be left. `PROBE=PAINTTEST scripts/wndgap.sh` runs these checks
 alone; the sums it prints compare the pixels of two builds (`-DMORE=n` added to the
 compiler's flags draws n times as many shapes). On SE a flood fill at 32 bits a pixel through
 many rectangles is a page fault, so PAINTTEST leaves that one out; GUITEST has it. Both
-probes also run from StartUp on Windows 98 SE, with their copy in `C:\`. There
-PAINTTEST prints all its sums and then ends with a `FAIL` after about 6 minutes: shape 0
+probes also run from StartUp on Windows 98 SE, with their copy in `C:\`. In the
+earlier SE run with the 5×7 tile, PAINTTEST printed all its sums and then
+ended with a `FAIL` after about 6 minutes: shape 0
 at 1 bit a pixel, drawn again beside busy threads, differs from the one drawn alone.
 The cause is not known, and the checks after it have not run on SE. The
 kernel with `-DTURN_ALWAYS` gives the CPU away at the end of every drawing
@@ -2123,7 +2225,7 @@ Found on the way in every popup menu: the window that had the mouse captured doe
 `WM_CAPTURECHANGED` at the end, `WM_MENUSELECT` has `MF_MOUSESELECT` for the mouse, and the Enter that
 chooses an item no longer reaches the owner as a character (it would have been a new line here).
 
-Not copied: a clipboard with Unicode text alone enables Paste here, not on SE. SE opens the menu for
+A clipboard with Unicode text alone leaves Paste disabled. SE opens the menu for
 the real menu key only. Here a `WM_KEYUP` with `VK_APPS` that a program sends does it too.
 
 ### Buttons and the focus
@@ -2762,6 +2864,62 @@ GUITEST checks 209 and 210. With `ACS_TRANSPARENT` SE does this:
   not say, and is drawn opaque.
 - All colours equal to that of frame 0's top left pixel become the background colour which the parent has set in
   the DC of `WM_CTLCOLORSTATIC` (`SetBkColor`). The brush it returns fills only what the frame does not cover.
+
+#### SysPager
+
+[Pager checks](../../tests/guitest/pager.c) run inside GUITEST and
+separately as PAGETEST. On 29 December 2026, in QEMU on a Pentium III
+with 64 MiB, Windows 98 SE and the 486 build both gave `FCB4253A` for
+sizes and `03A994EC` for scrolling. SE used Cirrus and win98rw used
+standard VGA. These are geometry and message records, independent of
+the colour depth.
+
+* A 100 by 60 horizontal pager with 220 pixels of content starts with
+  one 12-pixel button and 88 pixels of client width. In the middle both
+  buttons show and the width is 76. At position 132 only the left one
+  shows. The vertical case ends at 172. Switching to a hidden child
+  preserves its visibility. After the parent reduces the extent to 41,
+  a posted recalculation removes both buttons.
+* The test places the cursor over the trailing button and sends the
+  mouse messages and timer tick explicitly. The parent changes the
+  proposed page step to seven pixels in PGN_SCROLL. A press followed by
+  a tick reaches 14. With PGS_AUTOSCROLL the tick alone moves to seven.
+* A child sends LVN_ENDLABELEDITW through SendMessageA. SE changes the
+  code to LVN_ENDLABELEDITA for the ANSI parent and writes its reply
+  back into the original wide buffer. The test checks both directions,
+  the pointer, capacity, control ID and return value.
+
+* SE relays tree selection text for both items. Expansion and drag
+  use the new item and deletion uses the old one. The text masks
+  select which fields to translate. The same test checks the list
+  search string, header text and filter, and ComboBoxEx edit and drag
+  data. The combo notifications use separate ANSI structures.
+* Tooltip requests use a separate ANSI structure with the input from
+  `szText`. The original notification keeps its wide code. Check a
+  short reply, a resource ID and 90 characters returned through a
+  pointer. A date format can similarly return its inline buffer or an
+  external string. The pager keeps an allocated wide reply until the
+  next external reply or destruction.
+* For LVN_GETDISPINFOW, TBN_GETINFOTIPW and TVN_GETINFOTIPW, the
+  ANSI parent sees the original buffer. A seven-character reply in
+  a four-character field fills all four positions on SE. PAGETEST
+  verifies both the last character and the untouched words beyond it.
+
+On 29 December the extended PAGETEST ran on the same SE and win98rw
+profiles. Both checksums above stayed the same. The text checks fail
+directly and do not contribute to the sums.
+
+The child switch and position records gave `9966159A` on both systems.
+Selecting a hidden sibling brings it to the top without showing it.
+Switching back raises the visible child and sends WM_WINDOWPOSCHANGED
+even when its size and coordinates stay the same.
+
+On the horizontal pager, set position 20 twice, then 221 twice (content
+width 220). PGM_GETPOS reports 20, 0, 20, 0 while the child stays at
+x = −20. Setting 30 twice gives 30, 20 with the child at x = −30.
+Only the moves trigger PGN_CALCSIZE. The vertical pager keeps reporting
+the displayed position for the same requests. Drag and drop remains open.
+See the [Wine run](../directx/winetest.md#the-system-dlls).
 
 #### WinEvents of the controls
 

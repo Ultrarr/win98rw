@@ -246,8 +246,9 @@ with a [CD-ROM drive](#a-cd-rom-drive-on-the-disks-channel).
 - A sector can be held (`bc_hold`): it stays in the cache until it is
   let go. Unlike a reference it does not send a direct write through the
   cache, since only directory sectors are held.
-- Closing a written file does not write it out, as in Windows 98, unless
-  its disk is removable: then the last close does.
+- On fixed disks the cache can keep changes after the last close. On
+  [removable disks](#11-diskettes) a successful file write waits for the
+  transfer. The last close also drains outstanding changes.
 - **Borrowed memory.** Windows 98's cache takes the memory that is free,
   so a file of 5 MB is in it when `WriteFile` returns and gets to the disk
   later. Our cache stays small, but borrows free memory for changes
@@ -909,12 +910,25 @@ has compared the boot sector and what the cache knows of the first track:
 the same disk goes on with its open files, another one is mounted anew, and
 nothing meant for the old one reaches it. An empty drive gives error 21.
 
-**Writing.** Changes go out as soon as an operation is complete, in the
-background, a track at a time, the data before the FAT and the directory. A
-close and a commit wait for them while other threads run. When the disk was
-taken out before that, the kernel looks for it every 3 s for a minute and
-then at every use of the drive; when another disk is used first,
-what was left of the old one is dropped (log: `sectors not written`).
+**Writing.** A Win32 write to a removable disk waits for its transfer.
+On a diskette the background writer sends data before the FAT and directory.
+While it runs, another thread can run. On resuming 424h, EDI identifies
+the pending commit and the open handle, ECX holds the byte count and EDX
+the commit state. The kernel finishes the commit without repeating the
+write. DOS writes, mkdir, delete and rename also wait for the disk. This
+costs more on small writes. A fixed disk keeps its usual write-back.
+
+A handle can be the first use of the drive after a change. While another
+disk is in, reads and writes return error 21 with zero bytes transferred.
+On return, the kernel checks the device, partition, boot sector and file
+entry (slot, alias, attributes, first cluster, size and times) before
+reusing the handle. It forgets the old cluster runs. This cannot distinguish
+exact copies. It never replays the old disk's cache onto a new mount.
+
+Removing a disk during an unfinished transfer can still damage it. The
+kernel looks for a missing diskette every 3 s for a minute, then at every
+use of the drive. If a different disk replaces it, the log counts remaining
+unwritten sectors and handles with lost changes stay detached.
 
 **Write protection** as on SE: a file can be opened for writing, only the
 write gives error 19, as do creating, truncating and renaming; setting a
@@ -932,7 +946,11 @@ alone for a second.
 
 **Tests.** `scripts/volswap.sh` has two cases for `A:`. `floppy-kfs` is
 [VOLSWAP](../../tools/volswap/volswap.c): disks changed and taken out with
-files closed and open, then `fsck.fat` and every file. `floppy-names` is
+files closed and open. [The checker](../../scripts/volswap.py) runs `fsck.fat`
+on both images and compares file contents, including `A-OPEN.TXT` (20,000
+bytes before removal and 100 after return) and `A-LATE.TXT` (20,000 bytes
+closed with B in the drive). [Run all three cases](../PLAN.md#removable-disks-first).
+`floppy-names` is
 [FLOPPRB](../../tools/flopprb/flopprb.c): files with long names that Linux
 wrote, names, aliases, a full disk, a protected and an empty drive; its 158
 lines must be those of Windows 98 SE (`tools/flopprb/se.txt`), and Linux reads
@@ -942,14 +960,14 @@ from DOS next to INT 13h, 25h and 26h and formats a track.
 86Box ran VOLSWAP, FLOPPRB and FDDOS with a controller that takes real
 time, on a 486 and a Pentium board.
 
-**Against Windows 98 SE** (QEMU, 27 December 2026):
+**Against Windows 98 SE** (QEMU, SE on 27 December 2026, win98rw disk changes retested on 28 December)
 
 | | Windows 98 SE | win98rw |
 |---|---|---|
 | Names, aliases, listings, free space, error codes of FLOPPRB | | the same |
-| A disk changed within seconds after a write | blue screen asks for the old disk until it is back | what was not written yet is dropped, the program goes on |
-| Files open on `A` while `B` is in | writes succeed and may wait for `A`; after Esc on the blue screen `A` had a file longer than its clusters | writes and reads fail with error 31, `A` stays whole |
-| `A` back after `B` was in | its open files go on | they stay closed to the program: error 31 |
+| A disk changed within seconds after a write | blue screen asks for the old disk until it is back | the successful write is already on the disk |
+| Files open on `A` while `B` is in | writes succeed and may wait for `A`; after Esc on the blue screen `A` had a file longer than its clusters | writes and reads fail with error 21, `A` stays whole |
+| `A` back after `B` was in | its open files go on | the same for matching files |
 | A root directory changed by INT 13h AH=03h without a lock | DOS shows the old names | DOS shows the new names |
 | FDDOS otherwise | | the same |
 | `FLOPPRB /B`: a file with two sectors that cannot be read (86Box, an ImageDisk file) | the other sectors are read, error 30, 17.8 s | the same, 6.4 s |

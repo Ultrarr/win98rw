@@ -39,7 +39,7 @@ void dd_sync(void)
 /* The surface's offset in the card's memory, 0 if it is not there. The page
  * at the start of the frame buffer has in_vram 0 whether it is in front or,
  * after a Flip, the back buffer; the chip draws on it like on the others. */
-static int vram_off(LPDDRAWI_DDRAWSURFACE_LCL l, DWORD *off)
+static inline __attribute__((always_inline)) int vram_off(LPDDRAWI_DDRAWSURFACE_LCL l, DWORD *off)
 {
     struct surface *s = of_lcl(l);
     BYTE *p = (BYTE *)l->lpGbl->fpVidMem;
@@ -49,55 +49,46 @@ static int vram_off(LPDDRAWI_DDRAWSURFACE_LCL l, DWORD *off)
     return 1;
 }
 
-static DWORD PASCAL chip_Blt(LPDDHAL_BLTDATA d)
+/* Only a hosted driver needs a DDHAL_BLTDATA packet. The front end has
+ * already checked the rectangles and resolved stored and override keys.
+ * Return zero to let it synchronise and do the same operation in the HEL. */
+__attribute__((optimize("O2")))
+int chip_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT *sr, DWORD f,
+             const DDBLTFX *fx, struct blt_keys keys)
 {
-    DWORD f = d->dwFlags, doff, soff;
-    struct surface *ds = of_lcl(d->lpDDDestSurface);
-    int bypp = pf_bytes(&ds->desc.ddpfPixelFormat);
-    LONG dpitch = d->lpDDDestSurface->lpGbl->lPitch;
-    int dw = d->rDest.right - d->rDest.left, dh = d->rDest.bottom - d->rDest.top;
+    DWORD doff, soff = 0;
     int fill = (f & (DDBLT_COLORFILL | DDBLT_DEPTHFILL)) != 0;
     /* the source first: most copies come from system memory */
-    if (!fill && (!d->lpDDSrcSurface || !vram_off(d->lpDDSrcSurface, &soff)))
-        goto cpu;
-    if (dw <= 0 || dh <= 0 || !vram_off(d->lpDDDestSurface, &doff) || dpitch <= 0)
-        goto cpu;
-    doff += (DWORD)d->rDest.top * (DWORD)dpitch + (DWORD)d->rDest.left * (DWORD)bypp;
+    if (!fill && (!s || !vram_off(&s->lcl, &soff)))
+        return 0;
+    int dw = dr->right - dr->left, dh = dr->bottom - dr->top;
+    LONG dpitch = d->lcl.lpGbl->lPitch;
+    if (dw <= 0 || dh <= 0 || !vram_off(&d->lcl, &doff) || dpitch <= 0)
+        return 0;
+    int bypp = pf_bytes(&d->desc.ddpfPixelFormat);
+    doff += (DWORD)dr->top * (DWORD)dpitch + (DWORD)dr->left * (DWORD)bypp;
     if (fill) {
-        DWORD c = (f & DDBLT_COLORFILL) ? d->bltFX.dwFillColor : d->bltFX.dwFillDepth;
-        if (acc->fill(doff, (DWORD)dpitch, bypp, dw, dh, c)) {
-            hal_fills++;
-            d->ddRVal = DD_OK;
-            return DDHAL_DRIVER_HANDLED;
-        }
-        goto cpu;
+        DWORD c = (f & DDBLT_COLORFILL) ? fx->dwFillColor : fx->dwFillDepth;
+        if (!acc->fill(doff, (DWORD)dpitch, bypp, dw, dh, c))
+            return 0;
+        hal_fills++;
+        return 1;
     }
-    if ((f & DDBLT_ROP) && d->bltFX.dwROP != SRCCOPY)
-        goto cpu;
-    if ((f & (DDBLT_KEYDEST | DDBLT_KEYDESTOVERRIDE)) || ((f & DDBLT_DDFX) && d->bltFX.dwDDFX))
-        goto cpu;
-    if (d->rSrc.right - d->rSrc.left != dw || d->rSrc.bottom - d->rSrc.top != dh)
-        goto cpu;                       /* stretching */
-    LONG spitch = d->lpDDSrcSurface->lpGbl->lPitch;
+    if ((f & DDBLT_ROP) && fx->dwROP != SRCCOPY)
+        return 0;
+    if (keys.dst || ((f & DDBLT_DDFX) && fx->dwDDFX))
+        return 0;
+    if (sr->right - sr->left != dw || sr->bottom - sr->top != dh)
+        return 0;                       /* stretching */
+    LONG spitch = s->lcl.lpGbl->lPitch;
     if (spitch <= 0)
-        goto cpu;
-    soff += (DWORD)d->rSrc.top * (DWORD)spitch + (DWORD)d->rSrc.left * (DWORD)bypp;
-    DWORD flags = 0, key = 0;
-    if (f & DDBLT_KEYSRCOVERRIDE) {
-        flags = W98RW_ACCEL_SRCKEY;
-        key = d->bltFX.ddckSrcColorkey.dwColorSpaceLowValue;
-    } else if (f & DDBLT_KEYSRC) {
-        flags = W98RW_ACCEL_SRCKEY;
-        key = of_lcl(d->lpDDSrcSurface)->desc.ddckCKSrcBlt.dwColorSpaceLowValue;
-    }
-    if (acc->copy(doff, (DWORD)dpitch, soff, (DWORD)spitch, bypp, dw, dh, flags, key)) {
-        hal_blts++;
-        d->ddRVal = DD_OK;
-        return DDHAL_DRIVER_HANDLED;
-    }
-cpu:
-    dd_sync();
-    return hel.surf.Blt(d);
+        return 0;
+    soff += (DWORD)sr->top * (DWORD)spitch + (DWORD)sr->left * (DWORD)bypp;
+    if (!acc->copy(doff, (DWORD)dpitch, soff, (DWORD)spitch, bypp, dw, dh,
+                   keys.src ? W98RW_ACCEL_SRCKEY : 0, keys.src ? keys.src->dwColorSpaceLowValue : 0))
+        return 0;
+    hal_blts++;
+    return 1;
 }
 
 static DWORD PASCAL chip_Lock(LPDDHAL_LOCKDATA d)
@@ -264,7 +255,6 @@ void hal_init(void)
     acc = a;
     chip = hel;
     chip.name = a->name;
-    chip.surf.Blt = chip_Blt;
     chip.surf.Lock = chip_Lock;
     chip.surf.Flip = chip_Flip;
     chip.surf.GetBltStatus = chip_BltStatus;

@@ -17,7 +17,8 @@ Scenarios (all of them by default, SETUP_JOBS= at a time; B= the build folder):
           what the system has changed
   refuse  Windows, NTFS, extended and unformatted partitions: no choice
   full    too little room: nothing is written
-  ioerror a disk that fails in the middle of the copy: all is as before
+  ioerror a write fails during the copy: restore old files, remove new ones
+  booterr, mbrerr  writes to one sector fail even during rollback
 After an install the disk starts alone and has to reach the desktop.
 Exit code 0 when every scenario passed."""
 import concurrent.futures
@@ -248,12 +249,18 @@ class Test:
     def again(self):
         d = self.fat16()
         before = d.get(0, 'WINDOWS/SYSTEM.DAT')
+        old_mbr = d.sectors(0, 1)
+        first_mbr = d.get(0, 'W98RWOLD.000/MBR.BIN')
+        d.put(0, 'WINDOWS/SETUP.1ST', b'old first start\r\n')
         d.put(0, 'WINDOWS/SHELL.INI', b'; mine\r\n')
         d.put(0, 'WINDOWS/NOTES.TXT', b'mine\r\n')
         files, boot = self.install(d)
         assert 'win98rw is on this partition already' in files and "now: win98rw's" in boot, files + boot
         assert d.get(0, 'W98RWOLD.001/WINDOWS/SHELL.INI') == b'; mine\r\n'
         assert d.get(0, 'WINDOWS/SHELL.INI') != b'; mine\r\n' and d.get(0, 'WINDOWS/NOTES.TXT') == b'mine\r\n'
+        assert d.get(0, 'W98RWOLD.000/MBR.BIN') == first_mbr
+        assert d.get(0, 'W98RWOLD.001/MBR.BIN') == old_mbr
+        assert d.get(0, 'W98RWOLD.001/WINDOWS/SETUP.1ST') == b'old first start\r\n'
         kept = d.get(0, 'W98RWOLD.001/WINDOWS/SYSTEM.DAT')
         assert kept in (before, None), 'the old registry'
         self.desktop(d)
@@ -341,26 +348,50 @@ class Test:
         assert d.digest() == before, 'the disk changed'
 
     def ioerror(self):
+        self.write_error('copy')
+
+    def booterr(self):
+        self.write_error('boot')
+
+    def mbrerr(self):
+        self.write_error('mbr')
+
+    def write_error(self, where):
         d = Disk(self.path, [(6, 60, 16, True)])
         d.put(0, 'AUTOEXEC.BAT', b'@ECHO my own\r\n')
         d.put(0, 'WINDOWS/W98RW.SYS', b'old kernel')
         d.put(0, 'WINDOWS/W98RW.COM', b'old loader')
         boot = d.sectors(0, 1), d.sectors(d.parts[0][0], 1)
         rules = f'{self.dir}/{self.name}.rules'
-        # every write to a sector in the middle of the copy fails
-        at = d.parts[0][0] + 12 * MIB
+        # Fail every write, including retries and the restore operation.
+        at = {'copy': d.parts[0][0] + 12 * MIB, 'boot': d.parts[0][0], 'mbr': 0}[where]
+        if where == 'mbr':
+            d.put(0, 'WINDOWS/SETUP.1ST', b'previous marker')
         with open(rules, 'w') as f:
             f.write(f'[inject-error]\nevent = "none"\niotype = "write"\nerrno = "5"\nsector = "{at}"\nonce = "off"\n')
 
         def stop(s):
-            s.wait('SETUP: failed: .*cannot be written', 150)
+            s.wait(f"SETUP: rollback files=0 boot={int(where == 'boot')} mbr={int(where == 'mbr')}", 150)
+            s.wait('SETUP: failed: .*cannot be written')
             s.wait('SETUP: stop: win98rw is not installed')
+            screen = s.text()
+            if where != 'copy':
+                sector = 'partition boot sector' if where == 'boot' else 'master boot record'
+                assert f'{sector} could not be restored' in screen and 'W98RWOLD.000' in screen, screen
             self.note(s.text())
         self.install(d, stop=stop, drive=f'if=ide,index=0,media=disk,werror=report,rerror=report,cache=writethrough,'
                      f'driver=raw,file.driver=blkdebug,file.config={rules},file.image.driver=file,file.image.filename={d.path}')
         assert boot == (d.sectors(0, 1), d.sectors(d.parts[0][0], 1)), 'a boot sector changed'
         files = [n for n in d.names(0) if not n.endswith('/') and n != '']
-        assert files == ['::/AUTOEXEC.BAT', '::/WINDOWS/W98RW.COM', '::/WINDOWS/W98RW.SYS'], files
+        expected = ['::/AUTOEXEC.BAT', '::/WINDOWS/W98RW.COM', '::/WINDOWS/W98RW.SYS']
+        if where != 'copy':
+            for name, data in zip(('MBR.BIN', 'BOOT.BIN'), boot):
+                assert d.get(0, 'W98RWOLD.000/' + name) == data
+                expected.append('::/W98RWOLD.000/' + name)
+        if where == 'mbr':
+            assert d.get(0, 'WINDOWS/SETUP.1ST') == b'previous marker'
+            expected.append('::/WINDOWS/SETUP.1ST')
+        assert files == sorted(expected), files
         assert d.get(0, 'WINDOWS/W98RW.SYS') == b'old kernel' and d.get(0, 'AUTOEXEC.BAT') == b'@ECHO my own\r\n'
         d.check(0)
 
@@ -380,7 +411,7 @@ class Test:
         return ok
 
 
-ALL = ('again', 'fat32', 'dos', 'refuse', 'full', 'ioerror')      # again starts with fat16
+ALL = ('again', 'fat32', 'dos', 'refuse', 'full', 'ioerror', 'booterr', 'mbrerr')      # again starts with fat16
 
 
 def main():

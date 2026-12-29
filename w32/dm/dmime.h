@@ -1,7 +1,7 @@
 /* DMIME.DLL inside: the performance (perf.c), tool graphs (graph.c),
  * segments and segment states (seg.c), standard MIDI files (smf.c) and
- * the sequence, tempo, time signature and system exclusive tracks
- * (track.c). See docs/directx/dmusic.md.
+ * the sequence, tempo, time signature, system exclusive, band, chord,
+ * style and wave tracks (track.c), PCM wave playback (wave.c). See docs/directx/dmusic.md.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #ifndef DMIME_INT_H
 #define DMIME_INT_H
@@ -31,39 +31,32 @@ int graph_index(struct graph *g, IDirectMusicTool *t);  /* -1: not in g */
 
 /* ------------------------------------------------------------ tracks */
 
-/* What a track plays: items that start with their music time, in order. A
- * sequence (struct sevt), tempos (DMUS_IO_TEMPO_ITEM), time signatures
- * (DMUS_IO_TIMESIGNATURE_ITEM), system exclusive messages (struct sysx). */
-enum { TK_SEQ, TK_TEMPO, TK_SIG, TK_SYSEX, TK_KINDS };
-struct list {
-    void *p;
-    u32 n;
-};
+#include "events.h"
 void list_free(u32 kind, struct list *l);
 
 HRESULT seqtrack_create(REFIID r, void **out);
 HRESULT tempotrack_create(REFIID r, void **out);
 HRESULT timesigtrack_create(REFIID r, void **out);
 HRESULT sysextrack_create(REFIID r, void **out);
-int dl_param(REFGUID g);                 /* a parameter about downloading instruments? */
+HRESULT wave_create(REFIID r, void **out);
+IUnknown *wave_region(IUnknown *source, DWORD first, DWORD last);
+HRESULT wavetrack_create(REFIID r, void **out);
+HRESULT style_create(REFIID r, void **out);
+struct style_play {
+    IDirectMusicPerformance *perf;
+    IDirectMusicGraph *graph;
+    IDirectMusicSegmentState *state;
+    MUSIC_TIME offset;
+    DWORD vid, pass, seed;
+};
+void style_play(IDirectMusicStyle *style, const struct style_play *play, MUSIC_TIME origin,
+                MUSIC_TIME from, MUSIC_TIME to);
+void track_send(IDirectMusicPerformance *p, IDirectMusicGraph *g, DMUS_PMSG *m, MUSIC_TIME mt,
+                u32 pch, DWORD vid, DWORD type);
+HRESULT styletrack_create(REFIID r, void **out);
+HRESULT chordtrack_create(REFIID r, void **out);
+HRESULT bandtrack_create(REFIID r, void **out);
 
-struct sevt {                           /* a sequence track event */
-    MUSIC_TIME mt, dur;
-    u32 pch;
-    s16 off;
-    u8 st, b1, b2;
-    u8 patch;                           /* a program change with its bank: msb, lsb */
-    u8 msb, lsb;
-};
-struct sysx {
-    MUSIC_TIME mt;
-    u32 pch, len;
-    u8 *data;
-};
-struct smf {                            /* what a standard MIDI file holds */
-    struct list l[TK_KINDS];
-    MUSIC_TIME length;
-};
 HRESULT smf_parse(const u8 *mem, u32 size, struct smf *out);
 /* the track of one kind, which takes its list (NULL when that is empty) */
 IDirectMusicTrack *track_from_smf(u32 kind, struct smf *s);
@@ -110,7 +103,7 @@ struct segstate {
     MUSIC_TIME end;                     /* performance time it ended at, once done */
     DWORD repeats;                      /* left */
     DWORD flags;                        /* DMUS_SEGF_ */
-    u8 primary, done, first;
+    u8 primary, done, first, looped;
 };
 HRESULT segstate_new(struct seg *s, struct perf *p, DWORD flags, struct segstate **out);
 void segstate_endplay(struct segstate *ss);             /* tracks' EndPlay */

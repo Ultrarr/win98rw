@@ -63,6 +63,7 @@ void test_texts(void);
 
 /* commctl.c */
 void test_commctl(void);
+void test_pager(void);
 
 /* listview.c */
 void test_listview(void);
@@ -112,6 +113,9 @@ void test_dde(void);
 
 /* pointers.c */
 void test_cursors(void);
+
+/* formats.c */
+void test_formats(void);
 void test_mode_pointer(void);
 void test_dragdrop(HWND w);
 

@@ -54,7 +54,10 @@ static u8 *pdev_mem;
 /* the physical brush of the DIB engine, solid, one per palette index */
 #define BRUSH_BYTES 334
 #define BRUSH_FG 4
+#define BRUSH_MONO 14                   /* 8 rows of 4 bytes, the pattern in the first */
 #define BRUSH_BITS 78
+#define PATTERNMONO 4                   /* in the first byte: the brush is a one-bit pattern */
+struct mode16 { short rop2, bkmode; u32 bk, text; short rest[10]; } __attribute__((packed));      /* DRAWMODE */
 static u32 brush16[256];
 #define WIDES 8
 static struct wide {                /* the last ones of a single colour above 8 bits a pixel */
@@ -67,9 +70,17 @@ static struct wide {                /* the last ones of a single colour above 8 
 static struct tile {
     u32 look, brush16;
     u8 *mem;
+    u32 mode;                       /* the DRAWMODE for it: mono_mode with ink, or dmode */
+    u32 ink[2];                     /* the pixel values for its bits 0 and 1 there */
 } tiles[TILES + 1];
 static int tile_form;               /* are all alike but for the pixels? 0: not known yet, 1: as form, -1: no */
 static u8 form[BRUSH_BYTES + 64];
+/* A pattern of two values as a one-bit one: 8 bytes for the chip in place
+ * of 64 or 128. The driver takes the two values from the DRAWMODE. */
+static int tile_mono;               /* 0: not known yet, 1: as mono_form, 2: and the chip has drawn one right, -1: no */
+static u8 mono_form[BRUSH_BYTES + 64];
+static u32 mono_mode;               /* that DRAWMODE */
+static struct mode16 *mono_dm;
 
 /* Whether the chip does an operation is not in the GDIINFO: a driver
  * hands what it cannot do to the DIB engine, which is slower than GDI32's
@@ -160,9 +171,9 @@ static u32 sel_limit(u16 sel)
 
 u32 drv_dev16(const struct surf *s) { return s->is_screen ? pdev : s->chip; }
 
-HOT int bitblt(u32 to, int dx, int dy, u32 src, int sx, int sy, int w, int h, u32 rop, u32 brush)
+HOT int bitblt(u32 to, int dx, int dy, u32 src, int sx, int sy, int w, int h, u32 rop, u32 brush, u32 mode)
 {
-    u32 a[8] = { dmode, brush, rop, words(h, w), words(sy, sx), src, words(dy, dx), to };
+    u32 a[8] = { mode, brush, rop, words(h, w), words(sy, sx), src, words(dy, dx), to };
     in_call++;
     u16 r = (u16)call_args(fn_bitblt, a, 8, 0);
     in_call--;
@@ -209,13 +220,54 @@ HOT int note_engine(struct handed *h, int w, int ok, u32 before)
     return 0;
 }
 
-HOT int brush_blt(const struct surf *s, const RECT *r, u32 code, int tile, u32 brush, struct handed *h)
+/* The last fill of the screen that the chip did, for one like it elsewhere
+ * (drv_again). Whoever writes into a brush or changes the mode forgets it. */
+static struct {
+    struct handed *h;               /* NULL: none */
+    u32 brush, mode, rop;
+    const struct tile *mono;        /* whose ink its mode has */
+} again;
+u32 drv_fills;                      /* counts what goes in there */
+
+HOT int brush_blt(const struct surf *s, const RECT *r, u32 code, int tile, u32 brush, u32 mode, struct handed *h)
 {
     u32 before = engine_count();
     int w = r->right - r->left;
-    int ok = bitblt(drv_dev16(s), r->left, r->top, 0, 0, 0, w, r->bottom - r->top, rops[rop_no(code)], brush);
+    int ok = bitblt(drv_dev16(s), r->left, r->top, 0, 0, 0, w, r->bottom - r->top, rops[rop_no(code)], brush, mode);
+    again.h = ok && s->is_screen && engine_count() == before ? h : NULL;
+    drv_fills++;
+    again.brush = brush;
+    again.mode = mode;
+    again.rop = rops[rop_no(code)];
+    again.mono = NULL;
     if (note_engine(h, w, ok, before) && (code == 0xF0 || code == 0x55))
         dbgout("gdi: rop %x with %s brush at %d bpp: not by the chip\n", code, tile ? "a pattern" : "a plain", screen.bpp);
+    return ok;
+}
+
+/* the two values of a one-bit pattern where the driver looks for them */
+static void ink_to(struct mode16 *dm, const struct tile *t)
+{
+    dm->text = t->ink[0];
+    dm->bk = t->ink[1];
+}
+
+/* The last fill once more, in r, if it is still number n of drv_fills. 0: not, or the chip does not do
+ * this one: the long way */
+int drv_again(const RECT *r, u32 n)
+{
+    struct handed *h = again.h;
+    const int w = r->right - r->left;
+    if (!h || n != drv_fills || screen_away || !drv_on || !wide_enough(h, w))
+        return 0;
+    if (again.mono)
+        ink_to(mono_dm, again.mono);
+    u32 before = engine_count();
+    int ok = bitblt(pdev, r->left, r->top, 0, 0, 0, w, r->bottom - r->top, again.rop, again.brush, again.mode);
+    if (!ok || engine_count() != before) {
+        again.h = NULL;
+        note_engine(h, w, ok, before);
+    }
     return ok;
 }
 
@@ -238,8 +290,9 @@ static u32 realize(const void *logbrush, u32 out)
     return (u16)realize_object(2 /* OBJ_BRUSH */, lb16, out);
 }
 
-/* the driver's brush from 8 rows of 8 pixels, one after the other */
-static int realize_bits(const u8 *px, u32 out)
+/* the driver's brush from 8 rows of 8 pixels, one after the other, or of
+ * one bit each (bpp 1), a WORD a row */
+static int realize_bits(const u8 *px, int bpp, u32 out)
 {
     static struct bitmap8 {
         struct w16bitmap b;
@@ -248,14 +301,14 @@ static int realize_bits(const u8 *px, u32 out)
     static u32 bm16;
     if (!bm16)
         bm16 = map_ls(&bm, sizeof bm);
-    int bypp = screen.bpp / 8;
+    const unsigned bytes = bpp == 1 ? 2 : (unsigned)bpp;     /* a row */
     bm.b.w = bm.b.h = 8;
-    bm.b.widthbytes = (u16)(8 * bypp);
+    bm.b.widthbytes = (u16)bytes;
     bm.b.planes = 1;
-    bm.b.bpp = (u8)screen.bpp;
+    bm.b.bpp = (u8)bpp;
     bm.b.bits = bm16 + (u32)__builtin_offsetof(struct bitmap8, px);
-    bm.b.widthplanes = 8u * 8 * (u32)bypp;
-    memcpy(bm.px, px, 64u * (unsigned)bypp);
+    bm.b.widthplanes = 8 * bytes;
+    memcpy(bm.px, px, 8 * bytes);
     u8 lb[16] = { BS_PATTERN };
     memcpy(lb + 2, &bm16, 4);
     return realize(lb, out) != 0;
@@ -324,7 +377,7 @@ static int realize_solid(u8 *b, u32 out, u32 v)
             return 1;
         for (int i = 0; i < 64; i++)
             memcpy(px + i * bypp, &v, (unsigned)bypp);
-        return realize_bits(px, out);
+        return realize_bits(px, screen.bpp, out);
     }
     if (!realize(lb, out))
         return 0;
@@ -354,6 +407,7 @@ static u32 wide_for(u32 v)
         w->mem = mem_alloc(BRUSH_BYTES + 64);
         w->brush16 = map_ls(w->mem, BRUSH_BYTES + 64);
     }
+    again.h = NULL;
     if (w->bpp && !solid_own) {     /* the driver has made it in this mode, only the colour is another */
         put_solid(w->mem, w->v = v);
         return w->brush16;
@@ -371,7 +425,7 @@ int drv_fill(struct surf *s, const RECT *r, u32 v, u32 code)
 {
     struct handed *h = handed_for(r, code, drv_plain(v));
     u32 b = !h ? 0 : screen.bpp == 8 ? brush16[v & 0xFF] ? brush16[v & 0xFF] : brush_for(v) : wide_for(v);
-    return b && brush_blt(s, r, code, 0, b, h);
+    return b && brush_blt(s, r, code, 0, b, dmode, h);
 }
 
 int drv_tile_known(u32 look) { return look && tiles[look % TILES].look == look; }
@@ -387,12 +441,45 @@ static int learn_tiles(struct tile *t)
         for (int i = 0; i < bytes; i++)
             px[i] = (u8)(k == 0 ? i * 37 + 1 : k == 1 && (i / (screen.bpp / 8) & 1) ? 0 : 0x55);
         memset(t->mem, 0, sizeof form);
-        if (!realize_bits(px, t->brush16) || memcmp(t->mem + BRUSH_BITS, px, (unsigned)bytes))
+        if (!realize_bits(px, screen.bpp, t->brush16) || memcmp(t->mem + BRUSH_BITS, px, (unsigned)bytes))
             return 0;
         memset(t->mem + BRUSH_BITS, 0, (unsigned)bytes);
         if (!k)
             memcpy(form, t->mem, sizeof form);
         else if (memcmp(form, t->mem, sizeof form))
+            return 0;
+    }
+    return 1;
+}
+
+/* The same for patterns of one bit, two of them: the pixels, which are of the
+ * engine's own colours, and the one-bit rows may differ. */
+static int learn_mono(struct tile *t)
+{
+    const unsigned bytes = 64 * ((unsigned)screen.bpp / 8);
+    if (!mono_dm) {
+        mono_dm = mem_alloc(sizeof *mono_dm);
+        mono_mode = map_ls(mono_dm, sizeof *mono_dm);
+        mono_dm->rop2 = R2_COPYPEN;
+        mono_dm->bkmode = OPAQUE;
+    }
+    for (int k = 0; k < 2; k++) {
+        u16 rows[8];
+        for (int i = 0; i < 8; i++)
+            rows[i] = (u8)(k ? 1 << i : 0x35 + i * 0x4B);
+        memset(t->mem, 0, sizeof mono_form);
+        if (!realize_bits((u8 *)rows, 1, t->brush16) || !(t->mem[0] & PATTERNMONO))
+            return 0;
+        for (int i = 0; i < 8; i++) {
+            u8 *m = t->mem + BRUSH_MONO + 4 * i;
+            if (*m != (u8)rows[i])
+                return 0;
+            *m = 0;
+        }
+        memset(t->mem + BRUSH_BITS, 0, bytes);
+        if (!k)
+            memcpy(mono_form, t->mem, sizeof mono_form);
+        else if (memcmp(mono_form, t->mem, sizeof mono_form))
             return 0;
     }
     return 1;
@@ -415,33 +502,110 @@ static void another_place(struct tile *t)
     }
 }
 
-/* The physical brush of the pattern with this number, or 0: px has its
+/* Has the pattern two values? Its bits, 1 for ink[1] */
+#define TWO_VALUES(read, bypp) do { \
+        for (int y = 0; y < 8; y++) { \
+            unsigned bits = 0; \
+            for (int x = 0; x < 8; x++, px += bypp) { \
+                const u32 v = read; \
+                bits <<= 1; \
+                if (v == a) \
+                    continue; \
+                if (v != b) { \
+                    if (b != a) \
+                        return 0; \
+                    b = v; \
+                } \
+                bits |= 1; \
+            } \
+            rows[y] = (u8)bits; \
+        } \
+    } while (0)
+static int two_values(const u8 *px, u8 rows[8], u32 ink[2])
+{
+    u32 a, b;
+    if (screen.bpp == 8) {
+        a = b = *px;
+        TWO_VALUES(*px, 1);
+    } else if (screen.bpp == 16) {
+        a = b = *(const u16 *)px;
+        TWO_VALUES(*(const u16 *)px, 2);
+    } else {
+        return 0;                       /* no chip was seen that has patterns of these */
+    }
+    ink[0] = a;
+    ink[1] = b;
+    return a != b;
+}
+
+/* The physical brush of the pattern with this number, or NULL: px has its
  * pixels, (y & 7) * 8 + (x & 7) at the place (x, y) of the screen, NULL when the driver
- * has made it before. It makes it from a bitmap, as from GDI. */
-static u32 tile_for(u32 look, const u8 *px)
+ * has made it before. It makes it from a bitmap, as from GDI. may: a one-bit
+ * pattern may be the first (drv_tile looks what the chip makes of it). */
+static struct tile *tile_for(u32 look, const u8 *px, int may)
 {
     struct tile *t = &tiles[look ? look % TILES : TILES];
-    if (drv_tile_known(look))
-        return last_tile = t->brush16;
+    if (drv_tile_known(look)) {
+        last_tile = t->brush16;
+        return t;
+    }
     t->look = 0;
+    again.h = NULL;
     if (!px)
-        return 0;
+        return NULL;
     another_place(t);
     if (!tile_form) {
         tile_form = learn_tiles(t) ? 1 : -1;
         if (tile_form < 0)
             dbgout("gdi: the display driver makes each pattern itself\n");
+        else
+            tile_mono = learn_mono(t) ? 1 : -1;
         last_tile = t->brush16;
         another_place(t);
     }
+    t->mode = dmode;
     if (tile_form > 0) {
-        memcpy(t->mem, form, sizeof form);
-        memcpy(t->mem + BRUSH_BITS, px, 64u * (unsigned)(screen.bpp / 8));
-    } else if (!realize_bits(px, t->brush16)) {
-        return 0;
+        u8 rows[8] = { 0 };
+        int mono = tile_mono > 0 && two_values(px, rows, t->ink);
+        if (mono && tile_mono == 1 && !may)
+            mono = 0, look = 0;     /* the next time perhaps */
+        memcpy(t->mem, mono ? mono_form : form, sizeof form);
+        memcpy(t->mem + BRUSH_BITS, px, 64u * (unsigned)(screen.bpp / 8));      /* also for the engine */
+        if (mono) {
+            t->mode = mono_mode;
+            for (int i = 0; i < 8; i++)
+                t->mem[BRUSH_MONO + 4 * i] = rows[i];
+        }
+    } else if (!realize_bits(px, screen.bpp, t->brush16)) {
+        return NULL;
     }
     t->look = look;
-    return last_tile = t->brush16;
+    last_tile = t->brush16;
+    return t;
+}
+
+/* The first one-bit pattern of a mode is read back, up to 8 x 8 pixels of it:
+ * a chip that gets it wrong gets no others. old: what was there */
+static void corner(const RECT *r, u32 *px)
+{
+    drv_sync();
+    for (int y = 0; y < 8; y++)
+        for (int x = 0; x < 8; x++)
+            *px++ = r->left + x < r->right && r->top + y < r->bottom ? px_get(&screen, r->left + x, r->top + y) : 0;
+}
+
+static int mono_right(const RECT *r, const struct tile *t, const u32 *old, u32 code)
+{
+    const unsigned bypp = (unsigned)screen.bpp / 8;
+    u32 now[64], wrong = 0;
+    corner(r, now);
+    for (int y = 0; y < imin(8, r->bottom - r->top); y++)
+        for (int x = 0; x < imin(8, r->right - r->left); x++) {
+            u32 v = 0;
+            memcpy(&v, t->mem + BRUSH_BITS + (unsigned)(((r->top + y) & 7) * 8 + ((r->left + x) & 7)) * bypp, bypp);
+            wrong |= now[y * 8 + x] ^ v ^ (code == 0x5A ? old[y * 8 + x] : 0);
+        }
+    return !(wrong & bpp_mask(screen.bpp));
 }
 
 /* A rectangle of the screen under such a pattern; 0: draw it yourself. In
@@ -449,8 +613,35 @@ static u32 tile_for(u32 look, const u8 *px)
 int drv_tile(const RECT *r, u32 look, const u8 *px, u32 code)
 {
     struct handed *h = handed_for(r, code, 1);
-    u32 b = h ? tile_for(look, px) : 0;
-    return b && brush_blt(&screen, r, code, 1, b, h);
+    const int may = code == 0xF0 || code == 0x5A;
+    struct tile *t = h ? tile_for(look, px, may) : NULL;
+    if (!t)
+        return 0;
+    if (t->mode == dmode)
+        return brush_blt(&screen, r, code, 1, t->brush16, dmode, h);
+    ink_to(mono_dm, t);
+    if (tile_mono == 2) {
+        int ok = brush_blt(&screen, r, code, 1, t->brush16, mono_mode, h);
+        again.mono = t;
+        return ok;
+    }
+    u32 old[64], before = engine_count();
+    corner(r, old);
+    int ok = brush_blt(&screen, r, code, 1, t->brush16, mono_mode, h);
+    again.h = NULL;
+    if (!ok || engine_count() != before)
+        return ok;
+    if (mono_right(r, t, old, code)) {
+        tile_mono = 2;
+        return 1;
+    }
+    dbgout("gdi: one-bit patterns at %d bpp: wrong by the chip\n", screen.bpp);
+    if (code == 0x5A)                   /* twice is not at all */
+        brush_blt(&screen, r, code, 1, t->brush16, mono_mode, h);
+    again.h = NULL;
+    t->look = 0;
+    tile_mono = -1;
+    return 0;
 }
 
 /* Solid lines one pixel wide go to the driver's Output as a polyline of
@@ -691,7 +882,12 @@ int drv_shape(struct surf *s, int kind, const RECT *clip, const RECT *box, const
         if (look ? rop2 != R2_COPYPEN || x < clip->left || y < clip->top || x >= clip->right || y >= clip->bottom : outline_wrong)
             return 0;
     }
-    u32 brush = px || tile ? tile_for(tile, px) : !solid ? hollow_brush() : screen.bpp == 8 ? brush_for(*solid) : wide_for(*solid);
+    const struct tile *t = px || tile ? tile_for(tile, px, 0) : NULL;
+    if (t && t->mode != dmode) {
+        ink_to((struct mode16 *)la->dm, t);
+        la->dm[1] = OPAQUE;
+    }
+    u32 brush = px || tile ? t ? t->brush16 : 0 : !solid ? hollow_brush() : screen.bpp == 8 ? brush_for(*solid) : wide_for(*solid);
     u32 pen16 = pen ? LA(pen) : null_pen();
     if (!brush || !pen16)
         return 0;
@@ -719,13 +915,13 @@ int drv_copy(struct surf *s, int dx, int dy, int sx, int sy, int w, int h, u32 c
 {
     u32 dev = drv_dev16(s), before = engine_count();
     if (code == 0xCC) {
-        bitblt(dev, dx, dy, dev, sx, sy, w, h, src_rops[0xC], 0);
+        bitblt(dev, dx, dy, dev, sx, sy, w, h, src_rops[0xC], 0, dmode);
         return 1;
     }
     struct handed *k = wide_enough(&handed[FROM_ITSELF][code & 15], w);
     if (!k)
         return 0;
-    int ok = bitblt(dev, dx, dy, dev, sx, sy, w, h, src_rops[code & 15], 0);
+    int ok = bitblt(dev, dx, dy, dev, sx, sy, w, h, src_rops[code & 15], 0, dmode);
     if (note_engine(k, w, ok, before) && code == 0x66)
         dbgout("gdi: SRCINVERT of the screen onto itself at %d bpp: not by the chip\n", screen.bpp);
     return ok;
@@ -797,7 +993,7 @@ u8 *drv_bits(const u8 *hdr, int row, int h, int *pitch)
 int drv_from(const struct surf *d, u32 src16, const RECT *to, int sx, int sy, u32 rop)
 {
     u32 before = engine_count();
-    bitblt(drv_dev16(d), to->left, to->top, src16, sx, sy, to->right - to->left, to->bottom - to->top, rop, 0);
+    bitblt(drv_dev16(d), to->left, to->top, src16, sx, sy, to->right - to->left, to->bottom - to->top, rop, 0, dmode);
     return engine_count() == before;
 }
 
@@ -891,7 +1087,8 @@ static int read_primary(int w0, int h0, int depth, int resume)
         tiles[i].look = 0;
     for (int i = 0; i < WIDES; i++)
         wides[i].bpp = 0;
-    tile_form = 0;
+    tile_form = tile_mono = 0;
+    again.h = NULL;
     memset(handed, 0, sizeof handed);     /* the chip may do other things in this mode */
     dbgout("gdi: driver primary %dx%dx%d, deFlags %x\n", w, h, bpp, flags);
     drv_banked = (flags & DE_BANKEDVRAM) != 0;
@@ -1202,7 +1399,7 @@ static int enable(const char *name)
      * colour-expands text from video memory does not set it, as the chip
      * ignores it then, but QEMU's Cirrus refuses any blit from video
      * memory with a source pitch of 0. */
-    bitblt(pdev, 0, 0, pdev, 1, 0, 1, 1, 0x00CC0020, 0);
+    bitblt(pdev, 0, 0, pdev, 1, 0, 1, 1, 0x00CC0020, 0, dmode);
     dbgout("gdi: display driver %s, %dx%dx%d, frame buffer at %x\n", name, screen.w, screen.h,
            screen.bpp, (u32)screen.bits);
     return 1;

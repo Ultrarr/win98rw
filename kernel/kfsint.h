@@ -33,6 +33,7 @@ struct fnode {
      * and those that keep others from reading and from writing it */
     u16 rd, wr, nord, nowr;
     u8 created;                     /* the attributes of a file that Win32 has created again: 80h | them (node_open) */
+    u8 alias[11];                   /* check the directory slot when a removable disk returns */
     u32 first, size;
     u32 ck, cc;                     /* the ck-th cluster of the chain is cc (0: none known) */
     struct frange *ranges;          /* locked by programs (kfsrange.c) */
@@ -144,6 +145,7 @@ static inline int write_paced(u32 dev, u32 n)
 extern u8 drv_vol[26];                      /* drive -> vols index + 1 */
 u32 disk_bios(u32 dev);
 struct vol *kfs_vol_as_is(u32 drive);       /* kfs_vol without a look at the medium */
+int file_media(const struct fnode *f);      /* check the disk even without a path lookup */
 int vols_none(u32 dev);                     /* the disk was taken out */
 extern u32 kfs_on;                          /* the kernel serves drives */
 extern u32 cds_lin;                         /* DOS's current directory structures, linear, */

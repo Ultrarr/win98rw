@@ -319,11 +319,22 @@ instruction), microseconds a call:
 | BltFast system to system 8x8 | 35.9 | 31.1 | 36.2 | 29.7 |
 | BltFast keyed system to back 64x64 | 881 | 666 | 1,174 | 921 |
 | BltFast keyed system to back 13x17 | 104 | 98.9 | 115 | 111 |
-| BltFast video to back 64x32 (27 December) | 25.6 | 33.6 | 25.1 | 33.9 |
+| BltFast video to back 64x32 (28 December) | 25.6 | 24.1 | 25.1 | 24.3 |
 | Blt system to back twice the size, screen | 15,239 | 22,741 | 25,085 | 25,108 |
 | Blt system to back 4/3 the size, screen | 10,829 | 30,765 | 10,824 | 61,571 |
 
-There the stretches are the furthest behind, up to 5.7 times at 16 bpp.
+On 28 December 2026, `DDCOST 640x480x8 640x480x16` on QEMU 11.1.93
+(`-cpu 486,tsc=on -m 20 -vga cirrus -icount shift=5,sleep=off`, local 486
+build, CL-GD5446) took 33.8 and 34.1 µs for the 64x32 video copy before
+the change (019d6080). Passing rectangles straight to the chip driver
+and checking the spans once under the GDI lock brought that to 28.3 and
+28.6 µs. Inlining the bounds checks and taking the short `BltFast` path
+gave the figures in the table. With a source colour key the same copy
+went from 35.5 and 35.7 to 25.9 and 26.1 µs. `ACCTEST` checked pixels
+at all four depths and `DXTEST` passed with the chip and with
+`W98RW_DDHAL=0`. The SE columns use the previous recording.
+
+The stretches are the furthest behind, up to 5.7 times at 16 bpp.
 
 What is left was weighed against the call logs above and stays as it is:
 
@@ -365,7 +376,11 @@ such a frame, without the game's own work. Milliseconds a frame, 640x480x8:
 |---|---|---|---|
 | P-MMX, SE's Cirrus driver | 1.71 | 2.16 | 1.69 |
 | P-MMX, our chip driver | | 4.57 | 2.22 |
-| 486 (`shift=5`), our chip driver (SE: its Cirrus driver) | 6.84 | not measured | 8.97 |
+| 486 (`shift=5`), our chip driver (SE: its Cirrus driver) | 6.84 | 8.96 | 6.63 |
+
+The 486 row uses the 28 December synthetic frame before and after the
+video copy change above. At 16 bpp the same test went from 9.02 to
+6.69 ms. The game recordings below are separate.
 
 - SE's driver executes the same number of instructions for the row on both systems. The difference
   was in DDRAW: 685 instructions a copy here, about 470 on SE. `BltFast` between two surfaces of video memory now goes to the driver's Blt without the

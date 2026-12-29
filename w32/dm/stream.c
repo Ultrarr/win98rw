@@ -4,6 +4,23 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "dm.h"
 
+/* A plain IStream may have no loader. Always leave NULL on failure. */
+HRESULT stream_loader(IStream *src, IDirectMusicLoader **out)
+{
+    *out = NULL;
+    if (!src)
+        return DMUS_E_NOT_FOUND;
+    IDirectMusicGetLoader *gl;
+    HRESULT hr = IStream_QueryInterface(src, &IID_IDirectMusicGetLoader, (void **)&gl);
+    if (FAILED(hr))
+        return hr;
+    hr = IDirectMusicGetLoader_GetLoader(gl, out);
+    IDirectMusicGetLoader_Release(gl);
+    if (FAILED(hr))
+        *out = NULL;
+    return *out ? S_OK : FAILED(hr) ? hr : DMUS_E_NOT_FOUND;
+}
+
 struct stream {
     IStream iface;
     IDirectMusicGetLoader gl;

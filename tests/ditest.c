@@ -167,14 +167,11 @@ static void t_enum(void)
     HR(IDirectInput8_EnumDevices(di8, DI8DEVCLASS_POINTER, on_dev8, NULL, 0), DI_OK);
     CHECK(n_kbd == 0 && n_mouse == 1, "DI8 pointers: %d %d", n_kbd, n_mouse);
     HR(IDirectInput_GetDeviceStatus(di, &GUID_SysKeyboard), DI_OK);
-    HR(IDirectInput_GetDeviceStatus(di, &GUID_Joystick), DIERR_DEVICENOTREG);
     note("enumeration: ok");
 }
 
 static void t_keyboard(void)
 {
-    IDirectInputDeviceA *k = NULL;
-    HR(IDirectInput_CreateDevice(di, &GUID_Joystick, &k, NULL), DIERR_DEVICENOTREG);
     HR(IDirectInput_CreateDevice(di, &GUID_SysKeyboard, &kbd, NULL), DI_OK);
     IDirectInputDevice2A *k2 = NULL;
     HR(IDirectInputDevice_QueryInterface(kbd, &IID_IDirectInputDevice2A, (void **)&k2), DI_OK);
@@ -536,6 +533,18 @@ static int joy_reg(const JOYREGHWCONFIG *c)
     return r == 0;
 }
 
+/* A configured joystick can be opened even when it is unplugged. */
+static void joystick_status(MMRESULT pos)
+{
+    IDirectInputDeviceA *j = NULL;
+    HRESULT status = pos == JOYERR_NOERROR ? DI_OK :
+                     pos == JOYERR_UNPLUGGED ? DI_NOTATTACHED : DIERR_DEVICENOTREG;
+    HR(IDirectInput_GetDeviceStatus(di, &GUID_Joystick), status);
+    HR(IDirectInput_CreateDevice(di, &GUID_Joystick, &j, NULL), pos == JOYERR_PARMS ? DIERR_DEVICENOTREG : DI_OK);
+    if (j)
+        IDirectInputDevice_Release(j);
+}
+
 static void t_joystick(void)
 {
     JOYCAPSA jc;
@@ -545,8 +554,11 @@ static void t_joystick(void)
     ji.dwSize = sizeof ji;
     ji.dwFlags = JOY_RETURNALL;
     MMRESULT pos = joyGetPosEx(0, &ji);
-    if (!on_w98rw || pos == JOYERR_NOERROR) {
-        /* Windows 98, or a game port with a stick (86Box, real hardware) */
+    if (on_w98rw)
+        joystick_status(pos);
+    /* The interactive display must also start with a saved joystick
+     * unplugged. Only /T on an empty setup may install a test device. */
+    if (!test_mode || !on_w98rw || pos == JOYERR_NOERROR || pos == JOYERR_UNPLUGGED) {
         note("joystick 1: %u, %d DirectInput joysticks attached", pos, count_joys(di, DIEDFL_ATTACHEDONLY));
         return;
     }
@@ -574,7 +586,9 @@ static void t_joystick(void)
     HR(joyGetDevCapsW(0, &jw, sizeof jw), JOYERR_NOERROR);
     CHECK(jw.wNumAxes == 3 && jw.szPname[0] == '3' && jw.szRegKey[0] == 'm', "caps W");
     CHECK(joyGetDevCapsA(1, &jc, sizeof jc) == JOYERR_PARMS, "joystick 2 (the port's second stick is used)");
-    CHECK(joyGetPosEx(0, &ji) == JOYERR_UNPLUGGED && ji.dwPOV == 0xFFFFFFFF, "configured, not plugged in");
+    pos = joyGetPosEx(0, &ji);
+    CHECK(pos == JOYERR_UNPLUGGED && ji.dwPOV == 0xFFFFFFFF, "configured, not plugged in");
+    joystick_status(pos);
     JOYINFO jo;
     CHECK(joyGetPos(0, &jo) == JOYERR_UNPLUGGED, "joyGetPos unplugged");
     ji.dwSize = 20;
@@ -654,7 +668,7 @@ static void t_joystick(void)
 
     CHECK(joy_reg(NULL), "remove the configuration");
     CHECK(joyGetDevCapsA(0, &jc, sizeof jc) == JOYERR_PARMS, "removed");
-    note("joysticks (no game port): ok");
+    note("joysticks (no device attached): ok");
 }
 
 /* ------------------------------------------------------ interactive */

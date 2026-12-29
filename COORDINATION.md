@@ -185,7 +185,9 @@ Start at H07 in [the desktop plan](docs/plan/shell.md) and
 `apps/dosprmpt/dosprmpt.c`. Record the BIOS, program and video mode.
 Compare INT 10h text, cursor position and mouse input in a window,
 full screen and back. Reduce the first discrepancy to a focused test.
-Keep planar and VESA forced full screen. Preserve the existing command
+Check that protected-mode planar VGA returns to the window with
+Alt+Enter. Keep the [remaining full-screen cases](docs/DOSGFX.md#left)
+separate, including VESA. Preserve the existing command
 echo test and check exit and relaunch. Coordinate DPMI changes before
 editing the shared scheduler.
 

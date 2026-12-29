@@ -112,7 +112,7 @@ static HDC dc_for(struct wnd *w, const RECT *clip, struct rl *in)
     HDC dc = own && own->dc ? own->dc : gdi_screen_dc(w->h);
     if (own) {
         if (!own->dc)                   /* it goes with the window or the class */
-            own->dc = gdi_share(dc);
+            gdi_hold_dc(own->dc = gdi_share(dc), 1);
         own->h = w->h;
     }
     return dc_on(dc, w, client_part(w), clip, in);
@@ -181,6 +181,7 @@ static HDC dc_for_update(struct wnd *w)
             }
     }
     gdi_cursor(mouse_x, mouse_y, 0);
+    gdi_hold_dc(dc, 1);
     return dc;
 }
 
@@ -189,7 +190,7 @@ static void update_dc_done(struct wnd *w, HDC dc)
 {
     struct own_dc *own = w ? own_of(w) : NULL;
     if (!own || own->dc != dc)
-        DeleteDC(dc);
+        gdi_hold_dc(dc, 0);
     else if (own->h == w->h) {
         dc_for(w, NULL, NULL);
         if (own->rgn)
@@ -498,6 +499,7 @@ EXPORT HDC WINAPI GetDCEx(HWND h, HRGN clip, DWORD flags)
     if (clip)
         dc_region(dc, clip, own ? own->outside : (flags & DCX_EXCLUDERGN) != 0);
     gdi_cursor(mouse_x, mouse_y, 0);
+    gdi_hold_dc(dc, 1);
     return dc;
 }
 EXPORT HDC WINAPI GetDC(HWND h) { return GetDCEx(h, NULL, DCX_USESTYLE); }
@@ -513,7 +515,7 @@ EXPORT int WINAPI ReleaseDC(HWND h, HDC dc)
         for (struct cls *c = classes; c; c = c->next)
             if (c->own.dc == dc)
                 return 0;
-    return DeleteDC(dc) && w;
+    return gdi_hold_dc(dc, 0) && w;
 }
 
 /* A child paints before its parent has: the parent, which draws over its

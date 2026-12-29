@@ -6,29 +6,14 @@
  * dinput tests. Our choices are marked.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "dev.h"
+#include "axis.h"
 #include "../../common/vendor/process.h"
 
 /* ======================================================= input arrives */
 
 LONG axis_scale(const struct objstate *a, LONG raw)
 {
-    /* raw 0..65535, centre 32768; dead zone and saturation in 1/10000
-     * of the half range around the centre, then the program's range */
-    LONG c = raw - 32768, m = c < 0 ? -c : c;
-    LONG dz = (LONG)(a->dead * 32768u / 10000u), sat = (LONG)(a->sat * 32768u / 10000u);
-    if (sat <= dz)
-        sat = dz + 1;
-    LONG v;                         /* -32768..32768 after both */
-    if (m <= dz)
-        v = 0;
-    else if (m >= sat)
-        v = 32768;
-    else
-        v = (LONG)((s64)(m - dz) * 32768 / (sat - dz));
-    if (c < 0)
-        v = -v;
-    s64 span = (s64)a->lmax - a->lmin;
-    return a->lmin + (LONG)((span * (v + 32768) + 32768) / 65536);
+    return di_axis((uint16_t)raw, a->lmin, a->lmax, a->dead, a->sat);
 }
 
 /* An object in the program's structure: axes and POVs four bytes, buttons

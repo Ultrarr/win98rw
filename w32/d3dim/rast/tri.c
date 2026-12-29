@@ -207,9 +207,11 @@ static void prepare(struct swctx *c, struct setup *S, const struct rv *v[3], con
         use_fog = 0;                            /* no fog on these vertices */
         S->mask &= ~(1u << AF);
     }
-    /* a colour that is the same everywhere needs no planes */
+    /* a colour that is the same everywhere, or that nobody sees, needs no planes */
     for (int k = AR; k <= AA; k++) {
         float v0 = S->a[0][k];
+        if (c->one_colour)
+            S->a[1][k] = S->a[2][k] = v0;
         if (v0 == S->a[1][k] && v0 == S->a[2][k] && v0 >= 0 && v0 <= 255)
             S->mask &= ~(1u << k);
     }

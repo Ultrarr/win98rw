@@ -50,7 +50,7 @@ Use `make check-NAME` with any of the following names.
 
 | Area | Names | Coverage |
 |---|---|---|
-| System | `kernel`, `registry`, `drivers` | VFlatD, settings, disk cache, USB flush, short writes, WriteFile yields, registry hives, configuration and driver installation |
+| System | `kernel`, `registry`, `drivers`, `setup` | VFlatD, settings, disk cache, USB flush, short writes, WriteFile yields, registry hives, configuration, driver installation, Setup rollback and partition selection |
 | Graphics and media | `gdi32`, `ddraw`, `sound`, `input`, `mpeg` | Banks, pixel loops, chip models, rectangular video heaps, audio mixing, joysticks and decoders |
 | Tools and data | `bench`, `ci`, `settings`, `survey`, `nls`, `link` | Benchmark and VxD logs, CI summaries, [profile selection](#focused-builds-and-tests), [Control Panel options](SETTINGS.md#adding-a-switch), VxD services, code page tables and the [serial link's file transfers](W98LINK.md#tests) |
 
@@ -117,7 +117,7 @@ build. A profile that the build cannot run is left out when another one
 can. Every selected main profile must have its own count in `SUMMARY`, for example
 `486-20m 3/3`. The refusal, USB, FAT, FM and WININIT results are
 separate and do not replace it. `REPEAT` applies to
-the main test disk. Its timeout is 360 seconds per boot.
+the main test disk. The [main runner](../scripts/runs/main.sh) allows 480 seconds per boot.
 
 | Build | Run |
 |---|---|

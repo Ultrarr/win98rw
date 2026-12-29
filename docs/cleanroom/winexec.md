@@ -37,7 +37,8 @@ byte at 36h). Points marked "our choice" are not specified there.
   waits for that program and cannot start another).
 - The file is read where the kernel serves the drive (its FAT volumes, a
   file system driver's drive such as a CD-ROM). On a drive DOS serves
-  (a floppy) the program runs as DOS sees it (our choice).
+  (for example, a [diskette](disk.md#11-diskettes) with `W98RW_FLOPPY=OFF`)
+  the program runs as DOS sees it (our choice).
 
 ## INT 21h AX=4B00h (load and execute)
 

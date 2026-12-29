@@ -6,6 +6,8 @@
  * Specification: docs/cleanroom/setupx.md.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "w16.h"
+#define PUT_PREFIX "SXR"
+#include "../common/putfile.h"
 
 /* return codes (RETERR) */
 #define OK 0
@@ -244,7 +246,7 @@ static int ldd_set(u16 id, const char *path)
     int i = ldd_find(id);
     if (i < 0)
         i = ldd_find(0);
-    if (i < 0 || !path)
+    if (i < 0 || !path || strlen(path) >= sizeof ldd[i].path)
         return ERR_VCP_LDDINVALID;
     ldd[i].id = id;
     strncpy_(ldd[i].path, path, sizeof ldd[i].path);
@@ -332,13 +334,14 @@ static int all_digits(const char *s, u32 n)
     return 1;
 }
 
-static void unquote(char *d, const char *s, u32 cap);
+static int unquote(char *d, const char *s, u32 cap);
 
 /* %name%: the [Strings] entry, else a number: the LDID's path (with no
  * backslash of its own when one follows); %% is a %; anything else stays */
-static void subst(struct inf *in, const char *s, char *d, u32 cap)
+static int subst(struct inf *in, const char *s, char *d, u32 cap)
 {
     u32 o = 0;
+    int fits = 1;
     while (*s && o + 1 < cap) {
         if (*s != '%') {
             d[o++] = *s++;
@@ -364,7 +367,8 @@ static void subst(struct inf *in, const char *s, char *d, u32 cap)
             name[n] = 0;
             struct iline *l = line_of(in, "Strings", name);
             if (l) {
-                unquote(val, l->val, sizeof val);
+                if (!unquote(val, l->val, sizeof val))
+                    fits = 0;
                 rep = val;
             } else if (all_digits(name, n)) {
                 rep = ldd_path((u16)num(name));
@@ -378,18 +382,25 @@ static void subst(struct inf *in, const char *s, char *d, u32 cap)
             }
         }
         if (!rep) {                 /* left as written */
-            for (const char *c = s; c <= e && o + 1 < cap; c++)
+            const char *c = s;
+            for (; c <= e && o + 1 < cap; c++)
                 d[o++] = *c;
-        } else
+            if (c <= e)
+                fits = 0;
+        } else {
             for (; *rep && o + 1 < cap; rep++)
                 d[o++] = *rep;
+            if (*rep)
+                fits = 0;
+        }
         s = e + 1;
     }
     d[o] = 0;
+    return fits && !*s;
 }
 
 /* quotes removed ("" inside quotes is one ") */
-static void unquote(char *d, const char *s, u32 cap)
+static int unquote(char *d, const char *s, u32 cap)
 {
     u32 o = 0;
     int q = 0;
@@ -405,11 +416,13 @@ static void unquote(char *d, const char *s, u32 cap)
         d[o++] = *s;
     }
     d[o] = 0;
+    return !*s || (q && *s == '"' && !s[1]);
 }
 
 /* field i (from 0) of a value: commas outside quotes separate them;
  * unquoted, then substituted (a string's text stays as it is), trimmed;
- * 0 when there is no such field */
+ * 0 when absent, 1 when complete, -1 when truncated. A truncated
+ * field still has text, but must never be used as a file name. */
 static int field(struct inf *in, const char *val, int i, char *out, u32 cap)
 {
     const char *p = val;
@@ -435,12 +448,14 @@ static int field(struct inf *in, const char *val, int i, char *out, u32 cap)
         raw[n++] = *p++;
     }
     raw[n] = 0;
+    int fits = !*p || (*p == ',' && !q);
     unquote(sub, trim(raw), sizeof sub);
-    subst(in, sub, out, cap);
+    if (!subst(in, sub, out, cap))
+        fits = 0;
     char *t = trim(out);
     if (t != out)
         memmove(out, t, strlen(t) + 1);
-    return 1;
+    return fits ? 1 : -1;
 }
 
 static int nfields(const char *val)
@@ -467,10 +482,10 @@ static int nq, vcp_open;
 
 static int is_dir_sep(char c) { return c == '\\' || c == '/'; }
 
-static void join(char *d, u32 cap, const char *dir, const char *name)
+static int join(char *d, u32 cap, const char *dir, const char *name)
 {
     u32 n = strlen(dir);
-    snprintf_(d, cap, n && !is_dir_sep(dir[n - 1]) ? "%s\\%s" : "%s%s", dir, name);
+    return (u32)snprintf_(d, cap, n && !is_dir_sep(dir[n - 1]) ? "%s\\%s" : "%s%s", dir, name) < cap;
 }
 
 /* a file's version (VS_FIXEDFILEINFO), 0 when it has none */
@@ -620,8 +635,48 @@ static int do_copy(const struct qent *q)
     return OK;
 }
 
+/* These queue entries name individual files. The underlying file
+ * operations can silently resolve a mask to the first match. */
+static int has_mask(const char *path)
+{
+    for (; *path; path++)
+        if (*path == '*' || *path == '?')
+            return 1;
+    return 0;
+}
+
+/* RenFiles works within one directory. Keep the destination aside
+ * until both the rename and the volume flush have succeeded. */
+static int do_rename(const struct qent *q)
+{
+    DWORD src = GetFileAttributesA(q->from), dst = GetFileAttributesA(q->to);
+    if (src == INVALID_FILE_ATTRIBUTES || (src & FILE_ATTRIBUTE_DIRECTORY))
+        return ERR_VCP_IOFAIL;
+    if (dst != INVALID_FILE_ATTRIBUTES && (dst & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY)))
+        return ERR_VCP_IOFAIL;
+    if (ieq(q->from, q->to))
+        return OK;
+    struct replaced files = { 0 };
+    char stranded[MAX_PATH];
+    int restored;
+    int ok = put_file(&files, q->from, q->to, 1, stranded);
+    if (ok)
+        ok = settle(&files, NULL, stranded, &restored);
+    if (files.names)
+        HeapFree(GetProcessHeap(), 0, files.names);
+    if (!ok) {
+        if (*stranded)
+            w16_log("SETUPX: original %s left at %s", q->to, stranded);
+        return ERR_VCP_IOFAIL;
+    }
+    trace("SETUPX: renamed %s to %s", q->from, q->to);
+    return OK;
+}
+
 static int do_q(const struct qent *q)
 {
+    if (has_mask(q->from) || has_mask(q->to))
+        return ERR_VCP_IOFAIL;
     switch (q->op) {
     case Q_COPY:
         return do_copy(q);
@@ -632,11 +687,7 @@ static int do_q(const struct qent *q)
         trace("SETUPX: deleted %s%s", q->to, 0);
         return OK;
     case Q_REN:
-        DeleteFileA(q->to);
-        if (!MoveFileA(q->from, q->to))
-            return ERR_VCP_IOFAIL;
-        trace("SETUPX: renamed %s to %s", q->from, q->to);
-        return OK;
+        return do_rename(q);
     }
     return OK;
 }
@@ -663,7 +714,7 @@ static int enqueue(int op, u16 flags, const char *from, const char *to)
 
 /* the destination directory of a file section: [DestinationDirs]
  * section = ldid[, subdirectory], else DefaultDestDir, else LDID_WIN */
-static void dest_dir(struct inf *in, const char *sect, char *out, u32 cap)
+static int dest_dir(struct inf *in, const char *sect, char *out, u32 cap)
 {
     struct iline *l = line_of(in, "DestinationDirs", sect);
     if (!l)
@@ -671,33 +722,36 @@ static void dest_dir(struct inf *in, const char *sect, char *out, u32 cap)
     char f[260], sub[260];
     u16 id = 10;
     sub[0] = 0;
-    if (l && field(in, l->val, 0, f, sizeof f) && *f)
-        id = (u16)num(f);
-    if (l)
-        field(in, l->val, 1, sub, sizeof sub);
+    if (l) {
+        if (field(in, l->val, 0, f, sizeof f) < 0 || field(in, l->val, 1, sub, sizeof sub) < 0)
+            return 0;
+        if (*f)
+            id = (u16)num(f);
+    }
     const char *p = ldd_path(id);
     if (!p) {
         w16_log("SETUPX: LDID %u has no path", id);
         p = ldd_path(10);
     }
     if (*sub)
-        join(out, cap, nz(p), sub);
-    else
-        strncpy_(out, nz(p), cap);
+        return join(out, cap, nz(p), sub);
+    return (u32)snprintf_(out, cap, "%s", nz(p)) < cap;
 }
 
 /* where a source file is: LDID_SRCPATH if the caller set it, else next to
  * the INF; [SourceDisksFiles] may give a subdirectory */
-static void source_of(struct inf *in, const char *name, char *out, u32 cap)
+static int source_of(struct inf *in, const char *name, char *out, u32 cap)
 {
     const char *dir = ldd_find(1) >= 0 ? ldd_path(1) : in->dir;
     struct iline *l = line_of(in, "SourceDisksFiles", name);
     char sub[260], d[260];
-    if (l && field(in, l->val, 1, sub, sizeof sub) && *sub) {
-        join(d, sizeof d, dir, sub);
-        join(out, cap, d, name);
-    } else
-        join(out, cap, dir, name);
+    if (l) {
+        if (field(in, l->val, 1, sub, sizeof sub) < 0)
+            return 0;
+        if (*sub)
+            return join(d, sizeof d, dir, sub) && join(out, cap, d, name);
+    }
+    return join(out, cap, dir, name);
 }
 
 static int copy_section(struct inf *in, const char *sect)
@@ -705,9 +759,9 @@ static int copy_section(struct inf *in, const char *sect)
     char dir[260], dst[260], src[260], from[260], to[260], fl[32];
     int rc = OK;
     if (sect[0] == '@') {
-        dest_dir(in, "DefaultDestDir", dir, sizeof dir);
-        source_of(in, sect + 1, from, sizeof from);
-        join(to, sizeof to, dir, sect + 1);
+        if (!dest_dir(in, "DefaultDestDir", dir, sizeof dir) ||
+            !source_of(in, sect + 1, from, sizeof from) || !join(to, sizeof to, dir, sect + 1))
+            return ERR_VCP_IOFAIL;
         return enqueue(Q_COPY, 0, from, to);
     }
     struct isect *s = section(in, sect);
@@ -715,21 +769,23 @@ static int copy_section(struct inf *in, const char *sect)
         w16_log("SETUPX: CopyFiles section [%s] not found", sect);
         return OK;
     }
-    dest_dir(in, sect, dir, sizeof dir);
+    if (!dest_dir(in, sect, dir, sizeof dir))
+        return ERR_VCP_IOFAIL;
     EACH_LINE(in, s, l) {
         if (l->key) {               /* "dst = src" is not an INF copy line */
-            snprintf_(dst, sizeof dst, "%s", l->key);
-            field(in, l->val, 0, src, sizeof src);
+            if (strlen(l->key) >= sizeof dst || field(in, l->val, 0, src, sizeof src) < 0)
+                return ERR_VCP_IOFAIL;
+            strncpy_(dst, l->key, sizeof dst);
             fl[0] = 0;
         } else {
-            field(in, l->val, 0, dst, sizeof dst);
-            field(in, l->val, 1, src, sizeof src);
+            if (field(in, l->val, 0, dst, sizeof dst) < 0 || field(in, l->val, 1, src, sizeof src) < 0)
+                return ERR_VCP_IOFAIL;
             field(in, l->val, 3, fl, sizeof fl);
         }
         if (!*dst)
             continue;
-        source_of(in, *src ? src : dst, from, sizeof from);
-        join(to, sizeof to, dir, dst);
+        if (!source_of(in, *src ? src : dst, from, sizeof from) || !join(to, sizeof to, dir, dst))
+            return ERR_VCP_IOFAIL;
         int r = enqueue(Q_COPY, (u16)num(fl), from, to);
         if (r && !rc)
             rc = r;
@@ -743,13 +799,16 @@ static int del_section(struct inf *in, const char *sect)
     struct isect *s = section(in, sect);
     if (!s)
         return OK;
-    dest_dir(in, sect, dir, sizeof dir);
+    if (!dest_dir(in, sect, dir, sizeof dir))
+        return ERR_VCP_IOFAIL;
     EACH_LINE(in, s, l) {
-        field(in, l->val, 0, name, sizeof name);
+        if (field(in, l->val, 0, name, sizeof name) < 0 || !join(to, sizeof to, dir, name))
+            return ERR_VCP_IOFAIL;
         if (!*name)
             continue;
-        join(to, sizeof to, dir, name);
-        enqueue(Q_DEL, 0, 0, to);
+        int r = enqueue(Q_DEL, 0, 0, to);
+        if (r)
+            return r;
     }
     return OK;
 }
@@ -761,15 +820,18 @@ static int ren_section(struct inf *in, const char *sect)
     struct isect *s = section(in, sect);
     if (!s)
         return OK;
-    dest_dir(in, sect, dir, sizeof dir);
+    if (!dest_dir(in, sect, dir, sizeof dir))
+        return ERR_VCP_IOFAIL;
     EACH_LINE(in, s, l) {
-        field(in, l->val, 0, nw, sizeof nw);
-        field(in, l->val, 1, old, sizeof old);
+        if (field(in, l->val, 0, nw, sizeof nw) < 0 || field(in, l->val, 1, old, sizeof old) < 0)
+            return ERR_VCP_IOFAIL;
         if (!*nw || !*old)
             continue;
-        join(a, sizeof a, dir, old);
-        join(b, sizeof b, dir, nw);
-        enqueue(Q_REN, 0, a, b);
+        if (!join(a, sizeof a, dir, old) || !join(b, sizeof b, dir, nw))
+            return ERR_VCP_IOFAIL;
+        int r = enqueue(Q_REN, 0, a, b);
+        if (r)
+            return r;
     }
     return OK;
 }
@@ -911,7 +973,8 @@ static int inis_section(struct inf *in, const char *sect)
     struct isect *s = section(in, sect);
     char file[260], path[260], sec[260], old[260], nw[260], cur[260];
     EACH_LINE(in, s, l) {
-        field(in, l->val, 0, file, sizeof file);
+        if (field(in, l->val, 0, file, sizeof file) < 0)
+            return ERR_VCP_IOFAIL;
         field(in, l->val, 1, sec, sizeof sec);
         field(in, l->val, 2, old, sizeof old);
         field(in, l->val, 3, nw, sizeof nw);
@@ -919,8 +982,8 @@ static int inis_section(struct inf *in, const char *sect)
             continue;
         if (path_base(file) != file)
             strncpy_(path, file, sizeof path);
-        else
-            join(path, sizeof path, ldd_path(10) ? ldd_path(10) : "C:\\WINDOWS", file);
+        else if (!join(path, sizeof path, ldd_path(10) ? ldd_path(10) : "C:\\WINDOWS", file))
+            return ERR_VCP_IOFAIL;
         char *val = key_value(old);
         if (val) {
             GetPrivateProfileStringA(sec, old, "", cur, sizeof cur, path);
@@ -946,12 +1009,15 @@ static int each(struct inf *in, struct isect *is, const char *dir, int (*fn)(str
         if (!l->key || !ieq(l->key, dir))
             continue;
         int nf = nfields(l->val);
-        for (int k = 0; k < nf; k++)
-            if (field(in, l->val, k, name, sizeof name) && *name) {
+        for (int k = 0; k < nf; k++) {
+            if (field(in, l->val, k, name, sizeof name) < 0)
+                return ERR_VCP_IOFAIL;
+            if (*name) {
                 int r = fn(in, name);
                 if (r && !rc)
                     rc = r;
             }
+        }
     }
     return rc;
 }
@@ -972,11 +1038,18 @@ static int gen_install(struct inf *in, const char *sect, u16 flags)
     int rc = OK;
     if (flags & GI_FILES) {
         rc = each(in, is, "CopyFiles", copy_section);
-        each(in, is, "RenFiles", ren_section);
-        each(in, is, "DelFiles", del_section);
+        int rr = each(in, is, "RenFiles", ren_section);
+        if (!rc)
+            rc = rr;
+        rr = each(in, is, "DelFiles", del_section);
+        if (!rc)
+            rc = rr;
     }
-    if (flags & GI_INI)
-        each(in, is, "UpdateInis", inis_section);
+    if (flags & GI_INI) {
+        int rr = each(in, is, "UpdateInis", inis_section);
+        if (!rc)
+            rc = rr;
+    }
     if (flags & GI_REG) {
         each(in, is, "DelReg", delreg_section);
         each(in, is, "AddReg", addreg_section);
@@ -1002,9 +1075,11 @@ static int inf_open(const char *name, struct inf **out)
         in++;
     if (in == infs + MAXINF)
         return ERR_IP_OUT_OF_HANDLES;
+    if (strlen(name) >= sizeof path)
+        return ERR_IP_INVALID_FILENAME;
     strncpy_(path, name, sizeof path);
-    if (!w16_exists(path) && path_base(name) == name && ldd_path(17))
-        join(path, sizeof path, ldd_path(17), name);
+    if (!w16_exists(path) && path_base(name) == name && ldd_path(17) && !join(path, sizeof path, ldd_path(17), name))
+        return ERR_IP_INVALID_FILENAME;
     int rc = inf_load(in, path);
     in->used = !rc;
     *out = in;

@@ -1145,8 +1145,9 @@ static int copy_sel(struct wnd *w)                      /* the number of charact
     GlobalUnlock(g);
     if (OpenClipboard(w->h)) {
         EmptyClipboard();
-        SetClipboardData(CF_TEXT, g);
+        SetClipboardData(CF_TEXT, g);       /* which copies it */
         CloseClipboard();
+        GlobalFree(g);
         return hi - lo;
     }
     GlobalFree(g);

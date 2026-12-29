@@ -229,6 +229,12 @@ program in a DOS window nothing is allocated.
   a Sound Blaster lost the keyboard after a few shots. A client that keeps
   interrupts off for 250 ms in protected mode by another way has them
   turned back on (logged).
+- In VM 1 a 32-bit DOS client can install a timer handler in a 16-bit
+  code segment. The interrupt frame is still 32-bit. DOS/4GW uses
+  `IRETD` there. The six-byte Win16 driver frame is for the Windows
+  client (identified by KERNEL32's registered exception dispatcher).
+  DPMITEST check 9 chains a USE16 handler to the host, and DIOCTEST
+  checks the Win16 return on a virtual IRQ.
 - Interrupts: an IRQ while the client runs goes to its protected-mode
   handler (or reflects to real mode); one that comes while it is in real
   mode (a DOS call, a 0300h call) and is hooked in protected mode goes up
@@ -396,9 +402,12 @@ driver still mixes from the old address (DPMITEST check 19). The system
 client (Win32) keeps next fit.
 
 There is no VCPI in a DOS window, as in Windows 98; only a program that
-has the machine gets it ([VCPI.md](VCPI.md)). Not there yet:
-planar 16-colour graphics
-drawn from protected mode in a window (mode 13h and text work, the other
-VGA modes need full screen); a DJGPP program in the tests (no DJGPP
-binary in the build's downloads yet; DJGPP's calls are the same 0.9 ones
-DPMITEST makes).
+has the machine gets it ([VCPI.md](VCPI.md)).
+
+A DPMI program drawing in planar VGA memory first goes to full screen.
+Alt+Enter brings it back into the window, where the virtual VGA emulates
+the protected-mode accesses. [VESA modes and a few instructions](DOSGFX.md#left)
+still require full screen.
+
+The tests still lack a DJGPP program. There is no DJGPP binary in the
+build's downloads yet. DPMITEST makes the same DPMI 0.9 calls.

@@ -19,6 +19,7 @@
 #define _ADVAPI32_
 #include <windows.h>
 #include "../lib/vendor.h"
+#include "writer.h"
 #include "../../common/vendor/registry.h"
 
 #define EXPORT __declspec(dllexport)
@@ -45,16 +46,26 @@ static LONG kcall(u32 fn, u32 a0, u32 a1, u32 a2, u32 a3, u32 a4, u32 a5, u32 a6
 
 /* ------------------------------------------------------ saving hives */
 
-static BOOL write_file(const char *path, const void *buf, DWORD n)
+/* Only a full disk can justify making space by removing a backup. */
+static DWORD write_file(const char *path, const void *buf, DWORD n)
 {
     HANDLE h = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (h == INVALID_HANDLE_VALUE)
-        return FALSE;
+    if (h == INVALID_HANDLE_VALUE) {
+        DWORD err = GetLastError();
+        return err ? err : ERROR_WRITE_FAULT;
+    }
     DWORD put = 0;
-    BOOL ok = WriteFile(h, buf, n, &put, NULL) && put == n;
-    if (!CloseHandle(h))
-        ok = FALSE;
-    return ok;
+    BOOL ok = WriteFile(h, buf, n, &put, NULL);
+    DWORD err = ok ? ERROR_SUCCESS : GetLastError();
+    if (!ok && !err)
+        err = ERROR_WRITE_FAULT;
+    if (ok && put != n)
+        err = ERROR_DISK_FULL;
+    if (!CloseHandle(h) && !err)
+        err = ERROR_WRITE_FAULT;
+    if (err)
+        DeleteFileA(path);
+    return err;
 }
 
 static void plain(const char *path)  /* Windows 98 marks its hives read-only */
@@ -82,30 +93,61 @@ static LONG save_hive(const char *dir, u32 hive)
     void *buf = HeapAlloc(GetProcessHeap(), 0, len);
     if (!buf)
         return ERROR_OUTOFMEMORY;
-    r = K(W98RW_REG_HIVE_IMAGE, hive, buf, &len);
-    if (!r && !write_file(tmp, buf, len)) {
-        /* the disk may be too full for the new copy beside the backup:
-           the backup (.DA0) goes first, then once more */
-        DeleteFileA(tmp);
-        plain(old);
-        DeleteFileA(old);
-        if (!write_file(tmp, buf, len))
-            r = ERROR_REGISTRY_IO_FAILED;
-    }
-    HeapFree(GetProcessHeap(), 0, buf);
+    DWORD version = 0;
+    r = K(W98RW_REG_HIVE_SNAPSHOT, hive, buf, &len, &version);
     if (r) {
-        DeleteFileA(tmp);
+        HeapFree(GetProcessHeap(), 0, buf);
         return r;
     }
-    plain(old);
-    DeleteFileA(old);
-    plain(dat);
-    if (!MoveFileA(dat, old))
-        DeleteFileA(dat);
-    if (!MoveFileA(tmp, dat))
+    DWORD attr = GetFileAttributesA(dat);
+    int have = attr != INVALID_FILE_ATTRIBUTES;
+    if ((!have && GetLastError() != ERROR_FILE_NOT_FOUND) || (have && (attr & FILE_ATTRIBUTE_DIRECTORY))) {
+        HeapFree(GetProcessHeap(), 0, buf);
         return ERROR_REGISTRY_IO_FAILED;
-    K(W98RW_REG_HIVE_SAVED, hive);
-    return ERROR_SUCCESS;
+    }
+    DWORD err = write_file(tmp, buf, len);
+    if (have && (err == ERROR_DISK_FULL || err == ERROR_HANDLE_DISK_FULL)) {
+        if (!(GetFileAttributesA(old) & FILE_ATTRIBUTE_DIRECTORY)) {
+            plain(old);
+            if (DeleteFileA(old))
+                err = write_file(tmp, buf, len);
+        }
+    }
+    HeapFree(GetProcessHeap(), 0, buf);
+    if (err)
+        return ERROR_REGISTRY_IO_FAILED;
+    /* Leave the previous backup available for rollback until both
+     * renames have succeeded. Never unlink the current hive. */
+    char spare[MAX_PATH];
+    int aside = 0;
+    if (have) {
+        DWORD backup = GetFileAttributesA(old);
+        if (backup != INVALID_FILE_ATTRIBUTES) {
+            if ((backup & FILE_ATTRIBUTE_DIRECTORY) || !GetTempFileNameA(dir, "REG", 0, spare) || !DeleteFileA(spare))
+                goto failed;
+            plain(old);
+            if (!MoveFileA(old, spare))
+                goto failed;
+            aside = 1;
+        }
+        plain(dat);
+        if (!MoveFileA(dat, old))
+            goto failed;
+    }
+    if (!MoveFileA(tmp, dat)) {
+        if (have)
+            MoveFileA(old, dat);
+        goto failed;
+    }
+    if (aside)
+        DeleteFileA(spare);
+    return K(W98RW_REG_HIVE_COMMIT, hive, version);
+
+failed:
+    if (aside)
+        MoveFileA(spare, old);
+    DeleteFileA(tmp);
+    return ERROR_REGISTRY_IO_FAILED;
 }
 
 static LONG save_changed(void)
@@ -134,12 +176,17 @@ static LONG save_changed(void)
 #define SAVE_DELAY 2000u            /* ms of quiet before the hives are written */
 #define SAVE_LATEST 10000u          /* or since the first change, when a program keeps writing */
 #define SAVE_RETRY 30000u           /* after a write that failed (a full or read-only disk) */
-static int changed, saving, failed;
+static int changed, failed;
+static CRITICAL_SECTION writer;
+static DWORD changes;
 static DWORD changed_at, first_at, failed_at;   /* the last change, the first one not written */
 
 static LONG save(void)
 {
-    changed = 0;
+    if (!take_writer(&writer))
+        return ERROR_BUSY;
+    /* Keep the idle retry pending if this thread exits during I/O. */
+    DWORD before = changes;
     LONG r = save_changed();
     failed = r != ERROR_SUCCESS;
     if (failed) {
@@ -147,17 +194,10 @@ static LONG save(void)
         if (!changed)
             first_at = changed_at = failed_at;
         changed = 1;
-    }
+    } else if (changes == before)
+        changed = 0;
+    LeaveCriticalSection(&writer);
     return r;
-}
-
-static void save_now(void)
-{
-    if (saving)
-        return;
-    saving = 1;
-    save();
-    saving = 0;
 }
 
 static int hooked;                  /* KERNEL32 calls idle_save */
@@ -187,14 +227,14 @@ static void WINAPI idle_save(void)
     DWORD now = GetTickCount();
     if ((now - changed_at >= SAVE_DELAY || now - first_at >= SAVE_LATEST) &&
         (!failed || now - failed_at >= SAVE_RETRY))
-        save_now();
+        save();
 }
 
 /* KERNEL32 calls this in every shared DLL when a process ends */
 EXPORT void WINAPI W98RW_ProcessEnd(DWORD pid)
 {
     if (changed)
-        save_now();
+        save();
 }
 
 /* r: the result of a call that changes the registry */
@@ -202,6 +242,7 @@ static LONG wrote(LONG r)
 {
     if (r != ERROR_SUCCESS)
         return r;
+    changes++;
     changed_at = GetTickCount();
     if (!changed)
         first_at = changed_at;
@@ -510,8 +551,10 @@ EXPORT BOOL WINAPI ReportEventA(HANDLE h, WORD type, WORD cat, DWORD id, PSID si
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID res)
 {
+    if (why == DLL_PROCESS_ATTACH)
+        InitializeCriticalSection(&writer);
     if (why == DLL_PROCESS_DETACH && vendor_have()) {
-        save_changed();
+        save();
         K(W98RW_REG_CLOSE_ALL, 0);
     }
     return TRUE;

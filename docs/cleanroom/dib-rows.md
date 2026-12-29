@@ -53,11 +53,13 @@ all H rows from the pointer on can be read, also when it needs only some of
 them. We ask only for those that are drawn: a bottom-up band at the end of
 its memory is drawn.
 
-**Metafiles.** An enhanced metafile records a `StretchDIBits` of a DIB that
-has only the part; so do we, of the rows that are drawn, in both kinds of
-metafile. SE's `CreateMetaFile` records the call with the lines given, and
-playing back some lines of a top-down DIB draws other rows than the call
-itself. That is not copied.
+**Metafiles.** An enhanced metafile records a `StretchDIBits` of a DIB
+with only the part drawn. A WMF records `META_SETDIBTODEV`. On SE that
+record contains just the lines given. For a short band of a top-down DIB
+the call can draw rows beyond those lines, so playback on SE can differ
+from the original drawing. In that case win98rw stores the drawn rows
+in a smaller DIB and adjusts the destination. GUITEST 297 compares all
+18 cases with direct drawing, including bands starting inside the DIB.
 
 ## SetDIBits
 

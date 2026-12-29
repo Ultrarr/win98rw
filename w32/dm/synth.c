@@ -33,7 +33,6 @@ struct synth {
     struct ev *events, *spare;
     LONGLONG next;                      /* the next sample to render */
     LONG volume;                        /* 1/100 dB, GUID_DMUS_PROP_Volume */
-    DWORD effects;
     /* statistics */
     u64 cpu_ticks, audio_frames;
     u32 peak;
@@ -138,6 +137,8 @@ static HRESULT WINAPI s_open(IDirectMusicSynth8 *t, LPDMUS_PORTPARAMS p)
     }
     EnterCriticalSection(&s->cs);
     int ok = syn_init(&s->eng, q.dwSampleRate, q.dwAudioChannels, q.dwChannelGroups, q.dwVoices);
+    if (ok)
+        ok = syn_reverb(&s->eng, q.dwEffectFlags & DMUS_EFFECT_REVERB);
     if (ok) {
         s->params = q;
         s->open = 1;
@@ -312,7 +313,7 @@ static HRESULT WINAPI s_caps(IDirectMusicSynth8 *t, LPDMUS_PORTCAPS c)
     c->dwMaxChannelGroups = SYN_MAX_GROUPS;
     c->dwMaxVoices = SYN_MAX_VOICES;
     c->dwMaxAudioChannels = 2;
-    c->dwEffectFlags = 0;
+    c->dwEffectFlags = DMUS_EFFECT_REVERB;
     wcopy(c->wszDescription, synth_name, DMUS_MAX_DESCRIPTION);
     return S_OK;
 }
@@ -523,11 +524,15 @@ static HRESULT WINAPI ks_prop(IKsControl *t, PKSPROPERTY p, ULONG plen, LPVOID d
     if (same_guid(g, &GUID_DMUS_PROP_SamplePlaybackRate))
         return get ? put_dword(data, n, ret, s->params.dwSampleRate) : DMUS_E_SET_UNSUPPORTED;
     if (same_guid(g, &GUID_DMUS_PROP_Effects)) {
-        if (!set)
-            return put_dword(data, n, ret, s->effects);
-        if (n < sizeof(DWORD))
+        if (!data || n < sizeof(DWORD))
             return E_INVALIDARG;
-        s->effects = *(DWORD *)data & DMUS_EFFECT_REVERB;
+        HOLD(&s->cs);
+        if (!set)
+            return put_dword(data, n, ret, s->params.dwEffectFlags);
+        DWORD fx = *(DWORD *)data & DMUS_EFFECT_REVERB;
+        if (s->open && !syn_reverb(&s->eng, fx))
+            return E_OUTOFMEMORY;
+        s->params.dwEffectFlags = fx;
         return S_OK;
     }
     if (same_guid(g, &GUID_DMUS_PROP_Volume)) {
@@ -560,7 +565,7 @@ static HRESULT synth_create(REFIID r, void **o)
     s->iface.lpVtbl = (IDirectMusicSynth8Vtbl *)&synth_vt;
     s->ks.lpVtbl = (IKsControlVtbl *)&synth_ks_vt;
     s->ref = 1;
-    s->effects = DMUS_EFFECT_REVERB;
+    s->params.dwEffectFlags = DMUS_EFFECT_REVERB;
     InitializeCriticalSection(&s->cs);
     com_add();
     HRESULT hr = s_qi(&s->iface, r, o);

@@ -13,8 +13,108 @@
 #include <string.h>
 #define TEST "REGTEST"
 #include "lib/crt.h"
+#include "lib/vendor.h"
+#include "../common/vendor/registry.h"
+#include "../w32/advapi32/writer.h"
 
 static char sbuf[256];
+
+/* Exercise the same guard without depending on when the disk yields. */
+static CRITICAL_SECTION writer;
+static HANDLE ready, finish;
+static DWORD WINAPI abandon_writer(void *arg)
+{
+    if (!take_writer(&writer))
+        return 1;
+    SetEvent(ready);
+    WaitForSingleObject(finish, 10000);
+    return 0;                           /* exit in the middle of a save */
+}
+
+static void check_writer(void)
+{
+    InitializeCriticalSection(&writer);
+    ready = CreateEventA(NULL, TRUE, FALSE, NULL);
+    finish = CreateEventA(NULL, TRUE, FALSE, NULL);
+    HANDLE h = CreateThread(NULL, 0, abandon_writer, NULL, 0, NULL);
+    CHECK(66, ready && finish && h && !WaitForSingleObject(ready, 5000), "writer started", 0);
+    CHECK(67, !take_writer(&writer), "live writer stays exclusive", 0);
+    SetEvent(finish);
+    CHECK(68, !WaitForSingleObject(h, 5000) && take_writer(&writer), "take over from dead writer", 0);
+    CHECK(69, !take_writer(&writer) && writer.RecursionCount == 1, "recursive save refused", 0);
+    LeaveCriticalSection(&writer);
+    DeleteCriticalSection(&writer);
+    CloseHandle(h);
+    CloseHandle(ready);
+    CloseHandle(finish);
+}
+
+static unsigned hive_call(unsigned fn, unsigned *args)
+{
+    unsigned b = (unsigned)args;
+    return vendor(fn, &b, NULL, NULL, 0);
+}
+
+static int saved(const char *text)
+{
+    FILE *f = fopen("SYSTEM.DAT", "rb");
+    if (!f)
+        return 0;
+    static char img[0x40000];
+    size_t n = fread(img, 1, sizeof img, f), len = strlen(text);
+    fclose(f);
+    for (size_t i = 0; i + len <= n; i++)
+        if (img[i] == *text && !memcmp(img + i, text, len))
+            return 1;
+    return 0;
+}
+
+/* An inaccessible staging file is not a full disk. A locked backup
+ * must not cause the writer to delete the current hive either. */
+static void check_backup(HKEY key)
+{
+    static const BYTE next[] = "regtest-backup-retry";
+    const char *paths[] = { "SYSTEM.$$$", "SYSTEM.DA0", "SYSTEM.DAT" };
+    for (int i = 0; i < 3; i++) {
+        HANDLE h = CreateFileA(paths[i], GENERIC_READ | GENERIC_WRITE, 0, NULL,
+                               i ? OPEN_EXISTING : CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        CHECK(70, h != INVALID_HANDLE_VALUE, "lock hive staging, backup or current file", i);
+        LONG r = RegSetValueExA(key, "Timing", 0, REG_SZ, next, sizeof next);
+        CHECK(71, !r, "set pending hive value", r);
+        r = RegFlushKey(key);
+        CloseHandle(h);
+        CHECK(72, r == ERROR_REGISTRY_IO_FAILED, "locked hive file blocks replacement", r);
+        CHECK(73, GetFileAttributesA("SYSTEM.DA0") != INVALID_FILE_ATTRIBUTES &&
+              saved("regtest-after-snapshot") && !saved((const char *)next), "previous hive and backup kept", i);
+    }
+    LONG r = RegFlushKey(key);
+    CHECK(74, !r && saved((const char *)next), "successful retry after unlocking", r);
+}
+
+/* Pause a save between taking the image and acknowledging it. The
+ * second write must still reach the disk on the next explicit flush. */
+static void check_snapshot(HKEY key)
+{
+    static const BYTE late[] = "regtest-after-snapshot";
+    DWORD n = 0, version = 0, dirty = 0;
+    char dir[128];
+    unsigned a[12] = { 0, 0, (unsigned)&n, (unsigned)&version };
+    LONG r = RegSetValueExA(key, "Timing", 0, REG_SZ, (const BYTE *)"first", 6);
+    CHECK(60, !r && vendor_have() && !hive_call(W98RW_REG_HIVE_IMAGE, a) && n, "image size", r);
+    void *image = malloc(n);
+    a[1] = (unsigned)image;
+    CHECK(61, image && !hive_call(W98RW_REG_HIVE_SNAPSHOT, a), "take a snapshot", n);
+    free(image);
+    r = RegSetValueExA(key, "Timing", 0, REG_SZ, late, sizeof late);
+    a[1] = version;
+    CHECK(62, !r && !hive_call(W98RW_REG_HIVE_COMMIT, a), "acknowledge the old snapshot", r);
+    a[0] = (unsigned)dir;
+    a[1] = (unsigned)&dirty;
+    CHECK(63, !hive_call(W98RW_REG_HIVE_INFO, a) && (dirty & 1), "new write still pending", dirty);
+    r = RegFlushKey(key);
+    CHECK(64, !r && !hive_call(W98RW_REG_HIVE_INFO, a) && !(dirty & 1), "flush new image", r);
+    CHECK(65, saved("regtest-after-snapshot"), "late value in SYSTEM.DAT", 0);
+}
 
 static LONG qstr(HKEY root, const char *key, const char *name)
 {
@@ -228,6 +328,10 @@ int main(int argc, char **argv)
     r = RegDeleteValueA(k, "Big");
     CHECK(58, !r, "delete the large value", r);
 
+    check_snapshot(k);
+    check_backup(k);
+    check_writer();
+
     /* 59: a change reaches the disk by itself, a few seconds later */
     r = RegSetValueExA(k, "Lazy", 0, REG_SZ, (const BYTE *)"written-without-a-flush", 24);
     CHECK(59, !r, "set a value", r);
@@ -235,14 +339,7 @@ int main(int argc, char **argv)
     int found = 0;
     for (int tries = 0; tries < 80 && !found; tries++) {
         Sleep(100);
-        f = fopen("SYSTEM.DAT", "rb");
-        if (!f)
-            continue;
-        static char img[0x40000];
-        n = (DWORD)fread(img, 1, sizeof img, f);
-        fclose(f);
-        for (v = 0; v + 23 <= n && !found; v++)
-            found = img[v] == 'w' && !memcmp(img + v, "written-without-a-flush", 23);
+        found = saved("written-without-a-flush");
     }
     CHECK(59, found, "a changed value written to SYSTEM.DAT without RegFlushKey", 0);
 
