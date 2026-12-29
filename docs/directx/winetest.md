@@ -279,7 +279,7 @@ The failures of `device` by line (Wine 11.0), most of them in Direct3D 8's:
 
 | Lines of d3d8 `device.c` | Failures | What |
 |---|---|---|
-| 6563 | 322 | image surfaces and scratch textures in DXT, YUY2 and UYVY: refused |
+| 6563 | 322 | image surfaces and scratch textures in DXT, YUY2 and UYVY were refused. [Storage and lock checks](d3d8.md#dxt-and-packed-yuv-storage) now pass on the SE reference device and win98rw. This count predates that change. |
 | 9091, 9130 | 183 | the levels of a texture do not follow each other in memory |
 | 2785 to 2824, 3131 to 4785 | 95 | window messages, styles and focus around a full-screen device, a device window that is not the focus window |
 | 10039, 10042 | 62 | textures of the default pool can be locked, Windows refuses |

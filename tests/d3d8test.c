@@ -375,6 +375,90 @@ static void t_light(void)
     HR(IDirect3DDevice8_SetRenderState(dev, D3DRS_LIGHTING, FALSE), D3D_OK);
 }
 
+/* Windows 98 SE, DX8.1, REF: these CPU-only resources are independent
+ * of the formats advertised for rendering. */
+static void t_storage(void)
+{
+    static const struct {
+        D3DFORMAT fmt;
+        UINT block, pitch[4], size[4];
+    } cases[] = {
+        { D3DFMT_DXT1, 8, { 24, 16, 8, 8 }, { 48, 16, 8, 8 } },
+        { D3DFMT_DXT2, 16, { 48, 32, 16, 16 }, { 96, 32, 16, 16 } },
+        { D3DFMT_DXT3, 16, { 48, 32, 16, 16 }, { 96, 32, 16, 16 } },
+        { D3DFMT_DXT4, 16, { 48, 32, 16, 16 }, { 96, 32, 16, 16 } },
+        { D3DFMT_DXT5, 16, { 48, 32, 16, 16 }, { 96, 32, 16, 16 } },
+        { D3DFMT_YUY2, 0, { 24, 12, 8, 4 }, { 192, 48, 16, 4 } },
+        { D3DFMT_UYVY, 0, { 24, 12, 8, 4 }, { 192, 48, 16, 4 } },
+    };
+    RECT aligned = { 4, 4, 8, 8 }, part = { 1, 1, 3, 3 };
+    for (UINT i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        D3DFORMAT f = cases[i].fmt;
+        UINT block = cases[i].block, pitch = cases[i].pitch[0];
+        UINT offset = block ? pitch + block : 4 * pitch + 8;
+        IDirect3DSurface8 *s;
+        IDirect3DTexture8 *t;
+        D3DSURFACE_DESC sd;
+        D3DLOCKED_RECT lr;
+        HR(IDirect3DDevice8_CreateImageSurface(dev, 12, 8, f, &s), D3D_OK);
+        HR(IDirect3DSurface8_GetDesc(s, &sd), D3D_OK);
+        CHECK(sd.Pool == D3DPOOL_SYSTEMMEM && sd.Format == f && sd.Size == cases[i].size[0],
+              "image %x size %u", f, sd.Size);
+        HR(IDirect3DSurface8_LockRect(s, &lr, NULL, 0), D3D_OK);
+        CHECK(lr.pBits && (UINT)lr.Pitch == pitch, "image %x pitch %d", f, lr.Pitch);
+        BYTE *base = lr.pBits;
+        base[offset] = 0x5a;
+        HR(IDirect3DSurface8_UnlockRect(s), D3D_OK);
+        HR(IDirect3DSurface8_LockRect(s, &lr, &aligned, D3DLOCK_READONLY), D3D_OK);
+        CHECK(lr.pBits == base + offset && *(BYTE *)lr.pBits == 0x5a, "image %x block", f);
+        HR(IDirect3DSurface8_UnlockRect(s), D3D_OK);
+        HR(IDirect3DSurface8_LockRect(s, &lr, &part, 0), block ? D3DERR_INVALIDCALL : D3D_OK);
+        if (!block) {
+            CHECK(lr.pBits == base + pitch + 2, "YUV %x offset", f);
+            HR(IDirect3DSurface8_UnlockRect(s), D3D_OK);
+        }
+        IDirect3DSurface8_Release(s);
+
+        HR(IDirect3DDevice8_CreateTexture(dev, 12, 8, 0, 0, f, D3DPOOL_SCRATCH, &t), D3D_OK);
+        CHECK(IDirect3DTexture8_GetLevelCount(t) == 4, "scratch %x levels", f);
+        for (UINT j = 0; j < 4; j++) {
+            HR(IDirect3DTexture8_GetLevelDesc(t, j, &sd), D3D_OK);
+            CHECK(sd.Pool == D3DPOOL_SCRATCH && sd.Format == f && sd.Size == cases[i].size[j] &&
+                  sd.Width == (12u >> j) && sd.Height == (8u >> j), "scratch %x level %u size %u", f, j, sd.Size);
+            HR(IDirect3DTexture8_LockRect(t, j, &lr, NULL, 0), D3D_OK);
+            CHECK(lr.pBits && (UINT)lr.Pitch == cases[i].pitch[j], "scratch %x level %u pitch %d", f, j, lr.Pitch);
+            ((BYTE *)lr.pBits)[sd.Size - 1] = (BYTE)(j + 1);
+            if (!j) {
+                base = lr.pBits;
+                base[offset] = 0x6b;
+            }
+            HR(IDirect3DTexture8_LockRect(t, j, &lr, NULL, 0), D3DERR_INVALIDCALL);
+            HR(IDirect3DTexture8_UnlockRect(t, j), D3D_OK);
+            HR(IDirect3DTexture8_UnlockRect(t, j), D3D_OK);
+        }
+        HR(IDirect3DTexture8_GetSurfaceLevel(t, 0, &s), D3D_OK);
+        IDirect3DTexture8_Release(t);
+        HR(IDirect3DSurface8_LockRect(s, &lr, &aligned, 0), D3D_OK);
+        CHECK(lr.pBits == base + offset && *(BYTE *)lr.pBits == 0x6b, "scratch %x block", f);
+        HR(IDirect3DSurface8_UnlockRect(s), D3D_OK);
+        HR(IDirect3DSurface8_LockRect(s, &lr, &part, 0), D3D_OK);
+        CHECK(lr.pBits == base + (block ? 0 : pitch + 2), "scratch %x partial block", f);
+        HR(IDirect3DSurface8_UnlockRect(s), D3D_OK);
+        IDirect3DSurface8_Release(s);
+        if (block) {
+            HR(IDirect3DDevice8_CreateImageSurface(dev, 9, 8, f, &s), D3DERR_INVALIDCALL);
+            HR(IDirect3DDevice8_CreateTexture(dev, 8, 6, 1, 0, f, D3DPOOL_SCRATCH, &t), D3DERR_INVALIDCALL);
+        } else {
+            HR(IDirect3DDevice8_CreateImageSurface(dev, 9, 8, f, &s), D3D_OK);
+            HR(IDirect3DSurface8_LockRect(s, &lr, NULL, 0), D3D_OK);
+            CHECK(lr.Pitch == 20, "YUV %x odd pitch %d", f, lr.Pitch);
+            HR(IDirect3DSurface8_UnlockRect(s), D3D_OK);
+            IDirect3DSurface8_Release(s);
+        }
+    }
+    note("DXT and packed YUV image surfaces and scratch textures: PASS");
+}
+
 static void t_texture(void)
 {
     set_camera();
@@ -846,6 +930,7 @@ void __stdcall start(void)
     t_clear_tl();
     t_buffers();
     t_light();
+    t_storage();
     t_texture();
     t_shaders();
     t_cube();

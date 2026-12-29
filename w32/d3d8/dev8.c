@@ -112,7 +112,7 @@ static HRESULT WINAPI CopyRects(IDirect3DDevice8 *This, IDirect3DSurface8 *src, 
     if (!src || !dst || src == dst)
         return D3DERR_INVALIDCALL;
     struct surf *s = surf_from(src), *t = surf_from(dst);
-    if (s->o.r.fmt != t->o.r.fmt || (fmt_find(s->o.r.fmt)->flags & FI_DEPTH))
+    if (!s->o.r.surf || !t->o.r.surf || s->o.r.fmt != t->o.r.fmt || (fmt_find(s->o.r.fmt)->flags & FI_DEPTH))
         return D3DERR_INVALIDCALL;
     if (!rects || !n) {
         RECT r = { 0, 0, (LONG)s->o.r.w, (LONG)s->o.r.h };
