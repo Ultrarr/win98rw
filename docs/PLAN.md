@@ -76,7 +76,7 @@ done
 
 | ID | When | Run and evidence |
 |---|---|---|
-| 20 | 2 January 2027 | Rehearse a fresh [system disk](testing/boot.md) on the [86Box profiles](../86box/README.md#how-a-profile-differs-from-the-laptop) for the Libretto 20CT, 70CT and VAIO C1X. Record the commit, CPU substitutions, desktop boot, W98BENCH, sound, shutdown and `W98RW.LOG`. Run [PCMCIA](testing/pccard.md#on-86box) separately on a build with a CL-PD6722 or VG-469 and a disposable card image. |
+| 20 | Rehearsed 29 December 2026 | [Fresh CI disks on 86Box](testing/boot.md#laptop-profiles-on-29-december-2026) reached the desktop on the 20CT, 70CT and C1X stand-ins. W98BENCH and return to DOS passed with acceleration disabled on the 70CT. Retest the default C&T path, the 20CT mouse on build 9001 and ES1869 sound with its PnP ROM. [CL-PD6722](testing/pccard.md#cold-boot-on-29-december-2026) passed the separate cold boot, write and host readback. |
 | 21 | If the queue finishes before 3 January 2027 | Repeat [games already working](GAMES.md) on their recorded profiles. Start with the second launch of Diablo and a race and exit in Colin McRae Rally. Compare picture, sound and speed with SE. Keep new games out of this run. |
 
 #### Deferred
@@ -87,7 +87,7 @@ done
 
 #### Emulator and host checks after SysPager
 
-Run 25, 23 and 24 before the scheduled disk and game checks.
+The checks below preceded the disk and game runs on 29 December.
 
 | ID | Where | First test and decision |
 |---|---|---|

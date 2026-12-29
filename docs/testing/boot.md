@@ -152,6 +152,61 @@ are never published ([THIRD_PARTY.md](../../THIRD_PARTY.md)).
 Old `build-*` pre-releases can be deleted on the Releases page when no
 longer needed.
 
+## Laptop profiles on 29 December 2026
+
+For [plan item 20](../PLAN.md#scheduled-runs), use a fresh copy of
+`system.img` from `c106fd35e924ce4c47853b71a908620ff5206223` for each
+boot. SHA-256 before adding the test launcher:
+
+| CI run | CPU | SHA-256 of the uncompressed disk |
+|---|---|---|
+| [Full](https://github.com/Ultrarr/win98rw/actions/runs/52450847722) | 486 | `cba5f92989a150f2b58b89cfb9bd316d6c2abdbcb90ec45f5f1caaad17c63168` |
+| [CI](https://github.com/Ultrarr/win98rw/actions/runs/52450841139) | PMMX | `ae557adff2a9b47b25312531b7d464e7a71f63d6544e3b7cd577e56f65c674df` |
+
+Use the [86Box profiles](../../86box/README.md) with saved BIOS settings,
+a 1.44 MB floppy drive and clock synchronisation disabled. Attach the disk
+as IDE primary master (243 cylinders, 16 heads and 63 sectors per track).
+Keep the system binaries from CI. The local Startup program checked for
+`Progman` and `Shell_TrayWnd`, played one second of 11025 Hz unsigned
+8-bit mono PCM via the wave mapper and waited for `WHDR_DONE`. Run
+`C:\TESTS\W98BENCH.EXE /a` from its directory. Close the taskbar and
+confirm Shut Down. Verify that a command after the desktop loop in
+`AUTOEXEC.BAT` runs. Calling `ExitWindowsEx` from a separate launcher
+did not close the shell in the first C1X trial.
+
+All rows below reached the 640×480×8 desktop. For completed runs the
+benchmark returned 0, `C:\TESTS\WIN98RW.TXT` ended with `done` and
+DOS wrote the marker. The clock column gives QPC and tick count against CMOS, with
+one value when both readings agree. The times are guest readings. Audio completion says nothing
+about speaker quality. The machines stand in for laptops.
+
+| Profile and 86Box build | Wave device and completion | W98BENCH elapsed, clock | DOS |
+|---|---|---|---|
+| 20CT, 486SP3C, AMD DX4-75, 20 MiB, GD5428 VLB, 9001 | PC Speaker, 1025 ms | 107.29 s, 99.72% | yes |
+| 70CT, TX97, Tillamook 166, 32 MiB, C&T 69000, 9001 | Yamaha OPL3-SA3, 1025 ms | stopped waiting at the first GDI section twice | untested |
+| Same 70CT with `W98RW_ACCEL=0` | Yamaha OPL3-SA3, 1025 ms | 83.40 s, 100.02% / 100.03% | yes |
+| C1X, SL-56A5, Tillamook 266, 64 MiB, GD5446 PCI, 11669 | PC Speaker, 1039 ms | 94.08 s, 99.98% | yes |
+| Same C1X with `ess_es1688` | ESS AudioDrive ES1688, 1029 ms | 94.08 s, 99.98% | yes |
+
+Read back `C:\W98RW.LOG` after shutdown.
+
+- On the 20CT the log recorded PC speaker output and a PS/2 mouse that
+  did not answer. On the [separate CompactFlash boot](pccard.md#cold-boot-on-29-december-2026)
+  with build 11669 the mouse initialised. No physical input was tested.
+- On the 70CT the log identified PCI 102C:00C0 and reserved sound ports
+  530h–537h. With the default display driver both reports reached
+  `win.list` and the GDI heading. Neither had a `gdi.fill` result after
+  625 and 650 seconds of host time respectively. Setting `W98RW_ACCEL=0`
+  before W32RUN on the same profile gave a 1679.56 µs fill and the
+  report completed. Keep the default accelerated timing open. The
+  timeouts do not establish a guest hang.
+- On the C1X build 9001 saved the TX97 at 233 MHz (3.5×) and dropped
+  the sound card. Build 11669 retained the ES1869 on the SL-56A5 at
+  266 MHz. The local ROM set lacked `ESS1869.BIN`. Both runs logged
+  PC speaker playback. For the separate ES1688 control the log
+  showed reservations at 220h–22Fh and 330h–331h. ES1869 output remains
+  unverified.
+
 ## The kernel log
 
 The kernel writes `C:\W98RW.LOG` only when C: is a writable FAT volume
