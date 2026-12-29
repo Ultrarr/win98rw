@@ -83,6 +83,8 @@ static void check_12h(int code)
     gfx_check(12, 200, 0, code);
     gfx_check(100, 305, 4, code);       /* write mode 1 copy */
     gfx_check(100, 150, 0, code);
+    for (int i = 0; i < 16; i++)        /* 81h, 20h on each of the four planes */
+        gfx_check(i, 120, i == 0 || i == 7 || i == 10 ? 0x3F : 0, code);
     gfx_check(639, 479, 0x3F, code);    /* BIOS pixel */
     int yellow = 0;
     for (int y = 0; y < 16; y++)
@@ -97,6 +99,12 @@ static void right_click(void)
 {
     SendMessageA(main_wnd, WM_RBUTTONDOWN, MK_RBUTTON, MAKELPARAM(1, 1));
     SendMessageA(main_wnd, WM_RBUTTONUP, 0, MAKELPARAM(1, 1));
+}
+
+static void check_rotates(int code)
+{
+    for (int i = 0; i < 8; i++)
+        gfx_check(i, 120, i < 4 ? 0x81 : 0x20, code);
 }
 
 /* the graphics part of the self-test (GFXTEST.COM): 1 when a step is done */
@@ -197,6 +205,7 @@ static int gfx_step(int *step)
             test_fail(50, "mode X is not unchained");
         gfx_check(5, 3, 0x2C, 50);
         gfx_check(6, 3, 0x2D, 50);
+        check_rotates(50);
         gfx_check(4, 3, 0, 50);
         debug_out("DOSPRMPT: mode X in the window\r\n");
         type_text(" ");
@@ -238,6 +247,7 @@ static int gfx_step(int *step)
         if ((scr[3] & 2) || !gfx_is(0x13, 320, 200) || gfx_px(0, 199) != 0xA1 || GetForegroundWindow() != main_wnd)
             return 0;
         gfx_check(319, 9, 0x41, 73);
+        check_rotates(73);
         type_text(" ");
         *step = 74;
         return 1;
@@ -245,6 +255,7 @@ static int gfx_step(int *step)
         if (!gfx_is(0x13, 320, 200) || gfx_px(0, 199) != 0xA2)
             return 0;
         gfx_check(0, 9, 0x41, 74);
+        check_rotates(74);
         gfx_check(3, 20, 0x45, 74);
         gfx_check(4, 20, 0x42, 74);
         gfx_check(319, 29, 0x42, 74);
