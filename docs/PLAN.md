@@ -76,7 +76,7 @@ done
 
 | ID | When | Run and evidence |
 |---|---|---|
-| 20 | Rehearsed 29 December 2026 | [Fresh CI disks on 86Box](testing/boot.md#laptop-profiles-on-29-december-2026) reached the desktop on the 20CT, 70CT and C1X stand-ins. W98BENCH and return to DOS passed with acceleration disabled on the 70CT. The accelerated 70CT reached `gdi.arial` within 922 host seconds. Allow longer for `gdi.scroll` and the rest. Retest the 20CT mouse on build 9001 and ES1869 sound with its PnP ROM. [CL-PD6722](testing/pccard.md#cold-boot-on-29-december-2026) passed the separate cold boot, write and host readback. |
+| 20 | Rehearsed 29 December 2026 | [Fresh CI disks on 86Box](testing/boot.md#laptop-profiles-on-29-december-2026) reached the desktop on the 20CT, 70CT and C1X stand-ins. The 70CT completed W98BENCH and returned to DOS with acceleration both on and off. Allow at least 75 minutes on a similar host for the accelerated run. Retest the 20CT mouse on build 9001 and ES1869 sound with its PnP ROM. [CL-PD6722](testing/pccard.md#cold-boot-on-29-december-2026) passed the separate cold boot, write and host readback. |
 | 21 | Repeated 29 December 2026 | [Diablo](GAMES.md#game-regressions-on-29-december-2026) saved, loaded and restarted. Compared the same Warrior on win98rw and SE. Dungeon Keeper and both NFS controls passed. Worms stayed in the menu after Escape on both systems. Quit returned 1215 on each. The new recording played to completion on win98rw. [Colin McRae Rally](GAMES.md#rally-on-the-29-december-build) drove and quit through both menus with status 13. SE requested the original disc. Keep the stage comparison open until a suitable disc is available. |
 
 #### Deferred
