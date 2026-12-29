@@ -29,6 +29,12 @@ sound cards. Device names were checked against the 86Box sources (master,
 - **C1VP, C1MW, Flybook:** Crusoe is not emulated; these are tested on
   real hardware only.
 
+See the [fresh disk checks](../docs/testing/boot.md#laptop-profiles-on-29-december-2026)
+for the effective CPU and sound settings. Check the configuration saved
+by the emulator. On build 9001 the TX97 limits the C1X to 233 MHz.
+For 266 MHz use the SL-56A5 with a 4× multiplier. On build 11669 check
+for the ES1869 PnP ROM and verify the selected wave device in the guest.
+
 ## ATI display profiles
 
 The general Z505LE profile requires `mach64_ragepro`. The 6.0 build

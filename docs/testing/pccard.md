@@ -53,3 +53,30 @@ Results of 26 December 2026 (486DX4-75, 64 MiB cards, FAT16):
 On the desktop (CL-PD6722) FM shows the drive a moment after the card
 goes in. When it is pulled out the letter goes away and a panel that
 showed the card goes to `C:\`.
+
+### Cold boot on 29 December 2026
+
+For [check 20](../PLAN.md#scheduled-runs) start a clean copy of the
+[486 disk](https://github.com/Ultrarr/win98rw/actions/runs/52450847722)
+at `c106fd35` on 86Box 7.0 build 11669. Use the [20CT
+profile](../../86box/libretto-20ct.cfg) and CL-PD6722 with CompactFlash
+in socket A from power-on. Attach a disposable 131040-sector image
+with a FAT16 partition at sector 63. Use 2048-byte clusters. Put
+1 MiB in `SEED.BIN` before boot.
+
+The log reported two sockets, controller 83h, a SunDisk SDP in socket 0
+(function 4), configuration 1, port 180h and IRQ 11. The kernel mounted
+`ata1` as D: with 32672 clusters. The 486 build of the guest check read
+the seed, wrote and flushed 4 MiB in 4390 ms, then read and compared it
+in 5315 ms. It wrote a second 1 MiB file, exited with 0 and the shell
+returned to DOS. The host then opened the image read-only and checked
+all three files against independently generated SHA-256 digests. For
+byte offset `i` the pattern is the low byte of
+`7*i + 13*(i >> 9) + k`, with `k` equal to 1, 2 and 3 for `SEED.BIN`,
+`NEW.BIN` and `OLD.BIN` respectively.
+
+Build the helper and its startup code for 486. A first probe linked
+with the local MinGW runtime stopped with C000001Dh before reporting
+results. The repeat used a freestanding entry point and Win32 file
+I/O for logging. This run covers a card present at boot. The hot-swap
+checks above are from 26 December.
