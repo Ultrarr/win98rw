@@ -648,6 +648,7 @@ static void check_3d_levels(void)
     ds = was;
     OK(103, IDirectSoundBuffer_Play(a, 0, 0, DSBPLAY_LOOPING), "Play");
     ring_sides(103, &left, &flat);
+    CHECK(103, flat > 0, "plain buffer level for 3D comparison");
     IDirectSoundBuffer_Stop(a);
     OK(103, IDirectSoundBuffer_QueryInterface(b, &IID_IDirectSound3DBuffer, (void **)&b3), "IDirectSound3DBuffer");
     OK(103, IDirectSoundBuffer_Play(b, 0, 0, DSBPLAY_LOOPING), "Play");
@@ -656,10 +657,17 @@ static void check_3d_levels(void)
     CHECK(103, left == right && right * 100 > flat * 54 && right * 100 < flat * 60, "3D level where the listener is");
     OK(103, IDirectSound3DBuffer_SetPosition(b3, 1.41421f, 0.0f, 1.41421f, DS3D_IMMEDIATE), "ahead on the right");
     ring_sides(103, &left, &right);
-    num("3D level at 2 m, 45 degrees: right, of 100", 100 * right / flat);
-    num("  left", 100 * left / flat);
-    CHECK(103, right * 100 > flat * 26 && right * 100 < flat * 31, "3D level at 2 m");
-    CHECK(103, spk || (left * 100 > flat * 3 && left * 100 < flat * 6), "3D level of the far side");
+    if (spk) {
+        /* The mono ring contains (L + R) / 2. Both channels carry
+         * the same tone, so average the stereo bounds below. */
+        num("3D level at 2 m, 45 degrees: mono, of 100", 100 * right / flat);
+        CHECK(103, right * 200 > flat * (26 + 3) && right * 200 < flat * (31 + 6), "mono 3D level at 2 m");
+    } else {
+        num("3D level at 2 m, 45 degrees: right, of 100", 100 * right / flat);
+        num("  left", 100 * left / flat);
+        CHECK(103, right * 100 > flat * 26 && right * 100 < flat * 31, "3D level at 2 m");
+        CHECK(103, left * 100 > flat * 3 && left * 100 < flat * 6, "3D level of the far side");
+    }
     IDirectSound3DBuffer_Release(b3);
     IDirectSoundBuffer_Release(b);
     IDirectSoundBuffer_Release(a);
