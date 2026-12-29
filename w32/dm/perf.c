@@ -908,6 +908,10 @@ const struct com_class com_classes[] = {
     COM_CLASS(&CLSID_DirectMusicMuteTrack, mutetrack_create),
     COM_CLASS(&CLSID_DirectMusicMotifTrack, motiftrack_create),
     COM_CLASS(&CLSID_DirectMusicPatternTrack, patterntrack_create),
+    COM_CLASS(&CLSID_DirectMusicSignPostTrack, signposttrack_create),
+    COM_CLASS(&CLSID_DirectMusicChordMapTrack, chordmaptrack_create),
+    COM_CLASS(&CLSID_DirectMusicChordMap, chordmap_create),
+    COM_CLASS(&CLSID_DirectMusicComposer, composer_create),
 };
 const unsigned com_nclasses = sizeof com_classes / sizeof com_classes[0];
 

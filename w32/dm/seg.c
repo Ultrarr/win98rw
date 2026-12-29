@@ -426,14 +426,18 @@ static HRESULT load_dmsg(struct seg *s, const struct chunk *form, IStream *src)
                 return E_OUTOFMEMORY;
             }
     }
-    /* band tracks come first, as in SE */
+    seg_bands_first(s);
+    return S_OK;
+}
+
+void seg_bands_first(struct seg *s)
+{
     for (u32 k = 0, bands = 0; k < s->ntr; k++)
         if (same_guid(&s->tr[k].clsid, &CLSID_DirectMusicBandTrack)) {
             struct segtrack band = s->tr[k];
             memmove(&s->tr[bands + 1], &s->tr[bands], (k - bands) * sizeof band);
             s->tr[bands++] = band;
         }
-    return S_OK;
 }
 
 static int is_midi(const u8 *mem, u32 size) { return size >= 14 && !memcmp(mem, "MThd", 4); }

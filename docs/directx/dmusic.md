@@ -8,7 +8,7 @@ in each process:
 |---|---|---|---|
 | `DMUSIC.DLL` | 71000000h | `IDirectMusic8`, ports, music buffers, the master clock, DLS collections and their instruments | `dmusic.c`, `port.c`, `dls.c` |
 | `DMSYNTH.DLL` | 71200000h | the software synthesizer (`IDirectMusicSynth8`) and its sink into DirectSound (`IDirectMusicSynthSink`) | `synth.c`, `syneng.c`, `syndl.c`, `syngm.c`, `syntab.c` |
-| `DMIME.DLL` | 71400000h | the performance, audiopaths, segments and segment states, tool graphs, the sequence, tempo, time signature, system exclusive, band, chord, command, style, pattern, motif, mute and wave tracks, styles, bands, waves, standard MIDI files | `perf.c`, `perfif.c`, `apath.c`, `seg.c`, `track.c`, `trackld.c`, `style.c`, `pattern.c`, `player.c`, `pitch.c`, `band.c`, `wave.c`, `smf.c`, `graph.c` |
+| `DMIME.DLL` | 71400000h | the performance, audiopaths, segments and segment states, tool graphs, the sequence, tempo, time signature, system exclusive, band, chord, command, style, pattern, motif, mute, wave, sign post and chord map tracks, styles, bands, waves, chord maps, the composer, standard MIDI files | `perf.c`, `perfif.c`, `apath.c`, `seg.c`, `track.c`, `trackld.c`, `style.c`, `pattern.c`, `player.c`, `pitch.c`, `band.c`, `wave.c`, `chordmap.c`, `compose.c`, `harmony.c`, `smf.c`, `graph.c` |
 | `DMLOADER.DLL` | 71600000h | the loader with its file and memory streams | `loader.c`, `stream.c` |
 
 Every DLL links `w32/lib/com.c` (class factory, `DllGetClassObject`) and
@@ -43,8 +43,8 @@ COM: `DIRECTX.INF` registers the classes we have. One DLL of ours creates
 another's objects through `dm_create`: first `CoCreateInstance`, then,
 without the registry entries, the DLL that serves the class (`LoadLibrary`
 + `DllGetClassObject`), found in a table in `dmcom.c`. Not there yet:
-chord maps, the composer, the sign post and chord map tracks, scripts,
-containers, and the lyrics, marker, parameter and segment trigger tracks.
+scripts, containers, and the lyrics, marker, parameter and segment trigger
+tracks.
 
 ## Ports
 
@@ -271,9 +271,9 @@ resolves `DMRF` references through its stream's loader. The track
 returns the active style or its time signature. A chord track also
 answers `GUID_RhythmParam`: the beats of a measure on which chords start.
 A command track (`cmnd`) answers `GUID_CommandParam`, `CommandParam2` and
-`CommandParamNext`. A command that is not a groove keeps the level of the
-groove before it, and before the first command there is a groove of level
-62. `CommandParamNext` gives the next command, as the documentation says.
+`CommandParamNext`. Every command has a level of its own. One of level 0,
+a groove too, keeps the last level before it that is not 0, and before
+the first command there is a groove of level 62. `CommandParamNext` gives the next command, as the documentation says.
 SE returned `DMUS_E_NOT_FOUND` for it in every case we tried. A mute track
 (`mute`) silences performance channels or sends their notes to others.
 `SetParam` adds chords, commands, mutes and bands to a track.
@@ -331,8 +331,88 @@ them as messages). On SE an inversion ID is shared by all the parts that
 play at once, so parts that use the same ID can move each other's notes;
 we keep each part on its own. With several styles in one track SE sends
 the first time signature at the time of the last style, we at the start of
-each. `GUID_Variations` of a pattern track is not supported. Chord maps are
-not read.
+each. `GUID_Variations` of a pattern track is not supported.
+Chord choices in the format before DirectMusic (without
+`DMUS_VARIATIONF_DMUS_MODE`) are not interpreted: a variation that has them
+is taken only when all of its 16 bits are set.
+
+### Chord maps
+
+A chord map (`chordmap.c`) is loaded from a file (`DMPR`) or through the
+references of a style (`prrf`), a chord map track (`pftr`) or the loader.
+It holds a scale, a palette of 24 chords (one for each root of two
+octaves), a graph of chords and signposts. Each chord of the graph lists
+the chords that can follow it, with a weight and how many beats may pass
+before them. In a graph's `cheh`, bit 1 (2) marks the chords a phrase can
+start with and bit 2 (4) those it can end with. The documentation does not
+give these values; they come from the SDK's files. A signpost has the
+letters it stands for, a chord and up to two cadence chords.
+
+A style's `GetChordMap`, `EnumChordMap` and `GetDefaultChordMap` give the
+maps of its file. A chord map track answers `GUID_IDirectMusicChordMap`.
+A sign post track (`sgnp`) only holds its marks for the composer.
+
+The chord maps of the first DirectMusic, such as the DirectX 8 SDK's
+`DIANOBLE.CDM`, have another format that is not described anywhere. It
+starts with `REPs` in place of `RIFF`. SE loads them, so we do as well. What
+the fields mean was found by comparing the SDK's files with what SE
+composes from them; `chordmap.c` lists the ones we use.
+
+### The composer
+
+`IDirectMusicComposer` (`compose.c`) makes segments. What it decides about
+chords and shapes is in `harmony.c`, without COM. The rules come from the
+documentation and from about 200 compositions, templates and transitions
+on SE:
+
+- **Signposts.** Each mark of the template takes a signpost of the chord
+  map with one of its letters. Marks with the same letters take the same
+  signpost. Marks with none, or with letters the map does not have, are
+  skipped. The first chord holds from time 0, wherever its mark is.
+- **Between signposts** the composer walks the graph from the chord of one
+  to the chord of the other. Chords are the same when the first subchords
+  have the same pattern and the same root in any octave. Heavier links
+  are taken more often. When there is no way, the first signpost's
+  chord holds until the next.
+- **Activity** says how long the chords last, within the limits of each
+  link: about half a measure (0), up to a measure (1), one or two measures
+  (2), two or more (3).
+- **Cadences** are used when both the mark (`DMUS_SIGNPOSTF_CADENCE`) and
+  the signpost have them. The graph then leads to the first cadence chord.
+  One chord takes the last measure before the mark, two take the last one
+  or two measures. When the marks are a measure apart or less, it is half
+  of the gap.
+- **`ComposeSegmentFromTemplate`** keeps the tracks of the template, but
+  for the chords, and the style and chord map given to it. It adds the
+  tempo and the default band of the style when the template has none.
+  Without a usable signpost the segment has no chords and the result is
+  `S_FALSE`. Without a style or a chord map, given or in the template, it
+  is `E_INVALIDARG`.
+- **`ComposeTemplateFromShape`** uses the levels 12, 37, 62 and 87. Up to
+  four measures have one level, up to eight two, up to 24 three. A fill
+  or a break may stand in the last measure before the level changes. A
+  loopable shape ends with its first signpost. The measures are 4/4. An
+  ending of length 0, or longer than the room left, is `E_INVALIDARG`.
+- **`ComposeTransition`** gives one measure with the command, at the level
+  and with the chord the first segment has at that time. An end is as long
+  as the style's ending, `ENDANDINTRO` adds a measure of the intro.
+  The intro has the style, tempo and first chord of the second segment.
+  `DMUS_COMPOSEF_LONG` puts a measure of groove in front. When no segment
+  has a style there is nothing to play it with: the result is `S_OK` and
+  no segment.
+- **`AutoTransition`** plays the transition at the boundary the flags name
+  (a measure by default) and the second segment right after it.
+- **`ChangeChordMap`** replaces each chord by the chord of the new palette on
+  the same root. With `fTrackScale` the root first moves by the difference
+  between the roots of the two scales. A segment without a chord
+  map, chord or style track gives `DMUS_E_NOT_FOUND`.
+
+Known differences: the random choices are of the same kind but not the
+same ones. With `DMUS_COMPOSEF_ALIGN` SE adds a marker track to a
+transition, which we do not have. SE adds a chord map track even without a
+chord map. SE returns `E_POINTER` for a style without a band. We compose
+without one. SE tries every way through a graph and did not come back
+from a small one with a loop. Our search gives up after 20,000 steps.
 
 ### Waves
 
@@ -484,6 +564,13 @@ probe and the files are in the helpers' `templates/qemu/dmstyle`.
 | Groove levels, commands, orders, rhythms, variations, chords, markers, mutes, motifs, bands | about 2100 | the same, but for time signatures with several styles |
 | Inversions | 422 | 410 the same, the rest from the ID shared between parts |
 
+A second probe called the composer with four chord maps, 16 templates,
+all the shapes, commands and flags, and ran `ChangeChordMap` and
+`AutoTransition`. The segments had the same tracks, lengths, commands,
+signposts, cadences and results as on SE, but for the known differences
+above. The chords between signposts differ as they do between two compositions on
+SE. The same probe read the command levels.
+
 Random times and velocities agree while the `Play` windows do: SE and
 win98rw drew the same numbers for the first 2200 ticks of BOIDS. Later
 they differ within the same ranges.
@@ -501,7 +588,10 @@ alternated between 80 and 90, with duration 384 ticks. A fixed value
 of 69 and a chord-relative 65 over root 4 both gave MIDI 69. DMTEST
 checks those fields across split Play intervals and plays two measures.
 It then plays a fill that a command asks for, enumerates and plays a motif
-and sets a command.
+and sets a command. With a chord map and a template made in memory it
+checks the chords and the cadence the composer writes, a transition,
+`ChangeChordMap` and a shape. `tests/host/harmonytest.c` checks every
+shape up to 64 measures and the ways through a graph (`make check-sound`).
 
 On 29 December 2026, QEMU with Pentium MMX, Cirrus, 32 MiB and SB16
 recorded the two 3090 Hz test pulses on the same DLS instrument.

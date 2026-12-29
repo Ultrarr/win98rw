@@ -1,7 +1,8 @@
 /* DMIME.DLL inside: the performance (perf.c), tool graphs (graph.c),
  * segments and segment states (seg.c), standard MIDI files (smf.c) and
  * the tracks (track.c, trackld.c), styles (style.c, pattern.c, player.c),
- * music values (pitch.c), bands (band.c), PCM wave playback (wave.c). See docs/directx/dmusic.md.
+ * music values (pitch.c), chord maps (chordmap.c) and the composer
+ * (compose.c, harmony.c), bands (band.c), PCM wave playback (wave.c). See docs/directx/dmusic.md.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #ifndef DMIME_INT_H
 #define DMIME_INT_H
@@ -57,6 +58,11 @@ HRESULT commandtrack_create(REFIID r, void **out);
 HRESULT mutetrack_create(REFIID r, void **out);
 HRESULT motiftrack_create(REFIID r, void **out);
 HRESULT patterntrack_create(REFIID r, void **out);
+HRESULT signposttrack_create(REFIID r, void **out);
+HRESULT chordmaptrack_create(REFIID r, void **out);
+HRESULT chordmap_create(REFIID r, void **out);
+const WCHAR *chordmap_name(IDirectMusicChordMap *m);
+HRESULT composer_create(REFIID r, void **out);
 /* a band track with one band, sent at mt; NULL: no memory */
 IDirectMusicTrack *band_track(IDirectMusicBand *b, MUSIC_TIME mt, MUSIC_TIME logical);
 
@@ -112,6 +118,7 @@ struct seg {
 };
 struct seg *seg_from(IDirectMusicSegment *s);           /* NULL: not one of ours */
 HRESULT seg_create(REFIID r, void **out);
+void seg_bands_first(struct seg *s);                    /* band tracks come first, as in SE */
 
 struct apath;
 struct segstate {

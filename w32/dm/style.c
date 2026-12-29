@@ -1,5 +1,5 @@
 /* DMIME.DLL: style objects (CLSID_DirectMusicStyle): patterns (pattern.c,
- * played by player.c), motifs as segments, bands.
+ * played by player.c), motifs as segments, bands, chord maps.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "pattern.h"
 
@@ -10,6 +10,8 @@ struct style {
     struct score *score;                /* NULL: nothing loaded yet */
     IDirectMusicBand **bands;           /* in the order of the file */
     u32 nbands;
+    IDirectMusicChordMap **maps;        /* in the order of the file */
+    u32 nmaps;
 };
 static struct style *st(IDirectMusicStyle8 *t) { return (struct style *)t; }
 
@@ -23,8 +25,15 @@ static void drop_bands(IDirectMusicBand **bands, u32 n)
         com_drop(bands[n]);
     mem_free(bands);
 }
+static void drop_maps(IDirectMusicChordMap **maps, u32 n)
+{
+    while (n--)
+        com_drop(maps[n]);
+    mem_free(maps);
+}
 static void st_end(struct style *s)
 {
+    drop_maps(s->maps, s->nmaps);
     score_drop(s->score);
     drop_bands(s->bands, s->nbands);
 }
@@ -145,13 +154,37 @@ static HRESULT WINAPI st_default(IDirectMusicStyle8 *t, IDirectMusicBand **b)
     return S_OK;
 }
 
-/* chord maps are not read yet: the style has none */
-static HRESULT WINAPI st_enummap(IDirectMusicStyle8 *t, DWORD i, WCHAR *name) { return name ? S_FALSE : E_POINTER; }
+static HRESULT WINAPI st_enummap(IDirectMusicStyle8 *t, DWORD i, WCHAR *name)
+{
+    struct style *s = st(t);
+    if (!name)
+        return E_POINTER;
+    if (i >= s->nmaps)
+        return S_FALSE;
+    wcopy(name, chordmap_name(s->maps[i]), DMUS_MAX_NAME);
+    return S_OK;
+}
 static HRESULT WINAPI st_map(IDirectMusicStyle8 *t, WCHAR *name, IDirectMusicChordMap **m)
 {
-    return name && m ? S_FALSE : E_POINTER;
+    struct style *s = st(t);
+    if (!name || !m)
+        return E_POINTER;
+    for (u32 i = 0; i < s->nmaps; i++)
+        if (wieq(chordmap_name(s->maps[i]), name)) {
+            *m = com_ref(s->maps[i]);
+            return S_OK;
+        }
+    return S_FALSE;
 }
-static HRESULT WINAPI st_default_map(IDirectMusicStyle8 *t, IDirectMusicChordMap **m) { return m ? S_FALSE : E_POINTER; }
+static HRESULT WINAPI st_default_map(IDirectMusicStyle8 *t, IDirectMusicChordMap **m)
+{
+    if (!m)
+        return E_POINTER;
+    if (!st(t)->nmaps)
+        return S_FALSE;
+    *m = com_ref(st(t)->maps[0]);
+    return S_OK;
+}
 
 /* the shortest and longest pattern a command could play; only grooves
  * have a level */
@@ -213,6 +246,35 @@ static HRESULT read_bands(const struct chunk *form, IStream *src, IDirectMusicBa
     return S_OK;
 }
 
+/* The chord maps a style names. One whose file is missing is left out:
+ * the style plays without it. */
+static HRESULT read_maps(const struct chunk *form, IStream *src, IDirectMusicChordMap ***out, u32 *n)
+{
+    struct chunk list, c;
+    u32 pos = 0;
+    *n = 0;
+    *out = NULL;
+    if (!riff_find(form, ID_LIST, DMUS_FOURCC_STYLE_PERS_REF_LIST, &list))
+        return S_OK;
+    while (riff_next(&list, &pos, &c)) {
+        IDirectMusicChordMap *m = NULL;
+        if (c.id != ID_LIST || c.type != DMUS_FOURCC_REF_LIST)
+            continue;
+        /* load_reference looks for the list inside an item */
+        struct chunk item = { ID_LIST, 0, c.size + 12, c.data - 12 };
+        if (FAILED(load_reference(src, &item, &CLSID_DirectMusicChordMap, &IID_IDirectMusicChordMap, (void **)&m)))
+            continue;
+        IDirectMusicChordMap **more = mem_grow(*out, (*n + 1) * sizeof *more);
+        if (!more) {
+            com_drop(m);
+            return E_OUTOFMEMORY;
+        }
+        *out = more;
+        more[(*n)++] = m;
+    }
+    return S_OK;
+}
+
 /* A style that fails to load stays what it was; what plays from the old
  * one keeps it. */
 static HRESULT load(void *of, u8 **mem, u32 size, IStream *src)
@@ -221,22 +283,28 @@ static HRESULT load(void *of, u8 **mem, u32 size, IStream *src)
     struct chunk c;
     struct score *score;
     IDirectMusicBand **bands;
-    u32 n;
+    IDirectMusicChordMap **maps = NULL;
+    u32 n, nmaps = 0;
     if (!riff_open(*mem, size, &c) || c.id != ID_RIFF || c.type != DMUS_FOURCC_STYLE_FORM)
         return DMUS_E_INVALIDFILE;
     HRESULT hr = score_load(&c, src, &score);
     if (FAILED(hr))
         return hr;
     hr = read_bands(&c, src, &bands, &n);
+    if (SUCCEEDED(hr))
+        hr = read_maps(&c, src, &maps, &nmaps);
     if (FAILED(hr)) {
         score_drop(score);
         drop_bands(bands, bands ? n : 0);
+        drop_maps(maps, nmaps);
         return hr;
     }
     st_end(s);
     s->score = score;
     s->bands = bands;
     s->nbands = n;
+    s->maps = maps;
+    s->nmaps = nmaps;
     desc_from_riff(&c, &s->o.desc);
     return S_OK;
 }

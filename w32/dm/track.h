@@ -30,6 +30,10 @@ struct band_item {
     MUSIC_TIME logical;                 /* the beat it belongs to */
     IDirectMusicBand *band;
 };
+struct map_ref {
+    MUSIC_TIME mt;
+    IDirectMusicChordMap *map;
+};
 struct motif_item {                     /* a motif or pattern track has one */
     MUSIC_TIME mt;
     struct score *score;
@@ -49,6 +53,12 @@ struct track {
     IDirectMusicCollection *coll;       /* GUID_ConnectToDLSCollection */
     struct dl *dls;
 };
+
+/* a new track of a kind that takes the list, which it leaves empty; NULL:
+ * no memory */
+IDirectMusicTrack *track_of_list(u32 kind, struct list *l);
+/* what a track of ours of this kind holds, NULL: it is another */
+struct list *track_list(IDirectMusicTrack *t, u32 kind);
 
 extern const u32 item_size[TK_KINDS];
 #define CURVE_SIZE ((u32)sizeof(DMUS_IO_CURVE_ITEM))
