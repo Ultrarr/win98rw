@@ -723,6 +723,10 @@ and loading restored it. After five seconds on the desktop a second
 launch started a child, set 640x480x8 and displayed the main menu.
 Escape returned to the desktop. Both launch attempts returned 0.
 
+A first attempt skipped past the menu during intro skips. The repeat
+sampled the menu every 120 ms and spaced out Space presses by at least
+2.5 seconds, with a 28-second menu limit.
+
 #### Diablo against Windows 98 SE
 
 On 24 December the same CD went through the same steps on win98rw (PMMX
@@ -748,9 +752,68 @@ Three things differed and are fixed:
   disc's own icon. See [Drives](testing/shell.md#drives).
 
 Not tried: multiplayer, levels below the first.
-A first attempt skipped past the menu during intro skips. The repeat
-sampled the menu every 120 ms and spaced out Space presses by at least
-2.5 seconds, with a 28-second menu limit. SE remains to be compared.
+
+#### Game regressions on 29 December 2026
+
+[Plan item 21](PLAN.md#scheduled-runs) used the [PMMX build
+at c106fd35](testing/boot.md#laptop-profiles-on-29-december-2026)
+and QEMU 11.1.93. Use a fresh disk overlay per test. Check the
+[nested drivers](#rally-on-the-29-december-build) when moving the system
+onto an older installation.
+
+For B10 use a Pentium III, 64 MiB, standard VGA and disabled sound.
+The Diablo 1.08 installation already had one saved Warrior. Enter on that
+row loaded the existing hero. Move down to New Hero first. Create a
+Warrior named LAB. Two slots were present after saving. Walking changed
+the view, Load restored it and Quit returned to the desktop. Wait five
+seconds on the desktop. The second launch reached the menu in 3.49 s.
+Both launches returned 0. The normal scene, save and exit checks passed.
+
+For the comparison, attach the same installed game as a second IDE
+disk and the 668592128-byte CD as E: on both systems. Start at
+800×600×16 on a Pentium MMX with 64 MiB, Cirrus and SB16. Run the
+two guests separately. Load the same existing Warrior, wait in
+Tristram, quit, check for the desktop and launch again. Both systems
+showed the 640×480 game and returned to the 640×480 desktop twice.
+Both launchers returned 0 twice.
+
+| One paired run | win98rw | Windows 98 SE |
+|---|---:|---:|
+| Launch to first menu | 15.22 s | 16.84 s |
+| Selecting the Warrior to the town check | 3.89 s | 10.72 s |
+| Relaunch to menu | 10.17 s | 11.30 s |
+| Town audio RMS, signed 16-bit samples | 1740 | 1850 |
+
+The host times include intro skips and screen detection. They do not
+measure frame rate. Wait four seconds before the first Space and five
+between presses. Stop skipping at the menu.
+
+The mean absolute difference per RGB channel between the two systems
+was 0.057 at the first town sample and 0.032 three seconds later
+(0–255). Sound was active on both. Compare the five complete
+half-second blocks of stereo output inside each three-second interval.
+The blocks start on the audio stream's time grid and can sample
+different parts of a sound.
+
+The following controls used the Pentium III profile, standard VGA,
+64 MiB and sound off. Keep the scene and exit checks unchanged when
+adjusting the input sequence.
+
+| Game | Steps on a clean overlay | Return codes |
+|---|---|---|
+| Dungeon Keeper | Wait for the menu to settle. Move until Continue Game is highlighted. Enter level 1, scroll, leave via Options, quit and relaunch. Check the button highlight before each click. | 0, 0 |
+| Need for Speed II SE | Load the saved replay, verify movement, quit, relaunch and drive. | 0, 0 |
+| Need for Speed III | Watch the Hometown replay, quit, relaunch and drive the Corvette. A longer Enter press at Single Player skipped past the name prompt. The repeat used 75 ms and checked the name and setup screens. | 0, 0 |
+| Worms Armageddon | Start a quick match, pause, quit the match and confirm. Return to the main menu. Click Quit, then play the new recording. | 1215, 0 |
+
+The Worms keyboard check remains open. Escape returned from Single
+Player to the main menu. A second Escape there left the process running
+even after a 2.5 s delay before the key and a 24 s wait for exit. In two runs,
+clicking Quit returned to the desktop with code 1215. In the second run,
+the game wrote one new `.WAgame` file. Launching it with `/play`
+showed the playback clock and returned to the desktop. The standard
+report still fails because it expects 27 for the first exit. Compare
+both exit methods on SE before changing that check.
 
 ### Startup failures on QEMU
 
@@ -901,6 +964,45 @@ agent responded. A separate child of the same Full install with
 without an exception. Start and the serial agent responded again.
 This checks a user-initiated quit during a stage. The meaning of 13
 and the result after crossing the finish line remain unverified.
+
+#### Rally on the 29 December build
+
+Use the Full installation and the [PMMX system disk](testing/boot.md#laptop-profiles-on-29-december-2026)
+at `c106fd35`, QEMU 11.1.93, Pentium III, 64 MiB, standard VGA, SB16
+and the same data CD. Keep `W98RW_D3DHAL=1` on this disk. Check the
+671-byte and 655-byte bitmaps in the guest before starting. The SHA-256
+prefixes were F20109A4920A083D and A530CF48BE4B6497 respectively.
+
+When updating an installed disk, refresh the matching system modules
+under `WINDOWS\DRIVERS\SOUND`, `WINDOWS\DRIVERS\DISPLAY` and
+`WINDOWS\SYSTEM32\DRIVERS` as well as `WINDOWS` and `WINDOWS\SYSTEM`.
+Keep the installed game, configuration and third-party drivers intact.
+The two top-level directories alone gave a mixed build on this disk.
+Both attempts reached the splash and then raised C000008Ch at
+BF618094h in the data section of WINMM.DLL. Replacing the nested drivers
+from the same CI disk and checking the copies by SHA-256 allowed the
+race to start. No change to WINMM was required.
+
+Select Championship, keep the Subaru Impreza WRC and automatic
+transmission and select Continue at Wellsford. The stage ran at
+800×600×16. After holding Up for 14 seconds the blue car reached
+68 mph in fourth gear with a left bend indicator visible. Pause at
+00:31.63 showed all five choices. Choose Quit Game, Yes, then Left
+from Championship and Quit. The game returned 13 again. No exception
+was logged. Ctrl+Esc opened Start and the serial agent answered a file
+query. The log records the SB16 at 220h on IRQ 5 and the MMX DirectSound
+mixer. The host output was silent. This run ends during the stage.
+
+For the Windows 98 SE control use the same QEMU CPU, RAM, SB16,
+game files and ISO, with Cirrus video. Attach the installed disk
+as D: and the CD as E:. Start `D:\CODEMA~1\CMRALLY\RALLY.EXE` in
+its own directory. The first launch failed with error 1157 because
+the installation's `QMIXER.DLL` was in the system directory on D:.
+Copying that file into the disposable SE system directory allowed the
+process to start. SE could read the attributes of `E:\SETUP\SETUP.EXE`.
+The game requested the original disc and returned 2000000Ch.
+Stage graphics, sound and speed cannot be compared with SE using
+this CD image.
 
 #### 486 and Pentium MMX without the software HAL
 
