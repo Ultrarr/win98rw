@@ -24,6 +24,8 @@
 #include <dmusici.h>
 #include <dmusicf.h>
 #include <dmplugin.h>
+#include <dmusics.h>
+#include <dmksctrl.h>
 #define TEST "DMTEST"
 #include "lib/say.h"
 #include "lib/tone.h"
@@ -1043,6 +1045,73 @@ static void done(IDirectMusicPerformance8 *pf, IDirectMusicPort *port)
     IDirectMusicPort_Release(port);
 }
 
+/* Render a short pulse without a sink. The built-in instrument needs
+ * no download. All Sound Off cuts the voice without its own release. */
+static void synth_event(IDirectMusicSynth8 *s, BYTE status, BYTE a, BYTE b)
+{
+    struct { DMUS_EVENTHEADER h; BYTE data[8]; } e = {
+        .h = { .cbEvent = 3, .dwChannelGroup = 1, .dwFlags = DMUS_EVENT_STRUCTURED },
+        .data = { status, a, b }
+    };
+    OK(42, IDirectMusicSynth8_PlayBuffer(s, 0, (BYTE *)&e, sizeof e), "synth message");
+}
+
+static int synth_peak(IDirectMusicSynth8 *s, DWORD *pos, DWORD frames)
+{
+    short buf[256];
+    int peak = 0;
+    while (frames) {
+        DWORD n = frames > 128 ? 128 : frames;
+        OK(42, IDirectMusicSynth8_Render(s, buf, n, *pos), "render");
+        *pos += n;
+        frames -= n;
+        for (DWORD i = 0; i < n * 2; i++) {
+            int a = buf[i] < 0 ? -buf[i] : buf[i];
+            if (a > peak)
+                peak = a;
+        }
+    }
+    return peak;
+}
+
+static void check_effects(void)
+{
+    IDirectMusicSynth8 *s;
+    OK(42, create(&CLSID_DirectMusicSynth, "DMSYNTH.DLL", &IID_IDirectMusicSynth8, (void **)&s), "synth");
+    IKsControl *ks;
+    OK(42, IDirectMusicSynth8_QueryInterface(s, &IID_IKsControl, (void **)&ks), "synth properties");
+    for (int i = 0; i < 3; i++) {
+        DMUS_PORTPARAMS8 pp = { .dwSize = sizeof pp, .dwValidParams = i ? DMUS_PORTPARAMS_EFFECTS : 0,
+                               .dwEffectFlags = i == 2 ? DMUS_EFFECT_REVERB : 0 };
+        OK(42, IDirectMusicSynth8_Open(s, &pp), "open synth");
+        DWORD pos = 0, fx = 100, bytes = 0;
+        KSPROPERTY pr = { .Set = GUID_DMUS_PROP_Effects, .Flags = KSPROPERTY_TYPE_GET };
+        OK(42, ks->lpVtbl->KsProperty(ks, &pr, sizeof pr, &fx, sizeof fx, &bytes), "get effects");
+        CHECK(42, bytes == sizeof fx && fx == pp.dwEffectFlags && fx == (i == 1 ? 0 : DMUS_EFFECT_REVERB),
+              "effects follow Open");
+        synth_event(s, 0x90, 60, 100);
+        CHECK(42, synth_peak(s, &pos, 401) > 100, "dry signal");
+        synth_event(s, 0xB0, 120, 0);
+        int tail = synth_peak(s, &pos, 1323);
+        CHECK(42, i == 1 ? !tail : tail > 10, "reverb only when enabled");
+        pr.Flags = KSPROPERTY_TYPE_SET;
+        fx = 0;
+        OK(42, ks->lpVtbl->KsProperty(ks, &pr, sizeof pr, &fx, sizeof fx, &bytes), "disable effects");
+        CHECK(42, !synth_peak(s, &pos, 1323), "disable clears reverb");
+        fx = DMUS_EFFECT_REVERB;
+        OK(42, ks->lpVtbl->KsProperty(ks, &pr, sizeof pr, &fx, sizeof fx, &bytes), "enable effects");
+        CHECK(42, !synth_peak(s, &pos, 1323), "no old reverb after enabling");
+        synth_event(s, 0x90, 60, 100);
+        CHECK(42, synth_peak(s, &pos, 401) > 100, "second signal");
+        synth_event(s, 0xB0, 120, 0);
+        CHECK(42, synth_peak(s, &pos, 1323) > 10, "enabled while open");
+        OK(42, IDirectMusicSynth8_Close(s), "close synth");
+    }
+    ks->lpVtbl->Release(ks);
+    IDirectMusicSynth8_Release(s);
+    say("DMTEST: reverb: PASS\r\n");
+}
+
 static void check_synth(HANDLE ev)
 {
     IDirectMusicPort *port;
@@ -1106,6 +1175,7 @@ void __stdcall start(void)
     HANDLE ev = CreateEventA(NULL, FALSE, FALSE, NULL);
     check_dispatch();
     check_ports();
+    check_effects();
     check_loader();
     if (waveOutGetNumDevs() == 0)
         say("DMTEST: no sound card, the synthesizer's checks skipped\r\n");

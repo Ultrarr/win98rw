@@ -9,9 +9,10 @@
  * volume envelope (EG1) and the LFO; constant-power pan. Times of the
  * envelopes are taken at block boundaries (SYN_BLOCK samples), gains are
  * ramped across a block. Our choices: a 4-block release at least (no
- * clicks), 6 dB of headroom per voice, no filter, reverb or chorus.
+ * clicks), 6 dB of headroom per voice, no filter or chorus.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "synth.h"
+#include "synverb.h"
 
 const struct sart art_default = {
     .lfo_freq = -851, .lfo_delay = TC_ZERO,
@@ -129,8 +130,23 @@ static struct swave *wave_find(struct syn *s, u32 id)
     return NULL;
 }
 
+int syn_reverb(struct syn *s, int enable)
+{
+    if (!enable) {
+        mem_free(s->verb);
+        s->verb = NULL;
+    } else if (!s->verb) {
+        s->verb = mem_alloc(verb_size(s->rate));
+        if (!s->verb)
+            return 0;
+        verb_init(s->verb, s->rate);
+    }
+    return 1;
+}
+
 void syn_done(struct syn *s)
 {
+    syn_reverb(s, 0);
     voices_off(s);
     while (s->insts) {
         struct sinst *n = s->insts->next;
@@ -163,6 +179,10 @@ void syn_reset(struct syn *s)
     voices_off(s);
     chans_init(s->ch, 0, SYN_MAX_GROUPS * 16);
     s->master = 0;
+    if (s->verb) {
+        memset(s->verb, 0, verb_size(s->rate));
+        verb_init(s->verb, s->rate);
+    }
 }
 
 /* -------------------------------------------------- instruments */
@@ -618,10 +638,19 @@ void syn_render(struct syn *s, s16 *out, u32 frames)
     while (frames) {
         u32 left = SYN_BLOCK - s->phase, n = left < frames ? left : frames;
         s32 *acc = s->acc;
+        int wet = s->verb && (s->voices_on || s->verb->pending);
         memset(acc, 0, n * ch * sizeof(s32));
         for (struct svoice *v = s->v; v < s->v + s->nvoices; v++)
             if (v->on && (((!s->phase || v->fresh) && !voice_block(s, v, left)) || !synk_voice(&v->k, acc, n, s->run)))
                 voice_off(s, v);
+        /* One room per port. Feed it before clipping, at about
+         * -10 dB from the mono sum. Keep rendering after note-off. */
+        if (wet)
+            for (u32 i = 0; i < n; i++) {
+                s32 *p = acc + i * ch;
+                s32 x = ch == 2 ? (p[0] + p[1]) * 5 / 32 : p[0] * 5 / 16;
+                verb_step(s->verb, x, p, ch);
+            }
         s->clip(acc, out, n * ch);
         out += n * ch;
         frames -= n;

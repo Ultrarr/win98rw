@@ -24,7 +24,7 @@ for snd in "${cards[@]}"; do
         # no BLASTER here: the Sound Blaster node comes from the Resources
         # DRVINST wrote from TESTDRV.INF's LogConfig (configmg.md); W98RW /H
         # leaves the memory below 16 MiB out
-        has 'configmg: ROOT.\*PNPB003.0000: I/O 220, IRQ 5, DMA 1 (registry)' 'DMTEST: DMSG band changes: PASS' 'DMTEST: style patterns: PASS' 'DMTEST: wave track: PASS' 'DMTEST: PASS' 'DMTEST: FM notes played' \
+        has 'configmg: ROOT.\*PNPB003.0000: I/O 220, IRQ 5, DMA 1 (registry)' 'DMTEST: reverb: PASS' 'DMTEST: DMSG band changes: PASS' 'DMTEST: style patterns: PASS' 'DMTEST: wave track: PASS' 'DMTEST: PASS' 'DMTEST: FM notes played' \
             'mm: no memory from 00f00000 to 16 MiB' 'SNDGAP: PASS' 'ALL TESTS DONE'
         tones "$wav" 1000:800 500:1000 750:800 440:800 440+1500:600 880:600 2000:900 1200:400 587:450 1837:900 3090:350 1333:270 1600:500 1400:800
         tones "${wav%.wav}-fm.wav" 1047:800 660:500 740:500 784:700 880:700 1320:1000 587:450
