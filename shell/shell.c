@@ -765,6 +765,7 @@ static UINT shellhook_msg;   /* 0: polling with EnumWindows */
 static UINT dosmode_msg;     /* "W98RW_DosMode": DOSPRMPT wrote DOSMODE.BAT, the desktop ends for it */
 static int scr_w, scr_h;
 static HMENU startmenu;
+static int key_task = -1;    /* the task button that has the keyboard (Win+Tab) */
 static const char *start_label;
 
 /* Window layout of the bar, computed in bar_layout() */
@@ -972,6 +973,7 @@ static void task_remove(HWND w)
 {
     int i = task_find(w);
     if (i < 0) return;
+    if (key_task >= i) key_task--;
     for (ntasks--; i < ntasks; i++) tasks[i] = tasks[i + 1];
 }
 
@@ -1163,6 +1165,10 @@ static void bar_paint(HDC dc, const RECT *clip)
         if (down) SelectObject(dc, boldfont);
         text(dc, t, x + 23 + down, y + down, task_w - 27, bh, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
         if (down) SelectObject(dc, font);
+        if (i == key_task) {
+            RECT f = { x + 3, y + 3, x + task_w - 3, y + bh - 3 };
+            DrawFocusRect(dc, &f);
+        }
     }
 
     /* Clock */
@@ -1396,6 +1402,119 @@ static void task_click(int i)
     tasks_changed(0);
 }
 
+/* ---- the Windows key's combinations ------------------------------------
+ * As in Windows 98 SE (docs/testing/shell.md, "The Windows key"; Win+D is
+ * our addition), where the
+ * shell registers them as hot keys. The key alone is USER32's: it sends
+ * SC_TASKLIST. Win+F (Find) and Win+F1 (Help) have nothing to open here, so
+ * those keys go to the program. */
+#ifndef MOD_WIN
+#define MOD_WIN 8
+#endif
+enum { WK_RUN = 1, WK_FILES, WK_SYSTEM, WK_MINIMIZE, WK_UNDO, WK_DESKTOP, WK_NEXT, WK_BACK };
+static const struct { BYTE id, mods, vk; } win_keys[] = {
+    { WK_RUN, MOD_WIN, 'R' }, { WK_FILES, MOD_WIN, 'E' }, { WK_SYSTEM, MOD_WIN, VK_PAUSE },
+    { WK_MINIMIZE, MOD_WIN, 'M' }, { WK_UNDO, MOD_WIN | MOD_SHIFT, 'M' }, { WK_DESKTOP, MOD_WIN, 'D' },
+    { WK_NEXT, MOD_WIN, VK_TAB }, { WK_BACK, MOD_WIN | MOD_SHIFT, VK_TAB },
+};
+
+static HWND put_away[MAX_TASKS];        /* minimized by Win+M or Win+D, the lowest first */
+static int nput_away;
+
+/* Minimizes the task windows, also those without a minimize box, the lowest
+ * first, and gives the desktop the keyboard. Returns how many. A program
+ * that does not respond keeps its windows. */
+static int minimize_all(void)
+{
+    int n = 0, kept = 0;
+    nscan = 0;
+    EnumWindows(enum_proc, 0);
+    for (int i = 0; i < nput_away; i++)
+        if (IsWindow(put_away[i]) && IsIconic(put_away[i])) put_away[kept++] = put_away[i];
+    nput_away = kept;
+    for (int i = nscan - 1; i >= 0; i--) {
+        HWND w = scan[i];
+        if (IsIconic(w) || IsHungAppWindow(w)) continue;
+        if (!n++) SetForegroundWindow(desk);
+        ShowWindow(w, SW_SHOWMINNOACTIVE);
+        if (nput_away < MAX_TASKS) put_away[nput_away++] = w;
+    }
+    if (n) {
+        active = NULL;
+        tasks_changed(0);
+    }
+    return n;
+}
+
+static void minimize_undo(void)
+{
+    HWND top = NULL;
+    for (int i = 0; i < nput_away; i++) {
+        HWND w = put_away[i];
+        if (!IsWindow(w) || !IsIconic(w) || IsHungAppWindow(w)) continue;
+        ShowWindow(w, SW_RESTORE);
+        top = w;
+    }
+    nput_away = 0;
+    if (top) SetForegroundWindow(top);
+}
+
+/* the keyboard goes to task button i, -1 for none */
+static void key_task_set(int i)
+{
+    int was = key_task;
+    key_task = i;
+    if (was >= 0 && was < ntasks) task_changed(tasks[was]);
+    if (i >= 0) task_changed(tasks[i]);
+}
+
+static void key_task_step(int by)
+{
+    if (!ntasks) return;
+    int at = task_find(active);
+    if (key_task >= 0) at = (key_task + ntasks + by) % ntasks;
+    SetForegroundWindow(bar);
+    key_task_set(at < 0 ? 0 : at);
+}
+
+/* a key while a task button has the keyboard */
+static void key_task_key(WPARAM vk)
+{
+    if (key_task < 0) return;
+    HWND w = tasks[key_task];
+    switch (vk) {
+    case VK_LEFT: case VK_UP: key_task_step(-1); break;
+    case VK_RIGHT: case VK_DOWN: key_task_step(1); break;
+    case VK_ESCAPE:
+        w = active;
+        if (!w || IsIconic(w)) w = desk;
+        /* fall through */
+    case VK_RETURN: case VK_SPACE:
+        if (IsIconic(w)) ShowWindow(w, SW_RESTORE);
+        SetForegroundWindow(w);
+        break;
+    }
+}
+
+static void win_key(int id)
+{
+    if (start_down) {                   /* the menu closes first */
+        EndMenu();
+        PostMessageA(bar, WM_HOTKEY, (WPARAM)id, 0);
+        return;
+    }
+    switch (id) {
+    case WK_RUN: launch("@run"); break;
+    case WK_FILES: launch("FM.EXE"); break;
+    case WK_SYSTEM: launch("CONTROL.EXE devices"); break;
+    case WK_MINIMIZE: minimize_all(); break;
+    case WK_UNDO: minimize_undo(); break;
+    case WK_DESKTOP: if (!minimize_all()) minimize_undo(); break;
+    case WK_NEXT: key_task_step(1); break;
+    case WK_BACK: key_task_step(-1); break;
+    }
+}
+
 static int bar_behind;
 #define W98RW_HSHELL_FULLSCREEN 0x7F01     /* USER32's (w32/user32/user.h) */
 #define W98RW_HSHELL_WINDOWED 0x7F02
@@ -1461,6 +1580,8 @@ static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 {
     if (m == WM_ACTIVATE && LOWORD(wp) != WA_INACTIVE)
         bar_fullscreen_check();     /* Start over a full-screen window: the bar comes to the front */
+    if (m == WM_ACTIVATE && LOWORD(wp) == WA_INACTIVE)
+        key_task_set(-1);
     if (dosmode_msg && m == dosmode_msg) {
         /* MS-DOS mode: AUTOEXEC.BAT runs DOSMODE.BAT and starts us again */
         ExitWindowsEx(EWX_SHUTDOWN, 0);
@@ -1520,6 +1641,12 @@ static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
     }
     case WM_ERASEBKGND:
         return 1;
+    case WM_HOTKEY:
+        win_key((int)wp);
+        return 0;
+    case WM_KEYDOWN:
+        key_task_key(wp);
+        return 0;
     case WM_SETTINGCHANGE:      /* the time format may be another one */
         bar_changed();
         break;
@@ -3172,6 +3299,8 @@ void __stdcall start(void)
     /* Event-driven task list when USER32 offers the shell hook */
     BOOL (WINAPI *hook)(HWND) = dll_fn("USER32.DLL", "RegisterShellHookWindow");
     if (hook && hook(bar)) shellhook_msg = RegisterWindowMessageA("SHELLHOOK");
+    for (unsigned i = 0; i < sizeof win_keys / sizeof *win_keys; i++)
+        RegisterHotKey(bar, win_keys[i].id, win_keys[i].mods, win_keys[i].vk);
     dosmode_msg = RegisterWindowMessageA("W98RW_DosMode");
     poll_tasks();
     if (!shellhook_msg) SetTimer(bar, TIMER_POLL, 1000, NULL);

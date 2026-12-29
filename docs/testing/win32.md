@@ -2100,6 +2100,25 @@ To see that a change of drawing keeps the pixels, build DRAWSUM ([drawsum.c](../
 `ICOUNT= PROBE=DRAWSUM scripts/wndgap.sh` once with the old and once with the new GDI32.DLL in the image. It makes random calls (curves,
 polygons, arcs, lines, regions, paths) at six colour depths and prints a sum of the pixels, regions and answers for each block. Every line must be equal.
 
+### Hot keys
+
+`RegisterHotKey` and `UnregisterHotKey` ([hotkey.c](../../w32/user32/hotkey.c)) did nothing and said it worked. Now they
+answer as Windows 98 SE does, measured with `HOTKPROB /R` and `/H` ([source](../../tools/hotkprob/hotkprob.c)) on
+29 December 2026. GUITEST check 304 ([hotkeys.c](../../tests/guitest/hotkeys.c)) keeps the rules:
+
+- A key with the same modifiers has one owner in the system. A second registration fails, also by the same window. A refusal does
+  not set the last error.
+- The same window and number with another key take that key in place of the first one, which is free again.
+- The window must belong to the calling thread, or be NULL for a message without a window. Any number, key and modifier
+  bits are taken, also Alt+Tab, which then goes on switching windows.
+- They go with the window, the thread or the process.
+- `WM_HOTKEY` comes once however long the key is held, and before keys that wait to be read. No window gets the press.
+  The release goes to the window in front, with bit 30 of lParam clear.
+- None works while `SPI_SETSCREENSAVERRUNNING` is set or DirectDraw has exclusive mode: the key is an ordinary one then.
+
+Keys from `keybd_event` count too, which was not compared with SE. What the shell does with them: [the Windows
+key](shell.md#the-windows-key).
+
 ### Keys that a program presses
 
 GUITEST check 298 ([typing.c](../../tests/guitest/typing.c)) presses keys with `keybd_event` and `SendInput` and posts key

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Types keys and moves the mouse in QEMU for DITEST, DOSPRMPT /T /K
-(Alt+Enter), SHELL /T (Ctrl+Esc) and USBTEST (which also has its flash
+(Alt+Enter), SHELL /T (Ctrl+Esc, the Windows key) and USBTEST (which also has its flash
 drive pulled and put back).
 
 Usage: qemu-input.py LOG SOCKET
@@ -37,6 +37,10 @@ STEPS = {
     'usbmouse': [('mouse_move 10 20', 0.3), ('mouse_move -5 0', 0.3), ('mouse_move 0 0 1', 0.3)],
     # SHELL /T: Ctrl+Esc opens the Start menu
     'ctrlesc': [('sendkey ctrl-esc', 0.4)],
+    # SHELL /T: the Windows key alone, Win+R, Win+M
+    'winkey': [('sendkey meta_l', 0.4)],
+    'winr': [('sendkey meta_l-r', 0.4)],
+    'winm': [('sendkey meta_l-m', 0.4)],
     # SHELL /T: Ctrl+Esc again, with another program's window in front
     'ctrlesc2': [('sendkey ctrl-esc', 0.4)],
     'usbkeys': [('sendkey u', 0.4), ('sendkey s', 0.4), ('sendkey b', 0.4)],
