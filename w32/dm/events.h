@@ -6,8 +6,9 @@
 /* What a track plays: items that start with their music time, in order. A
  * sequence (struct sevt), tempos (DMUS_IO_TEMPO_ITEM), time signatures
  * (DMUS_IO_TIMESIGNATURE_ITEM), system exclusive messages (struct sysx),
- * band changes (patch events in struct sevt). */
-enum { TK_SEQ, TK_TEMPO, TK_SIG, TK_SYSEX, TK_BAND, TK_CHORD, TK_STYLE, TK_WAVE, TK_KINDS };
+ * the rest as in track.h. */
+enum { TK_SEQ, TK_TEMPO, TK_SIG, TK_SYSEX, TK_BAND, TK_CHORD, TK_STYLE, TK_WAVE,
+       TK_COMMAND, TK_MUTE, TK_MOTIF, TK_PATTERN, TK_KINDS };
 struct list {
     void *p;
     u32 n;

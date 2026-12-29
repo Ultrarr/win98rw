@@ -16,6 +16,8 @@ put their shortcuts: see [Desktop folders](#desktop-folders). What to check:
 - programs in `WIN.INI`, the registry and the StartUp folder start with the
   desktop ([AUTOSTART.md](../AUTOSTART.md)), without the first and last
   while Shift is held;
+- the Windows key opens Start, Win+R, Win+E, Win+M and others work as in
+  [the table](#the-windows-key);
 - taskbar buttons: every program gets one, a click activates the window;
 - Ctrl+Alt+Del opens Close Program (also over a DOS program that had the
   whole screen): the programs' windows, `[Not responding]` after one that
@@ -333,6 +335,44 @@ without a title has an empty button on both systems. Hiding the window
 removes the button. SE keeps the button of a window that becomes a tool
 window while shown even after the window is gone. win98rw removes it with
 the window.
+
+### The Windows key
+
+The key opens Start when it is let go with no other key pressed meanwhile.
+Shift, Ctrl or Alt pressed before it change nothing. The shell registers the
+combinations as [hot keys](win32.md#hot-keys):
+
+| Keys | Windows 98 SE | win98rw |
+|---|---|---|
+| Win | Start | the same |
+| Win+R | Run | the same |
+| Win+E | Explorer | File Manager (`FM.EXE`) |
+| Win+Pause | System Properties | Control Panel, Device Manager |
+| Win+M | minimizes every window with a taskbar button, the desktop gets the keyboard | the same |
+| Win+Shift+M | brings them back, the front one last | the same |
+| Win+Tab, Win+Shift+Tab | the keyboard goes to a taskbar button, then to the next or the one before; Enter opens its window | the same, also with the arrow keys, Space, and Esc to go back |
+| Win+D | not in the shell measured, see below | minimizes the windows, again brings them back |
+| Win+F, Win+Ctrl+F, Win+F1 | Find, Find Computer, Help | go to the program: there is nothing to open |
+
+The SE measured (QuickInstall micro) has the shell without the desktop
+update, which leaves Win+D to the program, and Microsoft's
+[list for Windows 98](<https://learn.microsoft.com/en-us/previous-versions/cc751408(v=technet.10)>)
+does not name it either. Win+D here is our addition, after the shell with the
+desktop update, and has not been compared with it.
+
+While a program holds the system's keys back (`SPI_SETSCREENSAVERRUNNING`,
+DirectDraw's exclusive mode) none of this works, on SE too: a full-screen game
+gets the keys as ordinary ones. SE then keeps the release of the Windows key
+from the program, win98rw passes it on. A DOS program that has the whole
+screen gets the keys itself on win98rw; SE was not compared there.
+
+`SHELL /T` presses Win, Win+R and Win+M through QEMU's monitor
+(failures 59 to 61). `HOTKPROB /K` ([source](../../tools/hotkprob/hotkprob.c))
+goes through the whole table, `/L` through the case of the held keys. Start it from `[Startup]` of
+`SHELL.INI`, on SE from `run=` in `WIN.INI` with the switches in
+`C:\HOTKPROB.ARG`, and let `tools/fsprobe/fsdrive.py MONITOR_SOCKET
+DEBUGCON_LOG OUT_DIR` press the keys and take the pictures. Compared on
+29 December 2026 in QEMU with the Cirrus card.
 
 ### The taskbar and full-screen windows
 

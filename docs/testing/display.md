@@ -333,6 +333,21 @@ checks the bitmaps' cases against `tools/hatchprb/hatchref.h` and ends
 `tools/hatchprb/mkref.py WIN98.LOG WIN98RW.LOG`. The rules and the
 remaining differences are in [cleanroom/hatches.md](../cleanroom/hatches.md).
 
+### Comparing MSIMG32 with Windows 98
+
+`build/MSIMGPRB.EXE` (`make images`) runs `AlphaBlend`, `TransparentBlt` and
+`GradientFill` and logs a CRC, the answer and the last error of each case to
+port E9h and `C:\MSIMGPRB.LOG`; `/T` logs to port E9h only. `/G:` picks a
+group: `args`, `table`, `shapes`, `random` (`/N:` count, `/S:` first),
+`parts`, `time`, and `bitmap`, which runs only when asked for. `/D` adds the
+pixels. On Windows 98 run all groups with one command.
+The main run (test.img) and `make test-gdi32` run `MSIMGPRB /T /C`, which
+checks the cases against `tools/msimgprb/msimgref.h` and ends
+`MSIMGPRB: PASS`. After a deliberate change remake the file with
+`tools/msimgprb/mkref.py WIN98.LOG WIN98RW.LOG > tools/msimgprb/msimgref.h`.
+The rules and the remaining differences are in
+[cleanroom/msimg32.md](../cleanroom/msimg32.md).
+
 ### Comparing paths, regions and brushes with Windows 98
 
 `build/PATHPRB.EXE` (`make images`) runs 1238 cases of paths, widened

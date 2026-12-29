@@ -8,14 +8,15 @@ in each process:
 |---|---|---|---|
 | `DMUSIC.DLL` | 71000000h | `IDirectMusic8`, ports, music buffers, the master clock, DLS collections and their instruments | `dmusic.c`, `port.c`, `dls.c` |
 | `DMSYNTH.DLL` | 71200000h | the software synthesizer (`IDirectMusicSynth8`) and its sink into DirectSound (`IDirectMusicSynthSink`) | `synth.c`, `syneng.c`, `syndl.c`, `syngm.c`, `syntab.c` |
-| `DMIME.DLL` | 71400000h | the performance, audiopaths, segments and segment states, tool graphs, the sequence, tempo, time signature, system exclusive, band, chord, style and wave tracks, standard MIDI files | `perf.c`, `perfif.c`, `apath.c`, `seg.c`, `track.c`, `style.c`, `wave.c`, `smf.c`, `graph.c` |
+| `DMIME.DLL` | 71400000h | the performance, audiopaths, segments and segment states, tool graphs, the sequence, tempo, time signature, system exclusive, band, chord, command, style, pattern, motif, mute and wave tracks, styles, bands, waves, standard MIDI files | `perf.c`, `perfif.c`, `apath.c`, `seg.c`, `track.c`, `trackld.c`, `style.c`, `pattern.c`, `player.c`, `pitch.c`, `band.c`, `wave.c`, `smf.c`, `graph.c` |
 | `DMLOADER.DLL` | 71600000h | the loader with its file and memory streams | `loader.c`, `stream.c` |
 
 Every DLL links `w32/lib/com.c` (class factory, `DllGetClassObject`) and
 `dmcom.c` (RIFF chunks in memory, wide strings, object descriptors, the
-`IDirectMusicObject` and `IPersistStream` of every object). The bases 71800000h
-(DMBAND), 71A00000h (DMSTYLE), 71C00000h (DSWAVE) and 71E00000h
-(DMCOMPOS) are kept for the DLLs still to come.
+`IDirectMusicObject` and `IPersistStream` of every object). Windows has
+styles, bands, waves and the composer in DLLs of their own (DMSTYLE,
+DMBAND, DSWAVE, DMCOMPOS). Here DMIME holds them too, our choice: they
+share the tracks' code. The bases 71800000h to 71E00000h stay free.
 
 Sources of the behaviour: the DirectX SDK documentation (the DirectMusic
 reference, "DirectMusic File Format", the DirectMusic DDK pages on
@@ -38,12 +39,12 @@ Undocumented choices are marked "our choice" here and in the code.
  IDirectMusicLoader8 ── streams ── objects by class (IPersistStream::Load)       DMLOADER
 ```
 
-COM: `DIRECTX.INF` does not register the DirectMusic classes yet, so one
-DLL of ours creates another's objects through `dm_create`: first
-`CoCreateInstance`, then, when OLE32 does not know the class, the DLL that
-serves it (`LoadLibrary` + `DllGetClassObject`), found in a table in
-`dmcom.c`. Programs that call `CoCreateInstance` themselves need the
-registry entries.
+COM: `DIRECTX.INF` registers the classes we have. One DLL of ours creates
+another's objects through `dm_create`: first `CoCreateInstance`, then,
+without the registry entries, the DLL that serves the class (`LoadLibrary`
++ `DllGetClassObject`), found in a table in `dmcom.c`. Not there yet:
+chord maps, the composer, the sign post and chord map tracks, scripts,
+containers, and the lyrics, marker, parameter and segment trigger tracks.
 
 ## Ports
 
@@ -138,7 +139,9 @@ A thread of the performance wakes every 10 ms (our choice). It
 1. plays each segment state up to the prepare time ahead (1000 ms by
    default, `SetPrepareTime`): its tracks' `Play` for the next stretch of
    the segment, with loops and repeats; the tempo track of a segment is
-   played first;
+   played first. Virtual track IDs follow the order of the segment's
+   tracks, band tracks first, and go on from one segment to the next, as
+   on SE;
 2. hands the queued messages to their tools: immediate tools at once,
    queue tools once the message is inside the ports' latency plus the
    bumper (50 ms by default), at-time tools on time;
@@ -189,8 +192,44 @@ port and its output, an audiopath has no DirectSound buffer of its own
 audiopath itself), and `CreateAudioPath` from a configuration makes a
 standard stereo path.
 
-`MIDIToMusic`, `MusicToMIDI` and `Invalidate` are not done yet (chord
-maps and interval-based pitch conversion are not either).
+`Invalidate` takes back the messages from the given time on and plays the
+segments again from there, not further back than the start of the pass
+they are in. The tracks see `DMUS_TRACKF_FLUSH`.
+
+### Notes under a chord
+
+`MusicToMIDI` and `MIDIToMusic`, and the notes of styles, turn music
+values into MIDI notes by the play mode and the chord in force
+(`pitch.c`). A music value is an octave, a position in the chord, scale
+steps above it and an accidental, four bits each. These rules were
+found by asking SE for about a million values under 17 chords:
+
+- Octaves E and F are −2 and −1, accidentals 9 to F are −7 to −1. The
+  scale position has three bits. An octave of the value is an octave of
+  MIDI, one less when the chord's root counts.
+- The root is the chord's (`DMUS_PLAYMODE_CHORD_ROOT`), else the key's
+  (`KEY_ROOT`), else C. A root that is not in the scale moves up to it.
+- With `CHORD_INTERVALS` the position picks a note of the subchord. The
+  steps go up its scale from there, with the scale's root. A note off the
+  scale takes one step to reach it. Above the 32nd half step SE counts
+  whole tones.
+- With the key as the root of chord notes (a pedal point) it is the
+  inversion whose first note is nearest the key, the upper of two
+  equally near.
+- A position the chord does not have continues up the scale in thirds
+  when `SCALE_INTERVALS` is set too. Otherwise the result is
+  `DMUS_S_OVER_CHORD`, and a style sends the note as MIDI 0.
+- A result outside 0 to 127 moves by octaves and gives
+  `DMUS_S_UP_OCTAVE` or `DMUS_S_DOWN_OCTAVE`. Modes of 16 and more give
+  `E_INVALIDARG`.
+- The subchord is the first one with the level's bit, else the first.
+
+`MusicToMIDI` gave SE's note for every value under the 16 chords that have
+a subchord, but for negative octaves with both roots and no intervals. `MIDIToMusic` finds the highest octave, chord
+note and scale step not above the note. Where several values name the
+same note SE sometimes prefers another one, mostly with chords wider than
+an octave or with both roots in the mode. `tests/host/pitchtest.c` keeps a
+sample of SE's answers (`make check-sound`).
 
 ## Segments
 
@@ -206,42 +245,98 @@ If DMSG track loading runs out of memory or exceeds the current
 returns `E_OUTOFMEMORY`. DMTEST checks the limit and reloads the same
 segment after an unsuccessful load.
 
-DMIME reads a `DMBT` band track from `DMSG`. Each `lbnd` item holds a
-`DMBD` band. An instrument (`bins`) with `DMUS_IO_INST_PATCH` sends a
-patch message on its performance channel, using the bank in `dwPatch`
-when `DMUS_IO_INST_BANKSELECT` is set. The track reuses the sequence
-track's instrument downloads and honours the auto-download header.
-Our choice for timing is `bdih`'s band time or `bd2h`'s physical time
-plus the playback offset. The interval includes its start and excludes
-its end. Items must be in time order.
+### Bands
 
-This covers instrument changes during forward playback. Restoring a
-previous band on seek, instrument reassignment, note ranges, pan,
-volume, transpose, standalone band objects and references to external
-collections in a band remain open.
+A band (`DMBD`, `band.c`) is an object of its own, and a band track (`DMBT`)
+holds bands with times. For each instrument, from the last to the first, it
+sends what the instrument's flags name: the patch (with the bank in
+`dwPatch` when `DMUS_IO_INST_BANKSELECT` is set, or the assigned patch),
+the transposition, volume and pan as controllers 7 and 10, the channel
+priority and the pitch bend range. References to DLS collections are
+resolved by the loader. `Download` takes the instruments from them, from a
+connected collection or from the General MIDI set. Note ranges are read
+but do not limit the download, our choice.
+
+A band is sent at `bdih`'s time or at `bd2h`'s physical time. When play
+starts, the bands that belong to a beat before the start point go out one
+tick before it. `GUID_BandParam` goes by the logical time.
+`CreateSegment` makes a segment that plays the band at once.
+
+### Chords, commands and mutes
 
 A chord track (`cord`) provides `GUID_ChordParam`. Each `crdb` holds a
 chord with its name, time and subchords. The high byte of `crdh` is
 the key and the low 24 bits are the scale. A style track (`sttr`)
-resolves `DMRF` references through its stream's loader. The style
-object (`DMST`, hosted by DMIME) reads the time signature and tempo
-from `styh`. The track returns the active style or its time signature.
-The style also reads parts (`part`), [notes](https://documentation.help/DirectMusic/dmusiostylenote.htm),
-patterns (`pttn`) and part references (`pref`). Part GUIDs are resolved
-after all the parts have loaded. A bad stride or incomplete note record
-fails the load before the previous score is replaced. EnumPattern reads
-the pattern name. GetEmbellishmentLength reports bounds in measures.
+resolves `DMRF` references through its stream's loader. The track
+returns the active style or its time signature. A chord track also
+answers `GUID_RhythmParam`: the beats of a measure on which chords start.
+A command track (`cmnd`) answers `GUID_CommandParam`, `CommandParam2` and
+`CommandParamNext`. A command that is not a groove keeps the level of the
+groove before it, and before the first command there is a groove of level
+62. `CommandParamNext` gives the next command, as the documentation says.
+SE returned `DMUS_E_NOT_FOUND` for it in every case we tried. A mute track
+(`mute`) silences performance channels or sends their notes to others.
+`SetParam` adds chords, commands, mutes and bands to a track.
 
-The style track schedules normal patterns from each style change. It
-checks the groove range and cycles through matching patterns in file
-order. This order is our choice. Each part repeats on its own measure
-boundary. The note's grid and signed offset give the event time. A note
-can use the part's mode or override it. Fixed pitches and pitches relative
-to the key or active subchord go through the same performance graph as
-sequence notes. Chord and scale interval pitches, chord-specific variation
-filters, command tracks, motifs, chord maps and style bands remain open.
+### Styles
 
-Styles and waves share the five [variation modes](https://documentation.help/DirectMusic/dmusvariationttypes.htm).
+A style (`DMST`, `style.c` and `pattern.c`) holds the time signature and
+tempo (`styh`), bands, parts (`part`) with their
+[notes](https://documentation.help/DirectMusic/dmusiostylenote.htm), curves
+and markers, and patterns (`pttn`) that refer to the parts (`pref`). Part
+GUIDs are resolved after all the parts have loaded. A bad stride or
+incomplete record fails the load before the previous score is replaced. A
+pattern track (`DMPT`) holds a pattern of its own. `EnumBand` counts from
+the last band of the file. The default band is the first.
+
+`player.c` plays styles by these rules, which come from the documentation
+and from what SE sent:
+
+- **Which pattern.** At the end of a pattern, or when a command starts,
+  the player takes the patterns of the kind the command asks for whose
+  groove range meets the groove level, plus or minus half of the range.
+  The level includes `GUID_PerfMasterGrooveLevel` and stays within 1 to
+  100. Patterns whose destination range fits the level that will be in
+  force after them go first. When there are chords, the longest pattern
+  whose rhythm allows them is taken, then the one with the fewest beats
+  allowed for nothing.
+- **Order.** The command's repeat mode decides among the patterns left:
+  random, repeated, in file order from the first or from a random one,
+  never the same twice, or a whole row without repeats. A new row does
+  not start with the last pattern of the one before.
+- **Fills, intros, breaks and ends** are played once and the groove goes on.
+  A command cuts the pattern before it. A groove of level 0 repeats the
+  last pattern.
+- **Variations.** Each time a part starts over, it takes one of its
+  variations by the part reference's mode. Parts with the same lock ID
+  take the same. `dwVariationChoices` limits them by the chord: its degree
+  in the key and its third (of the lower octave), whether its root is in
+  the scale, how many notes all its subchords have, and where the next
+  chord goes. When no variation fits, all are taken in turn from the
+  second. With `DMUS_PARTF_USE_MARKERS` a variation can also change at a
+  marker, or at a chord.
+- **Notes.** The chord is that of the note's place on the grid, without
+  its offset. Notes move by octaves to stay within the part's
+  `bInvertLower` and `bInvertUpper`. Those with one inversion ID move
+  together. Time, duration and velocity vary within their ranges.
+- **Random choices** follow the sequence of the C library's `rand()`, as on
+  SE. The same music with the same `Play` windows varies in the same way.
+
+A motif is a pattern with the motif kind. `GetMotif` makes a segment of its
+band and a motif track, with the repeats, loop and resolution of `mtfs`
+(a beat without it).
+
+Known differences: notifications do not pass the segment's tools (SE sends
+them as messages). On SE an inversion ID is shared by all the parts that
+play at once, so parts that use the same ID can move each other's notes;
+we keep each part on its own. With several styles in one track SE sends
+the first time signature at the time of the last style, we at the start of
+each. `GUID_Variations` of a pattern track is not supported. Chord maps are
+not read.
+
+### Waves
+
+Wave parts use the five [variation modes](https://documentation.help/DirectMusic/dmusvariationttypes.htm).
 The random choices use the playback seed, part group and pass. This
 keeps a choice stable across adjacent Play calls. A nonzero lock ID
 shares the draw among parts with matching masks and modes. The precise
@@ -371,6 +466,28 @@ build targeted 486. Durations are dominant 20 ms windows in QEMU audio.
 
 The sound checks require at least 270 ms and 500 ms respectively.
 
+### Styles against Windows 98 SE
+
+On 29 December 2026 one probe played 40 segments through a tool of the
+performance's graph on SE (DirectX 8.1) and on win98rw, both in QEMU, and
+wrote down every message. The segments were made for the test: groove
+levels and ranges, commands, destinations, pattern orders, rhythms,
+variation modes and locks, choices by 68 chords, markers, inversions,
+random ranges, curves, mutes, bands, motifs in the four alignments,
+pattern tracks and `Invalidate`. Two came from the DirectX 8 SDK. The
+probe and the files are in the helpers' `templates/qemu/dmstyle`.
+
+| Segments | Messages on SE | Ours |
+|---|---:|---|
+| BOIDS of the SDK, 14 s | 357 | the same notes, bands and tempos |
+| SAMPLE of the SDK, 14 s | 720 | the same notes, bands and curves |
+| Groove levels, commands, orders, rhythms, variations, chords, markers, mutes, motifs, bands | about 2100 | the same, but for time signatures with several styles |
+| Inversions | 422 | 410 the same, the rest from the ID shared between parts |
+
+Random times and velocities agree while the `Play` windows do: SE and
+win98rw drew the same numbers for the first 2200 ticks of BOIDS. Later
+they differ within the same ranges.
+
 `DMTEST` builds a `DMSG` with two bands and captures the patch
 messages before synthesis. It checks the virtual track, channel, bank,
 instrument and time across adjacent `Play` intervals, with the second
@@ -383,6 +500,8 @@ probe the next three followed at intervals of 2304 ticks. Velocities
 alternated between 80 and 90, with duration 384 ticks. A fixed value
 of 69 and a chord-relative 65 over root 4 both gave MIDI 69. DMTEST
 checks those fields across split Play intervals and plays two measures.
+It then plays a fill that a command asks for, enumerates and plays a motif
+and sets a command.
 
 On 29 December 2026, QEMU with Pentium MMX, Cirrus, 32 MiB and SB16
 recorded the two 3090 Hz test pulses on the same DLS instrument.

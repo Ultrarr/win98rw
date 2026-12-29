@@ -273,6 +273,7 @@ static void free_window(struct wnd *w)
     menu_window_gone(w);
     rgn_window_gone(w->h);
     kill_timers(w->h);
+    hotkeys_gone(w->h, 0, 0);
     if (focus_w == w) focus_w = NULL;
     if (capture_w == w) capture_w = NULL;
     sb_forget(w);

@@ -1782,6 +1782,7 @@ void __stdcall start(void)
     test_toolkeys();
     test_smallctl();
     test_typing();
+    test_hotkeys();
     test_tabsizes();
     test_framectl();
     test_scrolbar();

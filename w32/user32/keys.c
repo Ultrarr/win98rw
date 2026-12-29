@@ -157,7 +157,7 @@ static int kernel_keys(u8 keys[32])
 
 /* the keys we said went down and not yet up, by DirectInput key code:
  * the message's virtual key, 0 for none */
-static struct { u16 vk; LPARAM lp; } held[256];
+static struct { u16 vk; u8 hot; LPARAM lp; } held[256];     /* hot: a hot key, no window got it */
 static u8 mods;                     /* BIOS shift flags last seen: 1-2 Shift, 4 Ctrl, 8 Alt */
 static int nheld;                   /* how many keys other than Shift, Ctrl, Alt are held */
 #define IS_MOD(dik) ((dik) == 0x2A || (dik) == 0x36 || (dik) == 0x1D || (dik) == 0x38)
@@ -198,18 +198,54 @@ static int key_sys(int vk, int down, int alt, int ctrl)
     return alt && !ctrl && (down || vk != VK_CONTROL);
 }
 
+/* The Windows key let go with no other key pressed since it went down opens
+ * the Start menu, whatever Shift, Ctrl and Alt do, unless a program holds
+ * the system's keys back (Windows 98 SE, HOTKPROB). */
+#define IS_WIN(vk) ((vk) == VK_LWIN || (vk) == VK_RWIN)
+static int win_alone;
+static void win_watch(int vk, int down, int again)
+{
+    if (down)
+        win_alone = IS_WIN(vk) && (!again || win_alone);
+}
+
+/* 1: vk's release opens the Start menu, and its message goes there too */
+static int win_released(int vk)
+{
+    int open = IS_WIN(vk) && win_alone && !keys_locked && shell_hook && W(shell_hook);
+    if (IS_WIN(vk))
+        win_alone = 0;
+    return open;
+}
+
 static void key_up(int dik)
 {
     int vk = held[dik].vk;
     if (!vk)
         return;
     held[dik].vk = 0;
+    if (win_released(vk)) {
+        nheld--;
+        post_key(W(shell_hook), WM_KEYUP, vk, held[dik].lp | 0xC0000000);
+        tasklist_key();
+        return;
+    }
     int alt = held_alt(), syskey = key_sys(vk, 0, alt, held_ctrl());
     alt_watch(vk, 0, 0);
     post_key(key_target(), syskey ? WM_SYSKEYUP : WM_KEYUP, vk,
-             (held[dik].lp & ~LP_ALT) | 0xC0000000 | (alt ? LP_ALT : 0));
+             (held[dik].lp & ~LP_ALT) | (held[dik].hot ? 0x80000000 : 0xC0000000) | (alt ? LP_ALT : 0));
     if (!IS_MOD(dik))
         nheld--;
+}
+
+/* the key is down, whoever got it */
+static void key_held(int dik, int vk, LPARAM lp, int hot)
+{
+    if (!held[dik].vk && !IS_MOD(dik))
+        nheld++;
+    held[dik].vk = (u16)vk;
+    held[dik].lp = lp;
+    held[dik].hot = (u8)hot;
 }
 
 /* shifts: as the BIOS's flags */
@@ -224,10 +260,18 @@ static void key_down(int dik, int vk, u8 shifts, LPARAM lp)
     if (!held[dik].vk)                  /* not a repeat */
         alt_watch(vk, 1, nheld || held_shift() || held_ctrl());
     post_key(t, syskey ? WM_SYSKEYDOWN : WM_KEYDOWN, vk, lp | (held[dik].vk ? 0x40000000 : 0));
-    if (!held[dik].vk && !IS_MOD(dik))
-        nheld++;
-    held[dik].vk = (u16)vk;
-    held[dik].lp = lp;
+    key_held(dik, vk, lp, 0);
+}
+
+/* A program's hot key: no window gets the press, the release goes as ever.
+ * None works while the system's keys are held back. */
+static int hot_key(int dik, int vk, u8 shifts, int win, LPARAM lp)
+{
+    if (keys_locked || !hotkey_down(vk, shifts, win))
+        return 0;
+    alt_watch(vk, 1, 1);
+    key_held(dik, vk, lp, 1);
+    return 1;
 }
 
 static int locked_key(int dik, int vk, u8 shifts, LPARAM lp)
@@ -238,11 +282,8 @@ static int locked_key(int dik, int vk, u8 shifts, LPARAM lp)
     alt_alone = 0;
     locked_vk = vk;
     locked_back = (shifts & 3) != 0;
-    if (!held[dik].vk) {
-        nheld++;
-        held[dik].vk = (u16)vk;
-        held[dik].lp = lp;
-    }
+    if (!held[dik].vk)
+        key_held(dik, vk, lp, 0);
     return 1;
 }
 
@@ -327,7 +368,7 @@ void kbd_poll_bios(void)
         u8 fl = bios_flags();
         kbd_shift_state(fl, 1);
         LPARAM lp = key_lp(rs, dik & 0x80, fl & 8);
-        if (switch_key(dik, vk, fl, lp))
+        if (switch_key(dik, vk, fl, lp) || hot_key(dik, vk, fl, 0, lp))
             continue;
         key_down(dik, vk, fl, lp);
     }
@@ -440,12 +481,17 @@ static void one_key(u8 d, int down)
     u8 rs = d & 0x7F;
     LPARAM lp = key_lp(rs, ext, fl & 8);
     kbd_shift_state(fl, !mod);
+    win_watch(vk, 1, 0);
     if (mod) {
         key_down(d, vk, fl, lp);
         return;
     }
     if (switch_key(d, vk, fl, lp))
         return;
+    if (hot_key(d, vk, fl, !IS_WIN(vk) && (KDOWN(0xDB) || KDOWN(0xDC)), lp)) {
+        rep_dik = 0;                    /* nor does the key before it repeat */
+        return;
+    }
     key_down(d, vk, fl, lp);
     if (vk != VK_CAPITAL && vk != VK_NUMLOCK && vk != VK_SCROLL && vk != VK_PAUSE) {
         rep_dik = d;
@@ -679,7 +725,20 @@ EXPORT void WINAPI keybd_event(BYTE vk, BYTE scan, DWORD f, ULONG_PTR x)
     int up = (f & KEYEVENTF_KEYUP) != 0, was = async_ks[vk] & 0x80;
     async_set(vk, !up);
     int alt = async_ks[VK_MENU] & 0x80, ctrl = async_ks[VK_CONTROL] & 0x80;
-    int syskey = key_sys(vk, !up, alt, ctrl);
+    int win = !IS_WIN(vk) && ((async_ks[VK_LWIN] | async_ks[VK_RWIN]) & 0x80);
+    int syskey = key_sys(vk, !up, alt, ctrl), mod = vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU;
+    if (!up)
+        win_watch(vk, 1, was);
+    else if (win_released(vk)) {
+        post_key(W(shell_hook), WM_KEYUP, vk, key_lp(scan, f & KEYEVENTF_EXTENDEDKEY, alt) | 0xC0000000);
+        tasklist_key();
+        return;
+    }
+    if (!up && !mod && !keys_locked &&
+        hotkey_down(vk, (u8)((async_ks[VK_SHIFT] & 0x80 ? 3 : 0) | (ctrl ? 4 : 0) | (alt ? 8 : 0)), win)) {
+        alt_watch(vk, 1, 1);
+        return;
+    }
     if (!up && !was && lock_flag(vk))
         set_lock(vk, !(bios_flags() & lock_flag(vk)));
     if (up || !was)

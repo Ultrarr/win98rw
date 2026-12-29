@@ -624,11 +624,31 @@ static void test_steps(void)
     case 3: {
         /* Ctrl+Esc pressed for real: the test runner types it through the
          * QEMU monitor (scripts/qemu-input.py), USER32 turns it into
-         * SC_TASKLIST for the shell hook window. Up to 20 s for the key. */
-        static int tries;
-        if (start_down) { EndMenu(); return; }
-        if (!tries) debug_out("SHELL: input ctrlesc\n");
-        if (++tries > 66) FAIL(50, "Ctrl+Esc did not open the Start menu");
+         * SC_TASKLIST for the shell hook window. Then the Windows key alone,
+         * which does the same, Win+R (the Run box) and Win+M. Up to 20 s
+         * for each key. */
+        static const struct { const char *ask; int code; const char *what; } keys[] = {
+            { "SHELL: input ctrlesc\n", 50, "Ctrl+Esc did not open the Start menu" },
+            { "SHELL: input winkey\n", 59, "the Windows key did not open the Start menu" },
+            { "SHELL: input winr\n", 60, "Win+R did not open the Run box" },
+            { "SHELL: input winm\n", 61, "Win+M did not minimize the window" },
+        };
+        static int tries, k;
+        if (k < 2 ? start_down : k == 2 ? runwnd != NULL : IsIconic(test_wnd)) {
+            if (k < 2) EndMenu();
+            else if (k == 2) DestroyWindow(runwnd);
+            else {
+                minimize_undo();
+                if (IsIconic(test_wnd)) FAIL(61, "Win+Shift+M did not bring the window back");
+                return;
+            }
+            k++;
+            tries = 0;
+            AGAIN(test_step);
+        }
+        if (start_down) AGAIN(test_step);       /* still closing */
+        if (!tries) debug_out(keys[k].ask);
+        if (++tries > 66) FAIL(keys[k].code, keys[k].what);
         AGAIN(test_step);
     }
     case 4:

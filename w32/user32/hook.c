@@ -279,9 +279,6 @@ void track_mouse(struct wnd *w, int hit)
 
 /* ------------------------------------------------------- small calls */
 
-EXPORT BOOL WINAPI RegisterHotKey(HWND h, int id, UINT mods, UINT vk) { return TRUE; }
-EXPORT BOOL WINAPI UnregisterHotKey(HWND h, int id) { return TRUE; }
-
 /* there is no help viewer */
 EXPORT BOOL WINAPI WinHelpA(HWND h, LPCSTR file, UINT cmd, ULONG_PTR data) { return cmd == HELP_QUIT; }
 
