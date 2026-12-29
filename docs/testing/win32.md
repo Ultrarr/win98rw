@@ -2865,6 +2865,36 @@ GUITEST checks 209 and 210. With `ACS_TRANSPARENT` SE does this:
 - All colours equal to that of frame 0's top left pixel become the background colour which the parent has set in
   the DC of `WM_CTLCOLORSTATIC` (`SetBkColor`). The brush it returns fills only what the frame does not cover.
 
+#### SysPager
+
+[Pager checks](../../tests/guitest/pager.c) run inside GUITEST and
+separately as PAGETEST. On 29 December 2026, in QEMU on a Pentium III
+with 64 MiB, Windows 98 SE and the 486 build both gave `FCB4253A` for
+sizes and `03A994EC` for scrolling. SE used Cirrus and win98rw used
+standard VGA. These are geometry and message records, independent of
+the colour depth.
+
+* A 100 by 60 horizontal pager with 220 pixels of content starts with
+  one 12-pixel button and 88 pixels of client width. In the middle both
+  buttons show and the width is 76. At position 132 only the left one
+  shows. The vertical case ends at 172. Switching to a hidden child
+  preserves its visibility. After the parent reduces the extent to 41,
+  a posted recalculation removes both buttons.
+* The test places the cursor over the trailing button and sends the
+  mouse messages and timer tick explicitly. The parent changes the
+  proposed page step to seven pixels in PGN_SCROLL. A press followed by
+  a tick reaches 14. With PGS_AUTOSCROLL the tick alone moves to seven.
+* A child sends LVN_ENDLABELEDITW through SendMessageA. SE changes the
+  code to LVN_ENDLABELEDITA for the ANSI parent and writes its reply
+  back into the original wide buffer. The test checks both directions,
+  the pointer, capacity, control ID and return value.
+
+Remaining differences include repeated horizontal PGM_SETPOS requests
+that can change the position reported by SE without moving the child.
+Win98rw keeps the displayed position. Drag and drop and conversion of
+some child notifications (including tooltip and date formats) remain
+open. See the [Wine run](../directx/winetest.md#the-system-dlls).
+
 #### WinEvents of the controls
 
 GUITEST check 280 ([ccevents.c](../../tests/guitest/ccevents.c)) records which WinEvents a control sends for its

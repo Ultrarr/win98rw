@@ -167,6 +167,7 @@ They are outside the main group. Some explicitly check failures in the starting 
 | LVTIME | [lvtime.c](../../tools/diskbg/lvtime.c) | [time a list view of 1000 items takes](../testing/win32.md#speed-of-lists-and-curves) to fill, scroll, paint and select in each view |
 | CURVTIME | [curvtime.c](../../tools/diskbg/curvtime.c) | [time of 24 GDI32 calls](../testing/win32.md#speed-of-lists-and-curves): curves, paths, arcs, regions, monochrome bitmaps |
 | DRAWSUM | [drawsum.c](../../tools/diskbg/drawsum.c) | [sums of random drawing](../testing/win32.md#speed-of-lists-and-curves), equal in two builds of GDI32 that draw the same |
+| PAGETEST | [pager.c](../../tests/guitest/pager.c) | GUITEST's [SysPager checks](../testing/win32.md#syspager) on Windows 98 SE and win98rw |
 | PAINTTEST | [paints.c](../../tests/guitest/paints.c) | GUITEST's checks of drawing while others take the CPU alone, for Windows 98 too |
 | SENDTEST | [sends.c](../../tests/guitest/sends.c) | GUITEST's checks of `SendMessage` alone, for Windows 98 too |
 | TURNTEST | [turns.c](../../tests/guitest/turns.c) | GUITEST's checks of [windows and USER32's drawing](../testing/win32.md#pauses-in-window-operations) while others take the CPU alone, for Windows 98 too |

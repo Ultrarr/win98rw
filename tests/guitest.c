@@ -1774,6 +1774,7 @@ void __stdcall start(void)
     test_states();
     test_texts();
     test_commctl();
+    test_pager();
     test_frames(w);
     test_titles();
     test_listview();

@@ -258,8 +258,13 @@ The historical SE measurements below used the earlier tests.
 - `comctl32:pager` keeps the failures for missing controls and the message
   checks. When creation fails it reports the six dependent size checks as
   skips instead of comparing uninitialised rectangles. With a window,
-  each measurement requires GetWindowRect to succeed. The missing SysPager
-  implementation remains a difference from SE.
+  each measurement requires GetWindowRect to succeed. With
+  [SysPager](../testing/win32.md#syspager) the six measurements run.
+  On 29 December 2026 two local 486 builds on QEMU Pentium III gave 229
+  failures. These include CreateWindowW, one child message sequence
+  and conversions of child notifications. SE itself does not deliver
+  the test's SendMessageW in the list-view probe. PAGETEST checks the
+  same Unicode payload via SendMessageA on both systems.
 
 ## What they find today
 
@@ -329,7 +334,7 @@ The [current CI limits](../../tests/wine/winetest.lst) can change after a
 measurement. For `user32:input` the table records 526 failures on
 23 December. The limit became 638 in #768 on 24 December. The runner
 accepts a count up to and including the limit. With the SE checks above,
-the limits for bitmap, dib and pager are 312810, 2752 and 373 respectively.
+the limits for bitmap, dib and pager are 312810, 2752 and 229 respectively.
 The dce and monitor limits remain 1 and 86.
 
 | DLL | Test: win98rw / Windows 98 |

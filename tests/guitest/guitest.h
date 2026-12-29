@@ -63,6 +63,7 @@ void test_texts(void);
 
 /* commctl.c */
 void test_commctl(void);
+void test_pager(void);
 
 /* listview.c */
 void test_listview(void);
