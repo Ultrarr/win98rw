@@ -116,10 +116,12 @@ The other comparisons in `FORMATS` cover these calls.
   of the index, zero for an index past the end.
   A wider or taller pattern keeps its bits even with those colours
   reversed or both mapping to white.
-- A screen DC still reports `OBJ_DC` after `ReleaseDC`. GDI32 caches it
-  with its drawing state reset.
-- `CreateDIBSection` takes 16-bit RGB565 masks and refuses the same
-  masks with red and blue exchanged.
+- A screen DC still reports `OBJ_DC` and the same resolution and colour
+  count after `ReleaseDC`. DESKTOPHORZRES, DESKTOPVERTRES and VREFRESH
+  are zero. GDI32 caches the DC with its drawing state reset.
+- `CreateDIBSection` takes 16-bit RGB565 masks. Reversed RGB565, both
+  orders of 4:4:4 and 6:6:6, reversed RGB888 and RGB101010 return NULL
+  and clear the bits pointer.
 - An [enhanced metafile DC](../cleanroom/metafile-dc.md) reports a display.
   The description survives conversion to a WMF and back.
 

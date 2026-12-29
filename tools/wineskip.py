@@ -15,6 +15,9 @@ call Windows 98 fails, is let on by a line of edit.lst next to the skip
 list: module, test and a text in the test's file, ` => `, what stands
 there instead (each text must be there exactly once).
 
+For tree builds, winese.py also adapts specific checks to observed
+Windows 98 SE results (docs/directx/winetest.md).
+
     wineskip.py tree TREE SKIP.LST MODULE...  patch the tests of Wine's git
         tree in place, each file from its committed text, so that running it
         again changes nothing and an entry taken out of the list restores it
@@ -27,6 +30,8 @@ import os
 import re
 import subprocess
 import sys
+
+import winese
 
 
 def read_list(path):
@@ -104,14 +109,16 @@ def tree(root, listpath, modules):
                 want = patch(want, test, skips[(mod, test)], rel)
             if (mod, test) in edits:
                 want = edit(want, edits[(mod, test)], rel)
+            if (mod, test) in winese.checks:
+                want = winese.checks[mod, test](want)
             path = os.path.join(root, rel)
             have = open(path, encoding='utf-8', errors='surrogateescape').read()
             if have != want:
                 with open(path, 'w', encoding='utf-8', errors='surrogateescape') as f:
                     f.write(want)
-    for (mod, test) in [*skips, *edits]:
+    for (mod, test) in [*skips, *edits, *winese.checks]:
         if mod in modules and not os.path.exists(os.path.join(root, f'dlls/{mod}/tests/{test}.c')):
-            sys.exit(f'{listpath} or edit.lst: no test {mod} {test}')
+            sys.exit(f'{listpath}, edit.lst or winese.py: no test {mod} {test}')
 
 
 def copy(src, out, mod, listpath):

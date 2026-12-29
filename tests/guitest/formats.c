@@ -101,8 +101,13 @@ static void half_size(void)
 static void screen_dc(void)
 {
     HDC dc = GetDC(NULL);
-    if (!dc || !ReleaseDC(NULL, dc) || GetObjectType(dc) != OBJ_DC)
-        fail(128, "released screen DC stays a DC");
+    int x = GetDeviceCaps(dc, HORZRES), y = GetDeviceCaps(dc, VERTRES), colors = GetDeviceCaps(dc, NUMCOLORS);
+    if (!dc || !x || !y || !colors || GetDeviceCaps(dc, DESKTOPHORZRES) ||
+        GetDeviceCaps(dc, DESKTOPVERTRES) || GetDeviceCaps(dc, VREFRESH))
+        fail(128, "screen capabilities");
+    if (!ReleaseDC(NULL, dc) || GetObjectType(dc) != OBJ_DC ||
+        GetDeviceCaps(dc, HORZRES) != x || GetDeviceCaps(dc, VERTRES) != y || GetDeviceCaps(dc, NUMCOLORS) != colors)
+        fail(128, "released screen DC retains its capabilities");
 }
 
 static void mono_pattern(HDC dc, HBITMAP bm, int w, int h)
@@ -167,12 +172,24 @@ static void masks(void)
     HBITMAP b = CreateDIBSection(NULL, (BITMAPINFO *)&bi, DIB_RGB_COLORS, &bits, NULL, 0);
     if (!b) fail(128, "RGB565 DIB");
     DeleteObject(b);
-    bi.rgb[0] = 0x001f;
-    bi.rgb[2] = 0xf800;
-    b = CreateDIBSection(NULL, (BITMAPINFO *)&bi, DIB_RGB_COLORS, &bits, NULL, 0);
-    if (b) {
-        DeleteObject(b);
-        fail(128, "BGR565 DIB refused");
+    static const struct { WORD depth; DWORD r, g, b; } rejected[] = {
+        { 16, 0x001f, 0x07e0, 0xf800 },
+        { 16, 0x000f, 0x00f0, 0x0f00 },
+        { 16, 0x0f00, 0x00f0, 0x000f },
+        { 32, 0x0000ff, 0x00ff00, 0xff0000 },
+        { 32, 0x3ff00000, 0x000ffc00, 0x000003ff },
+        { 32, 0x00003f, 0x000fc0, 0x03f000 },
+        { 32, 0x03f000, 0x000fc0, 0x00003f }
+    };
+    for (unsigned i = 0; i < sizeof rejected / sizeof rejected[0]; i++) {
+        bi.h.biBitCount = rejected[i].depth;
+        bi.rgb[0] = rejected[i].r;
+        bi.rgb[1] = rejected[i].g;
+        bi.rgb[2] = rejected[i].b;
+        bits = (void *)1;
+        b = CreateDIBSection(NULL, (BITMAPINFO *)&bi, DIB_RGB_COLORS, &bits, NULL, 0);
+        if (b) DeleteObject(b);
+        if (b || bits) fail(128, "unsupported DIB masks must clear both outputs");
     }
 }
 

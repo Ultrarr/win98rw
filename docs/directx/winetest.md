@@ -216,8 +216,8 @@ a count between runs of the same code:
   the later tests ran with narrow caption buttons. A test that is worse
   only in the full list usually shows a bug of ours all the same: icons of
   ended programs filled a table of 256.
-- The compiler. `virtual` (a handle), `font` (widths, after
-  `GetCharABCWidthsI`, which Windows 98 lacks) and `pager` (rectangles)
+- The compiler. `virtual` (a handle) and `font` (widths, after
+  `GetCharABCWidthsI`, which Windows 98 lacks)
   read their own variables that a failed call never set. The records are
   those of the toolchain container.
 
@@ -230,6 +230,36 @@ tests stops the build instead of losing the change. It is for set-up
 only, never for a check. `comctl32 tab` is changed for the same reason
 although it goes on: `GetTextMetricsW` fails, and the test compared
 every width with what was on the stack.
+
+### Windows 98 SE expectations
+
+For the system tests, [winese.py](../../tools/winese.py) runs after the
+setup edits on the pinned Wine 11.0 sources. It changes the following
+checks in the generated tree. A missing edit location stops the build.
+The historical SE measurements below used the earlier tests.
+
+- `user32:dce` saves the resolution and colour count of the screen DC and
+  expects the same values after release. The window cache DC is a separate
+  case. In `monitor`, SE reports zero for DESKTOPHORZRES, DESKTOPVERTRES
+  and VREFRESH. The ordinary HORZRES and VERTRES checks still use the mode.
+- `gdi32:bitmap` and `dib` distinguish the [return colour](../cleanroom/paths.md)
+  from the pixel on a monochrome DDB. For plain RGB the pixel is white
+  from R + 2G + B = 508. SetPixel and GetNearestColor return that pixel with
+  B in the high byte, except that B = 255 returns the request. The SE
+  comparison covered all 58,320 RGB cases of the bitmap loop and 8,704
+  plain RGB calls on the two DDB destinations in dib. Palette requests and
+  DIB section pixels keep their existing checks.
+- `gdi32:dib` checks that CreateDIBSection rejects six mask triples with
+  both the handle and bits pointer null. There are three source and four
+  destination cases. Each unavailable source consumes one reference image
+  and one bounds entry so that the next supported drawing is compared with
+  its own reference. [FORMATS](../testing/win32.md#icons-and-pictures)
+  exercises the masks independently.
+- `comctl32:pager` keeps the failures for missing controls and the message
+  checks. When creation fails it reports the six dependent size checks as
+  skips instead of comparing uninitialised rectangles. With a window,
+  each measurement requires GetWindowRect to succeed. The missing SysPager
+  implementation remains a difference from SE.
 
 ## What they find today
 
@@ -298,7 +328,9 @@ written against later Windows versions.
 The [current CI limits](../../tests/wine/winetest.lst) can change after a
 measurement. For `user32:input` the table records 526 failures on
 23 December. The limit became 638 in #768 on 24 December. The runner
-accepts a count up to and including the limit.
+accepts a count up to and including the limit. With the SE checks above,
+the limits for bitmap, dib and pager are 312810, 2752 and 373 respectively.
+The dce and monitor limits remain 1 and 86.
 
 | DLL | Test: win98rw / Windows 98 |
 |---|---|
