@@ -78,7 +78,7 @@ Success requires the expected markers and emulator exit status.
 | `test-vxd` | VMTEST, VXDTEST, SVCTEST, DEVTEST and DPMITEST with TESTVXD: [VMM](cleanroom/vxd-services.md#248-check) and [device services](cleanroom/configmg.md#9-check) for VxDs |
 | `test-dpmi` | DPMITEST including /B and /K |
 | `test-kernel32` | W32TEST, CONTEST and DBGTEST |
-| `test-gdi32`, `test-user32` | GUITEST including its DOS window, with PENPROBE /C, CLRPROBE /C, HATCHPRB /C, PATHPRB /C, FONTPRB /C and ROTPRB /C also run for GDI32 |
+| `test-gdi32`, `test-user32` | GUITEST including its DOS window, with PENPROBE /C, CLRPROBE /C, HATCHPRB /C, MSIMGPRB /C, PATHPRB /C, FONTPRB /C and ROTPRB /C also run for GDI32 |
 | `test-apis` | APIPROBE /C: [less common exports](testing/win32.md#less-common-exports) of KERNEL32, GDI32 and USER32, and what programs are told [without a printer and a modem](cleanroom/no-printer.md) |
 | `test-dlls` | DLLPROB: [DLLs of the same name](testing/win32.md#dlls-of-the-same-name) in several folders |
 | `test-user32-edit` | GUITEST /T /C:edit runs the EDIT dialog codes, Tab, Enter, typing, EN_CHANGE and caret checks |

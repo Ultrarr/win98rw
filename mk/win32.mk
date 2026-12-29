@@ -159,6 +159,10 @@ $(eval $(call system_dll,CTL3D32.DLL,0x73100000,w32/ctl3d32/ctl3d32.c,user32))
 # forwarded to KERNEL32 (ADVPACK.DLL imports it, docs/VCREDIST.md)
 $(eval $(call system_dll,NTDLL.DLL,0xBF350000,w32/ntdll/ntdll.c w32/lib/mini.c,,w32/ntdll/ntdll.def))
 
+# MSIMG32.DLL: AlphaBlend, TransparentBlt, GradientFill
+# (docs/cleanroom/msimg32.md), a copy for each process
+$(eval $(call system_dll,MSIMG32.DLL,0x73A00000,w32/msimg32/msimg32.c w32/lib/mini.c,gdi32,w32/msimg32/msimg32.def,-O2))
+
 # KSUSER.DLL: kernel streaming's object creation for programs (docs/WDM.md)
 $(eval $(call system_dll,KSUSER.DLL,0xBF320000,w32/ksuser/ksuser.c w32/lib/mini.c))
 

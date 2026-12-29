@@ -102,6 +102,7 @@
 | `SHEETPRB` | `tools/sheetprb/sheetprb.c` | what property sheets and wizards tell their pages and where everything stands, [compared with Windows 98 SE](../testing/win32.md#property-sheets-and-wizards) |
 | `CLRPROBE /T /C` | `tools/clrprobe/clrprobe.c` | compares the pixels that 1536 colours become in pens, text, brushes and bitmaps, on a 256-colour bitmap and in memory, with the [reference cases](../cleanroom/colours.md) |
 | `HATCHPRB /T /C` | `tools/hatchprb/hatchprb.c` | compares hatched brushes and brush origins in seven bitmap formats with the [reference cases](../cleanroom/hatches.md) |
+| `MSIMGPRB /T /C` | `tools/msimgprb/msimgprb.c` | compares `AlphaBlend`, `TransparentBlt` and `GradientFill` in seven bitmap formats and a window with the [reference cases](../cleanroom/msimg32.md) |
 | `PATHPRB /T /C` | `tools/pathprb/pathprb.c` | compares paths, widened pens, regions, clipping, brush objects and stretched monochrome bitmaps with the [reference cases](../cleanroom/paths.md) |
 | `FONTPRB /T /C` | `tools/fontprb/fontprb.c` | compares the choice, enlargement, metrics, styles and text of raster fonts with the [reference cases](../cleanroom/raster-fonts.md) |
 | `ROTPRB /T /C` | `tools/rotprb/rotprb.c` | compares text at an angle, its metrics, background, lines and alignment with the [reference cases](../cleanroom/rotated-text.md) |
