@@ -1,7 +1,7 @@
 /* DMIME.DLL inside: the performance (perf.c), tool graphs (graph.c),
  * segments and segment states (seg.c), standard MIDI files (smf.c) and
- * the sequence, tempo, time signature, system exclusive, band, chord,
- * style and wave tracks (track.c), PCM wave playback (wave.c). See docs/directx/dmusic.md.
+ * the tracks (track.c, trackld.c), styles (style.c, pattern.c, player.c),
+ * music values (pitch.c), bands (band.c), PCM wave playback (wave.c). See docs/directx/dmusic.md.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #ifndef DMIME_INT_H
 #define DMIME_INT_H
@@ -42,20 +42,51 @@ HRESULT wave_create(REFIID r, void **out);
 IUnknown *wave_region(IUnknown *source, DWORD first, DWORD last);
 HRESULT wavetrack_create(REFIID r, void **out);
 HRESULT style_create(REFIID r, void **out);
-struct style_play {
-    IDirectMusicPerformance *perf;
-    IDirectMusicGraph *graph;
-    IDirectMusicSegmentState *state;
-    MUSIC_TIME offset;
-    DWORD vid, pass, seed;
+/* where and as what a track sends its messages */
+struct sender {
+    IDirectMusicPerformance *p;
+    IDirectMusicGraph *g;               /* the performance's, NULL: none */
+    DWORD vid, group;                   /* the track's number and group */
 };
-void style_play(IDirectMusicStyle *style, const struct style_play *play, MUSIC_TIME origin,
-                MUSIC_TIME from, MUSIC_TIME to);
-void track_send(IDirectMusicPerformance *p, IDirectMusicGraph *g, DMUS_PMSG *m, MUSIC_TIME mt,
-                u32 pch, DWORD vid, DWORD type);
+void *pmsg_new(const struct sender *s, u32 size);       /* NULL: no memory */
+void track_send(const struct sender *s, DMUS_PMSG *m, MUSIC_TIME mt, u32 pch, DWORD type);
 HRESULT styletrack_create(REFIID r, void **out);
 HRESULT chordtrack_create(REFIID r, void **out);
 HRESULT bandtrack_create(REFIID r, void **out);
+HRESULT commandtrack_create(REFIID r, void **out);
+HRESULT mutetrack_create(REFIID r, void **out);
+HRESULT motiftrack_create(REFIID r, void **out);
+HRESULT patterntrack_create(REFIID r, void **out);
+/* a band track with one band, sent at mt; NULL: no memory */
+IDirectMusicTrack *band_track(IDirectMusicBand *b, MUSIC_TIME mt, MUSIC_TIME logical);
+
+/* the object a 'DMRF' list in item names, from the loader src belongs to */
+HRESULT load_reference(IStream *src, const struct chunk *item, REFCLSID cls, REFIID iid, void **out);
+
+/* ------------------------------------------------------------ music values */
+
+struct pitch_chord;
+/* the subchord of a level, or the first; a chord as pitch.h wants it */
+const DMUS_SUBCHORD *chord_level(const DMUS_CHORD_KEY *k, unsigned level);
+struct pitch_chord chord_pitch(const DMUS_CHORD_KEY *k, unsigned level);
+/* a command's groove level with the performance's master level, 1..100 */
+int groove_level(IDirectMusicPerformance *p, int level);
+
+/* ------------------------------------------------------------ bands */
+
+struct perf;
+HRESULT band_create(REFIID r, void **out);
+HRESULT band_load(const struct chunk *form, IStream *src, IDirectMusicBand **out);
+const WCHAR *band_name(IDirectMusicBand *b);
+void band_play(IDirectMusicBand *b, const struct sender *o, MUSIC_TIME at);
+HRESULT band_download(IDirectMusicBand *b, struct perf *p);
+void band_unload(IDirectMusicBand *b, struct perf *p);          /* NULL: from all */
+void band_connect(IDirectMusicBand *b, IDirectMusicCollection *c);
+/* instruments downloaded for something: patch of c, played as program as */
+struct dl;
+IDirectMusicCollection *gm_collection(void);
+HRESULT dl_add(struct dl **list, struct perf *p, IDirectMusicCollection *c, DWORD pch, u32 patch, u32 as);
+int dl_drop(struct dl **list, struct perf *p);                  /* p NULL: all; 0: there were none */
 
 HRESULT smf_parse(const u8 *mem, u32 size, struct smf *out);
 /* the track of one kind, which takes its list (NULL when that is empty) */
@@ -82,7 +113,6 @@ struct seg {
 struct seg *seg_from(IDirectMusicSegment *s);           /* NULL: not one of ours */
 HRESULT seg_create(REFIID r, void **out);
 
-struct perf;
 struct apath;
 struct segstate {
     IDirectMusicSegmentState8 iface;
@@ -91,9 +121,10 @@ struct segstate {
     struct perf *p;                     /* NULL once the performance closed */
     struct seg *seg;                    /* holds a reference */
     struct apath *path;                 /* NULL: the default */
-    struct {
+    struct played {
         IDirectMusicTrack *t;
         void *data;
+        DWORD vid;                      /* its virtual track ID */
     } tr[SEG_MAX_TRACKS];
     u32 ntr;
     MUSIC_TIME start;                   /* performance time it starts at */
@@ -103,8 +134,10 @@ struct segstate {
     MUSIC_TIME end;                     /* performance time it ended at, once done */
     DWORD repeats;                      /* left */
     DWORD flags;                        /* DMUS_SEGF_ */
-    u8 primary, done, first, looped;
+    MUSIC_TIME pass;                    /* segment time this pass (repeat) started from */
+    u8 primary, done, first, looped, flushed;
 };
+DWORD track_ids(struct perf *p, u32 n);                 /* n new virtual track IDs, after the result */
 HRESULT segstate_new(struct seg *s, struct perf *p, DWORD flags, struct segstate **out);
 void segstate_endplay(struct segstate *ss);             /* tracks' EndPlay */
 
@@ -122,6 +155,9 @@ struct pm {
 static inline struct pm *pm_of(DMUS_PMSG *m) { return (struct pm *)m - 1; }
 
 HRESULT perf_create(REFIID r, void **out);
+/* a notification of a track of ss, if one is wanted */
+void track_notify(IDirectMusicSegmentState *ss, REFGUID g, DWORD opt, MUSIC_TIME mt);
+int ss_follows(IDirectMusicSegmentState *ss);           /* a secondary segment, playing beside a primary one */
 struct perf *perf_from(IUnknown *u);    /* the performance behind a performance or audiopath, NULL: none */
 IDirectMusicPerformance8 *perf_iface(struct perf *p);
 #endif

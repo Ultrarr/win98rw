@@ -143,7 +143,7 @@ static IDirectMusicSegment8 *band_segment;
 static DMUS_PATCH_PMSG patch_msg;
 static DMUS_WAVE_PMSG wave_msg;
 static DMUS_NOTE_PMSG note_msg;
-static unsigned sent, wave_sent, note_sent;
+static unsigned sent, wave_sent, note_sent, sig_sent;
 
 static HRESULT WINAPI probe_qi(IDirectMusicPerformance *p, REFIID id, void **out)
 {
@@ -163,7 +163,7 @@ static HRESULT WINAPI probe_alloc(IDirectMusicPerformance *p, ULONG size, DMUS_P
         *msg = (DMUS_PMSG *)&note_msg;
         return S_OK;
     }
-    CHECK(16, size == sizeof patch_msg, "patch message size");
+    CHECK(16, size == sizeof patch_msg && size == sizeof(DMUS_TIMESIG_PMSG), "patch or signature message size");
     memset(&patch_msg, 0, sizeof patch_msg);
     *msg = (DMUS_PMSG *)&patch_msg;
     return S_OK;
@@ -174,6 +174,12 @@ static HRESULT WINAPI probe_send(IDirectMusicPerformance *p, DMUS_PMSG *msg)
     if (msg->dwType == DMUS_PMSGT_NOTE) {
         const DMUS_NOTE_PMSG *note = (DMUS_NOTE_PMSG *)msg;
         int odd = note_sent & 1;
+        if (note_sent >= 4) {           /* the fill, then the motif */
+            CHECK(42, msg->dwPChannel == 2 && msg->mtTime == (note_sent == 4 ? 9216 : 0) + 96 &&
+                  note->bMidiValue == 72 && note->mtDuration == 100, "fill or motif note");
+            note_sent++;
+            return S_OK;
+        }
         CHECK(41, msg->dwPChannel == 2 && msg->dwVirtualTrackID == 23 &&
               msg->mtTime == (MUSIC_TIME)(1681 + note_sent * 2304 + 96), "style note position");
         CHECK(41, note->bFlags == DMUS_NOTEF_NOTEON && note->mtDuration == 384 && note->nOffset == 17 &&
@@ -182,6 +188,13 @@ static HRESULT WINAPI probe_send(IDirectMusicPerformance *p, DMUS_PMSG *msg)
               note->bPlayModeFlags == (odd ? DMUS_PLAYMODE_FIXEDTOCHORD : DMUS_PLAYMODE_FIXED),
               "fixed and chord-relative pitch");
         note_sent++;
+        return S_OK;
+    }
+    if (msg->dwType == DMUS_PMSGT_TIMESIG) {
+        const DMUS_TIMESIG_PMSG *sig = (DMUS_TIMESIG_PMSG *)msg;
+        CHECK(41, sig->bBeatsPerMeasure == 3 && sig->bBeat == 4 && sig->wGridsPerBeat == 6,
+              "style signature sent");
+        sig_sent++;
         return S_OK;
     }
     if (msg->dwType == DMUS_PMSGT_WAVE) {
@@ -470,56 +483,78 @@ static void check_track_limit(void)
     dn = 0;
 }
 
-static int write_pattern(void)
+static int note_stride;                 /* where the size of a note is in dls */
+
+static void write_part(int second)
 {
     int part = open_ck("LIST", "part");
     int h = open_ck("prth", NULL);
     DMUS_IO_STYLEPART ph = { .timeSig = { 3, 4, 6 }, .wNbrMeasures = 1, .bPlayModeFlags = DMUS_PLAYMODE_FIXED,
-                             .bInvertUpper = 127, .guidPartID = { 0x2497ad81, 5, 6, { 7 } } };
-    ph.dwVariationChoices[0] = ph.dwVariationChoices[1] = 0x1fffff;
+                             .bInvertUpper = 127, .guidPartID = { 0x2497ad81 + second, 5, 6, { 7 } } };
+    ph.dwVariationChoices[0] = ph.dwVariationChoices[1] = 0x7fffffff;   /* any chord */
     memcpy(dls + dn, &ph, sizeof ph);
     dn += sizeof ph;
     close_ck(h);
     h = open_ck("note", NULL);
-    int stride = dn;
+    if (!second)
+        note_stride = dn;
     put(sizeof(DMUS_IO_STYLENOTE), 4);
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 2 - second; i++) {
         DMUS_IO_STYLENOTE n = { .mtGridStart = 13, .nTimeOffset = 17, .dwVariation = 1u << i, .mtDuration = 384,
                                 .wMusicValue = i ? 65 : 69, .bVelocity = 80 + 10 * i,
                                 .bPlayModeFlags = i ? DMUS_PLAYMODE_FIXEDTOCHORD : DMUS_PLAYMODE_NONE };
+        if (second)
+            n = (DMUS_IO_STYLENOTE){ .dwVariation = 3, .mtDuration = 100, .wMusicValue = 72, .bVelocity = 100 };
         memcpy(dls + dn, &n, sizeof n);
         dn += sizeof n;
     }
     close_ck(h);
     close_ck(part);
-    int pattern = open_ck("LIST", "pttn");
-    h = open_ck("ptnh", NULL);
-    DMUS_IO_PATTERN pa = { .timeSig = { 3, 4, 6 }, .bGrooveTop = 100, .wNbrMeasures = 1 };
-    memcpy(dls + dn, &pa, sizeof pa);
-    dn += sizeof pa;
-    close_ck(h);
-    int info = open_ck("LIST", "UNFO");
-    h = open_ck("UNAM", NULL);
-    put('X', 2); put(0, 2);
-    close_ck(h);
-    close_ck(info);
-    h = open_ck("rhtm", NULL);
-    put(7, 4);
-    close_ck(h);
-    int pref = open_ck("LIST", "pref");
-    h = open_ck("prfc", NULL);
-    DMUS_IO_PARTREF pr = { .guidPartID = ph.guidPartID, .wLogicalPartID = 3, .dwPChannel = 2,
-                           .bRandomVariation = DMUS_VARIATIONT_SEQUENTIAL };
-    memcpy(dls + dn, &pr, sizeof pr);
-    dn += sizeof pr;
-    close_ck(h);
-    close_ck(pref);
-    close_ck(pattern);
-    return stride;
+}
+
+/* A groove pattern X, a fill F and a motif M, one measure each. */
+static void write_patterns(void)
+{
+    static const struct { char name; WORD kind; } all[] = {
+        { 'X', DMUS_EMBELLISHT_NORMAL }, { 'F', DMUS_EMBELLISHT_FILL }, { 'M', DMUS_EMBELLISHT_MOTIF },
+    };
+    write_part(0);
+    write_part(1);
+    for (int i = 0; i < 3; i++) {
+        int pattern = open_ck("LIST", "pttn");
+        int h = open_ck("ptnh", NULL);
+        DMUS_IO_PATTERN pa = { .timeSig = { 3, 4, 6 }, .bGrooveTop = 100, .wEmbellishment = all[i].kind,
+                               .wNbrMeasures = 1 };
+        memcpy(dls + dn, &pa, sizeof pa);
+        dn += sizeof pa;
+        close_ck(h);
+        int info = open_ck("LIST", "UNFO");
+        h = open_ck("UNAM", NULL);
+        put(all[i].name, 2); put(0, 2);
+        close_ck(h);
+        close_ck(info);
+        h = open_ck("rhtm", NULL);
+        put(7, 4);
+        close_ck(h);
+        int pref = open_ck("LIST", "pref");
+        h = open_ck("prfc", NULL);
+        DMUS_IO_PARTREF pr = { .guidPartID = { 0x2497ad81 + (i > 0), 5, 6, { 7 } }, .wLogicalPartID = 3,
+                               .dwPChannel = 2, .bRandomVariation = DMUS_VARIATIONT_SEQUENTIAL };
+        memcpy(dls + dn, &pr, sizeof pr);
+        dn += sizeof pr;
+        close_ck(h);
+        close_ck(pref);
+        if (all[i].kind == DMUS_EMBELLISHT_MOTIF) {
+            h = open_ck("mtfs", NULL);
+            put(2, 4); put(0, 4); put(0, 4); put(0, 4); put(DMUS_SEGF_GRID, 4);
+            close_ck(h);
+        }
+        close_ck(pattern);
+    }
 }
 
 /* A failed reload must leave the previous pattern playable. */
-static void check_pattern_reload(IDirectMusicStyle *style, int stride)
+static void check_pattern_reload(IDirectMusicStyle *style)
 {
     IPersistStream *ps = NULL;
     IStream *stream;
@@ -527,13 +562,65 @@ static void check_pattern_reload(IDirectMusicStyle *style, int stride)
     LARGE_INTEGER zero = { 0 };
     OK(41, IDirectMusicStyle_QueryInterface(style, &IID_IPersistStream, (void **)&ps), "style persistence");
     OK(41, CreateStreamOnHGlobal(NULL, TRUE, &stream), "bad style stream");
-    memset(dls + stride, 0, 4);
+    memset(dls + note_stride, 0, 4);
     OK(41, IStream_Write(stream, dls, dn, &written), "write bad stride");
     CHECK(41, written == (ULONG)dn, "complete bad style");
     OK(41, IStream_Seek(stream, zero, STREAM_SEEK_SET, NULL), "rewind bad style");
     CHECK(41, IPersistStream_Load(ps, stream) == DMUS_E_INVALIDFILE, "zero note stride");
     IStream_Release(stream);
     IPersistStream_Release(ps);
+}
+
+static void check_motif(IDirectMusicStyle *style, IDirectMusicPerformance *p)
+{
+    WCHAR name[DMUS_MAX_NAME] = { 0 };
+    CHECK(42, IDirectMusicStyle_EnumMotif(style, 0, name) == S_OK && name[0] == 'M' && !name[1] &&
+          IDirectMusicStyle_EnumMotif(style, 1, name) == S_FALSE, "motif names");
+    IDirectMusicSegment *motif = NULL;
+    IDirectMusicSegmentState *ss = NULL;
+    IDirectMusicTrack *track = NULL;
+    void *state = NULL;
+    MUSIC_TIME length = 0;
+    DWORD repeats = 0, resolution = 0;
+    name[0] = 'M';
+    name[1] = 0;
+    CHECK(42, IDirectMusicStyle_GetMotif(style, name, &motif) == S_OK && motif, "GetMotif");
+    OK(42, IDirectMusicSegment_GetLength(motif, &length), "motif length");
+    OK(42, IDirectMusicSegment_GetRepeats(motif, &repeats), "motif repeats");
+    OK(42, IDirectMusicSegment_GetDefaultResolution(motif, &resolution), "motif resolution");
+    CHECK(42, length == 2304 && repeats == 2 && resolution == DMUS_SEGF_GRID, "motif settings");
+    OK(42, IDirectMusicSegment_GetTrack(motif, &CLSID_DirectMusicMotifTrack, 1, 0, &track), "motif track");
+    OK(42, IDirectMusicSegment_InitPlay(motif, &ss, p, 0), "motif state");
+    OK(42, IDirectMusicTrack_InitPlay(track, ss, p, &state, 24, 0), "motif track state");
+    OK(42, IDirectMusicTrack_Play(track, state, 0, 2304, 96, DMUS_TRACKF_START, p, ss, 24), "play motif");
+    CHECK(42, note_sent == 6, "the motif's note");
+    OK(42, IDirectMusicTrack_EndPlay(track, state), "end of the motif");
+    IDirectMusicSegmentState_Release(ss);
+    IDirectMusicTrack_Release(track);
+    IDirectMusicSegment_Release(motif);
+    name[0] = 'N';
+    CHECK(42, IDirectMusicStyle_GetMotif(style, name, &motif) == S_FALSE, "no such motif");
+
+    /* commands: the one in force, and those set later */
+    DMUS_COMMAND_PARAM cmd = { 0 };
+    MUSIC_TIME next = -1;
+    OK(42, IDirectMusicSegment8_GetParam(band_segment, &GUID_CommandParam, 1, 0, 9216, &next, &cmd), "command");
+    CHECK(42, cmd.bCommand == DMUS_COMMANDT_FILL && cmd.bGrooveLevel == 62, "fill, at the level of the groove before it");
+    cmd = (DMUS_COMMAND_PARAM){ DMUS_COMMANDT_GROOVE, 80, 10, 0 };
+    OK(42, IDirectMusicSegment8_SetParam(band_segment, &GUID_CommandParam, 1, 0, 12000, &cmd), "set a command");
+    OK(42, IDirectMusicSegment8_GetParam(band_segment, &GUID_CommandParam, 1, 0, 13000, &next, &cmd), "new command");
+    CHECK(42, cmd.bCommand == DMUS_COMMANDT_GROOVE && cmd.bGrooveLevel == 80 && !next, "set command");
+    static const CLSID *const classes[] = {
+        &CLSID_DirectMusicBand, &CLSID_DirectMusicBandTrack, &CLSID_DirectMusicCommandTrack,
+        &CLSID_DirectMusicMotifTrack, &CLSID_DirectMusicPatternTrack, &CLSID_DirectMusicMuteTrack,
+        &CLSID_DirectMusicStyleTrack, &CLSID_DirectMusicChordTrack,
+    };
+    for (unsigned i = 0; i < sizeof classes / sizeof *classes; i++) {
+        IUnknown *u = NULL;
+        OK(42, create(classes[i], "DMIME.DLL", &IID_IUnknown, (void **)&u), "class of a style's objects");
+        IUnknown_Release(u);
+    }
+    say("DMTEST: motifs and commands: PASS\r\n");
 }
 
 static void check_pattern(IDirectMusicStyle *style, IDirectMusicPerformance *p)
@@ -544,30 +631,40 @@ static void check_pattern(IDirectMusicStyle *style, IDirectMusicPerformance *p)
     DWORD lo = 0, hi = 0;
     CHECK(41, IDirectMusicStyle8_EnumPattern(st, 0, 0, name) == S_OK && name[0] == 'X' && !name[1],
           "pattern name");
-    CHECK(41, IDirectMusicStyle8_EnumPattern(st, 1, 0, name) == S_FALSE && name[0] == 'X' &&
-          IDirectMusicStyle8_EnumPattern(st, 0, 1, name) == S_FALSE &&
+    CHECK(41, IDirectMusicStyle8_EnumPattern(st, 1, DMUS_STYLET_PATTERN, name) == S_OK && name[0] == 'F' &&
+          IDirectMusicStyle8_EnumPattern(st, 2, DMUS_STYLET_PATTERN, name) == S_FALSE &&
+          IDirectMusicStyle8_EnumPattern(st, 0, DMUS_STYLET_MOTIF, name) == S_OK && name[0] == 'M' &&
+          IDirectMusicStyle8_EnumPattern(st, 1, DMUS_STYLET_MOTIF, name) == S_FALSE &&
           IDirectMusicStyle8_EnumPattern(st, 0, 2, name) == E_INVALIDARG, "pattern filters");
     CHECK(41, IDirectMusicStyle8_GetEmbellishmentLength(st, 0, 1, &lo, &hi) == S_OK && lo == 1 && hi == 1,
           "length in measures");
-    CHECK(41, IDirectMusicStyle8_GetEmbellishmentLength(st, 1, 1, &lo, &hi) == S_FALSE && !lo && !hi,
-          "no fill");
+    CHECK(41, IDirectMusicStyle8_GetEmbellishmentLength(st, DMUS_COMMANDT_BREAK, 1, &lo, &hi) == S_FALSE && !lo && !hi,
+          "no break");
     IDirectMusicStyle8_Release(st);
 
     IDirectMusicTrack *track = NULL;
     IDirectMusicSegmentState *ss = NULL;
+    void *state = NULL;
     OK(41, IDirectMusicSegment8_GetTrack(band_segment, &CLSID_DirectMusicStyleTrack, 1, 0, &track), "style track");
     OK(41, IDirectMusicSegment8_InitPlay(band_segment, &ss, p, 0), "pattern state");
+    OK(41, IDirectMusicTrack_InitPlay(track, ss, p, &state, 23, 0), "style track state");
     for (int i = 0; i < 4; i++) {
         MUSIC_TIME start = i * 2304;
-        OK(41, IDirectMusicTrack_Play(track, NULL, start, start + 1681, 96, i ? 0 : DMUS_TRACKF_START,
+        OK(41, IDirectMusicTrack_Play(track, state, start, start + 1664, 96, i ? 0 : DMUS_TRACKF_START,
                                       p, ss, 23), "before pattern note");
         CHECK(41, note_sent == (unsigned)i, "pattern interval end");
-        OK(41, IDirectMusicTrack_Play(track, NULL, start + 1681, start + 2304, 96, 0, p, ss, 23), "at note");
+        OK(41, IDirectMusicTrack_Play(track, state, start + 1664, start + 2304, 96, 0, p, ss, 23), "at note");
         CHECK(41, note_sent == (unsigned)i + 1, "one note per pattern");
     }
+    CHECK(41, sig_sent == 1, "one time signature");
+    /* the command at the fifth measure asks for a fill */
+    OK(42, IDirectMusicTrack_Play(track, state, 9216, 9216 + 2304, 96, 0, p, ss, 23), "fill");
+    CHECK(42, note_sent == 5, "the fill's note");
+    OK(42, IDirectMusicTrack_EndPlay(track, state), "end of the style track");
     IDirectMusicSegmentState_Release(ss);
     IDirectMusicTrack_Release(track);
     say("DMTEST: style patterns: PASS\r\n");
+    check_motif(style, p);
 }
 
 static void check_bands(void)
@@ -585,9 +682,9 @@ static void check_bands(void)
     memcpy(dls + dn, &sh, sizeof sh);
     dn += sizeof sh;
     close_ck(sc);
-    int stride = write_pattern();
+    write_patterns();
     close_ck(style);
-    static unsigned char style_data[1024];
+    static unsigned char style_data[2048];
     CHECK(18, (unsigned)dn <= sizeof style_data, "style size");
     memcpy(style_data, dls, dn);
     DMUS_OBJECTDESC desc = { 0 };
@@ -599,7 +696,7 @@ static void check_bands(void)
     desc.llMemLength = dn;
     IDirectMusicStyle *st = NULL;
     OK(18, IDirectMusicLoader8_GetObject(loader, &desc, &IID_IDirectMusicStyle, (void **)&st), "style");
-    check_pattern_reload(st, stride);
+    check_pattern_reload(st);
     dn = 0;
     int segment = open_ck("RIFF", "DMSG");
     int c = open_ck("segh", NULL);
@@ -664,9 +761,17 @@ static void check_bands(void)
     close_ck(ref);
     close_ck(styles);
     close_ck(track);
+    track = open_track(&CLSID_DirectMusicCommandTrack, 4, "cmnd", 1);
+    c = open_ck("cmnd", NULL);
+    DMUS_IO_COMMAND fill = { .mtTime = 9216, .wMeasure = 4, .bCommand = DMUS_COMMANDT_FILL, .bGrooveLevel = 50 };
+    put(sizeof fill, 4);
+    memcpy(dls + dn, &fill, sizeof fill);
+    dn += sizeof fill;
+    close_ck(c);
+    close_ck(track);
     close_ck(tracks);
     close_ck(segment);
-    static unsigned char data[1024];
+    static unsigned char data[1536];
     CHECK(16, (unsigned)dn <= sizeof data, "DMSG size");
     memcpy(data, dls, dn);
     band_segment = load_segment(data, dn);
