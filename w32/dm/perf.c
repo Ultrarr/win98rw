@@ -428,14 +428,17 @@ HRESULT out_process(struct perf *p, DMUS_PMSG *m)
     case DMUS_PMSGT_NOTE: {
         DMUS_NOTE_PMSG *n = (DMUS_NOTE_PMSG *)m;
         if (n->bFlags & DMUS_NOTEF_NOTEON) {
-            out_short(p, m->dwPChannel, m->rtTime, 0x90, n->bMidiValue & 0x7F, n->bVelocity & 0x7F);
+            struct pmap *ch = pmap(p, m->dwPChannel);
+            int key = (n->bMidiValue & 0x7F) + (ch ? ch->transpose : 0);
+            pm_of(m)->pad = (u16)(key < 0 ? (key + 132) % 12 : key > 127 ? 116 + (key - 116) % 12 : key);
+            out_short(p, m->dwPChannel, m->rtTime, 0x90, (u8)pm_of(m)->pad, n->bVelocity & 0x7F);
             /* the same message comes back as the note off */
             n->bFlags &= ~DMUS_NOTEF_NOTEON;
             m->mtTime += n->mtDuration > 0 ? n->mtDuration : 1;
             m->rtTime = mt2rt(p, m->mtTime);
             return DMUS_S_REQUEUE;
         }
-        out_short(p, m->dwPChannel, m->rtTime, 0x80, n->bMidiValue & 0x7F, 0);
+        out_short(p, m->dwPChannel, m->rtTime, 0x80, (u8)pm_of(m)->pad, 0);
         return DMUS_S_FREE;
     }
     case DMUS_PMSGT_MIDI: {
@@ -451,6 +454,19 @@ HRESULT out_process(struct perf *p, DMUS_PMSG *m)
         out_short(p, m->dwPChannel, m->rtTime, 0xB0, 0, n->byMSB & 0x7F);
         out_short(p, m->dwPChannel, m->rtTime, 0xB0, 32, n->byLSB & 0x7F);
         out_short(p, m->dwPChannel, m->rtTime, 0xC0, n->byInstrument & 0x7F, 0);
+        return DMUS_S_FREE;
+    }
+    case DMUS_PMSGT_TRANSPOSE: {
+        struct pmap *ch = pmap(p, m->dwPChannel);
+        if (ch)
+            ch->transpose = ((DMUS_TRANSPOSE_PMSG *)m)->nTranspose;
+        return DMUS_S_FREE;
+    }
+    case DMUS_PMSGT_CHANNEL_PRIORITY: {
+        struct pmap *ch = pmap(p, m->dwPChannel);
+        if (ch)
+            IDirectMusicPort_SetChannelPriority(p->ports[ch->port].port, ch->group, ch->mch,
+                                                ((DMUS_CHANNEL_PRIORITY_PMSG *)m)->dwChannelPriority);
         return DMUS_S_FREE;
     }
     case DMUS_PMSGT_CURVE:
@@ -504,6 +520,19 @@ static void notify(struct perf *p, struct segstate *ss, REFGUID g, DWORD opt, MU
     enqueue(p, (DMUS_PMSG *)n);
 }
 
+/* of a track that plays in ss (dmime.h) */
+void track_notify(IDirectMusicSegmentState *t, REFGUID g, DWORD opt, MUSIC_TIME mt)
+{
+    struct segstate *ss = (struct segstate *)t;
+    if (ss->p)
+        notify(ss->p, ss, g, opt, mt, 0, 0);
+}
+int ss_follows(IDirectMusicSegmentState *t)
+{
+    struct segstate *ss = (struct segstate *)t;
+    return ss && ss->p && !ss->primary;
+}
+
 /* ============================================================ segment states */
 
 static int playing(struct perf *p, struct segstate *except)
@@ -535,15 +564,31 @@ static void finish(struct perf *p, struct segstate *ss, int abort, MUSIC_TIME en
     }
 }
 
+/* Taken back by Invalidate: what the tracks will send again. The notes
+ * that sound go on, and so do those that ask for it. */
+static int replayed(const DMUS_PMSG *m)
+{
+    if (m->dwType == DMUS_PMSGT_NOTE) {
+        BYTE f = ((const DMUS_NOTE_PMSG *)m)->bFlags;
+        return (f & DMUS_NOTEF_NOTEON) && !(f & DMUS_NOTEF_NOINVALIDATE);
+    }
+    if (m->dwType == DMUS_PMSGT_NOTIFICATION) {
+        const GUID *g = &((const DMUS_NOTIFICATION_PMSG *)m)->guidNotificationType;
+        return !same_guid(g, &GUID_NOTIFICATION_SEGMENT) && !same_guid(g, &GUID_NOTIFICATION_PERFORMANCE);
+    }
+    return 1;
+}
+
 /* what a state's tracks sent for time at or after mt is taken back; the
- * notes already sounding end at mt instead */
-static void flush_ss(struct perf *p, struct segstate *ss, MUSIC_TIME mt)
+ * notes already sounding end at mt instead (again: the tracks play that
+ * time once more) */
+static void flush_ss(struct perf *p, struct segstate *ss, MUSIC_TIME mt, int again)
 {
     struct pmq keep = { NULL, NULL };
     struct pm *h;
     for (struct pm **pp = &p->queue.first; (h = *pp);) {
         DMUS_PMSG *m = msg_of(h);
-        if (h->ss != ss || m->mtTime < mt || m->dwType == DMUS_PMSGT_NOTIFICATION) {
+        if (h->ss != ss || m->mtTime < mt || (again ? !replayed(m) : m->dwType == DMUS_PMSGT_NOTIFICATION)) {
             pp = &h->next;
             continue;
         }
@@ -566,11 +611,32 @@ void stop_state(struct perf *p, struct segstate *ss, MUSIC_TIME at)
         return;
     if (at < ss->start)
         at = ss->start;
-    flush_ss(p, ss, at);
+    flush_ss(p, ss, at, 0);
     if (ss->first || ss->played >= at)
         finish(p, ss, 1, at);
     else
         ss->stop = at;
+}
+
+DWORD track_ids(struct perf *p, u32 n)
+{
+    p->tracks += n;
+    return p->tracks - n;
+}
+
+/* Plays a state again from performance time at on, not further back than
+ * the start of the pass it is in. */
+void rewind_state(struct perf *p, struct segstate *ss, MUSIC_TIME at)
+{
+    MUSIC_TIME back = ss->played - at;
+    if (ss->done || ss->first || back <= 0)
+        return;
+    if (back > ss->seek - ss->pass)
+        back = ss->seek - ss->pass;
+    ss->seek -= back;
+    ss->played -= back;
+    ss->flushed = 1;
+    flush_ss(p, ss, ss->played, 1);
 }
 
 static void timesig(struct perf *p, struct segstate *ss, MUSIC_TIME segt, DMUS_TIMESIGNATURE *ts)
@@ -629,12 +695,14 @@ static void ss_play(struct perf *p, struct segstate *ss, MUSIC_TIME target)
             hi = ss->seek + (ss->stop - ss->played);
         if (hi > ss->seek) {
             DWORD fl = ss->first ? DMUS_TRACKF_START | (ss->seek ? DMUS_TRACKF_SEEK : 0) : ss->looped ? DMUS_TRACKF_LOOP : 0;
+            if (ss->flushed)
+                fl |= DMUS_TRACKF_FLUSH;
             MUSIC_TIME off = ss->played - ss->seek;
             p->cur = ss;
             for (u32 i = 0; i < ss->ntr; i++)
                 IDirectMusicTrack_Play(ss->tr[i].t, ss->tr[i].data, ss->seek, hi, off, fl,
                                        (IDirectMusicPerformance *)&p->iface, (IDirectMusicSegmentState *)&ss->iface,
-                                       i + 1);
+                                       ss->tr[i].vid);
             p->cur = NULL;
             beats(p, ss, ss->seek, hi, off);
             ss->played += hi - ss->seek;
@@ -642,6 +710,7 @@ static void ss_play(struct perf *p, struct segstate *ss, MUSIC_TIME target)
         }
         ss->first = 0;
         ss->looped = 0;
+        ss->flushed = 0;
         if (ss->stop != MT_MAX && ss->played >= ss->stop) {
             finish(p, ss, 1, ss->stop);
             break;
@@ -650,7 +719,7 @@ static void ss_play(struct perf *p, struct segstate *ss, MUSIC_TIME target)
             if (ss->repeats && pass_end == lend && lend > lstart) {
                 if (ss->repeats != DMUS_SEG_REPEAT_INFINITE)
                     ss->repeats--;
-                ss->seek = lstart;
+                ss->seek = ss->pass = lstart;
                 ss->looped = 1;
                 notify(p, ss, &GUID_NOTIFICATION_SEGMENT, DMUS_NOTIFICATION_SEGLOOP, ss->played, 0, 0);
             } else {
@@ -834,6 +903,11 @@ const struct com_class com_classes[] = {
     COM_CLASS(&CLSID_DirectMusicStyleTrack, styletrack_create),
     COM_CLASS(&CLSID_DirectMusicChordTrack, chordtrack_create),
     COM_CLASS(&CLSID_DirectMusicBandTrack, bandtrack_create),
+    COM_CLASS(&CLSID_DirectMusicBand, band_create),
+    COM_CLASS(&CLSID_DirectMusicCommandTrack, commandtrack_create),
+    COM_CLASS(&CLSID_DirectMusicMuteTrack, mutetrack_create),
+    COM_CLASS(&CLSID_DirectMusicMotifTrack, motiftrack_create),
+    COM_CLASS(&CLSID_DirectMusicPatternTrack, patterntrack_create),
 };
 const unsigned com_nclasses = sizeof com_classes / sizeof com_classes[0];
 

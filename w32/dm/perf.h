@@ -22,6 +22,7 @@ struct pport {
 struct pmap {                           /* a performance channel */
     u8 used, port;
     u8 mch;
+    short transpose;                    /* semitones, from a band */
     DWORD group;
 };
 
@@ -92,6 +93,7 @@ struct perf {
     IDirectMusicGraph *ugraph;          /* SetGraph */
     struct apath *paths, *defpath;
     u32 next_pch;                       /* for the next audiopath */
+    DWORD tracks;                       /* the last virtual track ID */
     LONG applied_vol;
     DMUS_AUDIOPARAMS aparams;
     u8 music_on, inited;
@@ -131,6 +133,7 @@ void apply_volume(struct perf *p);
 
 /* segment states, and the thread that plays them */
 void stop_state(struct perf *p, struct segstate *ss, MUSIC_TIME at);
+void rewind_state(struct perf *p, struct segstate *ss, MUSIC_TIME at);
 MUSIC_TIME ss_origin(const struct segstate *ss);
 MUSIC_TIME ss_end(struct segstate *ss);
 struct segstate *ss_primary(struct perf *p, MUSIC_TIME mt);

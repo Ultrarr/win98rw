@@ -1,5 +1,5 @@
-/* Shared by our DirectMusic DLLs (DMUSIC, DMSYNTH, DMLOADER, DMIME,
- * DMBAND): object creation, RIFF chunks in memory, wide strings, the
+/* Shared by our DirectMusic DLLs (DMUSIC, DMSYNTH, DMLOADER,
+ * DMIME): object creation, RIFF chunks in memory, wide strings, the
  * system clock, what all loadable objects have (w32/lib/com.h: the rest
  * of COM). Each DLL links its own copy of dmcom.c.
  * See docs/directx/dmusic.md.

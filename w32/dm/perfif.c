@@ -3,6 +3,7 @@
  * the output tool.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "perf.h"
+#include "pitch.h"
 
 static const IDirectMusicPerformance8Vtbl perf_vt;
 IDirectMusicPerformance8 *perf_iface(struct perf *p) { return &p->iface; }
@@ -532,7 +533,23 @@ static HRESULT WINAPI p_download(IDirectMusicPerformance8 *t, IDirectMusicInstru
     return hr;
 }
 
-static HRESULT WINAPI p_invalidate(IDirectMusicPerformance8 *t, MUSIC_TIME mt, DWORD f) { return S_OK; }
+/* The music from mt on is made again: a program changed what the tracks
+ * read, chords or commands. */
+static HRESULT WINAPI p_invalidate(IDirectMusicPerformance8 *t, MUSIC_TIME mt, DWORD f)
+{
+    struct perf *p = pf(t);
+    HOLD(&p->cs);
+    if (!p->ntm)
+        return DMUS_E_NO_MASTER_CLOCK;
+    MUSIC_TIME q = rt2mt(p, queue_time(p));
+    if (mt < q)
+        mt = q;
+    mt = time_resolve(p, mt, f);
+    for (struct segstate *s = p->states; s; s = s->next)
+        rewind_state(p, s, mt);
+    SetEvent(p->wake);
+    return S_OK;
+}
 
 static HRESULT WINAPI p_getparam(IDirectMusicPerformance8 *t, REFGUID g, DWORD groups, DWORD i, MUSIC_TIME mt,
                                  MUSIC_TIME *next, void *v)
@@ -751,11 +768,35 @@ static HRESULT WINAPI p_resolved(IDirectMusicPerformance8 *t, REFERENCE_TIME rt,
 
 static HRESULT WINAPI p_midi2music(IDirectMusicPerformance8 *t, BYTE v, DMUS_CHORD_KEY *c, BYTE mode, BYTE lvl, WORD *o)
 {
-    return E_NOTIMPL;
+    if (!c || !o)
+        return E_POINTER;
+    struct pitch_chord k = chord_pitch(c, lvl);
+    switch (pitch_from_midi(&k, mode, v, o)) {
+    case PITCH_OK:
+        return S_OK;
+    case PITCH_UP:
+        return DMUS_S_UP_OCTAVE;
+    case PITCH_DOWN:
+        return DMUS_S_DOWN_OCTAVE;
+    case PITCH_NONE:
+        return DMUS_E_CANNOT_CONVERT;
+    default:
+        return E_INVALIDARG;
+    }
 }
 static HRESULT WINAPI p_music2midi(IDirectMusicPerformance8 *t, WORD v, DMUS_CHORD_KEY *c, BYTE mode, BYTE lvl, BYTE *o)
 {
-    return E_NOTIMPL;
+    int midi;
+    if (!c || !o)
+        return E_POINTER;
+    struct pitch_chord k = chord_pitch(c, lvl);
+    enum pitch_result r = pitch_to_midi(&k, mode, v, &midi);
+    if (r == PITCH_BAD)
+        return E_INVALIDARG;
+    if (r == PITCH_NONE)
+        return DMUS_S_OVER_CHORD;
+    *o = (BYTE)midi;
+    return r == PITCH_UP ? DMUS_S_UP_OCTAVE : r == PITCH_DOWN ? DMUS_S_DOWN_OCTAVE : S_OK;
 }
 
 /* the lengths of a beat and of a grid; 0: not a time signature */

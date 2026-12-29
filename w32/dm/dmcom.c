@@ -34,13 +34,17 @@ static const struct { const GUID *c; const char *dll; } where[] = {
     { &CLSID_DirectMusicLyricsTrack, "DMIME.DLL" },
     { &CLSID_DirectMusicSegmentTriggerTrack, "DMIME.DLL" },
     { &CLSID_DirectMusicAudioPathConfig, "DMIME.DLL" },
-    { &CLSID_DirectMusicBand, "DMBAND.DLL" },
+    { &CLSID_DirectMusicBand, "DMIME.DLL" },
     { &CLSID_DirectSoundWave, "DMIME.DLL" },
     { &CLSID_DirectMusicWaveTrack, "DMIME.DLL" },
     { &CLSID_DirectMusicStyle, "DMIME.DLL" },
     { &CLSID_DirectMusicStyleTrack, "DMIME.DLL" },
     { &CLSID_DirectMusicChordTrack, "DMIME.DLL" },
     { &CLSID_DirectMusicBandTrack, "DMIME.DLL" },
+    { &CLSID_DirectMusicCommandTrack, "DMIME.DLL" },
+    { &CLSID_DirectMusicMuteTrack, "DMIME.DLL" },
+    { &CLSID_DirectMusicMotifTrack, "DMIME.DLL" },
+    { &CLSID_DirectMusicPatternTrack, "DMIME.DLL" },
 };
 
 HRESULT dm_create(REFCLSID c, REFIID r, void **out)

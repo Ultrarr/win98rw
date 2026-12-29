@@ -426,12 +426,12 @@ static HRESULT load_dmsg(struct seg *s, const struct chunk *form, IStream *src)
                 return E_OUTOFMEMORY;
             }
     }
-    /* tempo tracks first, as the performance plays them */
-    for (u32 k = 1; k < s->ntr; k++)
-        if (same_guid(&s->tr[k].clsid, &CLSID_DirectMusicTempoTrack)) {
-            struct segtrack tempo = s->tr[k];
-            memmove(&s->tr[1], &s->tr[0], k * sizeof tempo);
-            s->tr[0] = tempo;
+    /* band tracks come first, as in SE */
+    for (u32 k = 0, bands = 0; k < s->ntr; k++)
+        if (same_guid(&s->tr[k].clsid, &CLSID_DirectMusicBandTrack)) {
+            struct segtrack band = s->tr[k];
+            memmove(&s->tr[bands + 1], &s->tr[bands], (k - bands) * sizeof band);
+            s->tr[bands++] = band;
         }
     return S_OK;
 }
@@ -568,17 +568,23 @@ HRESULT segstate_new(struct seg *s, struct perf *p, DWORD flags, struct segstate
     ss->p = p;
     ss->flags = flags;
     ss->repeats = s->repeats;
-    ss->seek = s->start;
+    ss->seek = ss->pass = s->start;
     ss->stop = MT_MAX;
     ss->first = 1;
     com_add();
     IDirectMusicPerformance *pi = p ? (IDirectMusicPerformance *)perf_iface(p) : NULL;
-    for (u32 k = 0; k < s->ntr; k++) {
-        if (s->tr[k].flags & DMUS_TRACKCONFIG_PLAY_ENABLED || !(s->tr[k].flags & 0xFFFF)) {
-            ss->tr[ss->ntr].t = com_ref(s->tr[k].t);
-            IDirectMusicTrack_InitPlay(s->tr[k].t, (IDirectMusicSegmentState *)&ss->iface, pi, &ss->tr[ss->ntr].data,
-                                       k + 1, flags);
-            ss->ntr++;
+    /* The tempo first: it applies to what the others send. The numbers go
+     * on from one segment to the next. */
+    DWORD vid = p ? track_ids(p, s->ntr) : 0;
+    for (u32 k = 0; k < s->ntr * 2; k++) {
+        const struct segtrack *from = &s->tr[k % s->ntr];
+        if (same_guid(&from->clsid, &CLSID_DirectMusicTempoTrack) != (k < s->ntr))
+            continue;
+        if (from->flags & DMUS_TRACKCONFIG_PLAY_ENABLED || !(from->flags & 0xFFFF)) {
+            struct played *to = &ss->tr[ss->ntr++];
+            to->t = com_ref(from->t);
+            to->vid = vid + k % s->ntr + 1;
+            IDirectMusicTrack_InitPlay(to->t, (IDirectMusicSegmentState *)&ss->iface, pi, &to->data, to->vid, flags);
         }
     }
     *out = ss;
