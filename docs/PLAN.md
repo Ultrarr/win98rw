@@ -92,7 +92,7 @@ Run 25, 23 and 24 before the scheduled disk and game checks.
 | ID | Where | First test and decision |
 |---|---|---|
 | 23 | QEMU · [Direct3D 8](directx/winetest.md#what-is-left-of-direct3d-8-and-9) | 322 of the 713 recorded `device` failures concern DXT, YUY2 and UYVY image surfaces and scratch textures. Compare creation, lock, pitch and unlock with SE on a profile where the probe completes. Fix only confirmed differences, add cases to `D3D8TEST` and rerun `make test-d3d` including Direct3D 9. |
-| 24 | Host and QEMU · [Setup](SETUP.md#tests) | Turn the local rollback and partition list checks into repeatable host tests. Inject a delete failure during rollback, verify the warning and backups, then navigate past row 14 and select the last of 32 entries. Keep the eight `make test-setup` scenarios passing on disposable disks. |
+| 24 | Host and QEMU · [Setup](SETUP.md#tests) | `make check-setup` injects delete failures during rollback, checks warnings, backups and the first-start marker, and verifies selection across three pages up to entry 32. `make test-setup` runs the host checks and the eight disposable disk scenarios. |
 | 25 | QEMU · [DOS graphics](DOSGFX.md#left) | Extend `GFXTEST` with `RCL` and `RCR` on VGA memory for both incoming carry values. Compare flags and pixels in a DOS window with full-screen VGA in mode 12h and Mode X. Implement missing cases in `kernel/vvga.c` for V86 and DPMI and rerun `make test TEST_GROUPS="main video"`. |
 
 #### What still needs hardware
