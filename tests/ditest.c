@@ -580,19 +580,19 @@ static void t_joystick(void)
     memset(&jc, 0, sizeof jc);
     HR(joyGetDevCapsA(0, &jc, sizeof jc), JOYERR_NOERROR);
     CHECK(jc.wNumAxes == 3 && jc.wNumButtons == 4 && (jc.wCaps & JOYCAPS_HASZ) && !(jc.wCaps & JOYCAPS_HASR) &&
-          jc.wXmax == 65535 && !lstrcmpA(jc.szPname, "3-axis, 4-button joystick"),
+          jc.wXmax == 65535 && !jc.wRmax && !lstrcmpA(jc.szPname, "3-axis, 4-button joystick"),
           "caps %u axes %u buttons %x %s", jc.wNumAxes, jc.wNumButtons, jc.wCaps, jc.szPname);
     JOYCAPSW jw;
     HR(joyGetDevCapsW(0, &jw, sizeof jw), JOYERR_NOERROR);
     CHECK(jw.wNumAxes == 3 && jw.szPname[0] == '3' && jw.szRegKey[0] == 'm', "caps W");
     CHECK(joyGetDevCapsA(1, &jc, sizeof jc) == JOYERR_PARMS, "joystick 2 (the port's second stick is used)");
     pos = joyGetPosEx(0, &ji);
-    CHECK(pos == JOYERR_UNPLUGGED, "configured, not plugged in");
+    CHECK(pos == JOYERR_UNPLUGGED && ji.dwPOV == 0xFFFFFFFF, "configured, not plugged in");
     joystick_status(pos);
     JOYINFO jo;
     CHECK(joyGetPos(0, &jo) == JOYERR_UNPLUGGED, "joyGetPos unplugged");
     ji.dwSize = 20;
-    CHECK(joyGetPosEx(0, &ji) == JOYERR_PARMS, "JOYINFOEX size");
+    CHECK(joyGetPosEx(0, &ji) == MMSYSERR_INVALPARAM, "JOYINFOEX size");
     ji.dwSize = sizeof ji;
     CHECK(joyGetPosEx(16, &ji) == JOYERR_PARMS, "joystick 17");
     UINT th = 0;
@@ -630,7 +630,33 @@ static void t_joystick(void)
     HR(IDirectInputDevice_GetProperty(j, DIPROP_JOYSTICKID, &p.diph), DI_OK);
     CHECK(p.dwData == 0, "joystick id %u", (unsigned)p.dwData);
     HR(IDirectInputDevice_SetCooperativeLevel(j, win, DISCL_EXCLUSIVE | DISCL_BACKGROUND), DI_OK);
-    HR(IDirectInputDevice_Acquire(j), (HRESULT)DIERR_UNPLUGGED);
+    r.diph.dwHow = DIPH_DEVICE;
+    HR(IDirectInputDevice_GetProperty(j, DIPROP_RANGE, &r.diph), E_NOTIMPL);
+    p.diph.dwHow = DIPH_BYOFFSET;
+    HR(IDirectInputDevice_GetProperty(j, DIPROP_DEADZONE, &p.diph), DI_OK);
+    CHECK(p.dwData == 500, "dead zone %u", (unsigned)p.dwData);
+    p.diph.dwObj = DIJOFS_Z;
+    HR(IDirectInputDevice_GetProperty(j, DIPROP_DEADZONE, &p.diph), DI_OK);
+    CHECK(p.dwData == 0, "the throttle's dead zone %u", (unsigned)p.dwData);
+    p.diph.dwObj = 0;
+    p.diph.dwHow = DIPH_DEVICE;
+    p.dwData = 16;
+    HR(IDirectInputDevice_SetProperty(j, DIPROP_BUFFERSIZE, &p.diph), DI_POLLEDDEVICE);
+    /* as on Windows 98 SE: acquired all the same, lost at each Poll */
+    HR(IDirectInputDevice_Acquire(j), DI_OK);
+    DIJOYSTATE js;
+    HR(IDirectInputDevice_GetDeviceState(j, sizeof js, &js), DI_OK);
+    CHECK(js.rgdwPOV[0] == 0xFFFFFFFF && js.rgdwPOV[3] == 0xFFFFFFFF && !js.rglSlider[1], "no hat: %x",
+          (unsigned)js.rgdwPOV[0]);
+    IDirectInputDevice2A *j2 = NULL;
+    HR(IDirectInputDevice_QueryInterface(j, &IID_IDirectInputDevice2A, (void **)&j2), DI_OK);
+    if (j2) {
+        HR(IDirectInputDevice2_Poll(j2), (HRESULT)DIERR_INPUTLOST);
+        HR(IDirectInputDevice2_Poll(j2), (HRESULT)DIERR_INPUTLOST);
+        IDirectInputDevice2_Release(j2);
+    }
+    HR(IDirectInputDevice_GetDeviceState(j, sizeof js, &js), (HRESULT)DIERR_INPUTLOST);
+    HR(IDirectInputDevice_Unacquire(j), DI_NOEFFECT);
     CHECK(IDirectInputDevice_Release(j) == 0, "joystick release");
     HR(IDirectInput_CreateDevice(di, &GUID_Joystick, &j, NULL), DI_OK);
     if (j)

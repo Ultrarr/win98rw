@@ -24,7 +24,7 @@ HRESULT WINAPI v_get_capabilities(void *self, LPDIDEVCAPS c)
     c->dwSize = size;
     c->dwFlags = d->k->attached(d->k) ? DIDC_ATTACHED : 0;
     if (d->k->polled)
-        c->dwFlags |= DIDC_POLLEDDEVICE | DIDC_POLLEDDATAFORMAT;
+        c->dwFlags |= DIDC_POLLEDDEVICE | (d->fmt_set ? DIDC_POLLEDDATAFORMAT : 0);
     c->dwDevType = d->is8 ? d->k->type8 : d->k->type7;
     c->dwAxes = d->k->axes;
     c->dwButtons = d->k->buttons;
@@ -210,6 +210,8 @@ static HRESULT get_prop(const struct didev *d, UINT_PTR p, int i, DIPROPHEADER *
             return DIERR_INVALIDPARAM;
         break;
     case PROP(DIPROP_GRANULARITY): case PROP(DIPROP_RANGE):
+        if (!obj && k->joy && p == PROP(DIPROP_RANGE))
+            return E_NOTIMPL;       /* as Windows 98 SE for a joystick's axes together */
         if (!is_axis(d, i))
             return DIERR_INVALIDPARAM;
         break;
@@ -314,7 +316,8 @@ static HRESULT set_prop(struct didev *d, UINT_PTR p, int i, const DIPROPHEADER *
         d->buf = b;
         d->bufsize = n;
         empty_buffer(d);
-        return v > MAXBUF ? DI_PROPNOEFFECT : DI_OK;    /* our limit (our choice) */
+        return v > MAXBUF ? DI_PROPNOEFFECT :           /* our limit (our choice) */
+               d->k->polled ? DI_POLLEDDEVICE : DI_OK;
     }
     case PROP(DIPROP_AXISMODE):
         if (i != -2 || v > DIPROPAXISMODE_REL)

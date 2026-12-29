@@ -78,6 +78,8 @@ struct didev {
     struct objstate *o;             /* one for each of k->obj */
     BYTE *state;                    /* what GetDeviceState gives, dsize bytes, while acquired */
     int moved;                      /* a relative axis in it is not 0 */
+    int nohat;                      /* POVs of the format the device does not have: */
+    WORD hat[8];                    /* their offsets, where the state has -1 */
     /* the buffer (DIPROP_BUFFERSIZE) */
     DIDEVICEOBJECTDATA *buf;
     DWORD bufsize, head, count;

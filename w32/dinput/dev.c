@@ -57,9 +57,13 @@ static HRESULT dev_bind(struct didev *d, const struct dikind *k)
     d->o = mem_alloc(sizeof *d->o * (unsigned)k->nobj);
     if (!d->o)
         return DIERR_OUTOFMEMORY;
-    for (int i = 0; i < k->nobj; i++)
-        d->o[i] = (struct objstate){ .ofs = -1, .appdata = (UINT_PTR)-1, .val = k->obj[i].type & DIDFT_POV ? -1 : 0,
-                                     .lmax = 0xFFFF, .sat = 10000 };
+    for (int i = 0; i < k->nobj; i++) {
+        DWORD type = k->obj[i].type;
+        /* a stick's dead zone is 5 % as on Windows 98 SE, whose throttle and rudder have none */
+        int stick = (type & DIDFT_ABSAXIS) && inst_of(type) < 2;
+        d->o[i] = (struct objstate){ .ofs = -1, .appdata = (UINT_PTR)-1, .val = type & DIDFT_POV ? -1 : 0,
+                                     .lmax = 0xFFFF, .dead = stick ? 500 : 0, .sat = 10000 };
+    }
     d->k = k;
     d->absaxis = k != &kind_mouse;
     return DI_OK;
@@ -177,8 +181,10 @@ static int entry_fits(const DIOBJECTDATAFORMAT *e, DWORD inst, const struct diob
 /* The offset of each of the device's objects, in ofs. The keyboard's usual
  * format has an entry for each of 256 key codes: the objects of an instance
  * are found by its number, not by looking at all. */
-static HRESULT place_objects(const struct didev *d, const DIDATAFORMAT *f, int *ofs)
+static HRESULT place_objects(struct didev *d, const DIDATAFORMAT *f, int *ofs)
 {
+    int nohat = 0;
+    WORD hat[sizeof d->hat / sizeof d->hat[0]];
     int n = d->k->nobj;
     BYTE first[256], next[256];     /* the objects of an instance, + 1; no kind has 255 */
     memset(first, 0, sizeof first);
@@ -199,8 +205,13 @@ static HRESULT place_objects(const struct didev *d, const DIDATAFORMAT *f, int *
         while (i >= 0 && i < n && (ofs[i] >= 0 || !entry_fits(e, inst, &d->k->obj[i])))
             i = any ? i + 1 : next[i] - 1;
         if (i < 0 || i == n) {
-            if (e->dwType & DIDFT_OPTIONAL)
+            if (e->dwType & DIDFT_OPTIONAL) {
+                /* a hat that is not there is centred, not 0 (up) */
+                if ((e->dwType & 0xFF) == DIDFT_POV && nohat < (int)(sizeof hat / sizeof hat[0]) && !(e->dwOfs & 3) &&
+                    e->dwOfs + 4 <= f->dwDataSize)
+                    hat[nohat++] = (WORD)e->dwOfs;
                 continue;
+            }
             return DIERR_INVALIDPARAM;
         }
         DWORD sz = d->k->obj[i].type & (DIDFT_AXIS | DIDFT_POV) ? 4 : 1;
@@ -208,6 +219,8 @@ static HRESULT place_objects(const struct didev *d, const DIDATAFORMAT *f, int *
             return DIERR_INVALIDPARAM;
         ofs[i] = (int)e->dwOfs;
     }
+    d->nohat = nohat;
+    memcpy(d->hat, hat, sizeof hat);
     return DI_OK;
 }
 

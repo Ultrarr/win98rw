@@ -70,6 +70,8 @@ $(eval $(call probe,FSPROBE,fsprobe/fsprobe,,ddraw))
 $(eval $(call probe,SCRPROBE,scrprobe/scrprobe,,ddraw dinput dxguid))
 # What DirectInput's calls cost (docs/directx/dinput.md).
 $(eval $(call probe,DINSPEED,dinspeed/dinspeed,,dinput dxguid))
+# A game port joystick through WINMM and DirectInput (docs/directx/dinput.md).
+$(eval $(call probe,JOYPROBE,joyprobe/joyprobe,,winmm dinput dxguid advapi32))
 # The foreground lock and the taskbar's buttons (docs/TESTING.md).
 $(eval $(call probe,TASKPROB,taskprobe/taskprobe))
 # What a program's windows get when it ends (docs/testing/win32.md).

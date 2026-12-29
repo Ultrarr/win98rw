@@ -116,26 +116,63 @@ mickeys) and buttons through USER32's `W98RW_MouseRaw`, at each poll
   them; joystick 2 is the port's second stick and its two buttons, when
   joystick 1 leaves them free.
 - **WINMM.** `joyGetNumDevs` is 16. `joyGetDevCaps` gives 0..65535 for
-  every axis, the number of axes and buttons, `JOYCAPS_HASZ`/`HASR`, the
+  every axis there is and 0..0 for the others, the number of axes and buttons, `JOYCAPS_HASZ`/`HASR`, the
   name (the OEM's or the type's) and our driver key name. `joyGetPosEx`
   reads the port, then scales each axis with its calibration (min to
   0, center to 32768, max to 65535, linear on each side of the center),
   `JOY_RETURNRAWDATA` gives the counts, `JOY_USEDEADZONE` the dead zone of
   `JoystickUserValues` (5 % without it); `joyGetPos` is the same for X, Y,
-  Z and 4 buttons. `joySetCapture` starts a thread of the calling process
+  Z and 4 buttons. `joyGetPosEx` zeroes what was not asked for or does
+  not exist, except `dwPOV`, which is FFFFFFFFh; `dwButtonNumber` is the
+  number of the first button that is down. `joySetCapture` starts a thread of the calling process
   that reads at the given period and posts `MM_JOY1MOVE`, `MM_JOY1ZMOVE`
   and the button messages (moves beyond the threshold only, when asked);
   `joyConfigChanged` makes WINMM read the registry again.
 - **DirectInput.** Each joystick WINMM has is a device kind: X, Y, a
   throttle (Z) and a rudder (Rz) when it has them, as absolute axes, and
-  its buttons; the device type is a traditional joystick, a gamepad or a
-  flight stick (yoke) by the hardware flags. It is polled: `Poll` (or
-  `GetDeviceState`) reads WINMM's scaled values (0..65535), then the
+  its buttons, all flagged `DIDOI_POLLED`; the device type is a traditional joystick, a gamepad or a
+  flight stick (yoke) by the hardware flags. It is polled: `Poll` alone
+  reads WINMM's scaled values (0..65535), and `GetDeviceState` and
+  `GetDeviceData` give what the last `Poll` brought. The
   device's range, dead zone and saturation apply (`data.c`, `axis.h`).
   Default settings preserve each WinMM value. For custom settings
   the two halves have lengths 32768 and 32767. Each maps linearly
   from the centre to its own limit after the dead zone and before
   saturation. The midpoint rounds towards the upper limit.
+
+### Joysticks against Windows 98 SE
+
+`JOYPROBE.EXE` ([joyprobe.c](../../tools/joyprobe/joyprobe.c)) asks the
+same of both systems: the caps, the registry, the objects and properties,
+then a reading at each press of Space. It ran on 86Box (56a5, Pentium MMX
+200 MHz, SB16 PnP) with the stick moved through 86Box's automation socket:
+2 and 4 axes, calibrated on each system. Since then the answers agree
+(27 to 29 December 2026), but for this:
+
+| | Windows 98 SE | win98rw |
+|---|---|---|
+| Raw units | 9 to 494, about 2.25 us each | 34 to 1359, PIT counts (0.84 us) |
+| Ends and centre after calibration | 0 to 134, 65266 to 65535, 32633 to 32768 | 0 to 49, 65535, 32768 to 32817 |
+| `joyGetPosEx`, stick centred / at an end | 118000 / 229000 clocks | 120000 / 232000 clocks |
+| DirectInput `Poll` and `GetDeviceState` | 130000 / 241000 clocks | 123000 / 232000 clocks |
+| `joyGetPosEx` without a stick | 1.9 million clocks (9.4 ms) each time | 2400, the port looked at once a second |
+| Plugged in again | not seen until the configuration changes | seen by the next `joyGetPosEx`, by DirectInput after `Acquire` |
+| Dead zone of `JOY_USEDEADZONE` without a setting | none | 5 % |
+| `joySetCapture`, period 20 ms | a message about every 57 ms | every 20 ms |
+| Caps name and key | the driver's, `<FixedKey>` | the joystick's type, `msjstick.drv<0000>` |
+| Interrupts during a read | on by default | off, 1.2 ms at an end |
+
+What had to change for it: `dwSize` that is wrong is
+`MMSYSERR_INVALPARAM`; the fields of `joyGetPosEx` and the caps above; a
+threshold can be set for each of the 16 ids; a button held at the first
+capture is reported once; DirectInput reads the port only in `Poll`
+(before, once in each call, twice the time); a hat the program's format
+asks for and the stick does not have is -1 (it was 0, a hat pushed up);
+DirectInput's dead zone is 5 % for X and Y and none for the throttle and
+the rudder; the object names and flags; `DI_POLLEDDEVICE` from
+`BUFFERSIZE` and `SetEventNotification`; `E_NOTIMPL` for the range of all
+axes together. In calibration a button of the stick does as Next, and
+the centre of a throttle and a rudder is the middle of their limits.
 
 ### Devices (`dev.c`, `data.c`, `prop.c`)
 
@@ -182,8 +219,9 @@ table per character set serves all. `DINPUT.DLL` answers the
   the program's event when input arrived or the device lost its
   acquisition. It has the time critical priority, so a program that
   computes does not hold the event up; it looks at the foreground every
-  50 ms. A mouse behind a DOS driver and a joystick are looked at every
-  8 ms.
+  50 ms. A mouse behind a DOS driver is looked at every 8 ms. A joystick
+  has no thread: `Poll` sets its event, and `SetEventNotification` says so
+  with `DI_POLLEDDEVICE`.
 - **Poll** has nothing to do for the keyboard and the mouse and returns
   `DI_OK`, as on Windows 98 SE (the SDK documents `DI_NOEFFECT`).
 - **Properties.** `BUFFERSIZE` (at most 4096 events, our limit; more gives
@@ -241,7 +279,7 @@ list**).
 |---|---|---|
 | Mouse with a DOS driver | INT 33h motion counters, read at each poll | the kernel's PS/2 driver would fight the DOS driver over the port |
 | Buffer overflow | the newest event is lost, `DI_BUFFEROVERFLOW` once | documented only as "some input was lost" |
-| Event notification | a thread per device, woken by the kernel queue; every 8 ms for the DOS mouse driver and joysticks | the event is a Win32 object of the process |
+| Event notification | a thread per device, woken by the kernel queue; every 8 ms for the DOS mouse driver; none for joysticks | the event is a Win32 object of the process |
 | Kernel ring overflow (a device not read for long) | the state is rebuilt from the kernel's key map and mouse sums, `DI_BUFFEROVERFLOW` | so no key stays down |
 | `dwOfs` of an object outside the data format | its offset in the device's own format | undocumented |
 | Mouse instances | X, Y, wheel 0-2, buttons 3-5 | follows the instance numbering of the system mouse |
@@ -252,7 +290,8 @@ list**).
 | Registry driver key | `msjstick.drv<0000>`, readings in PIT counts | `JOYCAPS.szRegKey` names it; the units are the driver's |
 | POV hats | none (the button combinations some sticks use for a hat are not decoded) | |
 | Joystick GUIDs | instance and product GUID: `GUID_Joystick` plus the joystick's number in the first field; `GUID_Joystick` itself also names joystick 1 | |
-| Unplugged joystick | `Acquire` is `DIERR_UNPLUGGED`; while acquired the device is lost (`DIERR_INPUTLOST`) | |
+| Unplugged joystick | `Acquire` succeeds; `Poll` loses the device, and every call gives `DIERR_INPUTLOST` until the next `Acquire` | as Windows 98 SE |
+| A joystick plugged in later, none configured | each process that asks looks at the port again, once | Windows 98 SE finds none until its configuration changes |
 | The game port read | interrupts off for at most 2.5 ms; a second of "no axis" after a read where nothing answered | timing needs it; no cost without a port |
 
 ## Speed against Windows 98 SE
@@ -322,7 +361,7 @@ exclusive mouse, and the loss of the foreground. QEMU has no game port:
 DITEST writes a 3-axis, 4-button joystick into the registry as the
 control panel does and checks it through WINMM (caps, `JOYERR_UNPLUGGED`,
 thresholds, capture) and DirectInput (enumeration, not attached, objects,
-properties, `DIERR_UNPLUGGED`), then removes it. `CONTROL /T` saves a
+properties, `Acquire` and the lost `Poll`), then removes it. `CONTROL /T` saves a
 joystick type and puts the old one back. The host test `joytest` decodes
 simulated reads of the port (sampling steps, jitter, noise at the edges,
 missing axes, no port) and checks the joystick types and the scaling.
@@ -331,5 +370,5 @@ Esc; `input.img` boots into it and then the control panel's joystick
 page, for 86Box and the laptops (the checklist is in
 [Joystick tests](../testing/input.md#the-joystick-in-86box-and-on-a-laptop)).
 
-Not yet: the joystick on 86Box and real hardware. Wine's dinput tests are
+Not yet: the joystick on real hardware. Wine's dinput tests are
 [not built](winetest.md#what-they-find-today).
