@@ -149,6 +149,18 @@ extern u32 kfs_on;                          /* the kernel serves drives */
 extern u32 cds_lin;                         /* DOS's current directory structures, linear, */
 extern u32 ncds;                            /* and how many there are */
 
+void vol_look(const struct vol *v);         /* what is in its drive now? */
+
+/* kfskept.c: disks that left while something was owed to them */
+int kept_take(u32 dev);
+int kept_back(u32 dev, const u8 *trk, u32 n);
+int kept_same(u32 dev, const u8 *trk, u32 n);
+int kept_awaited(u32 dev);
+void kept_tidy(int room);
+struct vol *kept_wanted(int vi, u32 dev);
+u32 kept_dev(const struct vol *v);
+u32 kept_owed(const struct vol *v);
+
 /* kfsrange.c: locked byte ranges, a file's list of them. file is the open
  * of the file, who the program (kfs.h: range_win32, range_dos); the checks
  * give E_LOCK or 0 */

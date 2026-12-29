@@ -19,6 +19,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
+#include "../../common/vendor/files.h"
 #include "../../common/vendor/process.h"
 
 /* the host's block (struct exc_block in kernel/dpmi.c) */
@@ -166,6 +167,7 @@ static void fault_box(const char *name, const EXCEPTION_RECORD *rec, const CONTE
 struct disc_ask {
     int (WINAPI *box)(DWORD drive, DWORD serial, LPCSTR label);
     u32 at, drive, serial, label[4];
+    int disk;                       /* a disk that a file call needs, not a page's disc */
 };
 
 static DWORD WINAPI disc_thread(LPVOID p)
@@ -175,30 +177,35 @@ static DWORD WINAPI disc_thread(LPVOID p)
     cur->disc_no = !a.box(a.drive, a.serial, (LPCSTR)a.label);
     if (cur->disc_no) {
         u32 no = 1;
-        k32_vcall(W98RW_FMAP_DISC, &a.at, NULL, &no, NULL, NULL);
+        k32_vcall(a.disk ? W98RW_FS_DISK : W98RW_FMAP_DISC, &a.at, NULL, &no, NULL, NULL);
     }
     cur->asking = 0;
     return 0;
 }
 
-static int disc_box(u32 at, u32 eip)
+/* disk: what file.c was told, NULL for a page's disc. -1: nobody to ask,
+ * 0: cancelled, 1: go on */
+static int ask_box(u32 at, const struct disc_ask *disk)
 {
     struct proc *p = cur;
-    if (p->ending || p->loader.OwningThread || k32_self()->quiet || eip >= SHARED_ARENA)
-        return 0;
+    if (p->ending || p->loader.OwningThread || k32_self()->quiet)
+        return -1;
     if (!p->asking || !thread_by_tid(p->asking)) {
-        u32 fn = user32_export(p, "W98RW_UserDiscBox");
+        u32 fn = user32_export(p, disk ? "W98RW_UserDiskBox" : "W98RW_UserDiscBox");
         struct disc_ask *a = fn ? HeapAlloc(W98RW_SharedHeap(), HEAP_ZERO_MEMORY, sizeof *a) : NULL;
         if (!a)
-            return 0;
+            return -1;
+        if (disk)
+            *a = *disk;
         a->box = (int (WINAPI *)(DWORD, DWORD, LPCSTR))fn;
-        a->at = a->drive = at;
+        if (!disk)
+            a->at = a->drive = at;
         DWORD tid;
         HANDLE h = NULL;
-        if (k32_vcall(W98RW_FMAP_DISC, &a->drive, &a->serial, &a->label[0], &a->label[1], &a->label[2]) ||
+        if ((!disk && k32_vcall(W98RW_FMAP_DISC, &a->drive, &a->serial, &a->label[0], &a->label[1], &a->label[2])) ||
             !(h = CreateThread(NULL, 0, disc_thread, a, CREATE_SUSPENDED, &tid))) {
             HeapFree(W98RW_SharedHeap(), 0, a);
-            return 0;
+            return -1;
         }
         thread_by_tid(tid)->quiet = 1;
         p->asking = tid;
@@ -207,6 +214,23 @@ static int disc_box(u32 at, u32 eip)
     }
     k32_wait_stopped(p->asking);
     return !p->disc_no;
+}
+
+static int disc_box(u32 at, u32 eip) { return eip < SHARED_ARENA && ask_box(at, NULL) > 0; }
+
+/* A file call of the program needs a disk that is not in its drive
+ * (W98RW_E_DISK: id, serial and label from there): the user is asked in the
+ * same way. 1: make the call again, the kernel knows the answer; 0: nobody
+ * to ask. */
+int k32_ask_disk(u32 id, u32 serial, const char *label)
+{
+    struct disc_ask a = { .at = id, .drive = id & 0xFF, .serial = serial, .disk = 1 };
+    memcpy(a.label, label, 12);
+    char *l = (char *)a.label;
+    for (u32 n = strlen(l); n && l[n - 1] == ' ';)
+        l[--n] = 0;
+    nls_name_from_dos(l);
+    return ask_box(0, &a) >= 0;
 }
 
 /* the exception has no taker: the process ends */

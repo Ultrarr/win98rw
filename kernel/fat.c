@@ -93,6 +93,8 @@ COLD int fat_mount(u32 dev, u32 start, u32 sectors, struct vol *v)
         v->serial = s[66] == 0x29 ? rd32(s + 67) : 0;
     } else
         v->serial = s[38] == 0x29 ? rd32(s + 39) : 0;
+    if (s[f32 ? 66 : 38] == 0x29)
+        memcpy(v->label, s + (f32 ? 71 : 43), 11);
     bc_put(b);
     u32 maxfat = v->type == 12 ? (v->nclus + 2) * 3 / 2 : (v->nclus + 2) * (v->type / 8);
     if (maxfat > fsz * 512)
@@ -1171,6 +1173,7 @@ void fat_label(struct vol *v, u8 *label)
         memset(label, ' ', 11);
     else
         memcpy(label, e.name, 11);
+    memcpy(v->label, label, 11);
 }
 
 static int fat_dir_empty(struct vol *v, u32 clus)

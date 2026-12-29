@@ -639,6 +639,7 @@ static int redirector(struct regs *r)
                 return 1;
             break;
         }
+        vol_look(&vols[file->vol]);
         u32 dev = vols[file->vol].dev;
         if (fsd ? commit_parts(r, keep, dev, 0, &k) : commit(r, keep, 1u << dev, &k))
             return 1;
@@ -650,6 +651,8 @@ static int redirector(struct regs *r)
     }
     case 0x08: case 0x09: {         /* read, write CX bytes at the DTA */
         u32 pos = peek32(V(esdi + 0x15)), n = r->ecx & 0xFFFF, done = 0, size = 0;
+        if (!fsd)
+            vol_look(&vols[f->vol]);
         if (fsd && !own && !(fn == 0x08 && vvga_planar((uptr)dta, n))) {
             if (fsd_call(r, fn == 0x08 ? FSD_READ : FSD_WRITE, h, pos, (void *)V(dta), n, &done, &k, NULL))
                 return 1;

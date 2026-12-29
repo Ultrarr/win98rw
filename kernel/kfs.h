@@ -179,6 +179,13 @@ u32 bc_drain(u32 max, u32 max_ms);                 /* a part of the write-back: 
 u32 bc_capacity(void);                             /* sectors the cache can hold */
 void bc_forget(u32 dev, u32 lba, u32 n);           /* drop clean copies (after a write past the cache) */
 u32 bc_drop(u32 dev);                              /* every sector of a disk that went: how many were not written */
+/* the sectors a disk is still owed, while another one is in its drive */
+struct bc_kept { struct bc_kept *next; u32 lba, dirty; u8 data[512]; };
+#define BC_KNOWN 8                                 /* so many it is known again by */
+struct bc_kept *bc_keep(u32 dev, u32 first, u32 *owed);    /* NULL: nothing, or no memory (*owed 0) */
+void bc_kept_free(struct bc_kept *k);
+u32 bc_unkeep(u32 dev, struct bc_kept *k);
+u32 bc_owed(u32 dev);
 u32 bc_dirty_count(void);
 u32 bc_dirty_age(void);                            /* ms since the oldest unwritten change */
 int bc_pump(void);                                 /* kfs_timer: background write-back; 0 if it cannot */
@@ -223,6 +230,10 @@ struct vol {
     u8 gen;                         /* another number for every mount */
     u32 died;                       /* vtd_ms when it went */
     u32 bootsum;                    /* fat_bootsum of its boot sector: is it the same disk? */
+    char label[11];                 /* its name as last seen, to ask for the disk by */
+    u8 kept;                        /* dead, but wanted back: kfskept.c's number + 1 */
+    u8 was;                         /* its drive before that */
+    u8 refused;                     /* the user was asked for the disk and does not have it */
 };
 #define VOL_NOMEDIA 1
 #define VOL_NOFAT 2
@@ -414,6 +425,7 @@ int kfs_node_readable(void *n);
 struct fnode;                       /* a file, kfsint.h */
 int kfs_node_range(void *n, u32 pos, u32 len);  /* locked bytes among these */
 void kfs_range_call(struct regs *r);
+void kept_vendor_call(struct regs *r);      /* kfskept.c */
 /* the program that locks ranges of files, IFSMgr's ir_pid: a DOS VM (its
  * number + 1) or a Win32 process (its address space) */
 #define RANGE_W32 0x10000

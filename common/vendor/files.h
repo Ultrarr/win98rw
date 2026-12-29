@@ -50,6 +50,15 @@
 #define W98RW_RANGE_GONE   5            /* the process with the address space ESI ended (no handle) */
 #define W98RW_RANGE_LEAVE  4            /* the process with the address space ESI closed its last handle to it */
 
+/* The disk that a call needs is not in the drive (kernel/kfskept.c). Only a
+ * caller that may wait gets W98RW_E_DISK. The registers are for the question
+ * to the user: EBX the drive (0 = A:) | the volume << 8, ECX the serial
+ * number, EDX, ESI, EDI the label (11 characters and a 0). The call is made
+ * again after OK. After Cancel W98RW_FS_DISK comes first, with EBX as it was
+ * given: the call then goes on, or fails, without that disk. */
+#define W98RW_FS_DISK                  0x482
+#define W98RW_E_DISK                   999
+
 /* FS_READ and FS_WRITE: the caller's buffer is not there (ERROR_NOACCESS) */
 #define W98RW_E_BUFFER                 998
 

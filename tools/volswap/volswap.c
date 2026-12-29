@@ -1,4 +1,4 @@
-/* VOLSWAP.EXE [/T] [/W] [D:] - what Win32 programs see, and what reaches the
+/* VOLSWAP.EXE [/T] [/W | /B] [D:] - what Win32 programs see, and what reaches the
  * disks, when the medium of a drive for removable disks is changed or taken
  * out, on Windows 98 and win98rw (docs/cleanroom/fatfsd.md, "Removable
  * disks").
@@ -11,13 +11,16 @@
  * and at other places. Without D: the first removable drive from D: on.
  * /W waits 5 s before each change: Windows 98 writes a diskette late, and
  * asks for the first disk again when it is gone before that.
+ * /B: disks that come back, and one that does not, while the system owes the
+ * first one something. "@BOX swap" and "@BOX no" tell the host how to answer
+ * the system's request for the other disk.
  * No CRT. SPDX-License-Identifier: GPL-2.0-or-later */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include "../../tests/lib/guest.h"
 
 static char drv = 'D';
-static BOOL slow;
+static BOOL slow, back;
 static char buf[65536];
 
 static void __cdecl note(const char *f, ...)
@@ -62,10 +65,14 @@ static void wr(const char *what, HANDLE h, char c, DWORD n)
     DWORD w = 0;
     if (h == INVALID_HANDLE_VALUE)
         return;
-    for (DWORD i = 0; i < n; i++)
+    for (DWORD i = 0; i < n && i < sizeof buf; i++)
         buf[i] = c;
     SetLastError(0);
-    BOOL k = WriteFile(h, buf, n, &w, NULL);
+    BOOL k = TRUE;
+    DWORD all = 0;
+    for (; k && all < n; all += w)
+        k = WriteFile(h, buf, n - all < sizeof buf ? n - all : sizeof buf, &w, NULL) && w;
+    w = all;
     note("  write %s: %d count %lu error %lu", what, k, w, k ? 0 : GetLastError());
 }
 
@@ -127,6 +134,80 @@ static void put(const char *name, char c, DWORD n)
     shut(name, h);
 }
 
+/* Everything is written, and disk A is in */
+static void settle(void)
+{
+    Sleep(6000);
+    disk("load A");
+    look("  disk A");
+}
+
+/* The first disk comes back after the second one was in */
+static void comes_back(void)
+{
+    HANDLE a, ar;
+    note("@BOX swap");
+    note("7 a closed file, the disks changed twice, nothing used between");
+    put("A-ONE.TXT", '1', 3000);
+    disk("load B");
+    disk("load A");
+    look("7 after");
+
+    note("8 a closed file, disk B put in at once and used");
+    settle();
+    put("A-TWO.TXT", '2', 400000);  /* not all written when the disk goes */
+    disk("load B");
+    look("8 after");
+    settle();
+
+    note("9 files open, disk B used, then disk A again");
+    a = op("A-OPEN.TXT", GENERIC_READ | GENERIC_WRITE, CREATE_ALWAYS);
+    wr("20000 to A's", a, 'o', 20000);
+    ar = op("DATA.BIN", GENERIC_READ, OPEN_EXISTING);
+    rd("A's DATA.BIN", ar, 0);
+    Sleep(6000);
+    disk("load B");
+    look("9 disk B");
+    Sleep(6000);
+    disk("load A");
+    look("9 disk A");
+    rd("A's DATA.BIN", ar, 200000);
+    wr("20000 more to A's", a, 'p', 20000);
+    rd("A's", a, 19990);
+
+    note("10 files used while disk B is in");
+    settle();
+    disk("load B");
+    look("10 disk B");
+    rd("A's DATA.BIN", ar, 300000);
+    settle();
+    disk("load B");
+    look("10 disk B again");
+    SetFilePointer(a, 0, NULL, FILE_END);
+    wr("20000 more to A's", a, 'q', 20000);
+    shut("A's DATA.BIN", ar);
+    shut("A's", a);
+    settle();
+
+    note("11 disk A does not come back");
+    note("@BOX no");
+    a = op("A-GONE.TXT", GENERIC_READ | GENERIC_WRITE, CREATE_ALWAYS);
+    wr("20000 to A's", a, 'g', 20000);
+    disk("load B");
+    look("11 disk B");
+    rd("A's", a, 0);
+    wr("100 more to A's", a, 'g', 100);
+    shut("A's", a);
+    put("B-LAST.TXT", 'l', 5000);
+    look("11 closed");
+    Sleep(6000);
+    disk("load A");
+    look("12 disk A after all");
+    Sleep(3000);
+    note("@DISK end");
+    note("done");
+}
+
 void __stdcall start(void)
 {
     const char *c = GetCommandLineA();
@@ -138,6 +219,8 @@ void __stdcall start(void)
             d = (char)(c[-1] & 0xDF);
         else if (*c == '/' && (c[1] & 0xDF) == 'W')
             slow = TRUE;
+        else if (*c == '/' && (c[1] & 0xDF) == 'B')
+            back = TRUE;
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
     if (d)
         drv = d;
@@ -146,6 +229,10 @@ void __stdcall start(void)
             drv++;
     note("drive %c:", drv);
     look("1 disk A");
+    if (back) {
+        comes_back();
+        ExitProcess(0);
+    }
 
     note("2 closed files, the disk changed at once");
     put("A-CLOSED.TXT", 'c', 3000);

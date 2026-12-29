@@ -175,7 +175,7 @@ static void node_unhold(struct fnode *f)
 int node_sync(struct fnode *f)
 {
     if (vols[f->vol].dead)
-        return 0;                   /* media_change told what was lost */
+        return 0;                   /* written should the disk come back (kfskept.c) */
     if (!(f->flags & F_DIRTY)) {
         node_unhold(f);
         return 0;
@@ -338,7 +338,7 @@ u32 sync_all(void)
         if (nodes[i].used && node_sync(&nodes[i]))
             failed |= 1u << vols[nodes[i].vol].dev;
     for (u32 i = 0; i < nvols; i++)
-        if (fat_flush_info(&vols[i]))
+        if (!vols[i].dead && fat_flush_info(&vols[i]))
             failed |= 1u << vols[i].dev;
     return failed;
 }
@@ -373,7 +373,7 @@ void kfs_timer(void)
         if (!nodes_dirty)
             return;
         u32 i = 0;
-        while (i < MAX_NODES && !(nodes[i].used && (nodes[i].flags & F_DIRTY)))
+        while (i < MAX_NODES && !(nodes[i].used && (nodes[i].flags & F_DIRTY) && !vols[nodes[i].vol].dead))
             i++;
         if (i < MAX_NODES)
             sync_all();             /* the entry changes, the cache then waits its second */
@@ -904,7 +904,7 @@ COLD int kfs_fsd_mount(u32 dev, u32 sectors, int removable)
     if (!kfs_on)
         return -1;
     u32 i = 0;
-    while (i < nvols && !(vols[i].dead && !vol_open_files(i)))
+    while (i < nvols && !(vols[i].dead && !vols[i].kept && !vol_open_files(i)))
         i++;
     if (i >= FAT_MAX_VOL)
         return -1;

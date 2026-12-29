@@ -201,7 +201,7 @@ static BOOL move_file(LPCSTR from, LPCSTR to, u32 wait)
         if (!lp && !stricmp_(a, b) && lfn_last(to, &ln))
             lp = (u32)&ln;          /* the same file, its name in another case */
         u32 si = (u32)a, di = (u32)b;
-        u32 e = k32_vcall(W98RW_FS_RENAME | wait, NULL, NULL, &lp, &si, &di);
+        u32 e = kio_vcall(W98RW_FS_RENAME | wait, NULL, NULL, &lp, &si, &di);
         lfn_changed_at(a, b);
         if (e == 0x0F)
             kio_drives(1);
@@ -663,7 +663,7 @@ static BOOL free_space(LPCSTR root, LPDWORD spc, LPDWORD bps, LPDWORD freec, LPD
     }
     if (drv < 26 && (kio_drives(0) & (1u << drv))) {
         u32 b = drv, c = 0, d = 0, si = 0;
-        u32 e = k32_vcall(W98RW_FS_SPACE | wait, &b, &c, &d, &si, NULL);
+        u32 e = kio_vcall(W98RW_FS_SPACE | wait, &b, &c, &d, &si, NULL);
         if (!e) {
             if (spc) *spc = b;
             if (bps) *bps = c;

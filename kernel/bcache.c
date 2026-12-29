@@ -883,6 +883,78 @@ COLD u32 bc_drop(u32 dev)
     return lost;
 }
 
+/* Another disk is in the drive (kfskept.c). What the cache still owes the
+ * old one is kept outside of it, and with it a few sectors that the disk
+ * has too, from first on, by which it is known again. */
+COLD struct bc_kept *bc_keep(u32 dev, u32 first, u32 *owed)
+{
+    struct bc_kept *list = NULL;
+    u32 known = 0;
+    *owed = 0;
+    if (dev < ATA_MAX)
+        ata_quiesce();
+    if (disk_is_fd(dev))
+        fdc_quiesce();
+    for (u32 i = 1; i <= nbcb; i++) {
+        struct bcb *b = B(i);
+        if (b->dev != dev || b->lba == ~0u || (!b->dirty && (b->lba - first >= BC_KNOWN || known >= BC_KNOWN)))
+            continue;
+        busy++;                     /* not out of the cache */
+        struct bc_kept *k = heap_alloc(sizeof *k, 0);
+        busy--;
+        if (!k) {
+            bc_kept_free(list);
+            *owed = 0;
+            return NULL;
+        }
+        k->lba = b->lba;
+        k->dirty = b->dirty != 0;
+        memcpy(k->data, b->data, 512);
+        k->next = list;
+        list = k;
+        *owed += k->dirty;
+        known += !k->dirty;
+    }
+    return list;
+}
+
+COLD void bc_kept_free(struct bc_kept *k)
+{
+    while (k) {
+        struct bc_kept *next = k->next;
+        heap_free(k);
+        k = next;
+    }
+}
+
+/* The old disk is back: what it is owed is the cache's again. How many
+ * sectors could not be written. */
+COLD u32 bc_unkeep(u32 dev, struct bc_kept *k)
+{
+    u32 lost = 0;
+    for (struct bc_kept *l = k; l; l = l->next) {
+        struct bcb *b = l->dirty ? install(dev, l->lba, 0) : NULL;
+        if (b) {
+            memcpy(b->data, l->data, 512);
+            mark_dirty(b);
+        } else if (l->dirty && disk_rw(dev, l->lba, 1, l->data, 1))
+            lost++;
+    }
+    bc_kept_free(k);
+    return lost;
+}
+
+/* sectors of a disk that are not written yet */
+u32 bc_owed(u32 dev)
+{
+    if (disk_is_fd(dev))
+        return bc_fd_dirty(dev);
+    u32 n = 0;
+    for (u32 i = 1; i <= nbcb && ndirty; i++)
+        n += B(i)->dirty && B(i)->dev == dev;
+    return n;
+}
+
 /* ---------------------------------------------- the diskettes' write-back
  * A diskette takes a second for 30 KB. So its changes begin to go out as
  * soon as an operation is complete (rm_sync in kfs.c), a stretch of at most

@@ -103,21 +103,43 @@ def monitor(where, line):
 
 
 def serve(where, log, pid):
+    """Also answers the box that asks for a disk: with that disk after
+    "@BOX swap", else with Cancel"""
     done, drive = 0, 'stick' if start_of(where) else 'floppy0'
+    swap, boxes, key_at, seen = False, 0, None, 0
+
+    def load(disk, mode='write'):
+        monitor(where, 'eject -f ' + drive)
+        monitor(where, f'change {drive} {where}/{disk.lower()}.img raw read-{mode}')
     while os.path.exists('/proc/' + pid):
         time.sleep(0.05)
         try:
             with open(log, 'rb') as f:
-                asked = re.findall(rb'@DISK (\w+) ?(\w*)\r?\n', f.read())
+                text = f.read()
         except OSError:
             continue
-        for verb, disk in asked[done:]:
+        for verb, disk in re.findall(rb'@(DISK \w+|BOX \w+) ?(\w*)\r?\n', text)[done:]:
             done += 1
-            if verb == b'end':
+            kind, verb = verb.split()
+            if kind == b'BOX':
+                swap = verb == b'swap'
+            elif verb == b'end':
                 return
-            monitor(where, 'eject -f ' + drive)
-            if verb in (b'load', b'protect'):
-                monitor(where, f'change {drive} {where}/{disk.decode().lower()}.img raw read-' + ('only' if verb == b'protect' else 'write'))
+            elif verb in (b'load', b'protect'):
+                load(disk.decode(), 'only' if verb == b'protect' else 'write')
+            else:
+                monitor(where, 'eject -f ' + drive)
+        wanted = re.findall(rb'waits for disk 1111-000(\w)', text)
+        lines = text.count(b'VOLSWAP: ')
+        if len(wanted) > boxes:
+            boxes, seen, key_at = len(wanted), lines, time.time() + 1
+            if swap:
+                load(wanted[-1].decode())
+        elif key_at and lines > seen:
+            key_at = None
+        elif key_at and time.time() > key_at:   # again until the program goes on: the box may not be there yet
+            monitor(where, 'sendkey ' + ('ret' if swap else 'esc'))
+            key_at = time.time() + 1
 
 
 def check_names(where, log):
@@ -147,6 +169,28 @@ def check_names(where, log):
     return bool(bad)
 
 
+def check_empty(part, want):
+    empty = '\n'.join(part.get('5 no disk', []))
+    for line in ('type 2 volume 0 [] 00000000 [] error 21', 'space 0, 0 clusters of 0, error 15', 'search fails, error 21',
+                 'open NOWHERE.TXT: fails, error 21'):
+        want(line in empty, f'5 no disk: not "{line}"')
+
+
+def check_back(part, want, start):
+    """Files of disk A that were open while disk B was in: as on Windows 98
+    SE, which asks for a diskette and not for a USB disk"""
+    for title, line in (('9 disk A', "read A's DATA.BIN at 200000: 1 count 16 [A data 00200000 ] error 0"),
+                        ('9 disk A', "write 20000 more to A's: 1 count 20000 error 0"),
+                        ('9 disk A', "read A's at 19990: 1 count 16 [oooooooooopppppp] error 0"),
+                        ('10 disk B', "read A's DATA.BIN at 300000: " +
+                         ('0 count 0 [] error 31' if start else '1 count 16 [A data 00300000 ] error 0')),
+                        ('10 disk B again', "write 20000 more to A's: " +
+                         ('0 count 0 error 31' if start else '1 count 20000 error 0')),
+                        ('11 disk B', "read A's at 0: 0 count 0 [] error 31"),
+                        ('11 disk B', "write B-LAST.TXT: 1 count 5000 error 0")):
+        want(line in '\n'.join(part.get(title, [])), f'{title}: not "{line}"')
+
+
 def check(where, log):
     if os.path.exists(where + '/b0.img'):
         return check_names(where, log)
@@ -160,24 +204,33 @@ def check(where, log):
     want(lines and lines[-1] == 'done', 'the probe did not end')
     part, name = {}, None
     for line in lines:
-        if re.match(r'\d ', line):
+        if re.match(r'\d+ ', line):
             name = line
             part[name] = []
         elif name:
             part[name].append(line)
-    for title in ('1 disk A', '2 disk B', '2 disk A again', "3 disk B, A's files open", '3 disk A again', '3 closed',
+    back = '7 after' in part            # VOLSWAP /B
+    for title in ('1 disk A', '7 after', '8 after', '9 disk B', '9 disk A', '10 disk B', '10 disk B again', '11 disk B',
+                  '11 closed', '12 disk A after all') if back else (
+                  '1 disk A', '2 disk B', '2 disk A again', "3 disk B, A's files open", '3 disk A again', '3 closed',
                   '4 disk B', '6 disk A'):
-        n = re.search('disk ([AB])', title)
-        n = n[1] if n else 'A'
+        # what disk A is owed is asked for first, and then B is not looked at
+        n = 'A' if title == '8 after' and start == 0 else (re.search('disk ([AB])', title) or [0, 'A'])[1]
+        n = 'B' if title == '11 closed' else n
         text = '\n'.join(part.get(title, []))
         want(f'type 2 volume 1 [DISK{n}] 1111000{n.lower()} [FAT' in text, f'{title}: not the volume of disk {n}')
         want(f'[this is disk {n}]' in text, f'{title}: not the files of disk {n}')
-    empty = '\n'.join(part.get('5 no disk', []))
-    for line in ('type 2 volume 0 [] 00000000 [] error 21', 'space 0, 0 clusters of 0, error 15', 'search fails, error 21',
-                 'open NOWHERE.TXT: fails, error 21'):
-        want(line in empty, f'5 no disk: not "{line}"')
-    for n, new, gone in (('A', {'A-CLOSED.TXT': b'c' * 3000}, 'OLD.TXT'),
-                         ('B', {'B-NEW.TXT': b'b' * 5000, 'B-TWO.TXT': b'B' * 40000}, None)):
+    if back:
+        check_back(part, want, start)
+    else:
+        check_empty(part, want)
+    files = {'A': ({'A-CLOSED.TXT': b'c' * 3000}, 'OLD.TXT'),
+             'B': ({'B-NEW.TXT': b'b' * 5000, 'B-TWO.TXT': b'B' * 40000}, None)}
+    if back:
+        files = {'A': ({'A-ONE.TXT': b'1' * 3000, 'A-TWO.TXT': b'2' * 400000, 'A-GONE.TXT': b'g' * 20000,
+                        'A-OPEN.TXT': b'o' * 20000 + b'p' * 20000 + (b'q' * 20000 if start == 0 else b'')}, None),
+                 'B': ({'B-LAST.TXT': b'l' * 5000}, None)}
+    for n, (new, gone) in files.items():
         img = f'{where}/{n.lower()}.img@@{start * 512}'
         with open(img.split('@')[0], 'rb') as f, open(f'{where}/part', 'wb') as g:
             f.seek(start * 512)
@@ -199,7 +252,7 @@ def check(where, log):
         there = {os.path.basename(x) for x in run('mdir', '-b', '-i', img, '::/').stdout.split()}
         other = {x for x in there if x.startswith('B-' if n == 'A' else 'A-')}
         want(not other, f'disk {n}: {other} of the other disk')
-        if n == 'A':
+        if n == 'A' and not back:
             want(run('mdir', '-i', img, '::/A-DIR', check=False).returncode == 0, 'disk A: no A-DIR')
             want(gone not in there, f'disk A: {gone} is still there')
     for b in bad:

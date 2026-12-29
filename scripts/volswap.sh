@@ -24,7 +24,7 @@ run_case() {
     local drive=D: disk=(-device piix3-usb-uhci,id=hc -drive "file=$dir/a.img,format=raw,if=none,id=stick"
                          -device usb-storage,bus=hc.0,drive=stick,removable=on)
     [[ $1 != floppy ]] || drive=A: disk=(-drive "file=$dir/a.img,format=raw,if=floppy")
-    case_autoexec "W32RUN $prog $drive"
+    case_autoexec "W32RUN $prog ${VOLSWAP:-} $drive"
     boot 90 "$cpu" "$ram" "$log" -monitor "unix:$dir/mon,server=on,wait=off" -drive "$snap,file=$c,index=0" \
         "${disk[@]}" & pid=$!
     python3 "$root/scripts/volswap.py" serve "$dir" "$log" "$pid" || true

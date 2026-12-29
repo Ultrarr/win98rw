@@ -305,6 +305,7 @@ u32 kio_range(u32 kh, u32 op, u32 at, u32 n);
 #define ALWAYS_INLINE inline __attribute__((always_inline))
 void mem_fill_open(void *d, u32 v, u32 n);          /* mem.c */
 void mem_move_open(void *d, const void *s, u32 n);
+LOCALCALL u32 kio_vcall(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, u32 *esi, u32 *edi);
 LOCALCALL u32 kio_call(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, const void *esi, void *edi);
 #define KIO_PATH 260            /* bytes of out: a file system driver takes long names */
 LOCALCALL int kio_path(const char *name, char *out);
@@ -400,6 +401,7 @@ u32 stack_close_at(u32 end);
 u32 fiber_stack(u32 size, u32 *handle);     /* linear or 0 */
 int stack_open(struct thread *t);
 void stack_guard_again(u32 a);
+int k32_ask_disk(u32 id, u32 serial, const char *label);    /* exc.c */
 void k32_wait_stopped(DWORD tid);           /* proc.c: until that thread has ended; no sent messages are taken */
 u32 exe_stack(const struct module *m);      /* api.c */
 struct thread *thread_new(struct proc *p);  /* with its TEB and selector, not started */

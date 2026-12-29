@@ -484,6 +484,8 @@ static inline __attribute__((always_inline)) void vendor_dispatch(struct regs *r
         subst_vendor_call(r);
     else if (r->eax == W98RW_FS_RANGE)
         kfs_range_call(r);
+    else if (r->eax == W98RW_FS_DISK)
+        kept_vendor_call(r);
     else
         registry_vendor_call(r);
 }

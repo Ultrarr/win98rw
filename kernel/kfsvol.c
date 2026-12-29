@@ -77,8 +77,9 @@ static int is_fat_type(u8 t)
 static struct vol *vol_slot(void)
 {
     struct vol *late = NULL;
+    kept_tidy(0);
     for (u32 i = 0; i < nvols; i++)
-        if (vols[i].dead && !vol_open_files(i)) {
+        if (vols[i].dead && !vols[i].kept && !vol_open_files(i)) {
             if (vtd_ms() - vols[i].died > 1000)
                 return &vols[i];
             late = &vols[i];
@@ -93,6 +94,7 @@ static void vol_add(struct vol *v)
     v->dead = 0;
     v->rm = disk_is_fd(v->dev) || (v->dev >= DISK_USB0 && v->dev < DISK_IOS0 && usbmsd_removable(v->dev - DISK_USB0));
     v->gen = ++gen;
+    v->was = 0xFF;
     if (v == &vols[nvols])
         nvols++;
 }
@@ -280,14 +282,15 @@ static void cds_new(u32 d)
  * (LASTDRIVE) and does not use, from C: on: a redirected drive, as the
  * kernel's other drives are, in every VM's current directory structure. */
 static void own_letter_at(struct vol *v, u32 d);
+static int letter_free(u32 d) { return !(peek16(V(cds_lin + d * 0x58 + 0x43)) & 0xC000) && !drv_vol[d]; }
 static void own_letter(struct vol *v)
 {
     if (!cds_lin)
         return;
-    u32 d = 2;
-    for (; d < ncds && d < 26; d++)
-        if (!(peek16(V(cds_lin + d * 0x58 + 0x43)) & 0xC000) && !drv_vol[d])
-            break;
+    u32 d = v->was;                 /* a disk that came back has its old one again */
+    if (d < 2 || d >= ncds || d >= 26 || !letter_free(d))
+        for (d = 2; d < ncds && d < 26 && !letter_free(d); d++)
+            ;
     if (d < ncds && d < 26 && !kfs_booted && v->rm && fsd_leave(v, d)) {
         cds_new(d);
         kprintf("kfs: %c: USB disk %u is left to a file system driver (W98RW_FATFSD)\n", 'A' + d, v->dev);
@@ -399,6 +402,8 @@ void kfs_cds_unsubst(u32 d)
     vm_inst_mod16(cds_lin + d * 0x58 + 0x43, 0xFFFF, 0);    /* the path stays, as on Windows 98 */
 }
 
+#define FD_LOOK 8                   /* sectors: every format has as many in a track */
+
 /* is the disk that is in the one these volumes were mounted from? By the
  * boot sectors, as read now past the cache: they hold the serial number */
 static int media_same(u32 dev)
@@ -429,12 +434,12 @@ static void fd_mount(u32 dev)
 }
 
 /* Another disk is in the drive: its volumes take the old one's letters.
- * What was still to be written to the old one is lost, never written to
- * this one. */
-static COLD void media_change(u32 dev)
+ * What was still to be written to the old one is kept for it, and never
+ * written to this one. trk: a diskette's first sectors. */
+static COLD void media_change(u32 dev, const u8 *trk)
 {
     u8 let[FAT_MAX_VOL];
-    u32 nl = 0, k = 0, open = 0, before[FAT_MAX_VOL] = { 0 };
+    u32 nl = 0, k = 0, open = 0, before[FAT_MAX_VOL] = { 0 }, kept = (u32)kept_take(dev);
     for (u32 i = 0; i < nvols; i++) {
         struct vol *v = &vols[i];
         if (v->dev == dev && !v->dead) {
@@ -447,14 +452,18 @@ static COLD void media_change(u32 dev)
     for (u32 i = 0; i < nodes_top; i++)
         if (nodes[i].used && vols[nodes[i].vol].dev == dev) {
             open++;
-            nodes[i].flags &= (u8)~(F_HELD | F_DIRTY | F_WROTE);
+            if (!kept)
+                nodes[i].flags &= (u8)~(F_HELD | F_DIRTY | F_WROTE);
         }
     u32 lost = bc_drop(dev);
     for (u32 i = 0; i < nvols; i++)
         if (vols[i].dev == dev)
             vols[i].dev = DISK_NONE;    /* its number is the new disk's */
-    kprintf("kfs: another disk in %s%u: %u files were open, %u sectors not written\n", disk_kind(dev), disk_no(dev), open, lost);
-    if (disk_is_fd(dev))
+    kprintf("kfs: another disk in %s%u: %u files were open, %u sectors not written%s\n", disk_kind(dev), disk_no(dev),
+            open, lost, kept ? " (kept)" : "");
+    if (disk_sectors(dev) && kept_back(dev, trk, FD_LOOK))
+        ;
+    else if (disk_is_fd(dev))
         fd_mount(dev);
     else if (disk_sectors(dev))
         scan_partitions(dev);
@@ -472,6 +481,8 @@ static COLD void media_change(u32 dev)
     }
     for (; k < nl; k++)
         cds_clear(let[k]);
+    if (disk_is_fd(dev))
+        bc_fd_finish(dev);          /* what a disk that came back is owed */
 }
 
 /* the disk went out of the drive: its files wait for it, unless another
@@ -516,10 +527,10 @@ static void fd_again(u32 dev)
     bc_drop(dev);
     if (fat_mount(dev, 0, (u32)disk_sectors(dev), v)) {
         *v = keep;
-        media_change(dev);
+        media_change(dev, NULL);
         return;
     }
-    v->drive = keep.drive;
+    v->drive = v->was = keep.drive;
     v->rm = 1;
     v->gen = keep.gen;
 }
@@ -538,7 +549,6 @@ static COLD void fd_give_up(void)
 /* media_look for a diskette drive. In a probe (kio.c) the first track is
  * read in the background, and the volume changes once it is there: the
  * probe goes on with the disk that is in. */
-#define FD_LOOK 8                   /* sectors: every format has as many in a track */
 static void fd_look(u32 dev)
 {
     static u8 trk[FD_LOOK * 512];
@@ -569,7 +579,7 @@ static void fd_look(u32 dev)
         fdc_accept(i);
         for (u32 k = 0; k < nvols; k++)
             if (vols[k].dev == dev && !vols[k].dead) {
-                vols[k].none = 0;
+                vols[k].none = vols[k].refused = 0;
                 open |= (u32)vol_open_files(k);
             }
         sync_all();
@@ -579,15 +589,16 @@ static void fd_look(u32 dev)
             fd_again(dev);
     } else if (m != 3) {
         fdc_accept(i);
-        media_change(dev);
+        media_change(dev, m == 1 ? trk : NULL);
     }
 done:
     kio_probing = probing;
 }
 
-/* kfs_timer: changes could not be written because the disk was taken out.
- * Is it in again? Asked in the background for a minute, after that only
- * when a program uses the drive. Another disk stays unlooked at. */
+/* kfs_timer: changes could not be written because the disk was taken out,
+ * or another one is in. Is it in again? Asked in the background for a
+ * minute, after that only when a program uses the drive. A third disk
+ * stays unlooked at. */
 #define FD_ASK_MS 3000              /* our choice */
 void kfs_fd_wait(void)
 {
@@ -598,15 +609,23 @@ void kfs_fd_wait(void)
     for (u32 i = 0; i < FDD_MAX; i++) {
         u32 dev = DISK_FD0 + i;
         static u32 asked;
-        if (!bc_fd_dirty(dev) || !fdc_check(i)) {
+        if (!bc_fd_dirty(dev)) {
             first[i] = 0;
+            if (!kept_awaited(dev) || (at - asked < FD_ASK_MS && !kio_has(dev, 0, FD_LOOK)))
+                continue;
+        }
+        if (!fdc_check(i)) {
+            first[i] = 0;
+            if (at - asked >= FD_ASK_MS)
+                asked = at;         /* its motor may stop between */
             continue;
         }
         if (!first[i])
             first[i] = at | 1;
         struct kio_run keep = kio_missing;
         const u8 *trk;
-        if (kio_has(dev, 0, FD_LOOK) && (trk = kio_sector(dev, 0)) && fd_same(dev, trk, FD_LOOK))
+        if (kio_has(dev, 0, FD_LOOK) && (trk = kio_sector(dev, 0)) &&
+            (fd_same(dev, trk, FD_LOOK) || kept_same(dev, trk, FD_LOOK)))
             fd_look(dev);
         else if (at - first[i] < 60000 && at - asked >= FD_ASK_MS) {
             asked = at;
@@ -657,18 +676,28 @@ static void media_look(u32 dev)
     if (media_same(dev)) {
         for (u32 k = 0; k < nvols; k++)
             if (vols[k].dev == dev && !vols[k].dead) {
-                vols[k].none = 0;
+                vols[k].none = vols[k].refused = 0;
                 open |= (u32)vol_open_files(k);
             }
         sync_all();
         if (!bc_flush((int)dev) && !open) {
-            media_change(dev);      /* the same disk, perhaps written to elsewhere */
+            media_change(dev, NULL);        /* the same disk, perhaps written to elsewhere */
             return;
         }
         kprintf("kfs: the disk is back in USB disk %u\n", dev);
         return;
     }
-    media_change(dev);
+    media_change(dev, NULL);
+    bc_write_out(dev);
+}
+
+/* A call for an open file: the disk may be in again, or another one, and
+ * what is known of the volume has to be right first. In a probe as
+ * media_look. */
+void vol_look(const struct vol *v)
+{
+    if (v->rm && kept_dev(v) < DISK_NONE && kfs_on)
+        media_look(kept_dev(v));
 }
 
 void kfs_disk_added(u32 dev)
@@ -679,11 +708,14 @@ void kfs_disk_added(u32 dev)
     }
     if (dev >= DISK_USB0)
         usb_bios[dev - DISK_USB0] = 0;  /* a new disk in the slot: no BIOS unit */
-    bc_drop(dev);                   /* nothing the last disk's open files left in the cache */
+    bc_drop(dev);                   /* nothing the last disk left in the cache */
     u32 before[FAT_MAX_VOL] = { 0 };
     for (u32 i = 0; i < nvols; i++)
         before[i] = vols[i].dead ? 0 : 1;
-    scan_partitions(dev);
+    if (kept_back(dev, NULL, 0))    /* a disk that was pulled out too early */
+        bc_write_out(dev);
+    else
+        scan_partitions(dev);
     for (u32 pass = 0; pass < 2; pass++) {
         u32 k = 0;
         for (u32 i = 0; i < nvols; i++)
@@ -701,6 +733,7 @@ void kfs_disk_gone(u32 dev)
 {
     if (dev >= DISK_USB0)
         usb_boot_disks &= ~(1u << (dev - DISK_USB0));
+    int kept = kept_take(dev);
     for (u32 i = 0; i < nvols; i++) {
         struct vol *v = &vols[i];
         if (v->dev != dev || v->dead)
@@ -715,6 +748,10 @@ void kfs_disk_gone(u32 dev)
     for (u32 k = 0; k < nodes_top; k++)
         if (nodes[k].used && vols[nodes[k].vol].dev == dev)
             nodes[k].flags &= (u8)~F_HELD;  /* the hold goes with the sector */
+    if (kept)
+        for (u32 i = 0; i < nvols; i++)
+            if (vols[i].dev == dev && vols[i].kept)
+                vols[i].dev = DISK_NONE;    /* the number is free */
     bc_drop(dev);
 }
 

@@ -79,10 +79,34 @@ u32 kio_removable(void)
     return k32_have_vendor() && !k32_vcall(W98RW_FS_DRIVES, &b, &c, NULL, NULL, NULL) ? c : 0;
 }
 
+/* k32_vcall for a file call. When it needs a disk that is not in its drive
+ * the user is asked for it, and the call is made again. */
+LOCALCALL u32 kio_vcall(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, u32 *esi, u32 *edi)
+{
+    u32 *const reg[5] = { ebx, ecx, edx, esi, edi };
+    u32 was[5];
+    for (int i = 0; i < 5; i++)
+        was[i] = reg[i] ? *reg[i] : 0;
+    for (;;) {
+        u32 now[5];
+        for (int i = 0; i < 5; i++)
+            now[i] = was[i];
+        u32 e = k32_vcall(fn, &now[0], &now[1], &now[2], &now[3], &now[4]);
+        if (e != W98RW_E_DISK) {
+            for (int i = 0; i < 5; i++)
+                if (reg[i])
+                    *reg[i] = now[i];
+            return e;
+        }
+        if (!k32_ask_disk(now[0], now[1], (const char *)&now[2]))
+            fn &= ~KIO_MAYWAIT;         /* nobody to ask: without that disk */
+    }
+}
+
 LOCALCALL u32 kio_call(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, const void *esi, void *edi)
 {
     u32 si = (u32)esi, di = (u32)edi, access = ebx ? *ebx : 0;   /* the call returns the handle in ebx */
-    u32 e = k32_vcall(fn, ebx, ecx, edx, &si, &di);
+    u32 e = kio_vcall(fn, ebx, ecx, edx, &si, &di);
     fn &= ~KIO_MAYWAIT;
     if (e == 0x0F)
         kio_drives(1);              /* locked by a DOS program, or gone: DOS from now on */
@@ -226,7 +250,7 @@ LOCALCALL int kio_pathop(LPCSTR name, u32 op, u32 *ecx, u32 *edx, u32 *edi, u32 
         return -1;
     u32 b = op, c = ecx ? *ecx : 0, d = 0;
     u32 si = (u32)full;
-    u32 e = k32_vcall(W98RW_FS_PATH | wait, &b, &c, &d, &si, &di);
+    u32 e = kio_vcall(W98RW_FS_PATH | wait, &b, &c, &d, &si, &di);
     if (e == 0x0F) {
         kio_drives(1);
         return -1;

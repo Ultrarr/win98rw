@@ -833,6 +833,77 @@ static int find_path(u32 p, char *buf, u32 size, int masked)
     return vendor_names(buf, 1);
 }
 
+/* The call cannot go on without the disk of v, or the user says no:
+ * KERNEL32 asks (W98RW_E_DISK) */
+static void ask_for(struct regs *r, const struct vol *v)
+{
+    u32 l[3] = { 0 };
+    memcpy(l, v->label, sizeof v->label);
+    r->eax = W98RW_E_DISK;
+    r->ebx = (v->kept ? v->was : v->drive) | (u32)(v - vols) << 8 | (u32)v->gen << 16;
+    r->ecx = v->serial;
+    r->edx = l[0];
+    r->esi = l[1];
+    r->edi = l[2];
+    kprintf("kfs: a program waits for disk %04X-%04X in %c:\n", v->serial >> 16, v->serial & 0xFFFF,
+            'A' + (r->ebx & 0xFF));
+}
+
+/* A Win32 call that may wait, on a removable disk's file h or on a path:
+ * is a disk wanted back first (kfskept.c)? What the one that is in is owed
+ * is written before the question. 1: r has the answer, or is someone else
+ * now. */
+static int disk_first(struct regs *r, u32 base, const struct kh *h)
+{
+    int vi = -1;
+    u32 d = r->ebx, dev;
+    switch (r->eax) {
+    case W98RW_FS_COMMIT:
+        if (r->ecx & BC_COMMIT || !r->ebx)
+            return 0;               /* made again: the handle may be closed by now */
+        /* fall through */
+    case W98RW_FS_READ: case W98RW_FS_WRITE:
+        if (!h)
+            return 0;
+        vi = nodes[h->node].vol;
+        break;
+    case W98RW_FS_OPEN: case W98RW_FS_PATH: case W98RW_FS_RENAME: case W98RW_FS_FIND_FIRST: {
+        char c[3];
+        if (!mm_user_ok(base + r->esi, 2, 0))
+            return 0;
+        memcpy(c, (const void *)(uptr)(base + r->esi), 2);
+        if (c[1] != ':')
+            return 0;
+        d = (u32)((c[0] | 0x20) - 'a');
+        break;
+    }
+    case W98RW_FS_SPACE: case W98RW_FS_VOLUME:
+        break;
+    default:
+        return 0;
+    }
+    const struct vol *v = vi >= 0 ? &vols[vi] : kfs_vol_as_is(d);
+    if (!v || !v->rm)
+        return 0;
+    KIO_TRY(r, vol_look(v), return 1);
+    if (vi < 0 && !(v = kfs_vol_as_is(d)))
+        return 0;
+    dev = kept_dev(v);
+    if (!(v = kept_wanted(vi, dev)) || (r->eax == W98RW_FS_COMMIT && !kept_owed(v)))
+        return 0;
+    u32 failed = disk_is_fd(dev) ? bc_fd_failures(dev) : 0;
+    while (disk_is_fd(dev) && !vols_none(dev) && bc_fd_dirty(dev) && bc_fd_failures(dev) == failed) {
+        bc_fd_finish(dev);
+        int w = kio_wait_fd(r);
+        if (w == KIO_SWITCHED)
+            return 1;
+        if (w == KIO_GO)
+            break;
+    }
+    ask_for(r, v);
+    return 1;
+}
+
 #ifdef KFS_WAIT_TRACE
 static void vendor_io(struct regs *r);
 
@@ -883,6 +954,8 @@ void kfs_vendor_call(struct regs *r)
     struct kh *h = handle(r->ebx);
     int k = 0;
     if (ifs_vendor(r, base))
+        return;
+    if (kio_ctx.kind == KIO_THREAD && disk_first(r, base, h))
         return;
     switch (r->eax) {               /* the calls for a handle */
     case W98RW_FS_CLOSE: case W98RW_FS_SEEK: case W98RW_FS_INFO: case W98RW_FS_SET_TIME: case W98RW_FS_ADDREF:
@@ -1036,7 +1109,7 @@ void kfs_vendor_call(struct regs *r)
         ki->attr = f->attr;
         ki->size = f->size;
         ki->datetime = (u32)f->date << 16 | f->time;
-        ki->drive = vols[f->vol].drive;
+        ki->drive = vols[f->vol].kept ? vols[f->vol].was : vols[f->vol].drive;
         ki->serial = vols[f->vol].serial;
         ki->index = f->pos.sec << 4 | f->pos.off / 32;
         ki->cdatetime = (u32)f->cdate << 16 | f->ctime;
@@ -1181,6 +1254,15 @@ void kfs_vendor_call(struct regs *r)
             return;
         if (dead)
             k = E_GEN;
+        /* taken out before all was written, or a third disk is in now */
+        if (k && kio_ctx.kind == KIO_THREAD && h) {
+            struct vol *v = &vols[nodes[h->node].vol];
+            vol_look(v);
+            if ((v = kept_wanted((int)(v - vols), 0)) && kept_owed(v)) {
+                ask_for(r, v);
+                return;
+            }
+        }
         break;
     }
     case W98RW_FS_VOLUME: {
