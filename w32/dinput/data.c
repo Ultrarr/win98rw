@@ -52,6 +52,8 @@ void state_begin(struct didev *d)
     if (!d->state)
         return;
     memset(d->state, 0, d->dsize);
+    for (int i = 0; i < d->nohat; i++)
+        *(LONG *)(d->state + d->hat[i]) = -1;
     for (int i = 0; i < d->k->nobj; i++) {
         const struct objstate *o = &d->o[i];
         DWORD type = d->k->obj[i].type;
@@ -113,12 +115,14 @@ static inline int in_front(const struct didev *d)
     return !(d->coop & DISCL_FOREGROUND) || d->hwnd == GetForegroundWindow() || top_is_foreground(d->hwnd);
 }
 
-static void poll_dev(struct didev *d)
+/* take what came; poll: the program called Poll. A joystick is read by
+ * Poll alone, the calls that give the data only see it lose the foreground. */
+static void poll_dev(struct didev *d, int poll)
 {
     if (!d->acquired)
         return;
     int gone = !in_front(d);
-    if (!gone && quiet(d))
+    if (!gone && (quiet(d) || (d->k->polled && !poll)))
         return;
     if (!gone) {
         d->k->poll(d);
@@ -134,11 +138,12 @@ static void poll_dev(struct didev *d)
 }
 
 /* the error a call gets on an unacquired device: input lost once, then
- * not acquired */
+ * not acquired; a joystick's stays lost until Acquire or Unacquire */
 static HRESULT not_acquired(struct didev *d)
 {
     int lost = d->lost;
-    d->lost = 0;
+    if (!d->k->polled)
+        d->lost = 0;
     return lost ? DIERR_INPUTLOST : DIERR_NOTACQUIRED;
 }
 
@@ -147,7 +152,8 @@ static HRESULT not_acquired(struct didev *d)
  * input queue and goes before the program's threads, or an event would wait
  * until a program that computes has used up its quantum. Input without the
  * queue (INT 33h) is looked for every 8 ms (our choice). The time also
- * bounds how late the loss of the foreground is noticed. */
+ * bounds how late the loss of the foreground is noticed. A joystick has no
+ * thread: Poll sets its event. */
 #define LOOK_MS 8
 #define GUARD_MS 50
 
@@ -159,7 +165,7 @@ static DWORD WINAPI notify_thread(LPVOID p)
     struct didev *d = p;
     for (;;) {
         EnterCriticalSection(&d->cs);
-        poll_dev(d);
+        poll_dev(d, 0);
         int on = d->running = d->notifying;
         DWORD seen = d->kseq;
         LeaveCriticalSection(&d->cs);
@@ -184,7 +190,7 @@ void notify_end(struct didev *d)
 
 void notify_start(struct didev *d)
 {
-    if (!d->event)
+    if (!d->event || d->k->polled)
         return;
     int runs = d->thread && d->running;
     d->notifying = 1;
@@ -215,7 +221,7 @@ HRESULT WINAPI v_set_event_notification(void *self, HANDLE h)
     if (!d->k)
         return DIERR_NOTINITIALIZED;
     EnterCriticalSection(&d->cs);
-    HRESULT r = DI_OK;
+    HRESULT r = d->k->polled ? DI_POLLEDDEVICE : DI_OK;
     if (d->acquired)
         r = DIERR_ACQUIRED;
     else if (h && WaitForSingleObject(h, 0) == WAIT_FAILED)
@@ -230,7 +236,7 @@ HRESULT WINAPI v_set_event_notification(void *self, HANDLE h)
 
 static HRESULT get_state(struct didev *d, DWORD n, u8 *p)
 {
-    poll_dev(d);
+    poll_dev(d, 0);
     if (!d->acquired)
         return not_acquired(d);
     if (n != d->dsize)
@@ -257,7 +263,7 @@ HRESULT WINAPI v_get_device_state(void *self, DWORD n, LPVOID data)
 
 static HRESULT get_data(struct didev *d, DWORD cb, void *out, DWORD *inout, int peek)
 {
-    poll_dev(d);
+    poll_dev(d, 0);
     if (!d->acquired)
         return not_acquired(d);
     if (!d->bufsize)
@@ -303,7 +309,7 @@ HRESULT WINAPI v_poll(void *self)
     if (!d->k->polled && d->acquired && in_front(d))
         return DI_OK;
     EnterCriticalSection(&d->cs);
-    poll_dev(d);
+    poll_dev(d, 1);
     HRESULT r = d->acquired ? DI_OK : not_acquired(d);
     LeaveCriticalSection(&d->cs);
     return r;

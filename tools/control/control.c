@@ -1339,6 +1339,7 @@ static __typeof__(&joyConfigChanged) j_changed;
 static struct joy_hwconfig joycfg;
 static int joycal;                      /* calibration step: 0 none, 1 center, 2 limits */
 static DWORD cal_min[4], cal_max[4], cal_center[4];
+static DWORD joy_buttons;               /* down at the last look */
 
 static int joy_read(JOYINFOEX *e, DWORD flags)
 {
@@ -1403,7 +1404,8 @@ static void joy_apply(void)
         say(T(s <= 0 ? S_SAVED : S_JOY_SAVED));
 }
 
-/* the calibration button: start, then Next for each step */
+/* the calibration button: start, then Next (or a button of the stick) for
+ * each step */
 static void joy_calibrate(void)
 {
     JOYINFOEX e;
@@ -1438,7 +1440,9 @@ static void joy_calibrate(void)
     for (int i = 0; i < 4; i++) {
         joycfg.min[i] = cal_min[i];
         joycfg.max[i] = cal_max[i];
-        joycfg.center[i] = cal_center[i];
+        /* a throttle and a rudder may stay anywhere: the middle of their
+         * limits is their centre, as on Windows 98 SE */
+        joycfg.center[i] = i < 2 ? cal_center[i] : 0;
     }
     joycfg.calflags = JOY_ISCAL_XY | ((joycfg.flags & JOY_HWS_HASZ) ? JOY_ISCAL_Z : 0) |
                       ((joycfg.usage & JOY_US_HASRUDDER) || (joycfg.flags & JOY_HWS_HASR) ? JOY_ISCAL_R : 0);
@@ -1471,6 +1475,10 @@ static void joy_tick(void)
                 cal_max[i] = raw[i];
         }
     }
+    int pressed = (e.dwButtons & ~joy_buttons) != 0;
+    joy_buttons = e.dwButtons;
+    if (joycal && pressed)
+        joy_calibrate();
     int n = 0;
     bt[0] = 0;
     for (int i = 0; i < 4; i++)

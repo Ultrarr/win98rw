@@ -8,9 +8,9 @@
  * GUID_Joystick with n added to its first field, and the product GUID is
  * the same; GUID_Joystick itself names joystick 1. The list of joysticks
  * is read again at each enumeration; a device keeps the objects it was
- * made with. A joystick that does not answer cannot be acquired
- * (DIERR_UNPLUGGED); one that stops answering while acquired is lost
- * (DIERR_INPUTLOST).
+ * made with. As in Windows 98 SE, only Poll reads the port, a joystick
+ * that does not answer can be acquired, and Poll loses it
+ * (DIERR_INPUTLOST) until the next Acquire.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "di.h"
 #include <mmsystem.h>
@@ -88,7 +88,7 @@ static HRESULT joy_acquire(struct didev *d)
 {
     JOYINFOEX e;
     if (!read_joy(d->k->joy - 1, &e))
-        return DIERR_UNPLUGGED;
+        return DI_OK;               /* the state it had; Poll will tell */
     for (int i = 0; i < 8; i++)
         d->jraw[i] = 0xFFFFFFFFu;
     feed(d, &e);                    /* not acquired yet: the state only */
@@ -110,7 +110,7 @@ static void add(struct jkind *j, const GUID *g, DWORD type, DWORD flags, WORD of
     int n = j->k.nobj++;
     j->obj[n].guid = g;
     j->obj[n].type = type;
-    j->obj[n].flags = flags;
+    j->obj[n].flags = flags | DIDOI_POLLED;
     j->obj[n].ofs = ofs;
     strncpy_(j->obj[n].name, name, sizeof j->obj[n].name);
     j->src[n] = (signed char)src;
@@ -148,32 +148,28 @@ static struct jkind *make(int id, const JOYCAPSA *c)
     struct dikind *k = &j->k;
     k->guid = &j->guid;
     k->name = j->name;
-    k->usage_page = 1;
     if (f & JOY_HWS_ISGAMEPAD) {
         k->type7 = DIDEVTYPE_JOYSTICK | (DIDEVTYPEJOYSTICK_GAMEPAD << 8);
         k->type8 = DI8DEVTYPE_GAMEPAD | (DI8DEVTYPEGAMEPAD_STANDARD << 8);
-        k->usage = 5;
     } else if (f & JOY_HWS_ISYOKE) {
         k->type7 = DIDEVTYPE_JOYSTICK | (DIDEVTYPEJOYSTICK_FLIGHTSTICK << 8);
         k->type8 = DI8DEVTYPE_FLIGHT | (DI8DEVTYPEFLIGHT_YOKE << 8);
-        k->usage = 4;
     } else {
         k->type7 = DIDEVTYPE_JOYSTICK | (DIDEVTYPEJOYSTICK_TRADITIONAL << 8);
         k->type8 = DI8DEVTYPE_JOYSTICK | (DI8DEVTYPEJOYSTICK_STANDARD << 8);
-        k->usage = 4;
     }
     DWORD asp = DIDOI_ASPECTPOSITION;
-    add(j, &GUID_XAxis, DIDFT_ABSAXIS | DIDFT_MAKEINSTANCE(0), asp, DIJOFS_X, "X Axis", 0);
-    add(j, &GUID_YAxis, DIDFT_ABSAXIS | DIDFT_MAKEINSTANCE(1), asp, DIJOFS_Y, "Y Axis", 1);
+    add(j, &GUID_XAxis, DIDFT_ABSAXIS | DIDFT_MAKEINSTANCE(0), asp, DIJOFS_X, "X-axis", 0);
+    add(j, &GUID_YAxis, DIDFT_ABSAXIS | DIDFT_MAKEINSTANCE(1), asp, DIJOFS_Y, "Y-axis", 1);
     if (c->wCaps & JOYCAPS_HASZ)
-        add(j, &GUID_ZAxis, DIDFT_ABSAXIS | DIDFT_MAKEINSTANCE(2), asp, DIJOFS_Z, "Throttle", 2);
+        add(j, &GUID_ZAxis, DIDFT_ABSAXIS | DIDFT_MAKEINSTANCE(2), asp, DIJOFS_Z, "Z-axis", 2);
     if (c->wCaps & JOYCAPS_HASR)
-        add(j, &GUID_RzAxis, DIDFT_ABSAXIS | DIDFT_MAKEINSTANCE(5), asp, DIJOFS_RZ, "Rudder", 3);
+        add(j, &GUID_RzAxis, DIDFT_ABSAXIS | DIDFT_MAKEINSTANCE(5), asp, DIJOFS_RZ, "Rz-axis", 3);
     k->axes = (DWORD)k->nobj;
     UINT nb = c->wNumButtons < 4 ? c->wNumButtons : 4;
     for (UINT b = 0; b < nb; b++) {
         char name[16];
-        snprintf_(name, sizeof name, "Button %u", b + 1);
+        snprintf_(name, sizeof name, "Button %u", b);
         add(j, &GUID_Button, DIDFT_PSHBUTTON | DIDFT_MAKEINSTANCE(b), 0, (WORD)DIJOFS_BUTTON(b), name, 8 + (int)b);
     }
     k->buttons = nb;

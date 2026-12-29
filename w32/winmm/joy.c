@@ -36,10 +36,12 @@ struct jdev {
     HWND cap_hwnd;
     UINT cap_period;
     BOOL cap_changed;
+    DWORD cap_buttons;              /* the last ones told, also by a capture before */
     HANDLE cap_thread;
     volatile LONG cap_stop;
 };
 static struct jdev jd[2];
+static DWORD auto_pid;              /* the process that last looked for a joystick without a configuration */
 static DWORD deadzone = 5;          /* percent (JoystickUserValues) */
 static volatile LONG jlock;         /* shared by the processes: a spin lock */
 
@@ -117,11 +119,18 @@ static void load(void)
     jd[0].loaded = 1;
 }
 
+/* A joystick nobody configured may have been plugged in since: each new
+ * process looks again, once. Not each call: with nothing there a look
+ * costs 2.5 ms without interrupts. */
 static struct jdev *dev(UINT id)
 {
     if (id >= 2)
         return NULL;
     lock();
+    if (jd[0].autocfg && !jd[0].present && auto_pid != me())
+        jd[0].loaded = 0;
+    if (!jd[0].loaded)
+        auto_pid = me();
     load();
     unlock();
     return jd[id].present ? &jd[id] : NULL;
@@ -186,34 +195,28 @@ static MMRESULT get_pos(UINT id, JOYINFOEX *ji)
     struct jdev *j = dev(id);
     if (!j)
         return JOYERR_PARMS;
+    /* what was not asked for, or does not exist, is 0 and the hat all
+     * ones, as Windows 98 SE gives it */
+    DWORD f = ji->dwFlags;
+    info(ji, f);
+    ji->dwPOV = 0xFFFFFFFF;
     u16 t[4];
     u8 b;
     unsigned ok = read_port(j->mask, t, &b);
     if ((ok & j->mask) != j->mask)
         return JOYERR_UNPLUGGED;
-    DWORD f = ji->dwFlags;
     lock();
     DWORD *pos = &ji->dwXpos;       /* X, Y, Z, R are in this order */
     for (int k = 0; k < 4; k++)
         if (f & (JOY_RETURNX << k))
             pos[k] = axis_value(j, k, t, f);
     unlock();
-    if (f & JOY_RETURNU)
-        ji->dwUpos = 0;
-    if (f & JOY_RETURNV)
-        ji->dwVpos = 0;
-    if (f & (JOY_RETURNPOV | JOY_RETURNPOVCTS))
-        ji->dwPOV = JOY_POVCENTERED;
-    if (f & JOY_RETURNBUTTONS) {
-        DWORD bt = 0, n = 0;
-        for (int i = 0; i < j->m.nbuttons; i++)
+    if (f & JOY_RETURNBUTTONS)
+        for (int i = j->m.nbuttons - 1; i >= 0; i--)
             if (b & (1u << j->m.button[i])) {
-                bt |= 1u << i;
-                n++;
+                ji->dwButtons |= 1u << i;
+                ji->dwButtonNumber = (DWORD)i + 1;  /* the first one that is down, not how many */
             }
-        ji->dwButtons = bt;
-        ji->dwButtonNumber = n;
-    }
     return JOYERR_NOERROR;
 }
 
@@ -226,18 +229,22 @@ static MMRESULT caps(UINT_PTR id, JOYCAPSA *c)
 {
     memset(c, 0, sizeof *c);
     snprintf_(c->szRegKey, sizeof c->szRegKey, "%s", JOY_REG_DRIVER);
-    if (id == (UINT_PTR)-1)
-        return JOYERR_NOERROR;      /* the registry key only */
+    c->wMid = MM_MICROSOFT;
+    c->wPid = MM_PC_JOYSTICK;
+    c->wPeriodMin = 10;
+    c->wPeriodMax = 1000;
+    if (id == (UINT_PTR)-1) {       /* the driver alone */
+        snprintf_(c->szPname, sizeof c->szPname, "%s", "Microsoft PC-joystick driver");
+        return JOYERR_NOERROR;
+    }
     struct jdev *j = id < NJOY ? dev((UINT)id) : NULL;
     if (!j)
         return JOYERR_PARMS;
-    c->wMid = MM_MICROSOFT;
-    c->wPid = MM_PC_JOYSTICK;
     snprintf_(c->szPname, sizeof c->szPname, "%s", j->name);
-    c->wXmax = c->wYmax = c->wZmax = c->wRmax = c->wUmax = c->wVmax = 65535;
+    c->wXmax = c->wYmax = 65535;
+    c->wZmax = j->m.axis[2] >= 0 ? 65535 : 0;
+    c->wRmax = j->m.axis[3] >= 0 ? 65535 : 0;
     c->wNumButtons = (UINT)j->m.nbuttons;
-    c->wPeriodMin = 10;
-    c->wPeriodMax = 1000;
     c->wCaps = (j->m.axis[2] >= 0 ? JOYCAPS_HASZ : 0) | (j->m.axis[3] >= 0 ? JOYCAPS_HASR : 0);
     c->wMaxAxes = 4;
     c->wNumAxes = (UINT)j->m.naxes;
@@ -281,7 +288,7 @@ EXPORT MMRESULT WINAPI joyGetPosEx(UINT id, LPJOYINFOEX ji)
     if (!ji)
         return MMSYSERR_INVALPARAM;
     if (ji->dwSize != sizeof(JOYINFOEX))
-        return JOYERR_PARMS;
+        return MMSYSERR_INVALPARAM;
     return get_pos(id, ji);
 }
 
@@ -303,21 +310,18 @@ EXPORT MMRESULT WINAPI joyGetPos(UINT id, LPJOYINFO j)
 
 EXPORT MMRESULT WINAPI joyGetThreshold(UINT id, LPUINT t)
 {
-    if (!t)
+    if (!t || id >= NJOY)
         return MMSYSERR_INVALPARAM;
-    struct jdev *j = dev(id);
-    if (!j)
-        return JOYERR_PARMS;
-    *t = j->threshold;
+    *t = id < 2 ? jd[id].threshold : 0;     /* configured or not */
     return JOYERR_NOERROR;
 }
 
 EXPORT MMRESULT WINAPI joySetThreshold(UINT id, UINT t)
 {
-    struct jdev *j = dev(id);
-    if (!j)
-        return JOYERR_PARMS;
-    j->threshold = t;
+    if (id >= NJOY)
+        return MMSYSERR_INVALPARAM;
+    if (id < 2)
+        jd[id].threshold = t;
     return JOYERR_NOERROR;
 }
 
@@ -332,31 +336,36 @@ static DWORD WINAPI capture_thread(void *p)
     UINT mmove = id ? MM_JOY2MOVE : MM_JOY1MOVE, mz = id ? MM_JOY2ZMOVE : MM_JOY1ZMOVE;
     UINT mdown = id ? MM_JOY2BUTTONDOWN : MM_JOY1BUTTONDOWN, mup = id ? MM_JOY2BUTTONUP : MM_JOY1BUTTONUP;
     int first = 1;
-    DWORD lx = 0, ly = 0, lz = 0, lb = 0;
+    DWORD lx = 0, ly = 0, lz = 0;
     while (!j->cap_stop) {
         if (is_window && !is_window(j->cap_hwnd))
             break;
         JOYINFOEX e;
         info(&e, JOY_RETURNX | JOY_RETURNY | JOY_RETURNZ | JOY_RETURNBUTTONS);
         if (get_pos(id, &e) == JOYERR_NOERROR && post) {
-            DWORD b = e.dwButtons & 0xF, ch = first ? 0 : b ^ lb;
+            DWORD b = e.dwButtons & 0xF, ch = b ^ j->cap_buttons;
             LPARAM xy = (LPARAM)(e.dwXpos & 0xFFFF) | (LPARAM)(e.dwYpos & 0xFFFF) << 16;
             if (ch & b)
                 post(j->cap_hwnd, mdown, (WPARAM)((ch & b) << 8 | b), xy);
             if (ch & ~b)
                 post(j->cap_hwnd, mup, (WPARAM)((ch & ~b) << 8 | b), xy);
             DWORD th = j->threshold;
-            int moved = first || (DWORD)iabs((int)(e.dwXpos - lx)) > th || (DWORD)iabs((int)(e.dwYpos - ly)) > th;
+            if (first) {            /* moves count from where the stick is now */
+                lx = e.dwXpos;
+                ly = e.dwYpos;
+                lz = e.dwZpos;
+            }
+            int moved = (DWORD)iabs((int)(e.dwXpos - lx)) > th || (DWORD)iabs((int)(e.dwYpos - ly)) > th;
             if (moved || !j->cap_changed) {
                 post(j->cap_hwnd, mmove, b, xy);
                 lx = e.dwXpos;
                 ly = e.dwYpos;
             }
-            if (j->m.axis[2] >= 0 && (first || (DWORD)iabs((int)(e.dwZpos - lz)) > th || !j->cap_changed)) {
+            if (j->m.axis[2] >= 0 && ((DWORD)iabs((int)(e.dwZpos - lz)) > th || !j->cap_changed)) {
                 post(j->cap_hwnd, mz, b, (LPARAM)(e.dwZpos & 0xFFFF));
                 lz = e.dwZpos;
             }
-            lb = b;
+            j->cap_buttons = b;
             first = 0;
         }
         Sleep(j->cap_period);
