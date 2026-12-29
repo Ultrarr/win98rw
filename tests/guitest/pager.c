@@ -9,18 +9,100 @@
 #include "records.h"
 
 static int extent, requests;
+static WCHAR *original;
 static LRESULT CALLBACK pager_parent(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
     if (m == WM_NOTIFYFORMAT)
         return NFR_ANSI;
     if (m == WM_NOTIFY) {
         NMHDR *hdr = (NMHDR *)lp;
+        if (hdr->code == LVN_GETDISPINFOA || hdr->code == TBN_GETINFOTIPA || hdr->code == TVN_GETINFOTIPA) {
+            char **field = hdr->code == LVN_GETDISPINFOA ? &((NMLVDISPINFOA *)hdr)->item.pszText :
+                           hdr->code == TBN_GETINFOTIPA ? &((NMTBGETINFOTIPA *)hdr)->pszText :
+                                                         &((NMTVGETINFOTIPA *)hdr)->pszText;
+            if (*field != (char *)original)
+                fail(303, "pager output buffer");
+            if (hdr->code == TVN_GETINFOTIPA)
+                lstrcpyA(*field, "abc");
+            else
+                *field = "1234567";
+            return 19;
+        }
         if (hdr->code == LVN_ENDLABELEDITA) {
             NMLVDISPINFOA *n = (NMLVDISPINFOA *)hdr;
             if (wp != 34 || hdr->idFrom != 34 || n->item.cchTextMax != 16 ||
                 lstrcmpA(n->item.pszText, "input"))
                 fail(303, "pager notification input");
             lstrcpyA(n->item.pszText, "reply");
+            return 19;
+        }
+        if (hdr->code == TTN_GETDISPINFOA) {
+            NMTTDISPINFOA *n = (NMTTDISPINFOA *)hdr;
+            if (n->lpszText != n->szText || lstrcmpA(n->szText, "tip"))
+                fail(303, "pager tooltip input");
+            if (n->lParam == 1)
+                n->lpszText = MAKEINTRESOURCEA(57);
+            else if (n->lParam == 2)
+                n->lpszText = "012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789";
+            else
+                n->lpszText = "reply";
+            n->uFlags |= TTF_DI_SETITEM;
+            n->lParam = 87;
+            return 19;
+        }
+        if (hdr->code == TVN_SELCHANGEDA || hdr->code == TVN_DELETEITEMA || hdr->code == TVN_ITEMEXPANDINGA) {
+            NMTREEVIEWA *n = (NMTREEVIEWA *)hdr;
+            if (lstrcmpA(n->itemOld.pszText, hdr->code == TVN_ITEMEXPANDINGA ? "o" : "old") ||
+                lstrcmpA(n->itemNew.pszText, hdr->code == TVN_DELETEITEMA ? "n" : "new"))
+                fail(303, "pager tree text");
+            n->action = 21;
+            return 19;
+        }
+        if (hdr->code == CBEN_ENDEDITA) {
+            NMCBEENDEDITA *n = (NMCBEENDEDITA *)hdr;
+            if (n->iWhy != 17 || lstrcmpA(n->szText, "edit"))
+                fail(303, "pager combo edit");
+            n->iWhy = 42;
+            return 19;
+        }
+        if (hdr->code == CBEN_DRAGBEGINA) {
+            NMCBEDRAGBEGINA *n = (NMCBEDRAGBEGINA *)hdr;
+            if (n->iItemid != 19 || lstrcmpA(n->szText, "drag"))
+                fail(303, "pager combo drag");
+            n->iItemid = 33;
+            return 19;
+        }
+        if (hdr->code == HDN_ITEMCHANGINGA) {
+            HDITEMA *item = ((NMHEADERA *)hdr)->pitem;
+            if (!item || lstrcmpA(item->pszText, "title"))
+                fail(303, "pager header text");
+            HD_TEXTFILTERA *f = item->pvFilter;
+            if (!f || lstrcmpA(f->pszText, "filter"))
+                fail(303, "pager header filter");
+            item->cxy = 42;
+            return 19;
+        }
+        if (hdr->code == LVN_ODFINDITEMA) {
+            NMLVFINDITEMA *n = (NMLVFINDITEMA *)hdr;
+            if (lstrcmpA(n->lvfi.psz, "find"))
+                fail(303, "pager list search");
+            return 19;
+        }
+        if (hdr->code == DTN_FORMATQUERYA) {
+            NMDATETIMEFORMATQUERYA *n = (NMDATETIMEFORMATQUERYA *)hdr;
+            if (lstrcmpA(n->pszFormat, "xxxx"))
+                fail(303, "pager date format query");
+            n->szMax.cx = 87;
+            return 19;
+        }
+        if (hdr->code == DTN_FORMATA) {
+            NMDATETIMEFORMATA *n = (NMDATETIMEFORMATA *)hdr;
+            if (lstrcmpA(n->pszFormat, "xxxx"))
+                fail(303, "pager date format");
+            if (n->st.wYear == 1998)
+                n->pszDisplay = "outside";
+            else
+                lstrcpyA(n->szDisplay, "inside");
             return 19;
         }
         if (hdr->code == PGN_CALCSIZE) {
@@ -61,6 +143,19 @@ static void geometry(HWND h, HWND child)
  * the code in place and copies an ANSI parent's reply back to UTF-16. */
 static void notify_text(HWND h, HWND child)
 {
+    for (int i = 0; i < 3; i++) {
+        WCHAR buf[] = L"testAB";
+        original = buf;
+        NMLVDISPINFOW l = { .hdr = { child, 34, LVN_GETDISPINFOW },
+                             .item = { .mask = LVIF_TEXT, .pszText = buf, .cchTextMax = 4 } };
+        NMTBGETINFOTIPW b = { .hdr = { child, 34, TBN_GETINFOTIPW }, .pszText = buf, .cchTextMax = 4 };
+        NMTVGETINFOTIPW v = { .hdr = { child, 34, TVN_GETINFOTIPW }, .pszText = buf, .cchTextMax = 4 };
+        NMHDR *msg = i == 0 ? &l.hdr : i == 1 ? &b.hdr : &v.hdr;
+        if (SendMessageA(h, WM_NOTIFY, 34, (LPARAM)msg) != 19 ||
+            lstrcmpW(buf, i == 2 ? L"abc" : L"1234AB") || buf[4] != 'A')
+            fail(303, "pager text capacity");
+        original = NULL;
+    }
     WCHAR text[16] = L"input";
     NMLVDISPINFOW n = { .hdr = { child, 34, LVN_ENDLABELEDITW } };
     n.item.mask = LVIF_TEXT;
@@ -69,6 +164,64 @@ static void notify_text(HWND h, HWND child)
     if (SendMessageA(h, WM_NOTIFY, 34, (LPARAM)&n) != 19 || n.hdr.code != LVN_ENDLABELEDITA ||
         n.item.pszText != text || lstrcmpW(text, L"reply"))
         fail(303, "pager notification text");
+}
+
+static void notify_more(HWND h, HWND child)
+{
+    for (int i = 0; i < 3; i++) {
+        NMTTDISPINFOW n = { .hdr = { child, 34, TTN_GETDISPINFOW }, .szText = L"tip", .lParam = i };
+        if (SendMessageA(h, WM_NOTIFY, 34, (LPARAM)&n) != 19 || n.hdr.code != TTN_GETDISPINFOW ||
+            !(n.uFlags & TTF_DI_SETITEM) || n.lParam != 87)
+            fail(303, "pager tooltip notification");
+        if (i == 0 && (n.lpszText != n.szText || lstrcmpW(n.szText, L"reply")))
+            fail(303, "pager tooltip reply");
+        if (i == 1 && (n.lpszText != MAKEINTRESOURCEW(57) || lstrcmpW(n.szText, L"tip")))
+            fail(303, "pager tooltip resource");
+        if (i == 2 && (!n.lpszText || n.lpszText == n.szText || lstrlenW(n.lpszText) != 90 ||
+                       n.lpszText[89] != '9' || n.szText[0] != '0'))
+            fail(303, "pager long tooltip");
+    }
+    const UINT codes[] = { TVN_SELCHANGEDW, TVN_DELETEITEMW, TVN_ITEMEXPANDINGW };
+    const UINT ansi[] = { TVN_SELCHANGEDA, TVN_DELETEITEMA, TVN_ITEMEXPANDINGA };
+    for (int i = 0; i < 3; i++) {
+        WCHAR before[] = L"old", after[] = L"new";
+        NMTREEVIEWW n = { .hdr = { child, 34, codes[i] } };
+        n.itemOld.mask = n.itemNew.mask = TVIF_TEXT;
+        n.itemOld.pszText = before;
+        n.itemNew.pszText = after;
+        if (SendMessageA(h, WM_NOTIFY, 34, (LPARAM)&n) != 19 || n.hdr.code != ansi[i] ||
+            n.itemOld.pszText != before || n.itemNew.pszText != after || n.action != 21)
+            fail(303, "pager tree reply");
+    }
+    NMCBEENDEDITW ed = { .hdr = { child, 34, CBEN_ENDEDITW }, .szText = L"edit", .iWhy = 17 };
+    if (SendMessageA(h, WM_NOTIFY, 34, (LPARAM)&ed) != 19 || ed.hdr.code != CBEN_ENDEDITW || ed.iWhy != 17)
+        fail(303, "pager combo edit reply");
+    NMCBEDRAGBEGINW drag = { .hdr = { child, 34, CBEN_DRAGBEGINW }, .szText = L"drag", .iItemid = 19 };
+    if (SendMessageA(h, WM_NOTIFY, 34, (LPARAM)&drag) != 19 || drag.hdr.code != CBEN_DRAGBEGINW || drag.iItemid != 19)
+        fail(303, "pager combo drag reply");
+    WCHAR title[] = L"title", filter[] = L"filter";
+    HD_TEXTFILTERW f = { .pszText = filter, .cchTextMax = 7 };
+    HDITEMW item = { .mask = HDI_TEXT | HDI_FILTER, .pszText = title, .pvFilter = &f };
+    NMHEADERW hd = { .hdr = { child, 34, HDN_ITEMCHANGINGW }, .pitem = &item };
+    if (SendMessageA(h, WM_NOTIFY, 34, (LPARAM)&hd) != 19 || hd.hdr.code != HDN_ITEMCHANGINGA ||
+        item.cxy != 42 || item.pszText != title || f.pszText != filter)
+        fail(303, "pager header reply");
+    NMLVFINDITEMW fi = { .hdr = { child, 34, LVN_ODFINDITEMW } };
+    fi.lvfi.flags = LVFI_STRING;
+    fi.lvfi.psz = L"find";
+    if (SendMessageA(h, WM_NOTIFY, 34, (LPARAM)&fi) != 19 || fi.hdr.code != LVN_ODFINDITEMA)
+        fail(303, "pager search reply");
+    NMDATETIMEFORMATQUERYW q = { .nmhdr = { child, 34, DTN_FORMATQUERYW }, .pszFormat = L"xxxx" };
+    if (SendMessageA(h, WM_NOTIFY, 34, (LPARAM)&q) != 19 || q.nmhdr.code != DTN_FORMATQUERYA || q.szMax.cx != 87)
+        fail(303, "pager date query reply");
+    for (int i = 0; i < 2; i++) {
+        NMDATETIMEFORMATW n = { .nmhdr = { child, 34, DTN_FORMATW }, .pszFormat = L"xxxx" };
+        n.pszDisplay = n.szDisplay;
+        n.st.wYear = 1998 + i;
+        if (SendMessageA(h, WM_NOTIFY, 34, (LPARAM)&n) != 19 || n.nmhdr.code != DTN_FORMATA ||
+            !n.pszDisplay || (n.pszDisplay == n.szDisplay) != i || lstrcmpW(n.pszDisplay, i ? L"inside" : L"outside"))
+            fail(303, "pager date reply");
+    }
 }
 
 static void exercise(HWND parent, DWORD style)
@@ -100,6 +253,7 @@ static void exercise(HWND parent, DWORD style)
     Pager_SetPos(h, 20);
     geometry(h, child);
     notify_text(h, child);
+    notify_more(h, child);
     Pager_SetChild(h, other);
     geometry(h, other);
     extent = 41;

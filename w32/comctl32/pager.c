@@ -5,6 +5,7 @@
 #define RECALC (WM_USER + 99)
 struct pager {
     HWND child;
+    WCHAR *reply;
     COLORREF bg;
     int border, button, pos, width, height, last;
     int hot, pressed;
@@ -170,16 +171,179 @@ static void hover(HWND h, struct pager *p, int i)
     draw(h, p);
 }
 
+/* The caller's inline buffer holds the prefix of a long tooltip. Keep
+ * the full reply alive until the next external reply or destruction. */
+static WCHAR *reply(HWND h, struct pager *p, const char *s, WCHAR *buf, int cap)
+{
+    if (IS_INTRESOURCE(s) || s == LPSTR_TEXTCALLBACKA)
+        return (WCHAR *)s;
+    int n = MultiByteToWideChar(CP_ACP, 0, s, -1, NULL, 0);
+    if (!n)
+        return NULL;
+    if (n <= cap) {
+        MultiByteToWideChar(CP_ACP, 0, s, -1, buf, n);
+        return buf;
+    }
+    if (DATA(h) != p)
+        return NULL;
+    WCHAR *text = mem_alloc((unsigned)n * sizeof(WCHAR));
+    if (!text)
+        return NULL;
+    MultiByteToWideChar(CP_ACP, 0, s, -1, text, n);
+    if (cap)
+        memcpy(buf, text, cap * sizeof(WCHAR));
+    mem_free(p->reply);
+    p->reply = text;
+    return text;
+}
+
+/* The fixed-size ANSI notification structures have a different layout. */
+static void fixed_text(char *dest, const WCHAR *src, int cap)
+{
+    int i = 0;
+    while (i < cap - 1 && src[i])
+        i++;
+    if (i)
+        WideCharToMultiByte(CP_ACP, 0, src, i, dest, cap - 1, NULL, NULL);
+}
+
+static LRESULT tooltip(HWND h, HWND parent, WPARAM wp, NMTTDISPINFOW *n)
+{
+    struct pager *p = DATA(h);
+    NMTTDISPINFOA a = { .hdr = n->hdr, .hinst = n->hinst, .uFlags = n->uFlags, .lParam = n->lParam };
+    a.hdr.code = TTN_GETDISPINFOA;
+    a.lpszText = a.szText;
+    fixed_text(a.szText, n->szText, sizeof a.szText);
+    LRESULT ret = SendMessageA(parent, WM_NOTIFY, wp, (LPARAM)&a);
+    a.szText[sizeof a.szText - 1] = 0;
+    n->hinst = a.hinst;
+    n->uFlags = a.uFlags;
+    n->lParam = a.lParam;
+    n->lpszText = reply(h, p, a.lpszText, n->szText, sizeof a.szText);
+    return ret;
+}
+
+/* SE sends the original structure with ANSI pointers only for fields
+ * selected by the mask. Keep the allocated strings separate from
+ * pointers that the parent can change. */
+static LRESULT relay_input(HWND h, HWND parent, WPARAM wp, NMHDR *hdr, void *first, void *second)
+{
+    struct pager *p = DATA(h);
+    void *fields[] = { first, second };
+    const WCHAR *saved[2];
+    char *tmp[2] = { NULL, NULL };
+    LRESULT ret = 0;
+    /* Both const and mutable string fields occur in these structures. */
+    for (int i = 0; i < 2; i++) {
+        if (!fields[i])
+            continue;
+        memcpy(&saved[i], fields[i], sizeof saved[i]);
+        if (IS_INTRESOURCE(saved[i]) || saved[i] == LPSTR_TEXTCALLBACKW)
+            continue;
+        tmp[i] = cc_ansi(saved[i]);
+        if (!tmp[i])
+            goto done;
+        memcpy(fields[i], &tmp[i], sizeof tmp[i]);
+    }
+    BOOL format = hdr->code == DTN_FORMATA;
+    ret = SendMessageA(parent, WM_NOTIFY, wp, (LPARAM)hdr);
+    if (format) {
+        NMDATETIMEFORMATW *n = (NMDATETIMEFORMATW *)hdr;
+        if (n->pszDisplay == n->szDisplay) {
+            char text[sizeof n->szDisplay / sizeof(WCHAR)];
+            memcpy(text, n->szDisplay, sizeof text);
+            text[sizeof text - 1] = 0;
+            n->pszDisplay = reply(h, p, text, n->szDisplay, sizeof text);
+        } else
+            n->pszDisplay = reply(h, p, (const char *)n->pszDisplay, NULL, 0);
+    }
+done:
+    for (int i = 0; i < 2; i++)
+        if (tmp[i]) {
+            memcpy(fields[i], &saved[i], sizeof saved[i]);
+            mem_free(tmp[i]);
+        }
+    return ret;
+}
+
 /* SE asks children for Unicode and translates text on the way to an
  * ANSI parent. The parent can return a different pointer or capacity.
  * Only write into the original buffer, within its original bound. */
-static LRESULT relay(HWND parent, WPARAM wp, NMHDR *hdr)
+static LRESULT relay(HWND h, HWND parent, WPARAM wp, NMHDR *hdr)
 {
     WCHAR **field = NULL;
     int *capacity = NULL;
     BOOL input = TRUE, empty = FALSE, present = TRUE;
+    BOOL raw = hdr->code == LVN_GETDISPINFOW || hdr->code == TVN_GETINFOTIPW || hdr->code == TBN_GETINFOTIPW;
     UINT code = hdr->code;
     switch (code) {
+    case TTN_GETDISPINFOW:
+        return tooltip(h, parent, wp, (NMTTDISPINFOW *)hdr);
+    case CBEN_ENDEDITW: {
+        NMCBEENDEDITW *n = (NMCBEENDEDITW *)hdr;
+        NMCBEENDEDITA a = { .hdr = *hdr, .fChanged = n->fChanged, .iNewSelection = n->iNewSelection,
+                            .iWhy = n->iWhy };
+        a.hdr.code = CBEN_ENDEDITA;
+        fixed_text(a.szText, n->szText, sizeof a.szText);
+        return SendMessageA(parent, WM_NOTIFY, wp, (LPARAM)&a);
+    }
+    case CBEN_DRAGBEGINW: {
+        NMCBEDRAGBEGINW *n = (NMCBEDRAGBEGINW *)hdr;
+        NMCBEDRAGBEGINA a = { .hdr = *hdr, .iItemid = n->iItemid };
+        a.hdr.code = CBEN_DRAGBEGINA;
+        fixed_text(a.szText, n->szText, sizeof a.szText);
+        return SendMessageA(parent, WM_NOTIFY, wp, (LPARAM)&a);
+    }
+    case DTN_FORMATQUERYW:
+        hdr->code = DTN_FORMATQUERYA;
+        return relay_input(h, parent, wp, hdr, &((NMDATETIMEFORMATQUERYW *)hdr)->pszFormat, NULL);
+    case DTN_WMKEYDOWNW:
+        hdr->code = DTN_WMKEYDOWNA;
+        return relay_input(h, parent, wp, hdr, &((NMDATETIMEWMKEYDOWNW *)hdr)->pszFormat, NULL);
+    case DTN_USERSTRINGW:
+        hdr->code = DTN_USERSTRINGA;
+        return relay_input(h, parent, wp, hdr, &((NMDATETIMESTRINGW *)hdr)->pszUserString, NULL);
+    case DTN_FORMATW:
+        hdr->code = DTN_FORMATA;
+        return relay_input(h, parent, wp, hdr, &((NMDATETIMEFORMATW *)hdr)->pszFormat, NULL);
+    case LVN_ODFINDITEMW:
+    case LVN_INCREMENTALSEARCHW: {
+        NMLVFINDITEMW *n = (NMLVFINDITEMW *)hdr;
+        hdr->code = code == LVN_ODFINDITEMW ? LVN_ODFINDITEMA : LVN_INCREMENTALSEARCHA;
+        UINT mask = LVFI_STRING | LVFI_PARTIAL | LVFI_SUBSTRING;
+        return relay_input(h, parent, wp, hdr, n->lvfi.flags & mask ? &n->lvfi.psz : NULL, NULL);
+    }
+    case TVN_SELCHANGINGW:
+    case TVN_SELCHANGEDW:
+    case TVN_ITEMEXPANDINGW:
+    case TVN_ITEMEXPANDEDW:
+    case TVN_BEGINDRAGW:
+    case TVN_BEGINRDRAGW:
+    case TVN_DELETEITEMW: {
+        NMTREEVIEWW *n = (NMTREEVIEWW *)hdr;
+        BOOL both = code == TVN_SELCHANGINGW || code == TVN_SELCHANGEDW;
+        BOOL old = both || code == TVN_DELETEITEMW;
+        BOOL next = code != TVN_DELETEITEMW;
+        hdr->code = code - TVN_SELCHANGINGW + TVN_SELCHANGINGA;
+        return relay_input(h, parent, wp, hdr,
+                           old && (n->itemOld.mask & TVIF_TEXT) ? &n->itemOld.pszText : NULL,
+                           next && (n->itemNew.mask & TVIF_TEXT) ? &n->itemNew.pszText : NULL);
+    }
+    case HDN_ITEMCHANGINGW:
+    case HDN_ITEMCHANGEDW:
+    case HDN_ITEMCLICKW:
+    case HDN_ITEMDBLCLICKW:
+    case HDN_DIVIDERDBLCLICKW:
+    case HDN_BEGINTRACKW:
+    case HDN_ENDTRACKW:
+    case HDN_TRACKW: {
+        HDITEMW *item = ((NMHEADERW *)hdr)->pitem;
+        hdr->code = code - HDN_ITEMCHANGINGW + HDN_ITEMCHANGINGA;
+        HD_TEXTFILTERW *filter = item && (item->mask & HDI_FILTER) && item->type == HDFT_ISSTRING ?
+                                 item->pvFilter : NULL;
+        return relay_input(h, parent, wp, hdr, item && (item->mask & HDI_TEXT) ? &item->pszText : NULL,
+                           filter ? &filter->pszText : NULL);
+    }
     case LVN_BEGINLABELEDITW:
     case LVN_ENDLABELEDITW:
     case LVN_GETDISPINFOW:
@@ -280,15 +444,24 @@ static LRESULT relay(HWND parent, WPARAM wp, NMHDR *hdr)
         return 0;
     if (len)
         WideCharToMultiByte(CP_ACP, 0, dest, chars, buf, len, NULL, NULL);
-    *field = (WCHAR *)buf;
+    /* These output notifications expose the original buffer to the
+     * ANSI parent. Keep a copy of the reply before widening in place. */
+    if (!raw)
+        *field = (WCHAR *)buf;
     LRESULT ret = SendMessageA(parent, WM_NOTIFY, wp, (LPARAM)hdr);
     char *answer = (char *)*field;
     *field = dest;
     n = imin(n, *capacity);
     if (dest && n > 0 && !IS_INTRESOURCE(answer) && answer != LPSTR_TEXTCALLBACKA) {
-        int count = imin(lstrlenA(answer), n - 1);
-        int copied = count ? MultiByteToWideChar(CP_ACP, 0, answer, count, dest, n - 1) : 0;
-        dest[copied] = 0;
+        int count = 0;
+        while (count < n && answer[count])
+            count++;
+        if (answer != buf)
+            memmove(buf, answer, count);
+        int copied = count ? MultiByteToWideChar(CP_ACP, 0, buf, count, dest, n) : 0;
+        /* SE can use the last slot for text. No terminator past it. */
+        if (copied < n)
+            dest[copied] = 0;
     }
     mem_free(buf);
     return ret;
@@ -320,6 +493,7 @@ LRESULT WINAPI pager_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     }
     case WM_NCDESTROY:
         SET_DATA(h, NULL);
+        mem_free(p->reply);
         mem_free(p);
         break;
     case WM_NCCALCSIZE: {
@@ -449,7 +623,7 @@ LRESULT WINAPI pager_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_MEASUREITEM: {
         HWND parent = cc_parent(h);
         if (m == WM_NOTIFY && parent && lp && !p->unicode)
-            return relay(parent, wp, (NMHDR *)lp);
+            return relay(h, parent, wp, (NMHDR *)lp);
         return parent ? SendMessageA(parent, m, wp, lp) : 0;
     }
     }
