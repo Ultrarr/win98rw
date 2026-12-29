@@ -2889,11 +2889,30 @@ the colour depth.
   back into the original wide buffer. The test checks both directions,
   the pointer, capacity, control ID and return value.
 
+* SE relays tree selection text for both items. Expansion and drag
+  use the new item and deletion uses the old one. The text masks
+  select which fields to translate. The same test checks the list
+  search string, header text and filter, and ComboBoxEx edit and drag
+  data. The combo notifications use separate ANSI structures.
+* Tooltip requests use a separate ANSI structure with the input from
+  `szText`. The original notification keeps its wide code. Check a
+  short reply, a resource ID and 90 characters returned through a
+  pointer. A date format can similarly return its inline buffer or an
+  external string. The pager keeps an allocated wide reply until the
+  next external reply or destruction.
+* For LVN_GETDISPINFOW, TBN_GETINFOTIPW and TVN_GETINFOTIPW, the
+  ANSI parent sees the original buffer. A seven-character reply in
+  a four-character field fills all four positions on SE. PAGETEST
+  verifies both the last character and the untouched words beyond it.
+
+On 29 December the extended PAGETEST ran on the same SE and win98rw
+profiles. Both checksums above stayed the same. The text checks fail
+directly and do not contribute to the sums.
+
 Remaining differences include repeated horizontal PGM_SETPOS requests
 that can change the position reported by SE without moving the child.
-Win98rw keeps the displayed position. Drag and drop and conversion of
-some child notifications (including tooltip and date formats) remain
-open. See the [Wine run](../directx/winetest.md#the-system-dlls).
+Win98rw keeps the displayed position. Drag and drop remains open.
+See the [Wine run](../directx/winetest.md#the-system-dlls).
 
 #### WinEvents of the controls
 
