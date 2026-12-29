@@ -55,7 +55,7 @@ integrity checks even where SE loses data.
 | ID | Lane | First step | What closes the task |
 |---|---|---|---|
 | 18 | Sound · QEMU | `DMTEST` checks [DirectMusic band changes](directx/dmusic.md#segments) in a synthetic `DMSG`. The patch events and test tone were [checked against SE](directx/dmusic.md#testing). Style and chord parameters passed. The [wave comparison](directx/dmusic.md#testing) covers sequential variations, loops, offsets and streaming. The same DLS patch plays [pattern notes](directx/dmusic.md#testing) with alternating velocities and a chord-relative pitch. | DMTEST checks events and recorded tones. SE and win98rw differ in the recorded duration of the two pattern tones. Keep that comparison with the remaining DirectMusic work. |
-| 26 | COMCTL32 · QEMU | Implement [SysPager](directx/winetest.md) and compare its child, buttons, scrolling and notifications with Windows 98 SE. | Exercise both orientations, mouse and timer behaviour and `PGM_*` messages in GUITEST. Rerun Wine's pager test. |
+| 26 | COMCTL32 · QEMU | [SysPager](testing/win32.md#syspager) now runs the GUITEST cases on both axes. PAGETEST matched Windows 98 SE for child geometry, buttons, mouse, timers and a text notification. | [Wine pager](directx/winetest.md#the-system-dlls) gave 229 failures locally. The remaining child notification conversions and drag and drop are separate work. |
 | 16 | Input · 86Box | [Virtual joystick checks](testing/input.md#virtual-joystick-on-the-sdl-backend) passed on SB16, including two and four axes, buttons, calibration, reconnect, Doom II in a DOS window and Quake II. | Emulator checks complete. Physical HID hotplug and laptop game ports remain hardware checks. |
 
 #### Removable disks first
