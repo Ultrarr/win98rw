@@ -11,13 +11,14 @@
  * or else the default GM collection, to the ports that play them.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "dmime.h"
+#include "variation.h"
 
 struct wave_item {
     MUSIC_TIME mt, duration;
     DWORD pch;
     LONG volume;
     REFERENCE_TIME offset;
-    DWORD part_mask, item_mask, flags;
+    DWORD part_mask, item_mask, flags, mode, group;
     IUnknown *wave;
 };
 
@@ -60,7 +61,7 @@ struct track {
 };
 
 struct tstate {
-    u32 pass;                           /* variation index for this playback */
+    u32 pass, seed;                     /* variation choices for this playback */
 };
 
 static struct track *tk(IDirectMusicTrack8 *t) { return (struct track *)t; }
@@ -109,6 +110,7 @@ static HRESULT WINAPI t_initplay(IDirectMusicTrack8 *t, IDirectMusicSegmentState
     if (!s)
         return E_OUTOFMEMORY;
     s->pass = 0;
+    s->seed = GetTickCount() ^ (u32)(uintptr_t)s;
     if (tk(t)->autodl && tk(t)->patches)
         download(tk(t), (IUnknown *)p);
     *data = s;
@@ -122,8 +124,8 @@ static HRESULT WINAPI t_endplay(IDirectMusicTrack8 *t, void *data)
 
 /* ------------------------------------------------------------ playing */
 
-static void tk_send(IDirectMusicPerformance *p, IDirectMusicGraph *g, DMUS_PMSG *m, MUSIC_TIME mt, u32 pch, DWORD vid,
-                 DWORD type)
+void track_send(IDirectMusicPerformance *p, IDirectMusicGraph *g, DMUS_PMSG *m, MUSIC_TIME mt,
+                u32 pch, DWORD vid, DWORD type)
 {
     m->mtTime = mt;
     m->dwFlags = DMUS_PMSGF_MUSICTIME;
@@ -173,7 +175,7 @@ static void play_seq(struct track *t, IDirectMusicPerformance *p, IDirectMusicGr
             m->byInstrument = e->b1;
             m->byMSB = e->msb;
             m->byLSB = e->lsb;
-            tk_send(p, g, (DMUS_PMSG *)m, at, e->pch, vid, DMUS_PMSGT_PATCH);
+            track_send(p, g, (DMUS_PMSG *)m, at, e->pch, vid, DMUS_PMSGT_PATCH);
         } else if (kind == 0x90) {
             DMUS_NOTE_PMSG *m = alloc(p, sizeof *m);
             if (!m)
@@ -185,7 +187,7 @@ static void play_seq(struct track *t, IDirectMusicPerformance *p, IDirectMusicGr
             m->bFlags = DMUS_NOTEF_NOTEON;
             m->bPlayModeFlags = DMUS_PLAYMODE_FIXED;
             m->nOffset = e->off;
-            tk_send(p, g, (DMUS_PMSG *)m, at, e->pch, vid, DMUS_PMSGT_NOTE);
+            track_send(p, g, (DMUS_PMSG *)m, at, e->pch, vid, DMUS_PMSGT_NOTE);
         } else {
             DMUS_MIDI_PMSG *m = alloc(p, sizeof *m);
             if (!m)
@@ -193,7 +195,7 @@ static void play_seq(struct track *t, IDirectMusicPerformance *p, IDirectMusicGr
             m->bStatus = kind;
             m->bByte1 = e->b1;
             m->bByte2 = e->b2;
-            tk_send(p, g, (DMUS_PMSG *)m, at, e->pch, vid, DMUS_PMSGT_MIDI);
+            track_send(p, g, (DMUS_PMSG *)m, at, e->pch, vid, DMUS_PMSGT_MIDI);
         }
     }
     const DMUS_IO_CURVE_ITEM *cv = t->cv.p;
@@ -214,38 +216,24 @@ static void play_seq(struct track *t, IDirectMusicPerformance *p, IDirectMusicGr
         m->bFlags = c->bFlags;
         m->wParamType = c->wParamType;
         m->wMergeIndex = c->wMergeIndex;
-        tk_send(p, g, (DMUS_PMSG *)m, c->mtStart + c->nOffset + o, c->dwPChannel, vid, DMUS_PMSGT_CURVE);
+        track_send(p, g, (DMUS_PMSG *)m, c->mtStart + c->nOffset + o, c->dwPChannel, vid, DMUS_PMSGT_CURVE);
     }
-}
-
-/* Sequential variations count only the enabled bits of each part. */
-static DWORD variation(DWORD mask, u32 pass)
-{
-    if (!mask)
-        return 0;
-    if (pass) {
-        u32 count = 0;
-        for (DWORD bits = mask; bits; bits &= bits - 1)
-            count++;
-        for (pass %= count; pass; pass--)
-            mask &= mask - 1;
-    }
-    return mask & (0u - mask);
 }
 
 /* The i-th event at time at. */
 static void play_item(const struct track *t, u32 i, IDirectMusicPerformance *p, IDirectMusicGraph *g, MUSIC_TIME at,
-                      DWORD vid, u32 pass)
+                      DWORD vid, const struct tstate *state)
 {
     if (t->kind == TK_TEMPO) {
         DMUS_TEMPO_PMSG *m = alloc(p, sizeof *m);
         if (!m)
             return;
         m->dblTempo = ((DMUS_IO_TEMPO_ITEM *)t->a.p)[i].dblTempo;
-        tk_send(p, g, (DMUS_PMSG *)m, at, DMUS_PCHANNEL_BROADCAST_PERFORMANCE, vid, DMUS_PMSGT_TEMPO);
+        track_send(p, g, (DMUS_PMSG *)m, at, DMUS_PCHANNEL_BROADCAST_PERFORMANCE, vid, DMUS_PMSGT_TEMPO);
     } else if (t->kind == TK_WAVE) {
         const struct wave_item *e = (struct wave_item *)t->a.p + i;
-        if (!(e->item_mask & variation(e->part_mask, pass)))
+        u32 seed = (state ? state->seed : 0) ^ e->group;
+        if (!(e->item_mask & variation_bit(e->part_mask, state ? state->pass : 0, e->mode, seed)))
             return;
         DMUS_WAVE_PMSG *m = alloc(p, sizeof *m);
         if (!m)
@@ -255,7 +243,7 @@ static void play_item(const struct track *t, u32 i, IDirectMusicPerformance *p, 
         m->rtStartOffset = e->offset;
         m->rtDuration = e->duration;
         m->lVolume = e->volume;
-        tk_send(p, g, (DMUS_PMSG *)m, at, e->pch, vid, DMUS_PMSGT_WAVE);
+        track_send(p, g, (DMUS_PMSG *)m, at, e->pch, vid, DMUS_PMSGT_WAVE);
     } else if (t->kind == TK_SIG) {
         const DMUS_IO_TIMESIGNATURE_ITEM *e = (DMUS_IO_TIMESIGNATURE_ITEM *)t->a.p + i;
         DMUS_TIMESIG_PMSG *m = alloc(p, sizeof *m);
@@ -264,7 +252,7 @@ static void play_item(const struct track *t, u32 i, IDirectMusicPerformance *p, 
         m->bBeatsPerMeasure = e->bBeatsPerMeasure;
         m->bBeat = e->bBeat;
         m->wGridsPerBeat = e->wGridsPerBeat;
-        tk_send(p, g, (DMUS_PMSG *)m, at, DMUS_PCHANNEL_BROADCAST_PERFORMANCE, vid, DMUS_PMSGT_TIMESIG);
+        track_send(p, g, (DMUS_PMSG *)m, at, DMUS_PCHANNEL_BROADCAST_PERFORMANCE, vid, DMUS_PMSGT_TIMESIG);
     } else {
         const struct sysx *e = (struct sysx *)t->a.p + i;
         DMUS_SYSEX_PMSG *m = alloc(p, offsetof(DMUS_SYSEX_PMSG, abData) + e->len);
@@ -272,7 +260,7 @@ static void play_item(const struct track *t, u32 i, IDirectMusicPerformance *p, 
             return;
         m->dwLen = e->len;
         memcpy(m->abData, e->data, e->len);
-        tk_send(p, g, (DMUS_PMSG *)m, at, e->pch, vid, DMUS_PMSGT_SYSEX);
+        track_send(p, g, (DMUS_PMSG *)m, at, e->pch, vid, DMUS_PMSGT_SYSEX);
     }
 }
 
@@ -280,7 +268,7 @@ static HRESULT WINAPI t_play(IDirectMusicTrack8 *t, void *data, MUSIC_TIME a, MU
                              IDirectMusicPerformance *p, IDirectMusicSegmentState *ss, DWORD vid)
 {
     struct track *k = tk(t);
-    struct tstate *state = k->kind == TK_WAVE ? data : NULL;
+    struct tstate *state = (k->kind == TK_WAVE || k->kind == TK_STYLE) ? data : NULL;
     if (!p)
         return E_POINTER;
     if (state) {
@@ -289,20 +277,32 @@ static HRESULT WINAPI t_play(IDirectMusicTrack8 *t, void *data, MUSIC_TIME a, MU
         else if (flags & DMUS_TRACKF_LOOP)
             state->pass++;
     }
-    if ((flags & DMUS_TRACKF_PLAY_OFF) || k->kind == TK_STYLE || k->kind == TK_CHORD)
+    if ((flags & DMUS_TRACKF_PLAY_OFF) || k->kind == TK_CHORD)
         return S_OK;
     IDirectMusicGraph *g = NULL;
     IDirectMusicPerformance_QueryInterface(p, &IID_IDirectMusicGraph, (void **)&g);
     if (k->kind == TK_SEQ || k->kind == TK_BAND)
         play_seq(k, p, g, a, b, o, vid);
-    else if (!k->off) {
+    else if (k->kind == TK_STYLE) {
+        const struct style_ref *refs = k->a.p;
+        struct style_play play = { p, g, ss, o, vid, state ? state->pass : 0, state ? state->seed : 0 };
+        u32 i = first_at(&k->a, sizeof *refs, a);
+        if (i)
+            i--;
+        for (; i < k->a.n && refs[i].mt < b; i++) {
+            MUSIC_TIME end = i + 1 < k->a.n && refs[i + 1].mt < b ? refs[i + 1].mt : b;
+            MUSIC_TIME start = a > refs[i].mt ? a : refs[i].mt;
+            if (start < end)
+                style_play(refs[i].style, &play, refs[i].mt, start, end);
+        }
+    } else if (!k->off) {
         u32 sz = item_size[k->kind], i = first_at(&k->a, sz, a);
         /* starting part way: the tempo or time signature in force there */
         if ((flags & (DMUS_TRACKF_START | DMUS_TRACKF_SEEK | DMUS_TRACKF_LOOP | DMUS_TRACKF_FLUSH)) &&
             (k->kind == TK_TEMPO || k->kind == TK_SIG) && i > 0 && (i == k->a.n || *item_time(&k->a, sz, i) > a))
-            play_item(k, i - 1, p, g, a + o, vid, 0);
+            play_item(k, i - 1, p, g, a + o, vid, NULL);
         for (; i < k->a.n && *item_time(&k->a, sz, i) < b; i++)
-            play_item(k, i, p, g, *item_time(&k->a, sz, i) + o, vid, state ? state->pass : 0);
+            play_item(k, i, p, g, *item_time(&k->a, sz, i) + o, vid, state);
     }
     if (g)
         IDirectMusicGraph_Release(g);
@@ -808,7 +808,8 @@ static HRESULT load_waves(struct track *t, const struct chunk *form, IStream *sr
             }
             events[i] = (struct wave_item){ (MUSIC_TIME)h.rtTime, (MUSIC_TIME)h.rtDuration,
                 ph.dwPChannel, vol < -10000 ? -10000 : vol > 0 ? 0 : (LONG)vol,
-                h.rtStartOffset, ph.dwVariations, h.dwVariations, h.dwFlags, wave };
+                h.rtStartOffset, ph.dwVariations, h.dwVariations, h.dwFlags, ph.dwFlags & 15,
+                ph.dwLockToPart ? ph.dwLockToPart : (pos | 0x80000000u), wave };
         }
     }
     return S_OK;
