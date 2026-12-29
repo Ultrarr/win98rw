@@ -94,5 +94,5 @@ test-fm: $(addprefix $(B)/,FMTEST.EXE SHFTEST.EXE MBR.BIN DONE.COM SYSTEM.DAT US
 	B=$(B) CPU=$(CPU) TEST_GROUPS=fm bash scripts/test-qemu.sh
 
 # The setup medium installs on small disks (docs/SETUP.md)
-test-setup: setup
+test-setup: setup check-setup
 	B=$(B) CPU=$(CPU) TEST_GROUPS=setup bash scripts/test-qemu.sh

@@ -141,9 +141,19 @@ one stopped the SL-56A5's BIOS with an invalid opcode after a start from CD.
 
 ## Tests
 
+    make check-setup
+
+The [host test](../tests/host/rollbacktest.c) uses the installer's
+[partition list](../tools/setup/choose.inc) and [rollback code](../tools/setup/files.inc).
+It checks the selected row and page while moving across 32 entries,
+including a jump over unavailable partitions. A simulated disk refuses
+a delete of either a new or a replaced file. The test checks that the
+warning names the backup folder, failed restores leave the backup intact,
+the first-start marker is restored, and neither sector backup changes.
+
     make test-setup
 
-boots a copy of the medium with `/T` in QEMU. `SETUP.EXE` then names its
+This runs the host check and boots a copy of the medium with `/T` in QEMU. `SETUP.EXE` then names its
 pages on the debug port (E9h) and
 [scripts/setuptest.py](../scripts/setuptest.py) presses the keys. The
 group `system` of `make test` runs it as well.

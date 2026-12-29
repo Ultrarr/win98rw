@@ -40,9 +40,6 @@ typedef unsigned long u32;
 #endif
 
 #define MAXDISK 8
-#define MAXPART (4 * MAXDISK)
-#define FIRST_PATH "WINDOWS\\SETUP.1ST"
-#define MAXFILE 24000U
 #define COPYBUF 0x8000U
 #define MARGIN_KB 2048UL        /* room that must stay free after the copy */
 
@@ -386,20 +383,9 @@ static void find_disks(void)
 
 /* ------------------------------------------------------------- partitions */
 
-struct part {
-    struct disk *disk;
-    u8 entry, type, active;     /* place in the partition table */
-    u32 start, count;
-    char letter;                /* 0: DOS does not have it */
-    u8 fat;                     /* 16 or 32 */
-    u32 total_kb, free_kb, cluster;
-    char label[12];
-    char has[24];               /* the system on it */
-    const char *no;             /* why Setup cannot use it */
-};
+static int disk_number(const struct disk *d);
+#include "choose.inc"
 
-static struct part parts[MAXPART];
-static int nparts;
 static char medium;             /* the setup medium's drive letter */
 static u8 medium_unit;
 
@@ -559,78 +545,11 @@ static int disk_number(const struct disk *d)
 
 /* --------------------------------------------------------- the file list */
 
-enum { NEW, SAME, REPLACE };
+#include "files.inc"
 
-struct item {
-    char kind;
-    u32 size, crc;
-    char path[80];
-};
-
-static FILE *list;
-static int marker_pending;
-static u8 __far status[MAXFILE + 1];
 static u16 nfiles, nnew, nsame, nreplace;
 static u32 all_kb, need_kb;
 static u8 __far *buf;
-static struct part *target;
-static char old_dir[16];        /* W98RWOLD.nnn */
-
-static void list_open(void)
-{
-    marker_pending = 1;
-    if (list)
-        rewind(list);
-    else
-        list = fopen("\\SETUP\\SETUP.LST", "r");
-    if (!list)
-        stop("The setup medium is damaged", "SETUP.LST cannot be read.");
-}
-
-static int list_next(struct item *it)
-{
-    static char b[120];
-    char *p;
-    if (!fgets(b, sizeof b, list))
-        return 0;
-    p = strpbrk(b, "\r\n");
-    if (p)
-        *p = 0;
-    it->kind = b[0];
-    p = b + 2;
-    if (b[0] == 'F') {
-        it->size = strtoul(p, &p, 10);
-        it->crc = strtoul(p, &p, 16);
-        p++;
-    }
-    if (strlen(p) >= sizeof it->path)
-        return 0;
-    strcpy(it->path, p);
-    return 1;
-}
-
-/* Treat the generated first-start file like a final entry on the medium.
- * It takes part in the preview, backup and undo even on a second install. */
-static int install_next(struct item *it)
-{
-    if (list_next(it)) {
-        if (it->kind == 'M' || !stricmp(it->path, FIRST_PATH))
-            return 0;                    /* reserved for the generated file */
-        return 1;
-    }
-    if (!marker_pending || !feof(list) || ferror(list))
-        return 0;
-    marker_pending = 0;
-    it->kind = 'M';
-    it->size = 0;
-    strcpy(it->path, FIRST_PATH);
-    return 1;
-}
-
-static void target_path(char *b, const char *path)
-{
-    sprintf(b, "%c:\\%s", target->letter, path);
-}
 
 /* the CRC-32 of a file; -1 when it cannot be read */
 static int file_crc(const char *path, u32 *crc)
@@ -735,73 +654,6 @@ static void welcome(void)
         k = key();
         quit_key(k);
     } while (k != K_ENTER);
-}
-
-static void choose(void)
-{
-    int sel = -1, i, usable = 0, top = 0;
-    u16 k;
-    for (i = 0; i < nparts; i++)
-        if (!parts[i].no) {
-            usable++;
-            if (sel < 0)
-                sel = i;
-        }
-    for (;;) {
-        int rows = usable ? 14 : 10;
-        if (usable)
-            top = sel / rows * rows;
-        page("partition", "Where to install win98rw",
-             usable ? "\x18\x19 = Choose   Enter = Continue   F3 = Leave Setup" : "PgUp PgDn = Turn pages   F3 = Leave Setup");
-        put(2, 6, C_HIGH, "Disk  Part.  Drive  Label         Size MB   Free MB  Now on it");
-        if (more_disks)
-            put(2, 5, C_WARN, "Only the first eight readable disks were scanned.");
-        if (nparts > rows)
-            at(64, 4, C_HIGH, "Page %d of %d", top / rows + 1, (nparts + rows - 1) / rows);
-        for (i = top; i < nparts && i < top + rows; i++) {
-            const struct part *p = &parts[i];
-            u8 a = i == sel ? C_PICK : C_BACK;
-            char d[4];
-            sprintf(d, p->letter ? "%c:" : "-", p->letter);
-            fill(7 + i - top, 1, C_BACK);
-            if (p->no)
-                at(2, 7 + i - top, a, "%3d %5d    %-5s %-11s %9lu         -  %s", disk_number(p->disk), p->entry + 1, d,
-                   p->label, p->total_kb / 1024, p->no);
-            else
-                at(2, 7 + i - top, a, "%3d %5d    %-5s %-11s %9lu %9lu  %-20s", disk_number(p->disk), p->entry + 1, d,
-                   p->label, p->total_kb / 1024, p->free_kb / 1024, p->has);
-        }
-        if (!usable)
-            lines(18, C_WARN,
-                  "No partition here can be used. win98rw needs a primary partition\n"
-                  "formatted with FAT16 or FAT32 that has no other Windows on it.\n"
-                  "Make one with FDISK and FORMAT from a DOS or Windows 98 startup\n"
-                  "disk, then start Setup again.");
-        else
-            lines(22, C_BACK, "Drive letters are those of this Setup. The installed system calls\nits own partition C:.");
-        k = key();
-        quit_key(k);
-        if (!usable) {
-            if (k == K_PGDN && top + rows < nparts)
-                top += rows;
-            if (k == K_PGUP && top)
-                top -= rows;
-            continue;
-        }
-        if (k == K_ENTER)
-            break;
-        i = sel;
-        if (k == K_UP)
-            while (--i >= 0 && parts[i].no)
-                ;
-        if (k == K_DOWN)
-            while (++i < nparts && parts[i].no)
-                ;
-        if (i >= 0 && i < nparts)
-            sel = i;
-    }
-    target = &parts[sel];
-    trace("SETUP: chosen %c:", target->letter);
 }
 
 /* the files that will be moved away */
@@ -1048,38 +900,6 @@ static void confirm(void)
 
 /* ------------------------------------------------------------- the install */
 
-static char why[200];
-
-/* the directories above a file or directory in the target's "path" */
-static void make_parents(char *path)
-{
-    char *p;
-    for (p = path + 3; (p = strchr(p, '\\')) != 0; p++) {
-        *p = 0;
-        mkdir(path);
-        *p = '\\';
-    }
-}
-
-/* path (from the root) to the folder of old files, or back */
-static int move_old(const char *path, int back)
-{
-    static char a[100], b[100];
-    unsigned at = 0;
-    int rc;
-    target_path(a, path);
-    sprintf(b, "%c:\\%s\\%s", target->letter, old_dir, path);
-    if (!back)
-        make_parents(b);
-    /* DOS does not rename a read-only file everywhere; it gets its
-     * attributes again afterwards */
-    _dos_getfileattr(back ? b : a, &at);
-    _dos_setfileattr(back ? b : a, _A_NORMAL);
-    rc = back ? rename(b, a) : rename(a, b);
-    _dos_setfileattr(rc ? (back ? b : a) : (back ? a : b), at & (_A_RDONLY | _A_HIDDEN | _A_SYSTEM | _A_ARCH));
-    return rc;
-}
-
 /* a file of the medium: 0, or -1 with the reason in why */
 static int copy(const struct item *it, int *created)
 {
@@ -1139,50 +959,6 @@ static int save_file(const char *name, const void *data, unsigned len)
         return -1;
     _dos_write(h, data, len, &n);
     return _dos_close(h) || n != len ? -1 : 0;
-}
-
-/* Only remove files we actually created. A failed open may have left
- * the destination untouched. Keep sector failures separate from files. */
-enum { BAD_FILES = 1, BAD_BOOT = 2, BAD_MBR = 4, CREATED = 8 };
-
-static int undo(u16 n)
-{
-    static struct item it;
-    static char p[100];
-    u16 i = 0;
-    int bad = 0;
-    page("undo", "Putting back what was changed", "Please wait");
-    list_open();
-    while (i < n && install_next(&it)) {
-        if (it.kind != 'F' && it.kind != 'M')
-            continue;
-        if (status[i] & CREATED) {
-            target_path(p, it.path);
-            if (_dos_setfileattr(p, _A_NORMAL))
-                bad |= BAD_FILES;
-            if (unlink(p))
-                bad |= BAD_FILES;
-        }
-        if ((status[i] & ~CREATED) == REPLACE && move_old(it.path, 1))
-            bad |= BAD_FILES;
-        i++;
-    }
-    return i == n ? bad : bad | BAD_FILES;
-}
-
-static void failed(u16 n, int bad)
-{
-    static char t[600];
-    bad |= undo(n);
-    sprintf(t, "%s\n\n%s\n%s\n%s\n\nBackup folder: \\%s", why,
-            bad & BAD_FILES ? "File rollback incomplete. Check the old files before restarting."
-                            : "Copied files removed and replaced files restored.",
-            bad & BAD_BOOT ? "WARNING: the partition boot sector could not be restored." : "",
-            bad & BAD_MBR ? "WARNING: the master boot record could not be restored." : "", old_dir);
-    flush_disks();
-    trace("SETUP: rollback files=%d boot=%d mbr=%d", !!(bad & BAD_FILES), !!(bad & BAD_BOOT), !!(bad & BAD_MBR));
-    trace("SETUP: failed: %s", why);
-    stop("win98rw is not installed", t);
 }
 
 /* C:\WINDOWS\SETUP.1ST tells the first start what to do */

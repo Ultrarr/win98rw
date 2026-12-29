@@ -44,6 +44,7 @@ $(eval $(call hosttest_bin,borrowtest,tests/host/cachetest.c,-DBORROW))
 $(eval $(call hosttest_bin,msdtest,tests/host/msdtest.c))
 $(eval $(call hosttest_bin,pcctest,tests/host/pcctest.c,-Wno-int-to-pointer-cast))
 $(eval $(call hosttest_bin,banktest,tests/host/banktest.c))
+$(eval $(call hosttest_bin,rollbacktest,tests/host/rollbacktest.c))
 $(eval $(call hosttest_bin,cptest,tests/host/cptest.c,-Wno-unused-variable -I$(B),$(B)/cptab.h))
 $(eval $(call hosttest_bin,joytest,tests/host/joytest.c common/joy.c common/joymap.c,,w32/dinput/axis.h $(wildcard common/*.h)))
 # the DirectSound mixer's integer and MMX kernels against the plain mixer
@@ -98,7 +99,7 @@ linkcrc = $(call hosttest_bin,linkcrc-$1,tests/host/linkcrc.c,-D$2 -Wno-unused-f
 $(eval $(call linkcrc,agent,AGENT))
 $(eval $(call linkcrc,sync,SYNC))
 
-HOST_CHECKS := check-kernel check-gdi32 check-ddraw check-drivers check-registry check-sound check-input check-mpeg check-bench check-ci check-settings check-survey check-nls check-link
+HOST_CHECKS := check-kernel check-gdi32 check-ddraw check-drivers check-registry check-sound check-input check-mpeg check-bench check-ci check-settings check-survey check-nls check-link check-setup
 .PHONY: $(HOST_CHECKS)
 hosttest: $(HOST_CHECKS)
 
@@ -112,7 +113,8 @@ check-registry: $(B)/host/cregtest
 check-sound: $(addprefix $(B)/host/,mixtest syntest dlbuildtest sysextest smftest variationtest)
 check-input: $(B)/host/joytest
 check-nls: $(B)/host/cptest
-check-kernel check-gdi32 check-ddraw check-registry check-sound check-input check-nls:
+check-setup: $(B)/host/rollbacktest
+check-kernel check-gdi32 check-ddraw check-registry check-sound check-input check-nls check-setup:
 	$(run_each)
 
 check-mpeg: $(B)/host/mpgtest $(B)/host/mpgtest486

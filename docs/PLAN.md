@@ -92,7 +92,7 @@ Run 25, 23 and 24 before the scheduled disk and game checks.
 | ID | Where | First test and decision |
 |---|---|---|
 | 23 | QEMU · [Direct3D 8](directx/winetest.md#what-is-left-of-direct3d-8-and-9) | [DXT, YUY2 and UYVY storage](directx/d3d8.md#dxt-and-packed-yuv-storage) passed the SE reference device in 86Box and win98rw in QEMU. D3D8TEST checks creation, sizes, pitches, locks and lifetime. D3D8TEST and D3D9TEST passed on VBE and W16H555. The historical 322 failures are not a post-change count. |
-| 24 | Host and QEMU · [Setup](SETUP.md#tests) | Turn the local rollback and partition list checks into repeatable host tests. Inject a delete failure during rollback, verify the warning and backups, then navigate past row 14 and select the last of 32 entries. Keep the eight `make test-setup` scenarios passing on disposable disks. |
+| 24 | Host and QEMU · [Setup](SETUP.md#tests) | `make check-setup` injects delete failures during rollback, checks warnings, backups and the first-start marker, and verifies selection across three pages up to entry 32. `make test-setup` runs the host checks and the eight disposable disk scenarios. |
 | 25 | QEMU · [DOS graphics](DOSGFX.md#tests) | `kernel/vvga.c` handles RCL and RCR on planar memory. [GFXTEST](DOSGFX.md#tests) compares both carry inputs with register results on VGA and in the window. DOSPRMPT checks pixels in mode 12h and mode X, including DPMI. Passed locally on QEMU 486 and Pentium III. The main and video groups cover the window and video also runs the full-screen reference. |
 
 #### What still needs hardware

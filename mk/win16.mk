@@ -33,6 +33,7 @@ $(eval $(call ow,WININIT.EXE,tools/wininit/wininit.c,-ms $(OWDOS),dos,op stack=8
 # SETUP.EXE: installs the system from the setup medium (docs/SETUP.md), a DOS
 # program like it. It checks the CPU for what this build needs.
 $(eval $(call ow,SETUP.EXE,tools/setup/setup.c,-ml $(OWDOS) -DMIN_CPU=$(CPULEVEL),dos))
+$(B)/SETUP.EXE: tools/setup/choose.inc tools/setup/files.inc
 # W16MID.DRV: a 16-bit MIDI output and mixer driver in C for WINMM's
 # native backend (native.img)
 $(eval $(call ow,W16MID.DRV,tests/w16mid/w16mid.c,-bd $(OWWIN),windows_dll,library mmsystem.lib import DRIVERCALLBACK MMSYSTEM.31))
