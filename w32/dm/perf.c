@@ -620,7 +620,6 @@ static void ss_play(struct perf *p, struct segstate *ss, MUSIC_TIME target)
         notify(p, ss, &GUID_NOTIFICATION_SEGMENT, DMUS_NOTIFICATION_SEGSTART, ss->start, 0, 0);
     }
     MUSIC_TIME lstart = loop_from(s), lend = loop_to(s);
-    u8 looped = 0;
     for (int guard = 0; guard < 256 && ss->played < target && !ss->done; guard++) {
         MUSIC_TIME pass_end = ss->repeats && ss->seek < lend ? lend : s->length;
         MUSIC_TIME hi = ss->seek + (target - ss->played);
@@ -629,7 +628,7 @@ static void ss_play(struct perf *p, struct segstate *ss, MUSIC_TIME target)
         if (ss->stop != MT_MAX && hi > ss->seek + (ss->stop - ss->played))
             hi = ss->seek + (ss->stop - ss->played);
         if (hi > ss->seek) {
-            DWORD fl = ss->first ? DMUS_TRACKF_START | (ss->seek ? DMUS_TRACKF_SEEK : 0) : looped ? DMUS_TRACKF_LOOP : 0;
+            DWORD fl = ss->first ? DMUS_TRACKF_START | (ss->seek ? DMUS_TRACKF_SEEK : 0) : ss->looped ? DMUS_TRACKF_LOOP : 0;
             MUSIC_TIME off = ss->played - ss->seek;
             p->cur = ss;
             for (u32 i = 0; i < ss->ntr; i++)
@@ -642,7 +641,7 @@ static void ss_play(struct perf *p, struct segstate *ss, MUSIC_TIME target)
             ss->seek = hi;
         }
         ss->first = 0;
-        looped = 0;
+        ss->looped = 0;
         if (ss->stop != MT_MAX && ss->played >= ss->stop) {
             finish(p, ss, 1, ss->stop);
             break;
@@ -652,7 +651,7 @@ static void ss_play(struct perf *p, struct segstate *ss, MUSIC_TIME target)
                 if (ss->repeats != DMUS_SEG_REPEAT_INFINITE)
                     ss->repeats--;
                 ss->seek = lstart;
-                looped = 1;
+                ss->looped = 1;
                 notify(p, ss, &GUID_NOTIFICATION_SEGMENT, DMUS_NOTIFICATION_SEGLOOP, ss->played, 0, 0);
             } else {
                 finish(p, ss, 0, ss->played);

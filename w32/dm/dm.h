@@ -110,6 +110,7 @@ struct dmobj {
     IPersistStream ps;
     void *of;                           /* the object */
     const struct dmobj_kind *kind;
+    HRESULT (*load_stream)(void *of, IStream *src);  /* S_FALSE: use the memory reader */
     DMUS_OBJECTDESC desc;
 };
 void dmobj_init(struct dmobj *o, void *of, const struct dmobj_kind *kind);

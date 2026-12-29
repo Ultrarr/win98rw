@@ -416,6 +416,11 @@ static HRESULT WINAPI ps_load(IPersistStream *t, IStream *s)
     u32 size;
     if (!s)
         return E_POINTER;
+    if (o->load_stream) {
+        HRESULT hr = o->load_stream(o->of, s);
+        if (hr != S_FALSE)
+            return hr;
+    }
     HRESULT hr = stream_read_all(s, &mem, &size);
     if (FAILED(hr))
         return hr;
