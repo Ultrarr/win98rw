@@ -114,6 +114,7 @@ $(eval $(call probe,CDPAGE,cdpage/cdpage,-DPAGES_BIN='"$(B)/cdpage.bin"',,$(B)/c
 # raster-fonts.md, rotated-text.md).
 $(eval $(call probe,PENPROBE,penprobe/penprobe))
 $(eval $(call probe,HATCHPRB,hatchprb/hatchprb))
+$(eval $(call probe,MSIMGPRB,msimgprb/msimgprb))
 $(eval $(call probe,CLRPROBE,clrprobe/clrprobe))
 $(eval $(call probe,PATHPRB,pathprb/pathprb))
 $(B)/fontprb.h: tools/mkfon.py tools/mkcp.py

@@ -1,0 +1,8 @@
+; MSIMG32.DLL's exports with Windows 98's ordinals
+LIBRARY MSIMG32.DLL
+EXPORTS
+    vSetDdrawflag @1
+    AlphaBlend @2
+    DllInitialize @3
+    GradientFill @4
+    TransparentBlt @5
