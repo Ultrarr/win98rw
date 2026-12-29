@@ -788,23 +788,34 @@ static int string_op(struct dec *d, struct vvga *g, u8 op)
     return 1;
 }
 
-/* shifts and rotates: SHL and its alias, SHR, SAR, ROL, ROR; RCL and RCR
- * are not done */
-static int shift(u32 op, u32 *x, u32 by, int n, u32 *fl)
+/* Group 2 shifts and rotates on an 8-, 16- or 32-bit operand. */
+static void shift(u32 op, u32 *x, u32 by, int n, u32 *fl)
 {
     u32 bits = 8u * (u32)n, m = n == 4 ? ~0u : (1u << bits) - 1, a = *x & m, r, cf, top = 1u << (bits - 1);
     by &= 31;
-    if (op == 2 || op == 3)
-        return 0;
     if (!by)
-        return 1;
-    if (op < 2) {
-        u32 k = by % bits;
-        r = !k ? a : op ? (a >> k | a << (bits - k)) & m : (a << k | a >> (bits - k)) & m;
-        cf = op ? !!(r & top) : r & 1;
-        *fl = (*fl & ~0x801u) | cf | (op ? !!(r & top) ^ !!(r & top >> 1) : cf ^ !!(r & top)) << 11;
+        return;
+    if (op < 4) {
+        if (op < 2) {
+            u32 k = by % bits;
+            r = !k ? a : op ? (a >> k | a << (bits - k)) & m : (a << k | a >> (bits - k)) & m;
+            cf = op ? !!(r & top) : r & 1;
+        } else {
+            /* RCL/RCR rotate CF as the extra high bit. Mask the count
+             * before reducing it modulo 9, 17 or 33. A whole turn leaves
+             * the flags alone, unlike ROL/ROR of a nonzero multiple. */
+            u32 width = bits + 1, k = by % width;
+            if (!k)
+                return;
+            u64 v = a | (u64)(*fl & 1) << bits;
+            u64 result = op == 2 ? (v << k) | (v >> (width - k)) : (v >> k) | (v << (width - k));
+            r = (u32)result & m;
+            cf = (u32)(result >> bits) & 1;
+        }
+        u32 of = (op & 1) ? !!(r & top) ^ !!(r & (top >> 1)) : cf ^ !!(r & top);
+        *fl = (*fl & ~0x801u) | cf | (of << 11);
         *x = r;
-        return 1;
+        return;
     }
     u64 w = op == 7 ? (u64)((long long)(s32)(a << (32 - bits)) >> (32 - bits)) : a;
     if (op == 5 || op == 7) {
@@ -819,7 +830,6 @@ static int shift(u32 op, u32 *x, u32 by, int n, u32 *fl)
     alu(8, r, r, n, fl);            /* SF, ZF, PF */
     *fl = (*fl & ~0x801u) | cf | of << 11;
     *x = r;
-    return 1;
 }
 
 static u32 unknown_logged;
@@ -932,8 +942,7 @@ int vvga_fault(struct regs *r, uptr cr2, int pm)
     case 0xC0: case 0xC1: case 0xD0: case 0xD1: case 0xD2: case 0xD3: {
         u32 by = op < 0xD0 ? fetch8(&d) : op < 0xD2 ? 1 : r->ecx & 0xFF;
         x = rdn(g, a, n);
-        if (!shift(reg, &x, by, n, &r->eflags))
-            goto unknown;
+        shift(reg, &x, by, n, &r->eflags);
         wrn(g, a, x, n);
         break;
     }
