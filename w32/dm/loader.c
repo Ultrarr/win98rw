@@ -237,7 +237,9 @@ static HRESULT source(struct loader *l, const DMUS_OBJECTDESC *d, const struct e
         return DMUS_E_LOADER_NOFILENAME;
     else if (!gm_path(path))
         return S_OK;
-    return stream_new(us, path, NULL, 0, s);
+    /* A cached streaming wave keeps its file open. It has no external
+     * references and must not keep this loader alive through the file. */
+    return stream_new(same_guid(&d->guidClass, &CLSID_DirectSoundWave) ? NULL : us, path, NULL, 0, s);
 }
 
 static HRESULT WINAPI l_get(IDirectMusicLoader8 *t, LPDMUS_OBJECTDESC dd, REFIID r, LPVOID *o)

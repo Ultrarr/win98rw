@@ -219,14 +219,32 @@ from `styh`. The track returns the active style or its time signature.
 The two tracks provide parameters, without generating notes from
 patterns. Motifs, chord maps and style bands remain open.
 
-For a music-time wave track (`wavt`), DMIME resolves the wave references
-of the first variation through the same loader. A `DirectSoundWave`
-object holds 8- or 16-bit mono or stereo PCM. At the item's start the
-output tool plays a secondary DirectSound buffer with the combined
-track, part and item volume. The stop message holds the buffer until
-the item's end or a flush. One-shot playback from the start of a
-sample is covered. Streaming, clock-time segments, arbitrary offsets,
-loops, pitch changes and variation selection remain open.
+On a music-time wave track (`wavt`), each playback starts with the
+lowest enabled variation bit of each part. Each segment loop advances
+one enabled bit, wrapping at the end. The part and item masks must
+both contain the selected bit. A loop at the end of a scheduling
+interval still advances the variation in the next interval.
+
+A `DirectSoundWave` provides 8- or 16-bit mono or stereo PCM. The
+[wave item](https://documentation.help/DirectMusic/dmusiowaveitemheader.htm)
+gives start and duration in ticks, but the start offset in 100 ns units.
+On SE the offset also shortens the time left to play. Loop points are
+inclusive sample frames. A streaming [wave header](https://documentation.help/DirectMusic/dmusiowaveheader.htm)
+makes the source play to its tail even if the item specifies a loop.
+The item's streaming flag alone did not suppress loops on SE.
+
+Each voice owns a DirectSound buffer at the combined track, part and
+item volume. DMIME refills the played portion every 20 ms and releases
+the buffer on stop or flush. The default ring holds 250 ms. We accept
+read-ahead requests from 100 ms to one second and cap larger ones.
+For seekable, cloneable files and streams, DMIME skips the sample data
+at load time if marked streaming or over 256 KiB. Each playback reads
+through its own clone. Memory descriptors, streams tied to a loader,
+non-cloneable sources and waves with more than 64 KiB of recognised
+metadata use the memory reader. These limits are our choices.
+
+Clock-time segments, pitch changes, random variations, locking parts
+together and retaining waves across segment invalidation remain open.
 
 DMIME reports an allocation failure while reading or attaching MIDI
 tracks without publishing a partially loaded segment. `smftest` in
@@ -297,12 +315,30 @@ with all tracks missing the caller received a segment. A successful
 copy returning S_FALSE from its own Clone or Init was kept.
 `DMTEST` checks these results through the segment.
 
-A second segment plays a single 8 kHz PCM wave on channel 2. The
-test checks the message at tick 192 plus its playback offset and
-duration 614 ticks. The Windows 98 SE SB16 probe recorded 420 ms
-at 1333 Hz for a 400 ms sample measured in 20 ms windows. QEMU recorded 400 ms on both
-AC'97 and WSS. The sound checks require at least 270 ms at this
-frequency, distinct from the other tones.
+The wave segment plays twice on channel 2. DMTEST checks that each
+pass sends one message at tick 192 plus the track offset. It also
+checks the wrap and a second playback state. The part mask is 0xA.
+On SE a five-pass probe selected bits 1, 3, 1, 3, 1 (numbered from 0).
+
+The first source is an 8 kHz streaming wave. The test replaces silence
+in its IStream after loading and releases the caller's reference.
+The second is a memory wave. Both items specify frames 800 through
+804 as the loop. The second starts 100 ms into the sample and plays
+for the remainder of 1152 ticks at 120 BPM. Extending the loop by one
+frame changed 1600 Hz to 1333 Hz on SE, confirming the inclusive end.
+
+On 29 December 2026 the same synthetic segment and samples ran on
+QEMU with Cirrus, Pentium MMX, 32 MiB and SB16 on both systems.
+The SE probe used DirectX 8.1 and the Windows SB16 driver. The win98rw
+build targeted 486. Durations are dominant 20 ms windows in QEMU audio.
+
+| System | Stream at 1333 Hz | Loop at 1600 Hz |
+|---|---:|---:|
+| Windows 98 SE 4.10.2222 | 400 ms | 680 ms |
+| win98rw, SB16 | 400 ms | 640 ms |
+| win98rw, 486 with 20 MiB and AC'97 | 380 ms | 660 ms |
+
+The sound checks require at least 270 ms and 500 ms respectively.
 
 `DMTEST` builds a `DMSG` with two bands and captures the patch
 messages before synthesis. It checks the virtual track, channel, bank,
@@ -319,7 +355,7 @@ shows; a C4 of the DLS collection's sine instrument (1837 Hz), downloaded
 through the MIDI segment, on the synthesizer. It unloads the instrument,
 downloads it through the band track and plays the same test tone via
 the `DMSG` on another channel. The D5 plays again on the FM port.
-`scripts/test-qemu.sh` checks 587 Hz, 1333 Hz and 1837 Hz in the
+`scripts/test-qemu.sh` checks 587 Hz, 1333 Hz, 1600 Hz and 1837 Hz in the
 codec's recording with at least 900 ms of the two 1837 Hz tones together, and 587 Hz in
 the AdLib's. DMTEST prints the synthesizer's CPU load.
 

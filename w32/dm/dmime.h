@@ -39,6 +39,7 @@ HRESULT tempotrack_create(REFIID r, void **out);
 HRESULT timesigtrack_create(REFIID r, void **out);
 HRESULT sysextrack_create(REFIID r, void **out);
 HRESULT wave_create(REFIID r, void **out);
+IUnknown *wave_region(IUnknown *source, DWORD first, DWORD last);
 HRESULT wavetrack_create(REFIID r, void **out);
 HRESULT style_create(REFIID r, void **out);
 HRESULT styletrack_create(REFIID r, void **out);
@@ -91,7 +92,7 @@ struct segstate {
     MUSIC_TIME end;                     /* performance time it ended at, once done */
     DWORD repeats;                      /* left */
     DWORD flags;                        /* DMUS_SEGF_ */
-    u8 primary, done, first;
+    u8 primary, done, first, looped;
 };
 HRESULT segstate_new(struct seg *s, struct perf *p, DWORD flags, struct segstate **out);
 void segstate_endplay(struct segstate *ss);             /* tracks' EndPlay */

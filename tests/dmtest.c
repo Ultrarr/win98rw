@@ -9,7 +9,8 @@
  * The tones, for scripts/wavcheck.py in QEMU's recordings:
  *   587 Hz (D5 on the flute, the built-in GM set) 0.6 s on the codec,
  *   1837 Hz (the DLS sine, 22050 / 12) twice for 0.6 s on the codec,
- *   1333 Hz (8 kHz PCM) 0.4 s on the codec,
+ *   1333 Hz (8 kHz PCM) 0.4 s and a five-frame loop at 1600 Hz
+ *   on the second pass for 0.65 s on the codec,
  *   587 Hz 0.6 s on the FM chip.
  * Prints the synthesizer's CPU load, then "DMTEST: PASS"; the exit code is
  * the number of the failed check. With /T the output also goes to the
@@ -163,7 +164,11 @@ static HRESULT WINAPI probe_send(IDirectMusicPerformance *p, DMUS_PMSG *msg)
 {
     if (msg->dwType == DMUS_PMSGT_WAVE) {
         CHECK(19, msg == (DMUS_PMSG *)&wave_msg && msg->punkUser && msg->dwPChannel == 2 &&
-              msg->dwVirtualTrackID == 21 && msg->mtTime == 288 && wave_msg.rtDuration == 614, "wave message");
+              msg->dwVirtualTrackID == 21 && msg->mtTime == 288, "wave message");
+        int loop = wave_sent == 1;
+        CHECK(19, !!(wave_msg.bFlags & DMUS_WAVEF_STREAMING) == !loop &&
+              wave_msg.rtDuration == (loop ? 1152 : 614) &&
+              wave_msg.rtStartOffset == (loop ? 1000000 : 0), "wave variation and offset");
         IUnknown_Release(msg->punkUser);
         wave_sent++;
         return S_OK;
@@ -580,37 +585,84 @@ static void check_bands(void)
 static IDirectMusicSegment8 *seg1, *seg2, *wave_segment;
 static IDirectMusicCollection *coll;
 
-static IDirectMusicSegment8 *load_wave(void)
+static void wave_header(const GUID *id, int streaming)
 {
-    static const GUID wave_id = { 0xc7a37ce2, 0x53ea, 0x4798, { 0x80, 0xfb, 7, 8, 9, 1, 2, 3 } };
     int form = open_ck("RIFF", "WAVE");
     int c = open_ck("guid", NULL);
-    memcpy(dls + dn, &wave_id, sizeof(GUID));
+    memcpy(dls + dn, id, sizeof(GUID));
     dn += sizeof(GUID);
     close_ck(c);
     c = open_ck("fmt ", NULL);
     put(1, 2); put(1, 2); put(8000, 4); put(8000, 4); put(1, 2); put(8, 2);
     close_ck(c);
+    if (streaming) {
+        c = open_ck("wavh", NULL);
+        put(2500000, 4); put(0, 4); put(DMUS_WAVEF_STREAMING, 4);
+        close_ck(c);
+    }
     c = open_ck("data", NULL);
-    for (int i = 0; i < 3200; i++)
-        put(128 + sine((unsigned)(i % 6) * 65536 / 6) / 512, 1);
+    for (int i = 0; i < 3200; i++) {
+        unsigned period = i < 800 ? 8 : i < 2400 ? 5 : 10;
+        put(streaming ? 128 : 128 + sine((i % period) * 65536 / period) / 512, 1);
+    }
     close_ck(c);
     close_ck(form);
+}
+
+static IDirectMusicObject *load_sample(const GUID *id, int streaming)
+{
     static unsigned char wave_data[4096];
-    memcpy(wave_data, dls, dn);
+    IStream *stream = NULL;
+    ULONG written;
+    LARGE_INTEGER at = { 0 };
     DMUS_OBJECTDESC d = { 0 };
     d.dwSize = sizeof d;
-    d.dwValidData = DMUS_OBJ_CLASS | DMUS_OBJ_MEMORY | DMUS_OBJ_OBJECT;
+    d.dwValidData = DMUS_OBJ_CLASS | DMUS_OBJ_OBJECT;
     d.guidClass = CLSID_DirectSoundWave;
-    d.guidObject = wave_id;
-    d.pbMemData = wave_data;
-    d.llMemLength = dn;
+    d.guidObject = *id;
+    dn = 0;
+    wave_header(id, streaming);
+    if (streaming) {
+        OK(19, CreateStreamOnHGlobal(NULL, TRUE, &stream), "wave stream");
+        OK(19, IStream_Write(stream, dls, dn, &written), "write silent wave");
+        CHECK(19, written == (ULONG)dn, "wave stream size");
+        OK(19, IStream_Seek(stream, at, STREAM_SEEK_SET, NULL), "rewind wave");
+        d.dwValidData |= DMUS_OBJ_STREAM;
+        d.pStream = stream;
+    } else {
+        CHECK(19, (unsigned)dn <= sizeof wave_data, "PCM size");
+        memcpy(wave_data, dls, dn);
+        d.dwValidData |= DMUS_OBJ_MEMORY;
+        d.pbMemData = wave_data;
+        d.llMemLength = dn;
+    }
     IDirectMusicObject *wave = NULL;
     OK(19, IDirectMusicLoader8_GetObject(loader, &d, &IID_IDirectMusicObject, (void **)&wave), "PCM wave");
+    if (streaming) {
+        /* An eager copy would leave the first tone silent in the recording. */
+        at.QuadPart = dn - 3200;
+        dn = 0;
+        for (int i = 0; i < 3200; i++)
+            put(128 + sine((unsigned)(i % 6) * 65536 / 6) / 512, 1);
+        OK(19, IStream_Seek(stream, at, STREAM_SEEK_SET, NULL), "wave data position");
+        OK(19, IStream_Write(stream, dls, dn, &written), "replace silence");
+        CHECK(19, written == (ULONG)dn, "wave data size");
+        IStream_Release(stream);
+    }
     dn = 0;
+    return wave;
+}
+
+static IDirectMusicSegment8 *load_wave(void)
+{
+    static const GUID wave_id = { 0xc7a37ce2, 0x53ea, 0x4798, { 0x80, 0xfb, 7, 8, 9, 1, 2, 3 } };
+    static const GUID loop_id = { 0xc7a37ce3, 0x53ea, 0x4798, { 0x80, 0xfb, 7, 8, 9, 1, 2, 3 } };
+    IDirectMusicObject *wave = load_sample(&wave_id, 1);
+    IDirectMusicObject *loop = load_sample(&loop_id, 0);
+    int c;
     int segment = open_ck("RIFF", "DMSG");
     c = open_ck("segh", NULL);
-    put(0, 4); put(1536, 4); put(0, 4); put(0, 4); put(0, 4); put(DMUS_PPQ, 4);
+    put(1, 4); put(1536, 4); put(0, 4); put(0, 4); put(0, 4); put(DMUS_PPQ, 4);
     close_ck(c);
     int tracks = open_ck("LIST", "trkl");
     int track = open_track(&CLSID_DirectMusicWaveTrack, 0, "wavt", 0);
@@ -620,24 +672,38 @@ static IDirectMusicSegment8 *load_wave(void)
     close_ck(c);
     int part = open_ck("LIST", "wavp");
     c = open_ck("waph", NULL);
-    put(0, 4); put(~0u, 4); put(2, 4); put(0, 4); put(0, 4); put(0, 4);
+    put(0, 4); put(10, 4); put(2, 4); put(0, 4); put(0, 4); put(0, 4);
     close_ck(c);
     int items = open_ck("LIST", "wavi");
-    int item = open_ck("LIST", "wave");
-    c = open_ck("waih", NULL);
-    DMUS_IO_WAVE_ITEM_HEADER wi = { .dwVariations = ~0u, .rtTime = 192, .rtDuration = 614, .mtLogicalTime = 192 };
-    memcpy(dls + dn, &wi, sizeof wi);
-    dn += sizeof wi;
-    close_ck(c);
-    write_ref(&CLSID_DirectSoundWave, &wave_id);
-    close_ck(item);
+    /* Sparse mask 0xA. The first item is disabled, then play bits 1 and 3. */
+    for (int i = 0; i < 3; i++) {
+        int item = open_ck("LIST", "wave");
+        c = open_ck("waih", NULL);
+        DMUS_IO_WAVE_ITEM_HEADER wi = { .dwVariations = 1u << i, .rtTime = 192,
+                                        .rtDuration = 614, .mtLogicalTime = 192, .dwFlags = DMUS_WAVEF_STREAMING };
+        /* Both items name a five-frame loop. SE ignores it for the
+         * streaming source, where repeating it would cut the 1333 Hz tone. */
+        wi.dwLoopStart = 800;
+        wi.dwLoopEnd = 804;
+        if (i == 2) {
+            wi.dwVariations = 8;
+            wi.dwFlags = 0;
+            wi.rtStartOffset = 1000000;
+            wi.rtDuration = 1152;
+        }
+        memcpy(dls + dn, &wi, sizeof wi);
+        dn += sizeof wi;
+        close_ck(c);
+        write_ref(&CLSID_DirectSoundWave, i == 2 ? &loop_id : &wave_id);
+        close_ck(item);
+    }
     close_ck(items);
     close_ck(part);
     close_ck(waves);
     close_ck(track);
     close_ck(tracks);
     close_ck(segment);
-    static unsigned char data[512];
+    static unsigned char data[1024];
     CHECK(19, (unsigned)dn <= sizeof data, "wave segment size");
     memcpy(data, dls, dn);
     IDirectMusicSegment8 *ws = load_segment(data, dn);
@@ -645,11 +711,25 @@ static IDirectMusicSegment8 *load_wave(void)
     IDirectMusicTrack *wt = NULL;
     OK(19, IDirectMusicSegment8_GetTrack(ws, &CLSID_DirectMusicWaveTrack, 1, 0, &wt), "wave track");
     IDirectMusicPerformance p = { &probe_vt };
-    OK(19, IDirectMusicTrack_Play(wt, NULL, 0, 192, 96, DMUS_TRACKF_START, &p, NULL, 21), "before wave");
-    CHECK(19, wave_sent == 0, "wave at boundary");
-    OK(19, IDirectMusicTrack_Play(wt, NULL, 192, 900, 96, 0, &p, NULL, 21), "at wave");
-    CHECK(19, wave_sent == 1, "one wave");
+    void *state = NULL, *other = NULL;
+    OK(19, IDirectMusicTrack_InitPlay(wt, NULL, &p, &state, 21, 0), "wave state");
+    OK(19, IDirectMusicTrack_InitPlay(wt, NULL, &p, &other, 21, 0), "second wave state");
+    for (unsigned i = 0; i < 3; i++) {
+        DWORD flags = i ? DMUS_TRACKF_LOOP : DMUS_TRACKF_START;
+        OK(19, IDirectMusicTrack_Play(wt, state, 0, 192, 96, flags, &p, NULL, 21), "before wave");
+        CHECK(19, wave_sent == i, "wave at boundary");
+        OK(19, IDirectMusicTrack_Play(wt, state, 192, 900, 96, 0, &p, NULL, 21), "at wave");
+        CHECK(19, wave_sent == i + 1, "one wave per pass");
+        if (i == 1) {
+            OK(19, IDirectMusicTrack_Play(wt, other, 0, 900, 96, 0, &p, NULL, 21), "concurrent wave");
+            CHECK(19, wave_sent == 3, "independent variation");
+            wave_sent--;
+        }
+    }
+    IDirectMusicTrack_EndPlay(wt, other);
+    IDirectMusicTrack_EndPlay(wt, state);
     IDirectMusicTrack_Release(wt);
+    IDirectMusicObject_Release(loop);
     IDirectMusicObject_Release(wave);
     return ws;
 }
@@ -869,7 +949,8 @@ static void check_synth(HANDLE ev)
     CHECK(34, l > 9900000 && l < 10100000, "band segment length");
     OK(35, IDirectMusicSegment8_SetParam(band_segment, &GUID_Unload, 1, 0, 0, pf), "unload the band");
     OK(19, IDirectMusicSegment8_Download(wave_segment, (IUnknown *)pf), "wave download");
-    play(19, pf, wave_segment, ev);
+    l = play(19, pf, wave_segment, ev);
+    CHECK(19, l > 19900000 && l < 20100000, "two wave passes");
     OK(19, IDirectMusicSegment8_Unload(wave_segment, (IUnknown *)pf), "wave unload");
     say("DMTEST: wave track: PASS\r\n");
     check_layers(port);
