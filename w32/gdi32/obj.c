@@ -852,7 +852,7 @@ EXPORT_TURN BOOL WINAPI DeleteDC(HDC h)
     GDI_TURN;
     struct gobj *o = obj_get(h, O_DC);
     switch (o ? o->u.dc->user : USER_NOT) {
-    case USER_NOT: return dc_destroy(h);
+    case USER_NOT: return o && mf_is_wmf(o->u.dc) ? FALSE : dc_destroy(h);     /* CloseMetaFile ends that one */
     case USER_LENT: return dc_rest(h);
     default: return TRUE;               /* GetDC's: nothing happens to it */
     }

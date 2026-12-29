@@ -334,8 +334,11 @@ static HANDLE make_data(UINT f, HANDLE h, unsigned *n)
 static void clip_render(UINT f)
 {
     const struct clip *c = clip_find(f);
-    if (c && c->how == PROMISED && living(clip_owner))
+    if (c && c->how == PROMISED && living(clip_owner)) {
+        const u8 was = clip_changed;
         SendMessageA(clip_owner, WM_RENDERFORMAT, f, 0);
+        clip_changed = was;             /* no news for the viewers */
+    }
 }
 
 /* a copy for this process, of a size that divides by 32 */
