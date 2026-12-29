@@ -8,7 +8,7 @@
  * (DMUS_IO_TIMESIGNATURE_ITEM), system exclusive messages (struct sysx),
  * the rest as in track.h. */
 enum { TK_SEQ, TK_TEMPO, TK_SIG, TK_SYSEX, TK_BAND, TK_CHORD, TK_STYLE, TK_WAVE,
-       TK_COMMAND, TK_MUTE, TK_MOTIF, TK_PATTERN, TK_KINDS };
+       TK_COMMAND, TK_MUTE, TK_MOTIF, TK_PATTERN, TK_SIGN, TK_MAP, TK_KINDS };
 struct list {
     void *p;
     u32 n;

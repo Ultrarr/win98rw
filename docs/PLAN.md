@@ -42,7 +42,7 @@ damage, preserve the [H01 test order](testing/win32.md#wine-sequence-through-d3d
 
 #### Work without physical devices
 
-The order agreed on 29 December 2026 is **18** (DirectMusic), **26**
+The order agreed on 29 December 2026 is **18** (DirectMusic, done), **26**
 (SysPager), **25** (DOS graphics), **23** (Direct3D 8), **24** (Setup),
 **20** (bootable disks) and **21** (game regressions). Keep the original
 IDs of the 27 December 2026 to 3 January 2027 queue.
@@ -54,7 +54,7 @@ integrity checks even where SE loses data.
 
 | ID | Lane | First step | What closes the task |
 |---|---|---|---|
-| 18 | Sound · QEMU | `DMTEST` checks [DirectMusic band changes](directx/dmusic.md#segments) in a synthetic `DMSG`. The patch events and test tone were [checked against SE](directx/dmusic.md#testing). Style and chord parameters passed. The [wave comparison](directx/dmusic.md#testing) covers sequential variations, loops, offsets and streaming. The same DLS patch plays [pattern notes](directx/dmusic.md#testing) with alternating velocities and a chord-relative pitch. [Styles](directx/dmusic.md#styles) with commands, motifs, bands, mutes and chord intervals play the SDK's samples [note for note as SE does](directx/dmusic.md#styles-against-windows-98-se) (#952). Chord maps and the composer remain. | DMTEST checks events and recorded tones. The port now applies [reverb](directx/dmusic.md#testing). SE and win98rw both play the scheduled 250 ms tones with effects off. The recorded tails still differ with effects on. |
+| 18 | Sound · QEMU | `DMTEST` checks [DirectMusic band changes](directx/dmusic.md#segments) in a synthetic `DMSG`. The patch events and test tone were [checked against SE](directx/dmusic.md#testing). Style and chord parameters passed. The [wave comparison](directx/dmusic.md#testing) covers sequential variations, loops, offsets and streaming. The same DLS patch plays [pattern notes](directx/dmusic.md#testing) with alternating velocities and a chord-relative pitch. [Styles](directx/dmusic.md#styles) with commands, motifs, bands, mutes and chord intervals play the SDK's samples [note for note as SE does](directx/dmusic.md#styles-against-windows-98-se) (#952). [Chord maps and the composer](directx/dmusic.md#the-composer) follow SE's rules (#954). | Done (#952, #954): DMTEST checks events and recorded tones. The port now applies [reverb](directx/dmusic.md#testing). SE and win98rw both play the scheduled 250 ms tones with effects off. The recorded tails still differ with effects on. |
 | 26 | COMCTL32 · QEMU | [SysPager](testing/win32.md#syspager) now runs the GUITEST cases on both axes. PAGETEST matched Windows 98 SE for child geometry, buttons, mouse, timers and child notifications including tooltips and date formats. | [Wine pager](directx/winetest.md#the-system-dlls) fell from 229 to 23 failures in local tests. Child order and repeated positions now match SE on both axes. Drag and drop remains open. |
 | 16 | Input · 86Box | [Virtual joystick checks](testing/input.md#virtual-joystick-on-the-sdl-backend) passed on SB16, including two and four axes, buttons, calibration, reconnect, Doom II in a DOS window and Quake II. The answers now [match Windows 98 SE](directx/dinput.md#joysticks-against-windows-98-se) (#950). | Emulator checks complete. Physical HID hotplug and laptop game ports remain hardware checks. |
 

@@ -605,7 +605,7 @@ static void check_motif(IDirectMusicStyle *style, IDirectMusicPerformance *p)
     DMUS_COMMAND_PARAM cmd = { 0 };
     MUSIC_TIME next = -1;
     OK(42, IDirectMusicSegment8_GetParam(band_segment, &GUID_CommandParam, 1, 0, 9216, &next, &cmd), "command");
-    CHECK(42, cmd.bCommand == DMUS_COMMANDT_FILL && cmd.bGrooveLevel == 62, "fill, at the level of the groove before it");
+    CHECK(42, cmd.bCommand == DMUS_COMMANDT_FILL && cmd.bGrooveLevel == 50, "fill with a level of its own");
     cmd = (DMUS_COMMAND_PARAM){ DMUS_COMMANDT_GROOVE, 80, 10, 0 };
     OK(42, IDirectMusicSegment8_SetParam(band_segment, &GUID_CommandParam, 1, 0, 12000, &cmd), "set a command");
     OK(42, IDirectMusicSegment8_GetParam(band_segment, &GUID_CommandParam, 1, 0, 13000, &next, &cmd), "new command");
@@ -665,6 +665,207 @@ static void check_pattern(IDirectMusicStyle *style, IDirectMusicPerformance *p)
     IDirectMusicTrack_Release(track);
     say("DMTEST: style patterns: PASS\r\n");
     check_motif(style, p);
+}
+
+/* A chord of the chord map: its name and which of the subchords it is. */
+static void write_map_chord(char name, int id)
+{
+    int chord = open_ck("LIST", "chrd");
+    int c = open_ck("INAM", NULL);
+    put(name, 2); put(0, 2);
+    close_ck(c);
+    c = open_ck("sbcn", NULL);
+    for (int i = 0; i < 4; i++)
+        put(id, 2);
+    close_ck(c);
+    close_ck(chord);
+}
+
+/* Scale of D. The graph goes S, M (as often as needed), E; the signposts
+ * are S for the letter A and E, with the cadence C, for the letter B. The
+ * palette has P on each root. */
+static IDirectMusicChordMap *load_map(void)
+{
+    static const struct { DWORD pattern; BYTE root; } subs[] = { { 0x91, 0 }, { 0x89, 5 }, { 0x491, 7 }, { 0x91, 2 } };
+    static const struct { char name; BYTE sub, flags, to[2]; } graph[] = {
+        { 'S', 0, 2, { 2, 0 } }, { 'M', 1, 0, { 2, 3 } }, { 'E', 2, 4, { 0, 0 } }, { 'C', 3, 4, { 0, 0 } },
+    };
+    static unsigned char data[6144];
+    dn = 0;
+    int form = open_ck("RIFF", "DMPR");
+    int c = open_ck("perh", NULL);
+    put('T', 2);
+    for (int i = 0; i < 19; i++)
+        put(0, 2);
+    put(0x02000ab5, 4); put(0, 4);
+    close_ck(c);
+    c = open_ck("chdt", NULL);
+    put(sizeof(DMUS_IO_CHORDMAP_SUBCHORD), 2);
+    for (int i = 0; i < 4 + 24; i++) {
+        DMUS_IO_CHORDMAP_SUBCHORD s = { 0x2d5, 0xab5ab5, 0xffffff, i - 4, 2, 0, 0xffffffff };
+        if (i < 4)
+            s.dwChordPattern = subs[i].pattern, s.bChordRoot = subs[i].root;
+        memcpy(dls + dn, &s, sizeof s);
+        dn += sizeof s;
+    }
+    close_ck(c);
+    int list = open_ck("LIST", "chpl");
+    for (int i = 0; i < 24; i++)
+        write_map_chord('P', 4 + i);
+    close_ck(list);
+    list = open_ck("LIST", "cmap");
+    for (int i = 0; i < 4; i++) {
+        int entry = open_ck("LIST", "choe");
+        c = open_ck("cheh", NULL);
+        put(graph[i].flags, 4); put(i + 1, 2); put(0, 2);
+        close_ck(c);
+        write_map_chord(graph[i].name, graph[i].sub);
+        c = open_ck("ncsq", NULL);
+        put(sizeof(DMUS_IO_NEXTCHORD), 2);
+        for (int k = 0; k < 2; k++)
+            for (int to = graph[i].to[k]; to; to = to == 3 ? 4 : 0) {   /* where E is, C is as well */
+                put(0, 4); put(100, 2); put(1, 2); put(16, 2); put(to, 2);
+            }
+        close_ck(c);
+        close_ck(entry);
+    }
+    close_ck(list);
+    list = open_ck("LIST", "spsq");
+    for (int i = 0; i < 2; i++) {
+        int item = open_ck("LIST", "spst");
+        c = open_ck("spsh", NULL);
+        put(i ? DMUS_SIGNPOSTF_B : DMUS_SIGNPOSTF_A, 4); put(i ? DMUS_SPOSTCADENCEF_1 : 0, 4);
+        close_ck(c);
+        write_map_chord(i ? 'E' : 'S', i ? 2 : 0);
+        if (i) {
+            int cade = open_ck("LIST", "cade");
+            write_map_chord('C', 3);
+            close_ck(cade);
+        }
+        close_ck(item);
+    }
+    close_ck(list);
+    close_ck(form);
+    CHECK(43, (unsigned)dn <= sizeof data, "chord map size");
+    memcpy(data, dls, dn);
+    DMUS_OBJECTDESC d = { .dwSize = sizeof d, .dwValidData = DMUS_OBJ_CLASS | DMUS_OBJ_MEMORY,
+                          .guidClass = CLSID_DirectMusicChordMap, .pbMemData = data, .llMemLength = dn };
+    IDirectMusicChordMap *map = NULL;
+    DWORD scale = 0;
+    OK(43, IDirectMusicLoader8_GetObject(loader, &d, &IID_IDirectMusicChordMap, (void **)&map), "load chord map");
+    OK(43, IDirectMusicChordMap_GetScale(map, &scale), "scale of the chord map");
+    CHECK(43, scale == 0x02000ab5, "scale of the chord map");
+    dn = 0;
+    return map;
+}
+
+/* A template of 12 measures with A at the start and B, after a cadence, in the ninth. */
+static IDirectMusicSegment8 *load_template(void)
+{
+    static unsigned char data[256];
+    dn = 0;
+    int form = open_ck("RIFF", "DMSG");
+    int c = open_ck("segh", NULL);
+    put(0, 4); put(12 * 2304, 4); put(0, 4); put(0, 4); put(0, 4); put(0, 4);
+    close_ck(c);
+    int tracks = open_ck("LIST", "trkl");
+    int track = open_track(&CLSID_DirectMusicSignPostTrack, 0, "sgnp", 1);
+    c = open_ck("sgnp", NULL);
+    put(sizeof(DMUS_IO_SIGNPOST), 4);
+    for (int i = 0; i < 2; i++) {
+        DMUS_IO_SIGNPOST s = { i * 8 * 2304, i ? DMUS_SIGNPOSTF_B | DMUS_SIGNPOSTF_CADENCE : DMUS_SIGNPOSTF_A, i * 8 };
+        memcpy(dls + dn, &s, sizeof s);
+        dn += sizeof s;
+    }
+    close_ck(c);
+    close_ck(track);
+    close_ck(tracks);
+    close_ck(form);
+    CHECK(43, (unsigned)dn <= sizeof data, "template size");
+    memcpy(data, dls, dn);
+    IDirectMusicSegment8 *s = load_segment(data, dn);
+    dn = 0;
+    return s;
+}
+
+/* The chords of a segment by their names, and where the last one starts. */
+static void read_chords(IDirectMusicSegment *s, char *names, unsigned size, MUSIC_TIME *last)
+{
+    MUSIC_TIME mt = 0, next = 0;
+    unsigned n = 0;
+    do {
+        DMUS_CHORD_KEY k = { 0 };
+        next = 0;
+        OK(43, IDirectMusicSegment_GetParam(s, &GUID_ChordParam, 0xffffffff, 0, mt, &next, &k), "composed chord");
+        CHECK(43, n + 1 < size && k.wMeasure == mt / 2304 && k.bBeat == mt % 2304 / 768 && k.bKey == 2, "place of a chord");
+        names[n++] = k.wszName[0];
+        *last = mt;
+        mt += next;
+    } while (next);
+    names[n] = 0;
+}
+
+static void check_composer(IDirectMusicStyle *style)
+{
+    IDirectMusicComposer *co = NULL;
+    OK(43, create(&CLSID_DirectMusicComposer, "DMIME.DLL", &IID_IDirectMusicComposer, (void **)&co), "composer");
+    IDirectMusicChordMap *map = load_map(), *got = NULL;
+    IDirectMusicSegment8 *tpl = load_template();
+    IDirectMusicSegment *s = NULL, *t = NULL;
+    char names[40];
+    MUSIC_TIME last = 0, length = 0, next = 0;
+    unsigned counts[2];
+
+    CHECK(43, IDirectMusicComposer_ComposeSegmentFromTemplate(co, NULL, (IDirectMusicSegment *)tpl, 0, map, &s) ==
+          E_INVALIDARG && !s, "a template without a style");
+    for (int i = 0; i < 2; i++) {               /* many chords, then few */
+        OK(43, IDirectMusicComposer_ComposeSegmentFromTemplate(co, style, (IDirectMusicSegment *)tpl, i * 3, map, &s),
+           "compose from a template");
+        read_chords(s, names, sizeof names, &last);
+        unsigned n = lstrlenA(names);
+        CHECK(43, n >= 4 && names[0] == 'S' && names[n - 2] == 'C' && names[n - 1] == 'E' && last == 8 * 2304,
+              "from signpost to signpost through a cadence");
+        for (unsigned k = 1; k + 2 < n; k++)
+            CHECK(43, names[k] == 'M', "chords of the graph");
+        counts[i] = n;
+        if (!i)
+            IDirectMusicSegment_Release(s);
+    }
+    CHECK(43, counts[0] > counts[1], "activity");
+    OK(43, IDirectMusicSegment_GetLength(s, &length), "length");
+    OK(43, IDirectMusicSegment_GetParam(s, &GUID_IDirectMusicChordMap, 0xffffffff, 0, 0, NULL, &got), "chord map parameter");
+    CHECK(43, length == 12 * 2304 && got == map, "composed segment");
+    IDirectMusicChordMap_Release(got);
+
+    DMUS_CHORD_KEY k = { 0 };
+    OK(43, IDirectMusicComposer_ComposeTransition(co, s, NULL, 9 * 2304, DMUS_COMMANDT_FILL, 0, map, &t), "transition");
+    OK(43, IDirectMusicSegment_GetLength(t, &length), "transition's length");
+    DMUS_COMMAND_PARAM cmd = { 0 };
+    OK(43, IDirectMusicSegment_GetParam(t, &GUID_CommandParam, 0xffffffff, 0, 0, &next, &cmd), "transition's command");
+    OK(43, IDirectMusicSegment_GetParam(t, &GUID_ChordParam, 0xffffffff, 0, 0, &next, &k), "transition's chord");
+    CHECK(43, length == 2304 && cmd.bCommand == DMUS_COMMANDT_FILL && k.wszName[0] == 'E', "transition");
+    IDirectMusicSegment_Release(t);
+
+    OK(43, IDirectMusicComposer_ChangeChordMap(co, s, FALSE, map), "change the chord map");
+    OK(43, IDirectMusicSegment_GetParam(s, &GUID_ChordParam, 0xffffffff, 0, 8 * 2304, &next, &k), "changed chord");
+    CHECK(43, k.wszName[0] == 'P' && k.SubChordList[0].bChordRoot == 7, "the palette's chord on the same root");
+    IDirectMusicSegment_Release(s);
+
+    CHECK(43, IDirectMusicComposer_ComposeTemplateFromShape(co, 4, DMUS_SHAPET_LEVEL, FALSE, TRUE, 5, &t) == E_INVALIDARG,
+          "an ending longer than the template");
+    OK(43, IDirectMusicComposer_ComposeTemplateFromShape(co, 8, DMUS_SHAPET_RISING, TRUE, TRUE, 2, &t), "template of a shape");
+    OK(43, IDirectMusicSegment_GetLength(t, &length), "template's length");
+    OK(43, IDirectMusicSegment_GetParam(t, &GUID_CommandParam, 0xffffffff, 0, 0, &next, &cmd), "template's first command");
+    CHECK(43, length == 8 * 3072 && cmd.bCommand == DMUS_COMMANDT_INTRO, "template of a shape");
+    IDirectMusicSegment_Release(t);
+    OK(43, IDirectMusicComposer_ComposeSegmentFromShape(co, style, 8, DMUS_SHAPET_SONG, 1, FALSE, FALSE, map, &s), "segment of a shape");
+    OK(43, IDirectMusicSegment_GetLength(s, &length), "shape's length");
+    CHECK(43, length == 8 * 2304, "segment of a shape");
+    IDirectMusicSegment_Release(s);
+    IDirectMusicSegment8_Release(tpl);
+    IDirectMusicChordMap_Release(map);
+    IDirectMusicComposer_Release(co);
+    say("DMTEST: chord maps and composer: PASS\r\n");
 }
 
 static void check_bands(void)
@@ -794,6 +995,7 @@ static void check_bands(void)
     OK(18, IDirectMusicStyle_GetTimeSignature(got, &sig), "style signature");
     CHECK(18, tempo == 120.0 && sig.bBeatsPerMeasure == 3 && sig.bBeat == 4 && sig.wGridsPerBeat == 6, "style header");
     check_pattern(got, &p);
+    check_composer(got);
     IDirectMusicStyle_Release(got);
     IDirectMusicStyle_Release(st);
     const MUSIC_TIME times[] = { 0, 767, 768, 900 };

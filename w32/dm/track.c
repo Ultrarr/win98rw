@@ -1,6 +1,7 @@
 /* DMIME.DLL: the tracks (IDirectMusicTrack8 + IPersistStream) of
  * sequences, tempos, time signatures, system exclusive messages, bands,
- * chords, commands, mutes, styles, motifs, patterns and waves, loaded
+ * chords, commands, mutes, styles, motifs, patterns, waves, chord maps
+ * and signposts, loaded
  * from a segment file (trackld.c) or made from a standard MIDI file
  * (smf.c). Play sends the performance messages of a stretch of the
  * segment, stamped through the performance's graph; chords, commands and
@@ -28,6 +29,8 @@ const u32 item_size[TK_KINDS] = {
     [TK_MUTE] = sizeof(DMUS_IO_MUTE),
     [TK_MOTIF] = sizeof(struct motif_item),
     [TK_PATTERN] = sizeof(struct motif_item),
+    [TK_SIGN] = sizeof(DMUS_IO_SIGNPOST),       /* only the composer reads them */
+    [TK_MAP] = sizeof(struct map_ref),
 };
 
 struct tstate {
@@ -50,6 +53,9 @@ void list_free(u32 kind, struct list *l)
     if (kind == TK_STYLE)
         for (u32 i = 0; i < l->n; i++)
             com_drop(((struct style_ref *)l->p)[i].style);
+    if (kind == TK_MAP)
+        for (u32 i = 0; i < l->n; i++)
+            com_drop(((struct map_ref *)l->p)[i].map);
     if (kind == TK_WAVE)
         for (u32 i = 0; i < l->n; i++)
             com_drop(((struct wave_item *)l->p)[i].wave);
@@ -383,6 +389,7 @@ static const GUID *const sig_params[] = { &GUID_TimeSignature, &GUID_DisableTime
 static const GUID *const style_params[] = { &GUID_IDirectMusicStyle, NULL };
 static const GUID *const chord_params[] = { &GUID_ChordParam, &GUID_RhythmParam, NULL };
 static const GUID *const command_params[] = { &GUID_CommandParam, &GUID_CommandParam2, &GUID_CommandParamNext, NULL };
+static const GUID *const map_params[] = { &GUID_IDirectMusicChordMap, NULL };
 static const GUID *const mute_params[] = { &GUID_MuteParam, NULL };
 static const GUID *const motif_params[] = { &GUID_DisableTimeSig, &GUID_EnableTimeSig, &GUID_Valid_Start_Time, NULL };
 
@@ -421,6 +428,9 @@ static HRESULT WINAPI t_supported(IDirectMusicTrack8 *t, REFGUID g)
     case TK_MOTIF:
         ok = one_of(g, motif_params);
         break;
+    case TK_MAP:
+        ok = one_of(g, map_params);
+        break;
     }
     return ok ? S_OK : DMUS_E_TYPE_UNSUPPORTED;
 }
@@ -446,8 +456,8 @@ static HRESULT get_rhythm(const struct list *l, MUSIC_TIME mt, MUSIC_TIME *next,
     return S_OK;
 }
 
-/* A command that is not a groove keeps the level of the groove before
- * it. Before the first command there is a groove of the middle level. */
+/* A command with the level 0 keeps the level before it. Before the first
+ * command there is a groove of the middle level. */
 static HRESULT get_command(const struct list *l, REFGUID g, MUSIC_TIME mt, MUSIC_TIME *next, void *v)
 {
     const struct command *e = l->p;
@@ -465,7 +475,7 @@ static HRESULT get_command(const struct list *l, REFGUID g, MUSIC_TIME mt, MUSIC
     if (i--) {
         BYTE level = 62;
         for (u32 n = i + 1; n--;)
-            if (e[n].c.bCommand == DMUS_COMMANDT_GROOVE) {
+            if (e[n].c.bGrooveLevel) {
                 level = e[n].c.bGrooveLevel;
                 break;
             }
@@ -557,6 +567,8 @@ static HRESULT WINAPI t_getparam(IDirectMusicTrack8 *t, REFGUID g, MUSIC_TIME mt
     } else if (k->kind == TK_PATTERN) {
         *(DMUS_TIMESIGNATURE *)v = ((struct motif_item *)k->a.p)[i].score->sig;
         ((DMUS_TIMESIGNATURE *)v)->mtTime = -mt;
+    } else if (k->kind == TK_MAP) {
+        *(IDirectMusicChordMap **)v = com_ref(((struct map_ref *)k->a.p)[i].map);
     } else if (k->kind == TK_CHORD) {
         *(DMUS_CHORD_KEY *)v = ((const struct chord *)k->a.p)[i].key;
     } else if (k->kind == TK_TEMPO) {
@@ -651,6 +663,17 @@ static HRESULT set_band(struct list *l, MUSIC_TIME mt, MUSIC_TIME physical, IDir
     return S_OK;
 }
 
+static HRESULT set_map(struct list *l, MUSIC_TIME mt, IDirectMusicChordMap *m)
+{
+    if (!m)
+        return E_POINTER;
+    struct map_ref *e = item_at(l, sizeof *e, mt);
+    if (!e)
+        return E_OUTOFMEMORY;
+    com_set(&e->map, m);
+    return S_OK;
+}
+
 static HRESULT download(struct track *k, IUnknown *to)
 {
     struct perf *p = perf_from(to);
@@ -695,6 +718,8 @@ static HRESULT WINAPI t_setparam(IDirectMusicTrack8 *t, REFGUID g, MUSIC_TIME mt
         return set_chord(&k->a, mt, v);
     if (k->kind == TK_COMMAND)
         return set_command(&k->a, mt, g, v);
+    if (k->kind == TK_MAP)
+        return set_map(&k->a, mt, v);
     if (k->kind == TK_MUTE)
         return set_mute(&k->a, mt, v);
     if (same_guid(g, &GUID_BandParam))
@@ -741,7 +766,7 @@ static HRESULT WINAPI t_addnote(IDirectMusicTrack8 *t, REFGUID g) { return makes
 static HRESULT WINAPI t_remnote(IDirectMusicTrack8 *t, REFGUID g) { return makes(tk(t), g); }
 
 /* kinds whose item in force at the start of a part belongs to it */
-static int holds(u32 kind) { return kind == TK_CHORD || kind == TK_COMMAND || kind == TK_MOTIF || kind == TK_PATTERN; }
+static int holds(u32 kind) { return kind == TK_CHORD || kind == TK_COMMAND || kind == TK_MOTIF || kind == TK_PATTERN || kind == TK_MAP; }
 
 /* Times in the copy are relative to a. What holds at a already
  * continues from zero unless something new starts exactly there. */
@@ -783,6 +808,9 @@ static HRESULT WINAPI t_clone(IDirectMusicTrack8 *t, MUSIC_TIME a, MUSIC_TIME b,
     if (k->kind == TK_STYLE)
         for (u32 i = 0; i < n->a.n; i++)
             IDirectMusicStyle_AddRef(((struct style_ref *)n->a.p)[i].style);
+    if (k->kind == TK_MAP)
+        for (u32 i = 0; i < n->a.n; i++)
+            IDirectMusicChordMap_AddRef(((struct map_ref *)n->a.p)[i].map);
     if (k->kind == TK_WAVE)
         for (u32 i = 0; i < n->a.n; i++)
             IUnknown_AddRef(((struct wave_item *)n->a.p)[i].wave);
@@ -868,6 +896,8 @@ HRESULT commandtrack_create(REFIID r, void **out) { return create(TK_COMMAND, r,
 HRESULT mutetrack_create(REFIID r, void **out) { return create(TK_MUTE, r, out); }
 HRESULT motiftrack_create(REFIID r, void **out) { return create(TK_MOTIF, r, out); }
 HRESULT patterntrack_create(REFIID r, void **out) { return create(TK_PATTERN, r, out); }
+HRESULT signposttrack_create(REFIID r, void **out) { return create(TK_SIGN, r, out); }
+HRESULT chordmaptrack_create(REFIID r, void **out) { return create(TK_MAP, r, out); }
 
 /* a track of a kind with one item, which goes to *item zeroed */
 static IDirectMusicTrack *track_one(u32 kind, void **item)
@@ -896,15 +926,27 @@ IDirectMusicTrack *motif_track(struct score *s, const struct pattern *p)
     return t;
 }
 
-IDirectMusicTrack *track_from_smf(u32 kind, struct smf *s)
+IDirectMusicTrack *track_of_list(u32 kind, struct list *l)
 {
-    struct list *l = &s->l[kind];
-    struct track *t;
-    if (!l->n || !(t = track_new(kind)))
+    struct track *t = track_new(kind);
+    if (!t)
         return NULL;
     t->a = *l;
     l->p = NULL;
     l->n = 0;
+    return (IDirectMusicTrack *)&t->iface;
+}
+struct list *track_list(IDirectMusicTrack *t, u32 kind)
+{
+    struct track *k = (struct track *)t;
+    return t && t->lpVtbl == (const IDirectMusicTrackVtbl *)&track_vt && k->kind == kind ? &k->a : NULL;
+}
+
+IDirectMusicTrack *track_from_smf(u32 kind, struct smf *s)
+{
+    struct track *t = s->l[kind].n ? (struct track *)track_of_list(kind, &s->l[kind]) : NULL;
+    if (!t)
+        return NULL;
     if (kind == TK_SEQ)
         for (u32 i = 0; i < t->a.n && !t->patches; i++)
             t->patches = ((struct sevt *)t->a.p)[i].patch;

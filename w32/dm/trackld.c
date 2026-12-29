@@ -1,6 +1,6 @@
 /* DMIME.DLL: the tracks from their chunks in a segment file ('seqt',
  * 'tetr', 'tims', 'syex', 'DMBT', 'cord', 'sttr', 'wavt', 'cmnd',
- * 'mute', 'DMPT').
+ * 'mute', 'DMPT', 'pftr', 'sgnp').
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "track.h"
 
@@ -223,6 +223,30 @@ static HRESULT load_styles(struct track *t, const struct chunk *form, IStream *s
     return S_OK;
 }
 
+static HRESULT load_maps(struct track *t, const struct chunk *form, IStream *src)
+{
+    struct chunk item, time;
+    u32 pos = 0, cap = 0;
+    if (form->id != ID_LIST || form->type != DMUS_FOURCC_PERS_TRACK_LIST)
+        return DMUS_E_INVALIDFILE;
+    while (riff_next(form, &pos, &item)) {
+        if (item.id != ID_LIST || item.type != DMUS_FOURCC_PERS_REF_LIST)
+            continue;
+        if (!riff_find(&item, DMUS_FOURCC_TIME_STAMP_CHUNK, 0, &time) || time.size < 4)
+            return DMUS_E_INVALIDFILE;
+        MUSIC_TIME mt = (MUSIC_TIME)rd32(time.data);
+        HRESULT hr = ordered_slot(t, &cap, mt);
+        if (FAILED(hr))
+            return hr;
+        IDirectMusicChordMap *map = NULL;
+        hr = load_reference(src, &item, &CLSID_DirectMusicChordMap, &IID_IDirectMusicChordMap, (void **)&map);
+        if (FAILED(hr))
+            return hr;
+        ((struct map_ref *)t->a.p)[t->a.n++] = (struct map_ref){ mt, map };
+    }
+    return S_OK;
+}
+
 /* Each crdb stores a sized chord followed by a count, a record size
  * and that many subchords. Keep the data inline for track clones. */
 #define SUBCHORD_MIN (offsetof(DMUS_IO_SUBCHORD, bScaleRoot) + 1)
@@ -352,6 +376,7 @@ static HRESULT load(void *of, u8 **mem, u32 size, IStream *src)
     static const u32 id[TK_KINDS] = {
         DMUS_FOURCC_SEQ_TRACK, DMUS_FOURCC_TEMPO_TRACK, DMUS_FOURCC_TIMESIG_CHUNK, DMUS_FOURCC_SYSEX_TRACK,
         [TK_COMMAND] = DMUS_FOURCC_COMMANDTRACK_CHUNK, [TK_MUTE] = DMUS_FOURCC_MUTE_CHUNK,
+        [TK_SIGN] = DMUS_FOURCC_SIGNPOST_TRACK_CHUNK,
     };
     struct track *t = of;
     struct chunk c, s;
@@ -363,6 +388,8 @@ static HRESULT load(void *of, u8 **mem, u32 size, IStream *src)
         return load_waves(t, &c, src);
     if (t->kind == TK_STYLE)
         return load_styles(t, &c, src);
+    if (t->kind == TK_MAP)
+        return load_maps(t, &c, src);
     if (t->kind == TK_CHORD)
         return load_chords(t, &c);
     if (t->kind == TK_BAND)
@@ -404,5 +431,7 @@ const struct dmobj_kind track_kind[TK_KINDS] = {
     { &CLSID_DirectMusicMuteTrack, 0, NULL, load },
     { &CLSID_DirectMusicMotifTrack, 0, NULL, load },
     { &CLSID_DirectMusicPatternTrack, 0, NULL, load },
+    { &CLSID_DirectMusicSignPostTrack, 0, NULL, load },
+    { &CLSID_DirectMusicChordMapTrack, 0, NULL, load },
 };
 

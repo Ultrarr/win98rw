@@ -27,7 +27,7 @@ Rage Pro. [Ten cards and drivers](../cleanroom/d3dhal.md#cards-compared) were co
 | DX-6 Direct3D 3–7 | done on the software rasterizer (RGB, MMX and Ramp devices) | MMX in more pixel loops | [d3d.md](d3d.md) |
 | DX-7 Hardware 3D | partial: ATI drivers with execute buffers and with DrawPrimitives2, equal to Windows 98 SE on a Rage Pro in 86Box | extend callback coverage after laptop validation | [DX-7](#dx-7-hardware-3d) |
 | DX-8 Direct3D 8 and 9 | done on the software rasterizer, with vertex shaders 1.1 and 2.0, also with SSE (#861) | pixel shaders, cube maps through a display driver, hardware vertex processing (with DX-7), DX8 games on the laptops | [d3d8.md](d3d8.md) |
-| DX-9 the rest | Video for Windows, ACM, MCI AVI, DirectShow, MPEG-1, MPEG audio Layers II and III, DirectMusic (first part) and retained mode done | DirectMusic chord maps, the composer and clock-time waves; MPEG audio Layer I; what Egor's games need | [video.md](video.md), [dmusic.md](dmusic.md), [d3drm.md](d3drm.md) |
+| DX-9 the rest | Video for Windows, ACM, MCI AVI, DirectShow, MPEG-1, MPEG audio Layers II and III, DirectMusic with styles and the composer, and retained mode done | DirectMusic clock-time waves; MPEG audio Layer I; what Egor's games need | [video.md](video.md), [dmusic.md](dmusic.md), [d3drm.md](d3drm.md) |
 | DX-10 native Windows 98 drivers | Cirrus, S3 and ATI have working paths on specific profiles. Native and WDM sound have separate checks | [Display tasks C–E](../plan/display.md) and [sound tasks F](../plan/directx.md#f-sound) | [Display checks](#display-driver-checks-in-86box) |
 
 ## Principles
