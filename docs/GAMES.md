@@ -806,14 +806,19 @@ adjusting the input sequence.
 | Need for Speed III | Watch the Hometown replay, quit, relaunch and drive the Corvette. A longer Enter press at Single Player skipped past the name prompt. The repeat used 75 ms and checked the name and setup screens. | 0, 0 |
 | Worms Armageddon | Start a quick match, pause, quit the match and confirm. Return to the main menu. Click Quit, then play the new recording. | 1215, 0 |
 
-The Worms keyboard check remains open. Escape returned from Single
-Player to the main menu. A second Escape there left the process running
-even after a 2.5 s delay before the key and a 24 s wait for exit. In two runs,
-clicking Quit returned to the desktop with code 1215. In the second run,
-the game wrote one new `.WAgame` file. Launching it with `/play`
-showed the playback clock and returned to the desktop. The standard
-report still fails because it expects 27 for the first exit. Compare
-both exit methods on SE before changing that check.
+In Worms, Escape returned from Single Player to the main menu. A
+second Escape left the process running on win98rw even after a 2.5 s
+delay before the key and a 24 s wait for exit. On Windows 98 SE the
+same installation also stayed in the menu four seconds after Escape,
+both on a fresh launch and after a quick match. Clicking Quit returned
+1215 in both SE runs. SE used a Pentium III with 64 MiB, Cirrus and
+SB16. The two waits differ, so only the menu actions are comparable.
+
+Check the highlighted Quit button before clicking it. Require 1215
+for that exit and one new nonempty `.WAgame` file. On win98rw, launching
+that file with `/play` showed the playback clock and returned 0. Both
+exits reached the desktop. The older keyboard run returned 27 on its
+first exit. Keep that result separate from a click on Quit.
 
 ### Startup failures on QEMU
 
