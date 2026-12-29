@@ -54,7 +54,7 @@ $(eval $(call hosttest_bin,smftest,tests/host/smftest.c))
 $(eval $(call hosttest_bin,variationtest,tests/host/variationtest.c))
 $(eval $(call hosttest_bin,sysextest,tests/host/sysextest.c,,w32/dm/events.h))
 $(eval $(call hosttest_bin,dlbuildtest,tests/host/dlbuildtest.c,,w32/dm/dlbuild.h))
-$(eval $(call hosttest_bin,syntest,tests/host/syntest.c w32/dm/synk.c w32/dm/synmmx.c,,w32/dm/synk.h))
+$(eval $(call hosttest_bin,syntest,tests/host/syntest.c w32/dm/synk.c w32/dm/synmmx.c,,w32/dm/synk.h w32/dm/synverb.h))
 # the chip files no emulator in CI has, against models of their blitters
 $(eval $(call hosttest_bin,chiptest,tests/host/chiptest.c $(VIDEO_CHIPS),-include tests/host/chip/gdi.h,$(wildcard tests/host/chip/*.h w32/gdi32/*.h)))
 # DirectDraw's rectangular video memory heaps against Windows 98 SE's placement

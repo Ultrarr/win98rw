@@ -1171,8 +1171,9 @@ as `C:\DSCOST.DLS` DSCOST plays it on both), 22 kHz stereo, in per cent:
 | 16 | 18.51 | 9.77 | 11.65 | 17.57 |
 | 32 | 33.20 | 18.25 | 20.27 | 26.47 |
 
-Our synthesizer has no reverb. After `Stop` a voice could stay on for ever,
-silent, because its ramp down ended a little above zero; it ends now.
+Both win98rw columns predate [synthesizer reverb](../directx/dmusic.md#testing).
+They measure the dry mix. After `Stop` a voice could stay on for ever,
+silent, because its ramp down ended a little above zero. It ends now.
 
 ## Recording
 

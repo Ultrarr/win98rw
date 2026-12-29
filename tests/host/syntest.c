@@ -3,6 +3,9 @@
  * one sample at a time, for random samples, loops, pitches and gains.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <stdio.h>
+#include <assert.h>
+#include <stdlib.h>
+#include "../../w32/dm/synverb.h"
 #include <string.h>
 #include "../../w32/dm/synk.h"
 
@@ -40,8 +43,36 @@ static int reference(struct synk *k, int32_t *acc, uint32_t n, int ch, int lerp)
     return 1;
 }
 
+/* A loud impulse must reach both stereo outputs, then die away.
+ * Exercise the saturating input at the extremes of a 64-voice mix. */
+static void check_reverb(unsigned rate, unsigned ch)
+{
+    struct synverb *r = calloc(1, verb_size(rate));
+    assert(r);
+    verb_init(r, rate);
+    int left = 0, right = 0;
+    for (unsigned i = 0; i < 3 * rate; i++) {
+        int32_t out[2] = { 7, -5 };
+        int pulse = i == 0 ? 655360 : i == 1 ? -655360 : 0;
+        verb_step(r, pulse, out, ch);
+        if (i < r->len[0] || i >= 5 * rate / 2)
+            assert(out[0] == 7 && out[1] == -5);
+        if (ch == 1)
+            assert(out[1] == -5);
+        left |= out[0] != 7;
+        right |= out[1] != -5;
+    }
+    assert(left && right == (ch == 2) && !r->pending);
+    free(r);
+}
+
 int main(void)
 {
+    for (unsigned ch = 1; ch <= 2; ch++) {
+        check_reverb(8000, ch);
+        check_reverb(22050, ch);
+        check_reverb(48000, ch);
+    }
     static const struct { const char *name; synk_run run; int ch, lerp; } r[] = {
         { "stereo", synk_run_c, 2, 1 }, { "MMX", synk_run_mmx, 2, 1 }, { "near", synk_run_near, 2, 0 },
         { "mono", synk_run_mono, 1, 1 }, { "mono near", synk_run_mono_near, 1, 0 },

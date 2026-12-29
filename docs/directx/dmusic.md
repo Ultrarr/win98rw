@@ -93,10 +93,20 @@ output goes through the sink into a looping DirectSound buffer of 0.5 s,
 written 80 ms ahead (`SET W98RW_DMLATENCY=` 20 to 400 ms) by a thread
 every 10 ms.
 
-Limits, our choice: up to 64 voices (32 by default), 64 channel groups,
-22050 Hz by default (up to 48000 Hz); no filter, no reverb or chorus
-(the flags are accepted). 8-bit and 16-bit PCM waves; of a stereo wave
-the first channel.
+The synth enables `DMUS_EFFECT_REVERB` by default. Use
+`DMUS_PORTPARAMS_EFFECTS` with zero flags for dry output or set
+`GUID_DMUS_PROP_Effects` on the open port. Disabling reverb discards
+the delay lines. A reset also clears their contents. The
+[reverb](../../w32/dm/synverb.h) takes the mix before clipping and
+feeds four delays back through a Hadamard matrix. It uses integer
+arithmetic and about 9 KiB at 22050 Hz. The allocation occurs when
+enabling the effect, outside the render loop. The algorithm and delay
+times are ours. There is one effect for the whole port. Per-instrument
+DLS sends, chorus and filters remain unsupported.
+
+The port has up to 64 voices (32 by default), 64 channel groups and a
+default rate of 22050 Hz (up to 48000 Hz). It takes 8-bit and 16-bit
+PCM waves and uses the first channel of a stereo wave.
 
 GM.DLS cannot be shipped. A patch nothing was downloaded for plays from a
 built-in GM set of ours: 16 families of generated single-cycle waves with
@@ -378,9 +388,30 @@ On 29 December 2026, QEMU with Pentium MMX, Cirrus, 32 MiB and SB16
 recorded the two 3090 Hz test pulses on the same DLS instrument.
 On Windows 98 SE with DirectX 8.1 they occupied 300 and 360 ms of
 dominant 20 ms windows after explicit instrument download. The 486
-build of win98rw gave 260 and 260 ms on both SB16 and AC'97. The
-difference in recorded length remains. The sound check requires
-350 ms in total, longer than either scheduled 250 ms event.
+build of win98rw gave 260 and 260 ms on both SB16 and AC'97 before
+the synth applied the reverb it advertised.
+
+The repeat kept the same notes and varied the port settings. On SE
+both the port flags and the effects property initially returned 1.
+Setting the property to zero after activation succeeded and read back
+zero. Count the dominant 20 ms windows in each pulse, including the
+tail. These counts vary with level and the capture window boundaries.
+
+| 29 December, QEMU | First pulse | Second pulse |
+|---|---:|---:|
+| SE, SB16, default | 340 ms | 340 ms |
+| SE, SB16, explicit reverb | 340 ms | 400 ms |
+| SE, SB16, effects off at creation | 260 ms | 240 ms |
+| SE, SB16, effects off after activation | 240 ms | 240 ms |
+| win98rw, SB16, default | 300 ms | 320 ms |
+| win98rw, SB16, effects off at creation | 240 ms | 240 ms |
+| win98rw, AC'97, default | 260 ms | 260 ms |
+
+The scheduled length stays at 250 ms. The sound check requires
+350 ms in total. DMTEST also renders straight into memory, cuts the
+voice with All Sound Off and checks the tail separately from the dry
+signal, including disabling and re-enabling the effect. The host
+`syntest` checks impulse decay at 8000, 22050 and 48000 Hz.
 
 `W32RUN DMTEST` (on `sound.img`, which QEMU runs with the WSS codec and
 with AC'97, each with an AdLib) checks the ports, loads a MIDI file and a
