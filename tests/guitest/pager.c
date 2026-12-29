@@ -264,6 +264,33 @@ static void exercise(HWND parent, DWORD style)
     DestroyWindow(h);
 }
 
+/* Selecting a hidden sibling brings it to the top without showing it.
+ * Returning to the first child changes its Z order but not its size. */
+static void switches(HWND parent, DWORD style)
+{
+    HINSTANCE inst = GetModuleHandleA(NULL);
+    extent = 220;
+    HWND h = CreateWindowA(WC_PAGESCROLLERA, "", WS_VISIBLE | WS_CHILD | style,
+                           20, 20, 100, 60, parent, (HMENU)99, inst, NULL);
+    HWND a = CreateWindowA("STATIC", "", WS_CHILD | WS_VISIBLE, 0, 0, 100, 60, h, NULL, inst, NULL);
+    HWND b = CreateWindowA("STATIC", "", WS_CHILD, 0, 0, 100, 60, h, NULL, inst, NULL);
+    if (!h || !a || !b)
+        fail(303, "create SysPager for child switches");
+    Pager_SetChild(h, a);
+    Pager_SetChild(h, b);
+    P2(" hidden %d %d", GetWindow(h, GW_CHILD) == b, IsWindowVisible(b));
+    Pager_SetChild(h, a);
+    P2(" visible %d %d", GetWindow(h, GW_CHILD) == a, IsWindowVisible(a));
+    /* Observe both PGM_GETPOS and the child after a repeated request,
+     * one beyond the content and a subsequent move. */
+    static const int moves[] = { 20, 20, 221, 221, 30, 30, 0 };
+    for (unsigned i = 0; i < sizeof moves / sizeof moves[0]; i++) {
+        Pager_SetPos(h, moves[i]);
+        geometry(h, a);
+    }
+    DestroyWindow(h);
+}
+
 /* Send the same mouse and timer messages without waiting for a physical
  * click or timer tick. The parent overrides the page step with 7 pixels. */
 static void buttons(HWND parent, DWORD style)
@@ -320,6 +347,9 @@ void test_pager(void)
     buttons(parent, PGS_VERT);
     buttons(parent, PGS_HORZ | PGS_AUTOSCROLL);
     group("pager scrolling", 0x03A994EC);
+    switches(parent, PGS_HORZ);
+    switches(parent, PGS_VERT);
+    group("pager switches", 0x9966159A);
     DestroyWindow(parent);
     UnregisterClassA(wc.lpszClassName, inst);
     FreeLibrary(mod);

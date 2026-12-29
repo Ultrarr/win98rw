@@ -7,7 +7,7 @@ struct pager {
     HWND child;
     WCHAR *reply;
     COLORREF bg;
-    int border, button, pos, width, height, last;
+    int border, button, pos, alternate, width, height, last;
     int hot, pressed;
     BOOL shown[2], forward, sizing, pending, unicode;
 };
@@ -55,8 +55,8 @@ static void place(HWND h, struct pager *p)
 {
     BOOL hor = horizontal(h);
     if (p->child && GetParent(p->child) == h)
-        SetWindowPos(p->child, NULL, hor ? -p->pos : p->border, hor ? p->border : -p->pos,
-                     p->width, p->height, SWP_NOZORDER);
+        SetWindowPos(p->child, HWND_TOP, hor ? -p->pos : p->border, hor ? p->border : -p->pos,
+                     p->width, p->height, 0);
 }
 
 static void recalc(HWND h, struct pager *p)
@@ -69,13 +69,15 @@ static void recalc(HWND h, struct pager *p)
         place(h, p);
 }
 
-static void position(HWND h, struct pager *p, int pos)
+static BOOL position(HWND h, struct pager *p, int pos)
 {
     pos = imax(0, pos);
     if (p->child && pos != p->pos && pos <= (horizontal(h) ? p->width : p->height)) {
         p->pos = pos;
         recalc(h, p);
+        return TRUE;
     }
+    return FALSE;
 }
 
 static int state(struct pager *p, int i)
@@ -579,7 +581,7 @@ LRESULT WINAPI pager_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (DATA(h) != p)
             return 0;
         p->child = (HWND)lp;
-        p->pos = 0;
+        p->pos = p->alternate = 0;
         recalc(h, p);
         return 0;
     case PGM_RECALCSIZE:
@@ -595,7 +597,14 @@ LRESULT WINAPI pager_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return 0;
     case PGM_GETPOS: return p->pos;
     case PGM_SETPOS:
-        position(h, p, lp);
+        /* On SE a repeated or out-of-range horizontal request swaps
+         * the reported positions without laying out the child. A move
+         * leaves the alternate intact. Vertical requests do neither. */
+        if (!position(h, p, lp) && p->child && horizontal(h)) {
+            int old = p->pos;
+            p->pos = p->alternate;
+            p->alternate = old;
+        }
         return 0;
     case PGM_GETBKCOLOR: return p->bg;
     case PGM_GETBORDER: return p->border;
