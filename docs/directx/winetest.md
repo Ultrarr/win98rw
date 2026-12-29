@@ -258,8 +258,13 @@ The historical SE measurements below used the earlier tests.
 - `comctl32:pager` keeps the failures for missing controls and the message
   checks. When creation fails it reports the six dependent size checks as
   skips instead of comparing uninitialised rectangles. With a window,
-  each measurement requires GetWindowRect to succeed. The missing SysPager
-  implementation remains a difference from SE.
+  each measurement requires GetWindowRect to succeed. With
+  [SysPager](../testing/win32.md#syspager) the six measurements run.
+  On 29 December 2026 two local 486 builds on QEMU Pentium III gave 229
+  failures. These include CreateWindowW, one child message sequence
+  and conversions of child notifications. SE itself does not deliver
+  the test's SendMessageW in the list-view probe. PAGETEST checks the
+  same Unicode payload via SendMessageA on both systems.
 
 ## What they find today
 
@@ -279,7 +284,7 @@ The failures of `device` by line (Wine 11.0), most of them in Direct3D 8's:
 
 | Lines of d3d8 `device.c` | Failures | What |
 |---|---|---|
-| 6563 | 322 | image surfaces and scratch textures in DXT, YUY2 and UYVY: refused |
+| 6563 | 322 | image surfaces and scratch textures in DXT, YUY2 and UYVY were refused. [Storage and lock checks](d3d8.md#dxt-and-packed-yuv-storage) now pass on the SE reference device and win98rw. This count predates that change. |
 | 9091, 9130 | 183 | the levels of a texture do not follow each other in memory |
 | 2785 to 2824, 3131 to 4785 | 95 | window messages, styles and focus around a full-screen device, a device window that is not the focus window |
 | 10039, 10042 | 62 | textures of the default pool can be locked, Windows refuses |
@@ -329,7 +334,7 @@ The [current CI limits](../../tests/wine/winetest.lst) can change after a
 measurement. For `user32:input` the table records 526 failures on
 23 December. The limit became 638 in #768 on 24 December. The runner
 accepts a count up to and including the limit. With the SE checks above,
-the limits for bitmap, dib and pager are 312810, 2752 and 373 respectively.
+the limits for bitmap, dib and pager are 312810, 2752 and 229 respectively.
 The dce and monitor limits remain 1 and 86.
 
 | DLL | Test: win98rw / Windows 98 |

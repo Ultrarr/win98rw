@@ -51,6 +51,7 @@ LRESULT WINAPI hotkey_proc(HWND, UINT, WPARAM, LPARAM);
 LRESULT WINAPI animate_proc(HWND, UINT, WPARAM, LPARAM);
 LRESULT WINAPI monthcal_proc(HWND, UINT, WPARAM, LPARAM);
 LRESULT WINAPI datetime_proc(HWND, UINT, WPARAM, LPARAM);
+LRESULT WINAPI pager_proc(HWND, UINT, WPARAM, LPARAM);
 
 /* dates (monthcal.c), shared with the date and time picker */
 int cc_days_in_month(int m, int y);

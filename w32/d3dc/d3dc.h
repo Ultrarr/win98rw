@@ -258,7 +258,7 @@ struct dc_res {                 /* a resource: surface, texture or buffer */
     int type;                   /* RES_* */
     DWORD fmt, usage, pool, w, h, levels, size, fvf;
     be_surf *surf;              /* surfaces and textures */
-    BYTE *mem;                  /* buffers */
+    BYTE *mem;                  /* buffers, volumes and CPU-only surface data */
     int lock_count;
     DWORD lod, priority;
 };

@@ -55,7 +55,7 @@ integrity checks even where SE loses data.
 | ID | Lane | First step | What closes the task |
 |---|---|---|---|
 | 18 | Sound · QEMU | `DMTEST` checks [DirectMusic band changes](directx/dmusic.md#segments) in a synthetic `DMSG`. The patch events and test tone were [checked against SE](directx/dmusic.md#testing). Style and chord parameters passed. The [wave comparison](directx/dmusic.md#testing) covers sequential variations, loops, offsets and streaming. The same DLS patch plays [pattern notes](directx/dmusic.md#testing) with alternating velocities and a chord-relative pitch. | DMTEST checks events and recorded tones. SE and win98rw differ in the recorded duration of the two pattern tones. Keep that comparison with the remaining DirectMusic work. |
-| 26 | COMCTL32 · QEMU | Implement [SysPager](directx/winetest.md) and compare its child, buttons, scrolling and notifications with Windows 98 SE. | Exercise both orientations, mouse and timer behaviour and `PGM_*` messages in GUITEST. Rerun Wine's pager test. |
+| 26 | COMCTL32 · QEMU | [SysPager](testing/win32.md#syspager) now runs the GUITEST cases on both axes. PAGETEST matched Windows 98 SE for child geometry, buttons, mouse, timers and a text notification. | [Wine pager](directx/winetest.md#the-system-dlls) gave 229 failures locally. The remaining child notification conversions and drag and drop are separate work. |
 | 16 | Input · 86Box | [Virtual joystick checks](testing/input.md#virtual-joystick-on-the-sdl-backend) passed on SB16, including two and four axes, buttons, calibration, reconnect, Doom II in a DOS window and Quake II. | Emulator checks complete. Physical HID hotplug and laptop game ports remain hardware checks. |
 
 #### Removable disks first
@@ -91,9 +91,9 @@ Run 25, 23 and 24 before the scheduled disk and game checks.
 
 | ID | Where | First test and decision |
 |---|---|---|
-| 23 | QEMU · [Direct3D 8](directx/winetest.md#what-is-left-of-direct3d-8-and-9) | 322 of the 713 recorded `device` failures concern DXT, YUY2 and UYVY image surfaces and scratch textures. Compare creation, lock, pitch and unlock with SE on a profile where the probe completes. Fix only confirmed differences, add cases to `D3D8TEST` and rerun `make test-d3d` including Direct3D 9. |
+| 23 | QEMU · [Direct3D 8](directx/winetest.md#what-is-left-of-direct3d-8-and-9) | [DXT, YUY2 and UYVY storage](directx/d3d8.md#dxt-and-packed-yuv-storage) passed the SE reference device in 86Box and win98rw in QEMU. D3D8TEST checks creation, sizes, pitches, locks and lifetime. D3D8TEST and D3D9TEST passed on VBE and W16H555. The historical 322 failures are not a post-change count. |
 | 24 | Host and QEMU · [Setup](SETUP.md#tests) | `make check-setup` injects delete failures during rollback, checks warnings, backups and the first-start marker, and verifies selection across three pages up to entry 32. `make test-setup` runs the host checks and the eight disposable disk scenarios. |
-| 25 | QEMU · [DOS graphics](DOSGFX.md#left) | Extend `GFXTEST` with `RCL` and `RCR` on VGA memory for both incoming carry values. Compare flags and pixels in a DOS window with full-screen VGA in mode 12h and Mode X. Implement missing cases in `kernel/vvga.c` for V86 and DPMI and rerun `make test TEST_GROUPS="main video"`. |
+| 25 | QEMU · [DOS graphics](DOSGFX.md#tests) | `kernel/vvga.c` handles RCL and RCR on planar memory. [GFXTEST](DOSGFX.md#tests) compares both carry inputs with register results on VGA and in the window. DOSPRMPT checks pixels in mode 12h and mode X, including DPMI. Passed locally on QEMU 486 and Pentium III. The main and video groups cover the window and video also runs the full-screen reference. |
 
 #### What still needs hardware
 
