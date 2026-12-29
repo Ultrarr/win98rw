@@ -1,5 +1,6 @@
 /* JOYPROBE.EXE - a game port joystick through WINMM and DirectInput, on
- * Windows 98 and win98rw (docs/directx/dinput.md, "Against Windows 98 SE"):
+ * Windows 98 and win98rw (docs/directx/dinput.md, "Joysticks
+ * against Windows 98 SE"):
  *
  *   first   what the joysticks are: joyGetDevCaps, what joyGetPosEx says
  *           to odd calls, the configuration in the registry, DirectInput's

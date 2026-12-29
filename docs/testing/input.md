@@ -48,8 +48,8 @@ the hard disk (on the system disk: `W32RUN DITEST`, then `W32RUN CONTROL joystic
    stick, press Apply. The line under the list shows the axes (X, Y,
    Z for the throttle, R for the rudder) and the buttons held, ten times
    a second; with no stick it says the joystick does not answer.
-3. Press Calibrate, center the stick and press Next, move every axis to
-   both ends and press Next. "Calibrated and saved" must appear, then
+3. Press Calibrate, center the stick and press Next (or a button of the
+   stick), move every axis to both ends and press Next. "Calibrated and saved" must appear, then
    the centred stick reads about 32767 and the ends 0 and 65535.
 4. Close the control panel, run `W32RUN DITEST` again: the joystick line
    must follow the stick and the buttons, with the throttle in z and the
@@ -107,6 +107,18 @@ Win32 launcher calling `CreateProcess`. A direct start from AUTOEXEC
 in VM 1 originally exited with code 255. This also happened without a
 joystick in QEMU. After correcting the [DPMI interrupt frame](../DOSRUN.md),
 `DOOM2 -nosound -timedemo demo1` in VM 1 completed 1205 game ticks there.
+
+### The same stick on Windows 98 SE
+
+On 27 to 29 December 2026 `JOYPROBE` compared both systems on 86Box with
+2 and 4 axes ([results](../directx/dinput.md#joysticks-against-windows-98-se)).
+Quake II 3.24 and Duke Nukem 3D 1.3D (in a DOS window, after its own
+calibration by the stick's buttons) turned, walked and fired alike.
+
+An axis with nothing on it never ends on a real port, and the buttons
+answer while the axes still run. 86Box on Linux ends missing axes at once
+and hides the buttons during a read. win98rw gave the same readings with
+that and with 86Box changed to behave as the real port does.
 
 What to report when something is off: the 86Box sound card and joystick
 type (or the laptop and its dock), the readings at the centre and at both
