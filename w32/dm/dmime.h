@@ -42,6 +42,17 @@ HRESULT wave_create(REFIID r, void **out);
 IUnknown *wave_region(IUnknown *source, DWORD first, DWORD last);
 HRESULT wavetrack_create(REFIID r, void **out);
 HRESULT style_create(REFIID r, void **out);
+struct style_play {
+    IDirectMusicPerformance *perf;
+    IDirectMusicGraph *graph;
+    IDirectMusicSegmentState *state;
+    MUSIC_TIME offset;
+    DWORD vid, pass, seed;
+};
+void style_play(IDirectMusicStyle *style, const struct style_play *play, MUSIC_TIME origin,
+                MUSIC_TIME from, MUSIC_TIME to);
+void track_send(IDirectMusicPerformance *p, IDirectMusicGraph *g, DMUS_PMSG *m, MUSIC_TIME mt,
+                u32 pch, DWORD vid, DWORD type);
 HRESULT styletrack_create(REFIID r, void **out);
 HRESULT chordtrack_create(REFIID r, void **out);
 HRESULT bandtrack_create(REFIID r, void **out);

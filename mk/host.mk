@@ -50,6 +50,7 @@ $(eval $(call hosttest_bin,joytest,tests/host/joytest.c common/joy.c common/joym
 $(eval $(call hosttest_bin,mixtest,tests/host/mixtest.c w32/dsound/mixk.c w32/dsound/mixmmx.c,,w32/dsound/mixk.h))
 # the same for the DirectMusic synthesizer's loops
 $(eval $(call hosttest_bin,smftest,tests/host/smftest.c))
+$(eval $(call hosttest_bin,variationtest,tests/host/variationtest.c))
 $(eval $(call hosttest_bin,sysextest,tests/host/sysextest.c,,w32/dm/events.h))
 $(eval $(call hosttest_bin,dlbuildtest,tests/host/dlbuildtest.c,,w32/dm/dlbuild.h))
 $(eval $(call hosttest_bin,syntest,tests/host/syntest.c w32/dm/synk.c w32/dm/synmmx.c,,w32/dm/synk.h))
@@ -108,7 +109,7 @@ check-kernel: $(addprefix $(B)/host/,$(KERNEL_CHECKS))
 check-gdi32: $(addprefix $(B)/host/,banktest walktest pix16test pix24test chiptest)
 check-ddraw: $(addprefix $(B)/host/,recttest dxttest frtest)
 check-registry: $(B)/host/cregtest
-check-sound: $(addprefix $(B)/host/,mixtest syntest dlbuildtest sysextest smftest)
+check-sound: $(addprefix $(B)/host/,mixtest syntest dlbuildtest sysextest smftest variationtest)
 check-input: $(B)/host/joytest
 check-nls: $(B)/host/cptest
 check-kernel check-gdi32 check-ddraw check-registry check-sound check-input check-nls:

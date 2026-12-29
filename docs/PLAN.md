@@ -42,8 +42,10 @@ damage, preserve the [H01 test order](testing/win32.md#wine-sequence-through-d3d
 
 #### Work without physical devices
 
-As of 28 December 2026, start with **18**. Numbers identify tasks in the
-27 December 2026 to 3 January 2027 queue. Read the open rows in priority order.
+The order agreed on 29 December 2026 is **18** (DirectMusic), **26**
+(SysPager), **25** (DOS graphics), **23** (Direct3D 8), **24** (Setup),
+**20** (bootable disks) and **21** (game regressions). Keep the original
+IDs of the 27 December 2026 to 3 January 2027 queue.
 Use separate build directories and disposable disk copies for independent
 lanes. Keep one task per pull request. Compare with Windows 98 SE on the
 same profile and record the build, driver, settings and result. If SE has
@@ -52,7 +54,8 @@ integrity checks even where SE loses data.
 
 | ID | Lane | First step | What closes the task |
 |---|---|---|---|
-| 18 | Sound · QEMU | `DMTEST` checks [DirectMusic band changes](directx/dmusic.md#segments) in a synthetic `DMSG`. The patch events and test tone were [checked against SE](directx/dmusic.md#testing). Style and chord parameters passed. The [wave comparison](directx/dmusic.md#testing) covers sequential variations, loops, offsets and streaming. Next compare style patterns and their variations with SE. | Compare events, instruments, timing and captured audio with SE for each track type. Add the cases to `DMTEST` and run `make test-sound-ac97`. |
+| 18 | Sound · QEMU | `DMTEST` checks [DirectMusic band changes](directx/dmusic.md#segments) in a synthetic `DMSG`. The patch events and test tone were [checked against SE](directx/dmusic.md#testing). Style and chord parameters passed. The [wave comparison](directx/dmusic.md#testing) covers sequential variations, loops, offsets and streaming. The same DLS patch plays [pattern notes](directx/dmusic.md#testing) with alternating velocities and a chord-relative pitch. | DMTEST checks events and recorded tones. SE and win98rw differ in the recorded duration of the two pattern tones. Keep that comparison with the remaining DirectMusic work. |
+| 26 | COMCTL32 · QEMU | Implement [SysPager](directx/winetest.md) and compare its child, buttons, scrolling and notifications with Windows 98 SE. | Exercise both orientations, mouse and timer behaviour and `PGM_*` messages in GUITEST. Rerun Wine's pager test. |
 | 16 | Input · 86Box | [Virtual joystick checks](testing/input.md#virtual-joystick-on-the-sdl-backend) passed on SB16, including two and four axes, buttons, calibration, reconnect, Doom II in a DOS window and Quake II. | Emulator checks complete. Physical HID hotplug and laptop game ports remain hardware checks. |
 
 #### Removable disks first
@@ -82,10 +85,9 @@ done
 |---|---|---|
 | 17 | Keep loading KERNEL32 in full in `w32/w32run.asm` (Egor, 28 December 2026). | Revisit only if a low-memory workload shows real pressure. The estimated 80–90 KB saving is shared across processes. First measure [memory and start times](BENCH.md#against-the-reference-27-december-2026) and disk stalls. Any experiment must preserve the fixed base and avoid recursive faults in the pager. Check `make test-kernel32`, `make test-dpmi`, `make test-start` and `make bench`. |
 
-#### Candidates for the following queue
+#### Emulator and host checks after SysPager
 
-These can start without a laptop after the scheduled work. Each has a
-small first test that can decide whether a code change is needed.
+Run 25, 23 and 24 before the scheduled disk and game checks.
 
 | ID | Where | First test and decision |
 |---|---|---|

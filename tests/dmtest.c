@@ -9,6 +9,7 @@
  * The tones, for scripts/wavcheck.py in QEMU's recordings:
  *   587 Hz (D5 on the flute, the built-in GM set) 0.6 s on the codec,
  *   1837 Hz (the DLS sine, 22050 / 12) twice for 0.6 s on the codec,
+ *   3090 Hz (the style on the same instrument) twice for 0.25 s,
  *   1333 Hz (8 kHz PCM) 0.4 s and a five-frame loop at 1600 Hz
  *   on the second pass for 0.65 s on the codec,
  *   587 Hz 0.6 s on the FM chip.
@@ -139,7 +140,8 @@ static IDirectMusicSegment8 *load_segment(const unsigned char *mem, unsigned n)
 static IDirectMusicSegment8 *band_segment;
 static DMUS_PATCH_PMSG patch_msg;
 static DMUS_WAVE_PMSG wave_msg;
-static unsigned sent, wave_sent;
+static DMUS_NOTE_PMSG note_msg;
+static unsigned sent, wave_sent, note_sent;
 
 static HRESULT WINAPI probe_qi(IDirectMusicPerformance *p, REFIID id, void **out)
 {
@@ -154,6 +156,11 @@ static HRESULT WINAPI probe_alloc(IDirectMusicPerformance *p, ULONG size, DMUS_P
         *msg = (DMUS_PMSG *)&wave_msg;
         return S_OK;
     }
+    if (size == sizeof note_msg) {
+        memset(&note_msg, 0, sizeof note_msg);
+        *msg = (DMUS_PMSG *)&note_msg;
+        return S_OK;
+    }
     CHECK(16, size == sizeof patch_msg, "patch message size");
     memset(&patch_msg, 0, sizeof patch_msg);
     *msg = (DMUS_PMSG *)&patch_msg;
@@ -162,6 +169,19 @@ static HRESULT WINAPI probe_alloc(IDirectMusicPerformance *p, ULONG size, DMUS_P
 
 static HRESULT WINAPI probe_send(IDirectMusicPerformance *p, DMUS_PMSG *msg)
 {
+    if (msg->dwType == DMUS_PMSGT_NOTE) {
+        const DMUS_NOTE_PMSG *note = (DMUS_NOTE_PMSG *)msg;
+        int odd = note_sent & 1;
+        CHECK(41, msg->dwPChannel == 2 && msg->dwVirtualTrackID == 23 &&
+              msg->mtTime == (MUSIC_TIME)(1681 + note_sent * 2304 + 96), "style note position");
+        CHECK(41, note->bFlags == DMUS_NOTEF_NOTEON && note->mtDuration == 384 && note->nOffset == 17 &&
+              note->bVelocity == (odd ? 90 : 80), "style note variation");
+        CHECK(41, note->wMusicValue == (odd ? 65 : 69) && note->bMidiValue == 69 &&
+              note->bPlayModeFlags == (odd ? DMUS_PLAYMODE_FIXEDTOCHORD : DMUS_PLAYMODE_FIXED),
+              "fixed and chord-relative pitch");
+        note_sent++;
+        return S_OK;
+    }
     if (msg->dwType == DMUS_PMSGT_WAVE) {
         CHECK(19, msg == (DMUS_PMSG *)&wave_msg && msg->punkUser && msg->dwPChannel == 2 &&
               msg->dwVirtualTrackID == 21 && msg->mtTime == 288, "wave message");
@@ -448,6 +468,106 @@ static void check_track_limit(void)
     dn = 0;
 }
 
+static int write_pattern(void)
+{
+    int part = open_ck("LIST", "part");
+    int h = open_ck("prth", NULL);
+    DMUS_IO_STYLEPART ph = { .timeSig = { 3, 4, 6 }, .wNbrMeasures = 1, .bPlayModeFlags = DMUS_PLAYMODE_FIXED,
+                             .bInvertUpper = 127, .guidPartID = { 0x2497ad81, 5, 6, { 7 } } };
+    ph.dwVariationChoices[0] = ph.dwVariationChoices[1] = 0x1fffff;
+    memcpy(dls + dn, &ph, sizeof ph);
+    dn += sizeof ph;
+    close_ck(h);
+    h = open_ck("note", NULL);
+    int stride = dn;
+    put(sizeof(DMUS_IO_STYLENOTE), 4);
+    for (int i = 0; i < 2; i++) {
+        DMUS_IO_STYLENOTE n = { .mtGridStart = 13, .nTimeOffset = 17, .dwVariation = 1u << i, .mtDuration = 384,
+                                .wMusicValue = i ? 65 : 69, .bVelocity = 80 + 10 * i,
+                                .bPlayModeFlags = i ? DMUS_PLAYMODE_FIXEDTOCHORD : DMUS_PLAYMODE_NONE };
+        memcpy(dls + dn, &n, sizeof n);
+        dn += sizeof n;
+    }
+    close_ck(h);
+    close_ck(part);
+    int pattern = open_ck("LIST", "pttn");
+    h = open_ck("ptnh", NULL);
+    DMUS_IO_PATTERN pa = { .timeSig = { 3, 4, 6 }, .bGrooveTop = 100, .wNbrMeasures = 1 };
+    memcpy(dls + dn, &pa, sizeof pa);
+    dn += sizeof pa;
+    close_ck(h);
+    int info = open_ck("LIST", "UNFO");
+    h = open_ck("UNAM", NULL);
+    put('X', 2); put(0, 2);
+    close_ck(h);
+    close_ck(info);
+    h = open_ck("rhtm", NULL);
+    put(7, 4);
+    close_ck(h);
+    int pref = open_ck("LIST", "pref");
+    h = open_ck("prfc", NULL);
+    DMUS_IO_PARTREF pr = { .guidPartID = ph.guidPartID, .wLogicalPartID = 3, .dwPChannel = 2,
+                           .bRandomVariation = DMUS_VARIATIONT_SEQUENTIAL };
+    memcpy(dls + dn, &pr, sizeof pr);
+    dn += sizeof pr;
+    close_ck(h);
+    close_ck(pref);
+    close_ck(pattern);
+    return stride;
+}
+
+/* A failed reload must leave the previous pattern playable. */
+static void check_pattern_reload(IDirectMusicStyle *style, int stride)
+{
+    IPersistStream *ps = NULL;
+    IStream *stream;
+    ULONG written;
+    LARGE_INTEGER zero = { 0 };
+    OK(41, IDirectMusicStyle_QueryInterface(style, &IID_IPersistStream, (void **)&ps), "style persistence");
+    OK(41, CreateStreamOnHGlobal(NULL, TRUE, &stream), "bad style stream");
+    memset(dls + stride, 0, 4);
+    OK(41, IStream_Write(stream, dls, dn, &written), "write bad stride");
+    CHECK(41, written == (ULONG)dn, "complete bad style");
+    OK(41, IStream_Seek(stream, zero, STREAM_SEEK_SET, NULL), "rewind bad style");
+    CHECK(41, IPersistStream_Load(ps, stream) == DMUS_E_INVALIDFILE, "zero note stride");
+    IStream_Release(stream);
+    IPersistStream_Release(ps);
+}
+
+static void check_pattern(IDirectMusicStyle *style, IDirectMusicPerformance *p)
+{
+    IDirectMusicStyle8 *st = NULL;
+    OK(41, IDirectMusicStyle_QueryInterface(style, &IID_IDirectMusicStyle8, (void **)&st), "style8");
+    WCHAR name[DMUS_MAX_NAME] = { 0 };
+    DWORD lo = 0, hi = 0;
+    CHECK(41, IDirectMusicStyle8_EnumPattern(st, 0, 0, name) == S_OK && name[0] == 'X' && !name[1],
+          "pattern name");
+    CHECK(41, IDirectMusicStyle8_EnumPattern(st, 1, 0, name) == S_FALSE && name[0] == 'X' &&
+          IDirectMusicStyle8_EnumPattern(st, 0, 1, name) == S_FALSE &&
+          IDirectMusicStyle8_EnumPattern(st, 0, 2, name) == E_INVALIDARG, "pattern filters");
+    CHECK(41, IDirectMusicStyle8_GetEmbellishmentLength(st, 0, 1, &lo, &hi) == S_OK && lo == 1 && hi == 1,
+          "length in measures");
+    CHECK(41, IDirectMusicStyle8_GetEmbellishmentLength(st, 1, 1, &lo, &hi) == S_FALSE && !lo && !hi,
+          "no fill");
+    IDirectMusicStyle8_Release(st);
+
+    IDirectMusicTrack *track = NULL;
+    IDirectMusicSegmentState *ss = NULL;
+    OK(41, IDirectMusicSegment8_GetTrack(band_segment, &CLSID_DirectMusicStyleTrack, 1, 0, &track), "style track");
+    OK(41, IDirectMusicSegment8_InitPlay(band_segment, &ss, p, 0), "pattern state");
+    for (int i = 0; i < 4; i++) {
+        MUSIC_TIME start = i * 2304;
+        OK(41, IDirectMusicTrack_Play(track, NULL, start, start + 1681, 96, i ? 0 : DMUS_TRACKF_START,
+                                      p, ss, 23), "before pattern note");
+        CHECK(41, note_sent == (unsigned)i, "pattern interval end");
+        OK(41, IDirectMusicTrack_Play(track, NULL, start + 1681, start + 2304, 96, 0, p, ss, 23), "at note");
+        CHECK(41, note_sent == (unsigned)i + 1, "one note per pattern");
+    }
+    IDirectMusicSegmentState_Release(ss);
+    IDirectMusicTrack_Release(track);
+    say("DMTEST: style patterns: PASS\r\n");
+}
+
 static void check_bands(void)
 {
     check_track_limit();
@@ -463,8 +583,9 @@ static void check_bands(void)
     memcpy(dls + dn, &sh, sizeof sh);
     dn += sizeof sh;
     close_ck(sc);
+    int stride = write_pattern();
     close_ck(style);
-    static unsigned char style_data[128];
+    static unsigned char style_data[1024];
     CHECK(18, (unsigned)dn <= sizeof style_data, "style size");
     memcpy(style_data, dls, dn);
     DMUS_OBJECTDESC desc = { 0 };
@@ -476,11 +597,12 @@ static void check_bands(void)
     desc.llMemLength = dn;
     IDirectMusicStyle *st = NULL;
     OK(18, IDirectMusicLoader8_GetObject(loader, &desc, &IID_IDirectMusicStyle, (void **)&st), "style");
+    check_pattern_reload(st, stride);
     dn = 0;
     int segment = open_ck("RIFF", "DMSG");
     int c = open_ck("segh", NULL);
     put(0, 4);
-    put(1536, 4);
+    put(4608, 4);
     put(0, 4); put(0, 4); put(0, 4); put(DMUS_PPQ, 4);
     close_ck(c);
     int tracks = open_ck("LIST", "trkl");
@@ -564,6 +686,7 @@ static void check_bands(void)
     OK(18, IDirectMusicStyle_GetTempo(got, &tempo), "style tempo");
     OK(18, IDirectMusicStyle_GetTimeSignature(got, &sig), "style signature");
     CHECK(18, tempo == 120.0 && sig.bBeatsPerMeasure == 3 && sig.bBeat == 4 && sig.wGridsPerBeat == 6, "style header");
+    check_pattern(got, &p);
     IDirectMusicStyle_Release(got);
     IDirectMusicStyle_Release(st);
     const MUSIC_TIME times[] = { 0, 767, 768, 900 };
@@ -946,7 +1069,7 @@ static void check_synth(HANDLE ev)
        "band collection");
     OK(33, IDirectMusicSegment8_SetParam(band_segment, &GUID_Download, 1, 0, 0, pf), "download the band");
     l = play(34, pf, band_segment, ev);
-    CHECK(34, l > 9900000 && l < 10100000, "band segment length");
+    CHECK(34, l > 29900000 && l < 30100000, "two measures with band and style");
     OK(35, IDirectMusicSegment8_SetParam(band_segment, &GUID_Unload, 1, 0, 0, pf), "unload the band");
     OK(19, IDirectMusicSegment8_Download(wave_segment, (IUnknown *)pf), "wave download");
     l = play(19, pf, wave_segment, ev);

@@ -180,7 +180,7 @@ audiopath itself), and `CreateAudioPath` from a configuration makes a
 standard stereo path.
 
 `MIDIToMusic`, `MusicToMIDI` and `Invalidate` are not done yet (chord
-maps and style pattern playback are not either).
+maps and interval-based pitch conversion are not either).
 
 ## Segments
 
@@ -216,11 +216,32 @@ the key and the low 24 bits are the scale. A style track (`sttr`)
 resolves `DMRF` references through its stream's loader. The style
 object (`DMST`, hosted by DMIME) reads the time signature and tempo
 from `styh`. The track returns the active style or its time signature.
-The two tracks provide parameters, without generating notes from
-patterns. Motifs, chord maps and style bands remain open.
+The style also reads parts (`part`), [notes](https://documentation.help/DirectMusic/dmusiostylenote.htm),
+patterns (`pttn`) and part references (`pref`). Part GUIDs are resolved
+after all the parts have loaded. A bad stride or incomplete note record
+fails the load before the previous score is replaced. EnumPattern reads
+the pattern name. GetEmbellishmentLength reports bounds in measures.
 
-On a music-time wave track (`wavt`), each playback starts with the
-lowest enabled variation bit of each part. Each segment loop advances
+The style track schedules normal patterns from each style change. It
+checks the groove range and cycles through matching patterns in file
+order. This order is our choice. Each part repeats on its own measure
+boundary. The note's grid and signed offset give the event time. A note
+can use the part's mode or override it. Fixed pitches and pitches relative
+to the key or active subchord go through the same performance graph as
+sequence notes. Chord and scale interval pitches, chord-specific variation
+filters, command tracks, motifs, chord maps and style bands remain open.
+
+Styles and waves share the five [variation modes](https://documentation.help/DirectMusic/dmusvariationttypes.htm).
+The random choices use the playback seed, part group and pass. This
+keeps a choice stable across adjacent Play calls. A nonzero lock ID
+shares the draw among parts with matching masks and modes. The precise
+random sequence is ours. The host test covers sparse masks, wraparound,
+random starts, no immediate repeats and drawing a whole row without
+replacement. With three choices in random-row mode the SE graph probe
+reported velocities 100, 90, 80 and then 90, 80, 100.
+
+On a music-time wave track (`wavt`) in sequential mode, playback starts
+with the lowest enabled variation bit of each part. Each segment loop advances
 one enabled bit, wrapping at the end. The part and item masks must
 both contain the selected bit. A loop at the end of a scheduling
 interval still advances the variation in the next interval.
@@ -243,8 +264,8 @@ through its own clone. Memory descriptors, streams tied to a loader,
 non-cloneable sources and waves with more than 64 KiB of recognised
 metadata use the memory reader. These limits are our choices.
 
-Clock-time segments, pitch changes, random variations, locking parts
-together and retaining waves across segment invalidation remain open.
+Clock-time segments, pitch changes and retaining waves across segment
+invalidation remain open.
 
 DMIME reports an allocation failure while reading or attaching MIDI
 tracks without publishing a partially loaded segment. `smftest` in
@@ -346,6 +367,21 @@ instrument and time across adjacent `Play` intervals, with the second
 band exactly on the boundary. The sequence track of the same segment
 has one test tone after the change and no program change of its own.
 
+The style uses 3/4 at 120 BPM and six grids per beat. Grid 13 plus
+17 ticks puts the first pattern note at tick 1681. In the SE graph
+probe the next three followed at intervals of 2304 ticks. Velocities
+alternated between 80 and 90, with duration 384 ticks. A fixed value
+of 69 and a chord-relative 65 over root 4 both gave MIDI 69. DMTEST
+checks those fields across split Play intervals and plays two measures.
+
+On 29 December 2026, QEMU with Pentium MMX, Cirrus, 32 MiB and SB16
+recorded the two 3090 Hz test pulses on the same DLS instrument.
+On Windows 98 SE with DirectX 8.1 they occupied 300 and 360 ms of
+dominant 20 ms windows after explicit instrument download. The 486
+build of win98rw gave 260 and 260 ms on both SB16 and AC'97. The
+difference in recorded length remains. The sound check requires
+350 ms in total, longer than either scheduled 250 ms event.
+
 `W32RUN DMTEST` (on `sound.img`, which QEMU runs with the WSS codec and
 with AC'97, each with an AdLib) checks the ports, loads a MIDI file and a
 DLS collection from memory through the loader, and plays: a D5 on the
@@ -355,7 +391,7 @@ shows; a C4 of the DLS collection's sine instrument (1837 Hz), downloaded
 through the MIDI segment, on the synthesizer. It unloads the instrument,
 downloads it through the band track and plays the same test tone via
 the `DMSG` on another channel. The D5 plays again on the FM port.
-`scripts/test-qemu.sh` checks 587 Hz, 1333 Hz, 1600 Hz and 1837 Hz in the
+`scripts/test-qemu.sh` checks 587 Hz, 1333 Hz, 1600 Hz, 1837 Hz and 3090 Hz in the
 codec's recording with at least 900 ms of the two 1837 Hz tones together, and 587 Hz in
 the AdLib's. DMTEST prints the synthesizer's CPU load.
 
