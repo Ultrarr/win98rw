@@ -21,7 +21,17 @@ static void say(const char *f, ...)
     va_start(a, f);
     wvsprintfA(line, f, a);
     va_end(a);
+    /* The desktop starts several copies at once. Keep their byte-wise
+     * writes to the debug port together, even across a timer tick. */
+    HANDLE lock = CreateMutexA(NULL, FALSE, "AUTOTEST.Output");
+    DWORD wait = lock ? WaitForSingleObject(lock, 5000) : WAIT_FAILED;
+    if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED) {
+        debug_out("AUTOTEST: FAIL output mutex\r\n");
+        ExitProcess(1);
+    }
     debug_out(line);
+    ReleaseMutex(lock);
+    CloseHandle(lock);
 }
 
 static void link_to(const char *file, const char *args, int show)
