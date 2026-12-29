@@ -739,7 +739,7 @@ does for pictures. Not started:
   and `UTUnRegister`, and KERNEL32's ordinals 93 to 98, the
   [Win16 lock](../cleanroom/win16-thunks.md#72-the-win16-lock) that S3,
   Matrox and Trident display drivers import
-- [x] Done (#PRNUM): `MSIMG32.DLL`, which was missing: `AlphaBlend`,
+- [x] Done (#955): `MSIMG32.DLL`, which was missing: `AlphaBlend`,
   `TransparentBlt` and `GradientFill` with SE's answers and arithmetic, no
   slower than SE in any case measured
   ([msimg32.md](../cleanroom/msimg32.md))
