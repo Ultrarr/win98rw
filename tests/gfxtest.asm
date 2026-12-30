@@ -83,6 +83,7 @@ start:
         ; ------------------------------------------------ mode 4
         mov     ax, 0004h
         int     10h
+        call    check_cell
         mov     ah, 0Fh
         int     10h
         cmp     al, 4
@@ -111,6 +112,7 @@ start:
         ; ------------------------------------------------ mode 13h
         mov     ax, 0013h
         int     10h
+        call    check_cell
         xor     ax, ax                  ; the mouse
         int     33h
         cmp     ax, 0FFFFh
@@ -190,9 +192,15 @@ start:
         xor     ax, ax                  ; reset: no handler, cursor hidden
         int     33h
 
+        ; Also check the 14-row font before switching to 16 rows.
+        mov     ax, 0010h
+        int     10h
+        call    check_cell
+
         ; ------------------------------------------------ mode 12h
         mov     ax, 0012h
         int     10h
+        call    check_cell
         push    0A000h
         pop     es
         mov     dx, 3CEh
@@ -463,6 +471,7 @@ start:
         ; ------------------------------------------------ split and panning
         mov     ax, 000Dh
         int     10h
+        call    check_cell
         mov     dx, 3CEh
         mov     ax, 0205h               ; write mode 2
         out     dx, ax
@@ -617,6 +626,71 @@ gfail:
         shl     si, 1
         mov     si, [fails + si]
         jmp     fail
+
+; INT 10h AH=08h in a graphics window on Windows 98 SE. Check the
+; pixels at a nonzero cursor, including a glyph from the high font.
+check_cell:
+        pusha
+        push    es
+        push    40h
+        pop     es
+        xor     bx, bx
+        mov     dx, 0203h
+        mov     ah, 02h
+        int     10h
+        mov     ax, 08FFh
+        int     10h
+        test    ax, ax
+        jnz     .bad
+        cmp     byte [es:49h], 13h
+        jne     .high
+        mov     ax, 0941h               ; bit 7 is colour, not XOR
+        mov     bl, 0E3h
+        mov     cx, 1
+        int     10h
+        mov     ah, 08h
+        int     10h
+        cmp     ax, 0E341h
+        jne     .bad
+.high:  mov     ax, 0980h
+        mov     bl, 1
+        mov     cx, 1
+        int     10h
+        mov     ah, 08h
+        int     10h
+        cmp     ax, 0180h
+        jne     .bad
+        mov     ax, 0941h
+        mov     bl, 3
+        int     10h
+        mov     ah, 08h
+        int     10h
+        cmp     ax, 0341h
+        jne     .bad
+        mov     dx, [es:85h]            ; change one pixel outside the A
+        add     dx, dx
+        mov     cx, 24
+        mov     ax, 0C01h
+        int     10h
+        mov     ah, 08h
+        int     10h
+        test    ax, ax
+        jnz     .bad
+        mov     ah, 03h
+        int     10h
+        cmp     dx, 0203h
+        jne     .bad
+        mov     ax, 0920h               ; clear the cell and reset the cursor
+        mov     cx, 1
+        int     10h
+        xor     dx, dx
+        mov     ah, 02h
+        int     10h
+        pop     es
+        popa
+        ret
+.bad:   mov     al, 29
+        jmp     gfail
 
 ; CRTC register AL of the CRTC at DX: AND AH, OR BH
 rmw:    out     dx, al
@@ -1066,7 +1140,7 @@ e9:     push    ax
 
 %include "common.inc"
 
-fails   dw      0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20, f21, f22, f23, f24, f25, f26, f27, f28
+fails   dw      0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20, f21, f22, f23, f24, f25, f26, f27, f28, f29
 f1      db      "GFXTEST: FAIL 1: mode 4 not set", 13, 10, 0
 f2      db      "GFXTEST: FAIL 2: mode 4 pixel read", 13, 10, 0
 f3      db      "GFXTEST: FAIL 3: no mouse in mode 13h", 13, 10, 0
@@ -1107,6 +1181,7 @@ count       dw  0
 handle      dw  0
 
 f28     db      "GFXTEST: FAIL 28: rotate through carry on planar memory", 13, 10, 0
+f29     db      "GFXTEST: FAIL 29: BIOS read character in graphics", 13, 10, 0
 msg_rot db      "GFXTEST: full screen RCL and RCR: PASS", 13, 10, 0
 msg_start   db  "GFXTEST: graphics in a DOS window", 13, 10, 0
 msg_cd      db  "GFXTEST: a CD's file and sector read into four planes", 13, 10, 0
