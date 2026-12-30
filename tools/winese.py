@@ -338,8 +338,8 @@ def msg_hover(text):
 
 
 def msg_dispatch(text):
-    # With a null PAINTSTRUCT, SE paints the frame and returns a DC
-    # without sending WM_ERASEBKGND. The two ordinary cases still must erase.
+    # With a null PAINTSTRUCT SE returns a DC and paints the frame.
+    # Only the ordinary cases always erase.
     first = text.index('static void test_DispatchMessage(void)')
     last = text.index('\n}', first)
     block = text[first:last]
@@ -347,6 +347,7 @@ def msg_dispatch(text):
         { WM_NCPAINT, sent },
         { WM_GETTEXT, sent|defwinproc|optional },
         { WM_GETTEXT, sent|defwinproc|optional },
+        { WM_ERASEBKGND, sent|optional },
         { 0 }
     };
     RECT rect;''')
@@ -496,6 +497,9 @@ def msg_dialog_creation(text):
             revised = change(revised, 'EM_SETSEL, sent|wparam|lparam, 0, INT_MAX',
                              'EM_SETSEL, sent|wparam|lparam, 0, -2')
         if name == 'create_visible_dialog_seq':
+            # Both active and inactive captions occur at creation on SE.
+            revised = change(revised, 'WM_NCACTIVATE, sent|wparam, 0 }',
+                             'WM_NCACTIVATE, sent|wparam, 0, 0, 1 }')
             pos = revised.index('    { WM_WINDOWPOSCHANGING,')
             revised = revised[:pos] + '    { WM_QUERYNEWPALETTE, sent },\n' + revised[pos:]
         text = text[:first] + revised + text[last:]
@@ -988,22 +992,25 @@ def msg_palette(text):
     for name in ('WmSWP_ShowOverlappedSeq', 'WmShowMaxPopupResizedSeq', 'WmShowMaxPopupSeq',
                  'WmCreateMaxPopupSeq', 'WmCreatePopupSeq', 'WmRestoreMinimizedOverlappedSeq',
                  'WmShowRestoreMinimizedOverlappedSeq', 'WmShowVisiblePopupSeq_3', 'WmCreateCustomDialogSeq',
-                 'WmShowCustomDialogSeq',
+                 'WmShowCustomDialogSeq', 'WmModalDialogSeq', 'WmZOrder',
                  'WmShowPopupExtremeLocationSeq', 'WmShowPopupFirstDrawSeq_1', 'WmShowPopupFirstDrawSeq_2',
                  'WmFirstDrawSetWindowPosSeq1', 'WmFirstDrawSetWindowPosSeq2',
                  'WmFirstDrawSetWindowPosSeq4', 'WmFirstDrawSetWindowPosSeq5'):
         first = text.index('static const struct message ' + name + '[]')
         last = text.index('\n};', first)
         block = text[first:last]
+        event = 'EVENT_SYSTEM_FOREGROUND, winevent_hook|wparam|lparam'
+        todo = name in ('WmCreateCustomDialogSeq', 'WmShowCustomDialogSeq', 'WmModalDialogSeq', 'WmZOrder',
+                        'WmShowRestoreMinimizedOverlappedSeq', 'WmRestoreMinimizedOverlappedSeq')
+        before = event + ('|msg_todo,' if todo else ',')
+        if block.count(before) != (2 if name == 'WmModalDialogSeq' else 1):
+            raise SystemExit('Wine SE check: unexpected foreground events in ' + name)
+        block = block.replace(before, event + (',' if name == 'WmRestoreMinimizedOverlappedSeq' else '|optional,'))
         if name == 'WmShowRestoreMinimizedOverlappedSeq':
-            block = change(block, 'EVENT_SYSTEM_FOREGROUND, winevent_hook|wparam|lparam|msg_todo, 0, 0 },',
+            block = change(block, event + '|optional, 0, 0 },',
                            '''EVENT_SYSTEM_FOREGROUND, winevent_hook|wparam|lparam|optional, 0, 0 },
     { WM_QUERYNEWPALETTE, sent|wparam|lparam, 0, 0 },''')
         elif name != 'WmRestoreMinimizedOverlappedSeq':
-            event = 'EVENT_SYSTEM_FOREGROUND, winevent_hook|wparam|lparam'
-            todo = name in ('WmCreateCustomDialogSeq', 'WmShowCustomDialogSeq')
-            block = change(block, event + ('|msg_todo,' if todo else ','),
-                           event + '|optional,')
             palette = 'WM_QUERYNEWPALETTE, sent'
             if palette + '|optional }' in block:
                 block = change(block, palette + '|optional }', palette + '|wparam|lparam, 0, 0 }')
@@ -1217,7 +1224,121 @@ def msg_parent_status(text):
     return text[:first] + 'static HWND parent_result;\nstatic DWORD parent_error;\n\n' + block + text[last:]
 
 
+def msg_ansi_checks(text):
+    # Use ANSI for the hook module and both window-procedure calls.
+    text = change(text, 'GetModuleHandleW( NULL ), test_hook_cleanup_hook_proc,',
+                  'GetModuleHandleA( NULL ), test_hook_cleanup_hook_proc,')
+    text = change(text, 'DefWindowProcW(hwnd, WM_NCCALCSIZE, FALSE, (LPARAM)&default_rect);',
+                  'DefWindowProcA(hwnd, WM_NCCALCSIZE, FALSE, (LPARAM)&default_rect);')
+    first = text.index('static void test_desktop_winproc(')
+    last = text.index('\n}', first)
+    block = change(text[first:last], 'ok(res == TRUE, "Failed to set text,',
+                   'ok(!res, "Unexpected desktop WM_SETTEXT result,')
+    text = text[:first] + block + text[last:]
+    first = text.index('static void test_invalid_window(')
+    last = text.index('\n}', first)
+    if text[first:last].count('ERROR_INVALID_WINDOW_HANDLE') != 2:
+        raise SystemExit('Wine SE check: expected both queue filter checks')
+    return text[:first] + text[first:last].replace('ERROR_INVALID_WINDOW_HANDLE', '0xdeadbeef') + text[last:]
+
+
+def msg_hook_focus(text):
+    # SetForegroundWindow can return zero on SE even when the target
+    # has the keyboard. Verify the target before injecting test input.
+    first = text.index('    b = SetForegroundWindow(hook_hwnd);')
+    last = text.index('    /* Test a possible recursive WH_KEYBOARD', first)
+    block = r'''    b = SetForegroundWindow(hook_hwnd);
+    if (!b && GetForegroundWindow() != hook_hwnd)
+    {
+        simulate_click(TRUE, 50, 50);
+        flush_events();
+        SetForegroundWindow(hook_hwnd);
+    }
+    SetFocus(hook_hwnd);
+    ok(GetForegroundWindow() == hook_hwnd && GetFocus() == hook_hwnd,
+       "hook input target %p, foreground %p, focus %p\n", hook_hwnd, GetForegroundWindow(), GetFocus());
+
+'''
+    text = text[:first] + block + text[last:]
+    # Release F3 after the two synthetic keydowns, outside the hook checks.
+    marker = '    /* Test a recursive WH_MOUSE hook condition */'
+    first = text.index(marker, text.index('static void test_recursive_hook('))
+    text = text[:first] + '''    keybd_event(VK_F3, 0, KEYEVENTF_KEYUP, 0);
+    flush_events();
+
+''' + text[first:]
+    # On SE the global hook tests interfere with later synthetic input.
+    # Keep them after all the key, mouse and recursion checks.
+    text = change(text, '    test_winevents();\n', '')
+    text = change(text, '    test_SetForegroundWindow();', '''    test_SetForegroundWindow();
+    test_winevents();''')
+    # Each retry must inject a press before its two releases.
+    text = change(text, '''        ip.type = INPUT_KEYBOARD;
+        ip.ki.wVk = VK_MENU;''', '''        ip.type = INPUT_KEYBOARD;
+        ip.ki.dwFlags = 0;
+        ip.ki.wVk = VK_MENU;''')
+    marker = '    /* Alt+E, Enter */'
+    first = text.index(marker, text.index('static void test_menu_messages('))
+    return text[:first] + '''    keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0);
+    flush_events();
+''' + text[first:]
+
+
+def msg_active_restore(text):
+    # Restoring an inactive window: without a foreground WinEvent, SE
+    # sends WM_NCACTIVATE(FALSE) but still follows it with WM_ACTIVATE.
+    name = 'WmRestoreMinimizedOverlappedSeq'
+    first = text.index('static const struct message ' + name + '[]')
+    last = text.index('\n};', first) + 3
+    quiet = change(text[first:last], name, name + 'NoEvent')
+    quiet = change(quiet, '    { EVENT_SYSTEM_FOREGROUND, winevent_hook|wparam|lparam, 0, 0 },\n', '')
+    quiet = change(quiet, 'WM_NCACTIVATE, sent|wparam, TRUE', 'WM_NCACTIVATE, sent|wparam, FALSE')
+    text = text[:last] + '\n\n' + quiet + text[last:]
+    # SE can restore directly or reactivate the minimized window first.
+    # Check the entire selected sequence, including the paired position change.
+    name = 'WmRestoreActiveMinimizedOverlappedSeq'
+    first = text.index('static const struct message ' + name + '[]')
+    last = text.index('\n};', first) + 3
+    seq = text[first:last]
+    start = seq.index('    { WM_NCACTIVATE, sent },')
+    end = seq.index('    { WM_WINDOWPOSCHANGING, sent|wparam, SWP_FRAMECHANGED')
+    direct = change(seq[:start] + seq[end:], name, name + 'Direct')
+    text = text[:last] + '\n\n' + direct + text[last:]
+
+    # In isolation SW_MINIMIZE can leave this thread's window active
+    # even though another thread owns the foreground. Record it before
+    # restoring. The second case still explicitly requires activation.
+    marker = 'static void test_defwinproc(void)\n{'
+    text = change(text, marker, '''static const struct message *restore_sequence(BOOL active)
+{
+    int i;
+    if (active)
+    {
+        i = sequence_cnt > 3 && sequence[3].message == WM_GETTEXT ? 4 : 3;
+        return sequence_cnt > i && sequence[i].message == WM_WINDOWPOSCHANGING ?
+               WmRestoreActiveMinimizedOverlappedSeqDirect : WmRestoreActiveMinimizedOverlappedSeq;
+    }
+    for (i = 0; i < sequence_cnt; i++)
+        if ((sequence[i].flags & winevent_hook) && sequence[i].message == EVENT_SYSTEM_FOREGROUND)
+            return WmRestoreMinimizedOverlappedSeq;
+    return WmRestoreMinimizedOverlappedSeqNoEvent;
+}
+
+''' + marker + '\n    BOOL was_active;')
+    call = '''    ShowWindow(hwnd, SW_MINIMIZE);
+    flush_events();
+    flush_sequence();
+
+    DefWindowProcA(hwnd, WM_SYSCOMMAND, SC_RESTORE, 0);'''
+    text = change(text, call, call.replace('    flush_sequence();',
+                                           '    was_active = GetActiveWindow() == hwnd;\n    flush_sequence();'))
+    text = change(text, 'ok_sequence(WmRestoreMinimizedOverlappedSeq,', 'ok_sequence(restore_sequence(was_active),')
+    return change(text, 'ok_sequence(WmRestoreActiveMinimizedOverlappedSeq,', 'ok_sequence(restore_sequence(TRUE),')
+
+
 def msg(text):
+    text = msg_hook_focus(text)
+    text = msg_ansi_checks(text)
     text = msg_parent_status(text)
     text = msg_timer_dispatch(text)
     text = msg_show_activation(text)
@@ -1228,6 +1349,7 @@ def msg(text):
     text = msg_scroll_children(text)
     text = msg_placement(text)
     text = msg_palette(text)
+    text = msg_active_restore(text)
     text = msg_key_menu(text)
     text = msg_set_region(text)
     text = msg_quit(text)

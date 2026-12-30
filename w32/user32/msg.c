@@ -714,7 +714,7 @@ static int bad_filter(HWND h)
 {
     if (!h || h == (HWND)-1 || h == (HWND)1 || h == (HWND)0xFFFF || W(h))
         return 0;
-    fail(ERROR_INVALID_WINDOW_HANDLE);
+    /* GetMessage and PeekMessage leave the last error alone on SE. */
     return 1;
 }
 

@@ -124,7 +124,9 @@ static LRESULT WINAPI desktop_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         FillRect((HDC)wp, &r, sysbrush(COLOR_BACKGROUND));
         return 1;
     }
-    return DefWindowProcA(h, m, wp, lp);
+    LRESULT result = DefWindowProcA(h, m, wp, lp);
+    /* SE stores the text but its desktop procedure returns zero. */
+    return m == WM_SETTEXT ? 0 : result;
 }
 
 void *sys_proc(const char *dll, const char *name)
