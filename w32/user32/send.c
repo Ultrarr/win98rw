@@ -292,7 +292,9 @@ static void take_sent_from(enum pump how)
             continue;
         if (x->state != X_WAIT || x->to != me)
             continue;
-        if (how != PUMP_MESSAGES && (how == PUMP_SLEEP || x->timed) && x->from_p == ME())
+        /* No sender waits on an asynchronous notification. An ordinary
+         * wait leaves it pending for the next queue read in this process. */
+        if (how != PUMP_MESSAGES && (how == PUMP_SLEEP || x->timed || x->orphan) && x->from_p == ME())
             continue;
         x->state = X_TAKEN;
         x->seq = ++xseq;

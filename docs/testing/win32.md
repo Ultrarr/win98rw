@@ -2908,6 +2908,13 @@ What the texts show, beyond the documentation:
   call stays new as well (GUITEST 275).
 - Sorted lists use `CompareString`: [letters, then accents, then case](../NLS.md), hyphens and apostrophes last.
 
+On SE, setting a thread timer again with its returned ID replaces it. A `WM_TIMER` seen with
+`PM_NOREMOVE` stays ahead of later posts and survives `KillTimer` once. SE measured 54.99 ms
+for the minimum interval in this run. The test also accepts the faster 10 and 15.6 ms ticks.
+Consecutive mouse moves to the same window can coalesce between peeks. Recapturing the same
+window sends capture end and start events before `WM_CAPTURECHANGED`. A wait on an event
+leaves the other thread's asynchronous notification for the queue read.
+
 In Wine's `user32:msg`, setting the count of an empty fixed-height list with `LBS_NODATA` to 100
 reports items 1 through 100. The vertical bar appears. Three value changes follow `WM_SIZE` and a
 fourth follows the location change. The paint DC covers the parent client area while `rcPaint` covers

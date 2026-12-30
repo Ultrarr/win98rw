@@ -720,7 +720,33 @@ def msg_regions(text):
     return text
 
 
+def msg_timers(text):
+    first = text.index('static void test_timers_no_wnd(')
+    last = text.index('    if (pSetCoalescableTimer)', first)
+    block = text[first:last]
+    block = change(block, '''    ok(abs(timer_duration-TIMER_DURATION_EXPECTED)''',
+                   '''    /* The SE guest also runs USER timers on the 54.9 ms system tick. */
+    ok(abs(timer_duration - 54925) < TIMER_DURATION_TOLERANCE ||
+       abs(timer_duration-TIMER_DURATION_EXPECTED)''')
+    # A timer already seen without removal survives KillTimer.
+    block = change(block, '    /* Check the minimum allowed timeout', r'''    id = SetTimer(NULL, 0, 50, NULL);
+    ok(id != 0, "no timer id\n");
+    msg.message = 0;
+    start = GetTickCount();
+    while (!PeekMessageA(&msg, NULL, WM_TIMER, WM_TIMER, PM_NOREMOVE)
+           && GetTickCount() - start < 2000) Sleep(1);
+    ok(msg.message == WM_TIMER && msg.wParam == id, "missing timer %u\n", (unsigned)id);
+    ok(KillTimer(NULL, id), "kill timer failed\n");
+    ok(PeekMessageA(&msg, NULL, WM_TIMER, WM_TIMER, PM_REMOVE) && !msg.hwnd && msg.wParam == id,
+       "lost peeked timer %u\n", (unsigned)id);
+    ok(!PeekMessageA(&msg, NULL, WM_TIMER, WM_TIMER, PM_REMOVE), "duplicate timer\n");
+
+    /* Check the minimum allowed timeout''')
+    return text[:first] + block + text[last:]
+
+
 def msg(text):
+    text = msg_timers(text)
     text = msg_regions(text)
     text = msg_combo(text)
     text = msg_menus(text)

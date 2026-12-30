@@ -247,12 +247,22 @@ int post(HWND h, UINT m, WPARAM wp, LPARAM lp)
 void post_mouse(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, int hit)
 {
     static unsigned serial;
-    if (queue_window(w->h, w, m, wp, lp, 0)) {
-        struct qmsg *x = Q(qlen - 1);
-        serial = serial == 0xffffff ? 1 : serial + 1;
-        x->mouse = serial;
-        x->hit = hit;
+    struct qmsg *x = qlen ? Q(qlen - 1) : NULL;
+    if ((m == WM_MOUSEMOVE || m == WM_NCMOUSEMOVE) && x && x->mouse &&
+        x->m.message == m && x->m.hwnd == w->h && x->m.wParam == wp && x->hit == hit) {
+        /* Consecutive moves over the same target coalesce, including
+         * after a non-removing peek. Keep posted messages distinct. */
+        x->m = (MSG){ w->h, m, wp, lp, GetTickCount(), { mouse_x, mouse_y } };
+        qs_mark(x->tid, QS_MOUSEMOVE);
+        wake_now(x->tid);
+    } else {
+        if (!queue_window(w->h, w, m, wp, lp, 0))
+            return;
+        x = Q(qlen - 1);
     }
+    serial = serial == 0xffffff ? 1 : serial + 1;
+    x->mouse = serial;
+    x->hit = hit;
 }
 
 void post_key(struct wnd *t, UINT m, int vk, LPARAM lp)
@@ -377,7 +387,12 @@ EXPORT UINT_PTR WINAPI SetTimer(HWND h, UINT_PTR id, UINT ms, TIMERPROC fn)
     if (h && !W(h))
         return 0;
     if (ms < 10) ms = 10;
-    struct timer *t = h ? timer_of(h, id) : NULL;
+    /* SE replaces an existing thread timer when given its returned ID.
+     * Unrecognised IDs still request a fresh system-assigned one. */
+    struct timer *t = timer_of(h, id);
+    if (!h && t && t->tid != MET())
+        t = NULL;
+    int fresh = !t;
     if (t)
         timer_counted(t, -1);       /* set again: counted below */
     for (int i = 0; !t && i < MAX_TIMERS; i++)
@@ -385,7 +400,7 @@ EXPORT UINT_PTR WINAPI SetTimer(HWND h, UINT_PTR id, UINT ms, TIMERPROC fn)
             t = &timers[i];
     if (!t)
         return 0;
-    if (!h)
+    if (!h && fresh)
         id = next_tid++;
     struct wnd *tw = h ? W(h) : NULL;
     *t = (struct timer){ h, id, ms, GetTickCount() + ms, fn, 1, ME(), tw && tw->tid ? tw->tid : MET() };
@@ -664,10 +679,15 @@ static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
             MSG m = { t->h, WM_TIMER, t->id, (LPARAM)t->fn, now, { mouse_x, mouse_y } };
             if (!matches(&m, h, lo, hi))
                 continue;
-            if (remove) {
+            /* Once seen, WM_TIMER has a place in the queue. Later posts
+             * follow it, even when the peek was filtered by message. */
+            if (remove || enqueue(m.hwnd, t->pid, me, WM_TIMER, m.wParam, m.lParam, 0)) {
                 t->due = now + t->ms;
-                last_time = now;
-                last_pos = m.pt;
+                if (remove) {
+                    last_time = now;
+                    last_pos = m.pt;
+                } else
+                    Q(qlen - 1)->m = m;
             }
             *out = m;
             return 1;
