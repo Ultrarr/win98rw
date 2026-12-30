@@ -333,6 +333,15 @@ void hooks_callwnd(HWND h, UINT m, WPARAM wp, LPARAM lp);
 LRESULT hooks_cbt(int code, WPARAM wp, LPARAM lp);   /* WH_CBT; nonzero: forbidden */
 int rgn_excludes(struct wnd *w, int x, int y);
 void rgn_window_gone(HWND h);
+#define MAX_QS 64
+#ifndef WM_SYSTIMER
+#define WM_SYSTIMER 0x0118
+#endif
+#define HOVER_TIMER 0xfffa
+void hover_poll(void);
+void hover_timer(HWND h);
+int mouse_flags(void);
+void track_gone(HWND h, DWORD pid, DWORD tid);
 void track_mouse(struct wnd *w, int hit);
 
 void title_sign(HDC dc, const RECT *r, int kind, HBRUSH ink);     /* frames.c; kind: DFCS_CAPTION* */

@@ -270,40 +270,147 @@ int rgn_excludes(struct wnd *w, int x, int y)
 
 /* ------------------------------------------------ mouse-leave tracking */
 
-static struct { HWND h; DWORD flags; } track;
+/* One request per input thread. A zero delay is the default, also when
+ * the caller passed HOVER_DEFAULT. This is what TME_QUERY reports. */
+struct tracking {
+    HWND h;
+    DWORD pid, tid, flags, delay, due;
+    int x, y, hit, pending;
+};
+static struct tracking tracks[MAX_QS];
+static int ntracks;
+
+static void arm(struct tracking *t)
+{
+    t->x = mouse_x;
+    t->y = mouse_y;
+    t->pending = 0;
+    t->due = GetTickCount() + (t->delay ? t->delay : 400);
+}
+
+static void forget_track(int i)
+{
+    tracks[i] = tracks[--ntracks];
+}
+
+static void leave(HWND h, DWORD flags)
+{
+    if (flags & TME_LEAVE)
+        post(h, flags & TME_NONCLIENT ? 0x02a2 /* WM_NCMOUSELEAVE */ : WM_MOUSELEAVE, 0, 0);
+}
 
 EXPORT BOOL WINAPI TrackMouseEvent(LPTRACKMOUSEEVENT t)
 {
-    if (!t || t->cbSize < sizeof *t)
+    if (!t || t->cbSize != sizeof *t)
         return FALSE;
+    DWORD tid = MET();
+    int i = 0;
+    while (i < ntracks && tracks[i].tid != tid)
+        i++;
+    struct tracking *old = i < ntracks ? &tracks[i] : NULL;
     if (t->dwFlags & TME_QUERY) {
-        t->hwndTrack = track.h;
-        t->dwFlags = track.h ? track.flags : 0;
+        t->hwndTrack = old ? old->h : NULL;
+        t->dwFlags = old ? old->flags : 0;
+        t->dwHoverTime = old ? old->delay : 0;
         return TRUE;
     }
-    if (t->dwFlags & TME_CANCEL) {
-        if (track.h == t->hwndTrack)
-            track.h = NULL;
-        return TRUE;
-    }
-    if (!W(t->hwndTrack))
+    struct wnd *w = W(t->hwndTrack);
+    if (!w || !desktop)
         return FALSE;
-    track.h = t->hwndTrack;
-    track.flags = t->dwFlags & (TME_LEAVE | TME_HOVER | TME_NONCLIENT);
+    DWORD flags = t->dwFlags & (TME_HOVER | TME_LEAVE | TME_NONCLIENT);
+    if (t->dwFlags & TME_CANCEL) {
+        if (old && old->h == w->h) {
+            if (flags & TME_HOVER)
+                old->pending = 0;
+            old->flags &= ~(flags & (TME_LEAVE | TME_HOVER));
+            if (!(old->flags & (TME_LEAVE | TME_HOVER)))
+                forget_track(i);
+        }
+        return TRUE;
+    }
+    /* Asking about another window must neither produce WM_NCHITTEST nor
+     * cancel the original request if the pointer isn't there. */
+    POINT pt = { mouse_x, mouse_y };
+    if ((capture_w ? capture_w : window_at(pt.x, pt.y)) != w ||
+        !!(flags & TME_NONCLIENT) == !!PtInRect(&w->cr, pt)) {
+        leave(w->h, flags);
+        return TRUE;
+    }
+    if (!(flags & (TME_HOVER | TME_LEAVE)))
+        return TRUE;
+    if (!old) {
+        if (ntracks == MAX_QS)
+            return FALSE;
+        old = &tracks[ntracks++];
+    } else if (old->h == w->h && !((flags ^ old->flags) & TME_NONCLIENT)) {
+        if (!(flags & TME_HOVER)) {
+            old->flags |= flags;
+            return TRUE;
+        }
+        flags |= old->flags;
+    }
+    old->h = w->h;
+    old->tid = tid;
+    old->pid = ME();
+    old->hit = HTNOWHERE;
+    old->flags = flags;
+    old->delay = (flags & TME_HOVER) && t->dwHoverTime != HOVER_DEFAULT ? t->dwHoverTime : 0;
+    arm(old);
     return TRUE;
 }
 
-/* msg.c: the mouse moved over w (hit: its hit-test code) */
+/* Leave on the first move outside. Small movements inside the hover
+ * rectangle do not restart the timer. */
 void track_mouse(struct wnd *w, int hit)
 {
-    if (!track.h)
-        return;
-    int in = w && w->h == track.h && ((track.flags & TME_NONCLIENT) ? hit != HTCLIENT : hit == HTCLIENT);
-    if (!in && (track.flags & TME_LEAVE)) {
-        HWND h = track.h;
-        track.h = NULL;
-        post(h, (track.flags & TME_NONCLIENT) ? 0x02A2 /* WM_NCMOUSELEAVE */ : WM_MOUSELEAVE, 0, 0);
+    for (int i = ntracks - 1; i >= 0; i--) {
+        struct tracking *t = &tracks[i];
+        t->hit = hit;
+        if (!w || w->h != t->h || !!(t->flags & TME_NONCLIENT) == (hit == HTCLIENT)) {
+            leave(t->h, t->flags);
+            forget_track(i);
+        } else if ((t->flags & TME_HOVER) &&
+                   (mouse_x < t->x - 2 || mouse_x >= t->x + 2 || mouse_y < t->y - 2 || mouse_y >= t->y + 2))
+            arm(t);
     }
+}
+
+void hover_poll(void)
+{
+    if (!ntracks)
+        return;
+    DWORD now = GetTickCount();
+    for (int i = ntracks - 1; i >= 0; i--) {
+        struct tracking *t = &tracks[i];
+        if (!t->pending && (t->flags & TME_HOVER) && (int)(now - t->due) >= 0) {
+            t->pending = post(t->h, WM_SYSTIMER, HOVER_TIMER, 0);
+        }
+    }
+}
+
+void hover_timer(HWND h)
+{
+    for (int i = ntracks - 1; i >= 0; i--) {
+        struct tracking *t = &tracks[i];
+        struct wnd *w = W(h);
+        if (t->h != h || !w || !t->pending)
+            continue;
+        if (t->flags & TME_NONCLIENT)
+            post(h, 0x02a0 /* WM_NCMOUSEHOVER */, t->hit, MAKELPARAM(mouse_x, mouse_y));
+        else
+            post(h, WM_MOUSEHOVER, mouse_flags(), MAKELPARAM(mouse_x - w->cr.left, mouse_y - w->cr.top));
+        t->pending = 0;
+        t->flags &= ~TME_HOVER;
+        if (!(t->flags & TME_LEAVE))
+            forget_track(i);
+    }
+}
+
+PROCESS_END void track_gone(HWND h, DWORD pid, DWORD tid)
+{
+    for (int i = ntracks - 1; i >= 0; i--)
+        if (h ? tracks[i].h == h : tid ? tracks[i].tid == tid : tracks[i].pid == pid)
+            forget_track(i);
 }
 
 /* ------------------------------------------------------- small calls */

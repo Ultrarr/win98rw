@@ -73,6 +73,8 @@ static int mk_flags(int b)
            (f & 3 ? MK_SHIFT : 0) | (f & 4 ? MK_CONTROL : 0);
 }
 
+int mouse_flags(void) { return mk_flags(mouse_btn); }
+
 /* 1: hit-test again, 2: its thread has been woken, 3 and up: the
  * disabled window is processing a move and can peek at it again. */
 enum { CURSOR_PENDING = 3, CURSOR_LIMIT = CURSOR_PENDING + 24 };
@@ -418,6 +420,7 @@ void input_poll(void)
 {
     mouse_init();
     kin_init();
+    hover_poll();
     if (pointer_stale && desktop && mouse_ok && !excl_pid[1] && !dos_screen) {
         /* by the thread of the window there: another one would wait for it
          * in WM_NCHITTEST and WM_SETCURSOR (a film's thread while the

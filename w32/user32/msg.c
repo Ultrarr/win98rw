@@ -121,7 +121,6 @@ void wake_now(DWORD tid)
  * for the kinds asked about, by GetQueueStatus. A timer is new when it
  * came due after the last look; painting is new until GetQueueStatus
  * has reported it. */
-#define MAX_QS 64
 static struct qs { DWORD tid, cleared; WORD changed; WORD painted; int hookdepth; int ntimers; } qs[MAX_QS];
 static int qs_last;                 /* the entry found last: most looks are for the same thread */
 static int timers_untracked;        /* a timer was set with no entry to count it in */
@@ -497,6 +496,7 @@ static int matches(const MSG *m, HWND h, UINT lo, UINT hi)
 #define NO_HWND ((HWND)0xFFFFFFFEu)
 PROCESS_END void queue_window_gone(HWND h)
 {
+    track_gone(h, 0, 0);
     for (int i = 0; i < qlen; i++) {
         MSG *m = &Q(i)->m;
         if (m->hwnd != h)
@@ -934,6 +934,10 @@ static LRESULT dispatch(const MSG *m)
     /* SE leaves last error alone even for WM_GETTEXT to another thread. */
     if (o && o->tid && o->tid != MET())
         return 0;
+    if (m->message == WM_SYSTIMER && m->wParam == HOVER_TIMER) {
+        hover_timer(m->hwnd);
+        return 0;
+    }
     if (m->message == WM_TIMER && m->lParam) {
         u32 a[4] = { (u32)m->hwnd, WM_TIMER, (u32)m->wParam, GetTickCount() };
         guard_call((void *)m->lParam, 4, a);
@@ -1106,6 +1110,7 @@ void process_paints(void)
 PROCESS_END void msg_end(DWORD pid, DWORD tid)
 {
     hooks_thread_end(pid, tid);
+    track_gone(NULL, pid, tid);
     ev_end(pid, tid);
     rare_end(pid, tid);
     hotkeys_gone(NULL, pid, tid);

@@ -2715,6 +2715,12 @@ Leaving the global CBT hook installed made subsequent tests receive events from 
 The mouse hook can peek at the current input before removal. A hook that consumes a key
 or a mouse message causes the corresponding CBT skipped-input notification.
 
+TrackMouseEvent on SE keeps the request on the calling thread. A query from another
+thread sees an empty request. Both zero and HOVER_DEFAULT report zero, while a 150 ms
+request reports 150. Dispatching WM_SYSTIMER (0xfffa) posts WM_MOUSEHOVER. Requesting
+leave for a second window outside the pointer posts its leave immediately and keeps
+the original window tracked.
+
 Dispatching `WM_GETTEXT` directly to another thread's window returns zero on SE and leaves
 the buffer and last error unchanged. On thread exit the child and grandchild go away without
 application destroy callbacks, including the grandchild in a surviving thread. The parent can

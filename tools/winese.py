@@ -312,7 +312,31 @@ def msg_hooks(text):
     return text[:first] + '    if (hCBT_global_hook) UnhookWindowsHookEx(hCBT_global_hook);\n' + text[text.index('    PostThreadMessageA(', first):]
 
 
+def msg_hover(text):
+    # SE reports a default delay as zero, but remembers an explicit delay.
+    first = text.index('static void test_TrackMouseEvent(void)')
+    last = text.index('#undef track_hover', first)
+    block = text[first:last]
+    revised = change(block, 'tme.dwHoverTime == default_hover_time', 'tme.dwHoverTime == 0')
+    revised = change(revised, 'tme.dwHoverTime, default_hover_time);', 'tme.dwHoverTime, 0u);')
+    query = 'track_query(TME_HOVER, hwnd, default_hover_time);'
+    if revised.count(query) != 4:
+        raise SystemExit('Wine SE check: expected four default hover queries')
+    revised = revised.replace(query, 'track_query(TME_HOVER, hwnd, 0);')
+    revised = change(revised, '    track_hover_cancel(hwnd);', '''    track_hover_cancel(hwnd);
+    track_query(0, NULL, 0);
+    flush_sequence();
+    track_hover(hwnd, 150);
+    track_query(TME_HOVER, hwnd, 150);
+    pump_msg_loop_timeout(default_hover_time, FALSE);
+    ok_sequence(WmMouseHoverSeq, "custom hover", FALSE);
+    flush_sequence();
+    track_query(0, NULL, 0);''')
+    return text[:first] + revised + text[last:]
+
+
 def msg(text):
+    text = msg_hover(text)
     text = msg_hooks(text)
     text = msg_interthread(text)
     text = msg_desktop(text)
