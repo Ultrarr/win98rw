@@ -238,6 +238,10 @@ setup edits on the pinned Wine 11.0 sources. It changes the following
 checks in the generated tree. A missing edit location stops the build.
 The historical SE measurements below used the earlier tests.
 
+- `user32:msg` checks the single desktop before running all four desktop painting tests.
+  It requires error 120 from CreateDesktopA, OpenInputDesktop, GetUserObjectInformationA and
+  SwitchDesktop, checks the thread desktop and runs the callbacks in their original threads.
+  It keeps all WS_EX_COMPOSITED inputs and expects the ordinary redraw regions on SE.
 - `user32:msg` keeps the [list box](../testing/win32.md#list-boxes-and-combo-boxes) visible during
   painting. It checks all 100 creation events, the four scrollbar value changes and the final count.
   It reads the strings back with LB_GETTEXT because WM_MEASUREITEM on SE supplies opaque data for

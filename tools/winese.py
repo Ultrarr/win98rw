@@ -79,7 +79,65 @@ def msg_listbox(text):
     return change(text, seq, expected.replace('|msg_todo', ''))
 
 
+def msg_desktop(text):
+    # SE has one desktop. Test the unsupported APIs directly, then run all
+    # four painting tests in their original worker threads on that desktop.
+    start = text.index('static DWORD WINAPI run_in_temp_desktop_thread_func(')
+    end = text.index('\n}', start)
+    body = text[start:end]
+    first = body.index('    temp_desktop = CreateDesktopA(')
+    last = body.index('    return 0;', first)
+    revised = body[:first] + r'''    SetLastError(0xdeadbeef);
+    temp_desktop = CreateDesktopA(temp_desktop_name, NULL, NULL, 0, GENERIC_ALL, NULL);
+    ok_(file, line)(!temp_desktop && GetLastError() == ERROR_CALL_NOT_IMPLEMENTED,
+                    "CreateDesktopA returned %p, error %lu\n", temp_desktop, GetLastError());
+    SetLastError(0xdeadbeef);
+    prev_inp_desktop = OpenInputDesktop(0, FALSE, DESKTOP_SWITCHDESKTOP);
+    ok_(file, line)(!prev_inp_desktop && GetLastError() == ERROR_CALL_NOT_IMPLEMENTED,
+                    "OpenInputDesktop returned %p, error %lu\n", prev_inp_desktop, GetLastError());
+    prev_thr_desktop = GetThreadDesktop(GetCurrentThreadId());
+    ok_(file, line)(prev_thr_desktop != NULL, "GetThreadDesktop error %lu\n", GetLastError());
+    SetLastError(0xdeadbeef);
+    result = GetUserObjectInformationA(prev_thr_desktop, UOI_NAME, curr_desktop_name,
+                                       sizeof(curr_desktop_name), &length);
+    ok_(file, line)(!result && GetLastError() == ERROR_CALL_NOT_IMPLEMENTED,
+                    "GetUserObjectInformationA returned %d, error %lu\n", result, GetLastError());
+    SetLastError(0xdeadbeef);
+    result = SwitchDesktop(prev_thr_desktop);
+    ok_(file, line)(!result && GetLastError() == ERROR_CALL_NOT_IMPLEMENTED,
+                    "SwitchDesktop returned %d, error %lu\n", result, GetLastError());
+    result = SetThreadDesktop(prev_thr_desktop);
+    ok_(file, line)(result, "SetThreadDesktop error %lu\n", GetLastError());
+
+    args->test_func();
+
+    ok_(file, line)(GetThreadDesktop(GetCurrentThreadId()) == prev_thr_desktop, "desktop changed\n");
+    SetLastError(0xdeadbeef);
+    post_inp_desktop = OpenInputDesktop(0, FALSE, DESKTOP_ENUMERATE);
+    ok_(file, line)(!post_inp_desktop && GetLastError() == ERROR_CALL_NOT_IMPLEMENTED,
+                    "OpenInputDesktop returned %p, error %lu\n", post_inp_desktop, GetLastError());
+''' + body[last:]
+    text = change(text, body, revised)
+
+    # Still set WS_EX_COMPOSITED in every original case. SE draws these
+    # windows without composition, including when the Z order changes.
+    start = text.index('static void subtest_swp_paint_regions_(')
+    body = text[start:text.index('\n}', start)]
+    first = body.index('    is_composition_possible =')
+    last = body.index(';', first)
+    revised = body[:first] + '    is_composition_possible = FALSE' + body[last:]
+    # EqualRgn on SE can report different empty regions after the move.
+    # Compare emptiness directly, retaining exact equality for nonempty ones.
+    equal = '            rgn_ok = EqualRgn( hrgn_expect_child, hrgn_actual_child );'
+    revised = change(revised, equal, '''            if (GetRgnBox(hrgn_expect_child, &rect_child_clip) == NULLREGION)
+                rgn_ok = GetRgnBox(hrgn_actual_child, &rect_child_clip) == NULLREGION;
+            else
+    ''' + equal)
+    return change(text, body, revised)
+
+
 def msg(text):
+    text = msg_desktop(text)
     text = msg_listbox(text)
     # A failed CreateWindowW otherwise leaves the foreground thread
     # with no window. Exercise its creation, subclass and loop on SE.

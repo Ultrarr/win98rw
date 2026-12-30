@@ -2701,6 +2701,13 @@ and compare the lines. Leave out painting messages: they come when a window is p
 989 records 133 differed, now 69 do, 28 different ones without repeats. The record of `user32:msg` in
 [winetest.lst](../../tests/wine/winetest.lst) keeps the order from getting worse.
 
+The four `run_in_temp_desktop` cases use the thread desktop on SE. The calls to create or
+switch desktops fail with error 120. In the 40 child-window move and Z order cases, including
+those with `WS_EX_COMPOSITED`, the child update region was empty. After a move by (-20, -20)
+SE could return false from `EqualRgn` even for two empty regions. The test now checks
+`GetRgnBox` for an empty region and still compares nonempty regions exactly. All four cases
+passed in isolation on both systems (365 checks each).
+
 What SE does:
 
 - **Buttons** draw at once when their state, check, style or text changes. `WM_CTLCOLORBTN` comes in the call, no
