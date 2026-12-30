@@ -87,9 +87,9 @@ The programs' headers say Windows 4.0, as Windows 98 wants. They are
 the record and a time limit:
 
 ```
-DSOUND_T.EXE ds3d8 26 300
+DSOUND_T.EXE ds3d8 0 300
 DDRAW_T.EXE ddraw7 crash 300
-D3D8_T.EXE device nostart 300
+D3D8_T.EXE device 713 300
 ```
 
 The record is the most failures the test may have, or how it ends today
@@ -340,9 +340,42 @@ The historical SE measurements below used the earlier tests.
   notification codes and wide buffers, as in PAGETEST. The historical
   `win98.lst` entry of 342 predates this change.
 
-## What they find today
+### USER32:msg on Windows 98 SE
 
-At the time of writing (Wine 11.0, `winetest.lst`):
+Compare the same i486 executable on both guests. Use the final summary
+from the parent process. Children can finish earlier and print their
+own summaries. Check for a complete run, compare failures by test and
+line, then review skips separately. Reproduce a difference on SE before
+changing USER32. If SE gives the same answer, adjust the expectation in
+[`winese.py`](../../tools/winese.py) and retain the check on both systems.
+
+A local comparison on 30 December 2026 used the timer test from
+[#968](https://github.com/Ultrarr/win98rw/pull/968), Wine 11.0 headers
+and QEMU with `-cpu pentium3 -m 64 -vga cirrus`.
+
+| Guest | Passed | Failed | Skipped |
+|---|---:|---:|---:|
+| Windows 98 SE | 31460 | 0 | 9 |
+| win98rw | 30688 | 135 | 10 |
+
+Both guests handled all ten queued timer exceptions. The remaining
+failures vary between runs. Check focus and activation first, including
+`test_SetFocus` and `test_ShowWindow`. Keep the
+[per-thread input work](../plan/win32.md#h-stability-and-compatibility)
+separate from individual message fixes.
+
+[Full on `b8b10306`](https://github.com/Ultrarr/win98rw/actions/runs/52771872312)
+stopped in the Wine test build before this comparison. The corrected
+exception frame built locally with Wine 11.0 and MinGW headers. The
+numbers above describe one local test only.
+
+<a id="what-they-find-today"></a>
+
+## Recorded results
+
+These Wine 11.0 measurements describe the builds under test. For the
+current pass criteria, use [`winetest.lst`](../../tests/wine/winetest.lst).
+For the later DXT and YUV checks see [D3D8TEST](d3d8.md#dxt-and-packed-yuv-storage).
 
 | DLL | Tests that run to the end | Tests that crash | Not started |
 |---|---|---|---|
@@ -409,12 +442,14 @@ measurement. For `user32:input` the table records 526 failures on
 23 December. The limit became 638 in #768 on 24 December. The runner
 accepts a count up to and including the limit. With the SE checks above,
 the limits for bitmap, dib and pager are 312810, 2752 and 0 respectively.
-The dce and monitor limits remain 1 and 86.
+The dce and monitor limits remain 1 and 86. The `msg` entry allows 295
+failures in 360 seconds. See the [paired SE run](#user32msg-on-windows-98-se)
+for the parent counts after the test changes.
 
 | DLL | Test: win98rw / Windows 98 |
 |---|---|
 | kernel32 | `actctx` 0 / 0, `atom` 98306 / timeout, `change` 148 / 148, `codepage` 109 / 500, `comm` 0 / 0, `console` 98 / timeout, `debugger` 3 / crash, `directory` 7 / crash, `drive` 4 / 56, `environ` 240 / 244, `fiber` 0 / 0, `file` 37458 / crash, `format_msg` 12 / 402, `generated` 0 / 0, `heap` 3636 / crash, `loader` 9 / crash, `locale` 570 / timeout, `mailslot` 41 / 56, `module` 17 / crash, `path` 99477 / timeout, `pipe` 0 / 0, `power` 0 / 0, `process` 419 / 450, `profile` 183 / 181, `resource` 0 / 0, `sync` 26 / crash, `thread` 20 / crash, `time` 41 / 42, `timer` 4 / 5, `toolhelp` 0 / 0, `version` 2 / 66, `virtual` 2316 / 1 (the SE entry is from [win98.lst](../../tests/wine/win98.lst), three come from a handle the test never set), `volume` 96 / 124 |
-| user32 | `broadcast` 10 / 10, `class` 128 / crash, `clipboard` 144 / 157, `combo` 35 / 57, `cursoricon` 900 at most / 906 (it varies with the pointer), `dce` 1 / 11, `dde` 28 / 129 (measured again on 2026-12-27: the 0 written here before was a child's; 531 of our 776 tests run there), `dialog` 78 / 27 (Windows 98 ends in it before the rest: `CreateWindowExW` is a stub there; most of ours are in the functions after that), `edit` 27 / 38 (Windows 98 without the two functions that hang or crash there), `generated` 0 / 0, `input` 526 / timeout (3 of them: `SetForegroundWindow(NULL)`, after a `CreateWindowW` that fails, gives FALSE), `listbox` 82 / 120, `menu` 410 / timeout (its functions one by one: 462), `monitor` 86 / 110, `msg` 1044 / 0 (that may be a child's count: it was measured before the runner looked at the process id; run alone it crashes there), `resource` 2 / 3, `scroll` 12 / 12, `static` 30 / 45, `sysparams` 50 / 78, `text` 603 / 542, `uitools` 0 / 0, `win` 2029 / crash, `winstation` 0 / 0, `wsprintf` 0 / 0 |
+| user32 | `broadcast` 10 / 10, `class` 128 / crash, `clipboard` 144 / 157, `combo` 35 / 57, `cursoricon` 900 at most / 906 (it varies with the pointer), `dce` 1 / 11, `dde` 28 / 129 (measured again on 2026-12-27: the 0 written here before was a child's; 531 of our 776 tests run there), `dialog` 78 / 27 (Windows 98 ends in it before the rest: `CreateWindowExW` is a stub there; most of ours are in the functions after that), `edit` 27 / 38 (Windows 98 without the two functions that hang or crash there), `generated` 0 / 0, `input` 526 / timeout (3 of them: `SetForegroundWindow(NULL)`, after a `CreateWindowW` that fails, gives FALSE), `listbox` 82 / 120, `menu` 410 / timeout (its functions one by one: 462), `monitor` 86 / 110, `msg` 1044 / unreliable (the old runner could count a child, see the [parent comparison](#user32msg-on-windows-98-se)), `resource` 2 / 3, `scroll` 12 / 12, `static` 30 / 45, `sysparams` 50 / 78, `text` 603 / 542, `uitools` 0 / 0, `win` 2029 / crash, `winstation` 0 / 0, `wsprintf` 0 / 0 |
 | gdi32 | `bitmap` 312810 / crash, `brush` 34 / 100, `clipping` 6 / 6, `dc` 43 / 63, `dib` 2752 / timeout, `font` 285 / crash, `gdiobj` 3 / 4, `generated` 0 / 0, `icm` 7 / 8, `mapping` 9 / 9 (the mapping modes have Windows 98's extents since #701), `metafile` 784 / timeout ([its functions one by one](../testing/win32.md#wine-comparisons-by-function)), `palette` 1521 / 1048, `path` 66 / 67, `pen` 400 / 704 |
 | comctl32 | `animate` 0 / 1, `button` 3 / 3, `combo` 70 / 72 (three of them print a rectangle that was never set: `GetWindowRect(NULL)` fails, as there), `datetime` 4 / 4, `dpa` 4 / 3, `edit` 3 / 3, `header` 3 / 4, `imagelist` 37 / 208, `ipaddress` 21 / 23, `listbox` 3 / 3, `listview` 11 / 37, `misc` 84 / timeout, `monthcal` 7 / 3, `mru` 0 / 3, `pager` 378 / 342, `progress` 3 / 3, `propsheet` 5 / 9, `rebar` 16 / 441, `static` 3 / 3, `status` 13 / 23, `subclass` 0 / 62, `syslink` 3 / 3, `tab` 60 / 0, `taskdialog` 3 / 3, `toolbar` 30 / 31, `tooltips` 21 / 30, `trackbar` 4 / 3 (the fourth is the test disk, which has no taskbar: a window that becomes active moves in front of the windows below a topmost one, and its owner hears of that only where there is one), `treeview` 10 / 11, `updown` 3 / 3 |
 
@@ -474,10 +509,10 @@ Where win98rw does worse than Windows 98, by theme (the next fixes):
   wants the 0. `test_topmost` uses it to pass over its own helper windows
   when it walks the Z order, so 21 checks now stop at the grandchild or
   the owner. The order itself did not change.
-  `msg` went from 1052 to 1055 when hooks for every thread began to act on
-  all threads of the program (#684): the test sets one without a module,
-  expects NT's refusal and never removes it, and SE takes such a hook
-  (`APIPROBE /G:classes`, `API hook` lines).
+  In #684 `msg` went from 1052 to 1055. The old test expected NT's
+  refusal of a global hook without a module and left the hook installed
+  on SE (`APIPROBE /G:classes`, `API hook` lines). The
+  [SE test](#windows-98-se-expectations) now removes these hooks.
 - Following SE made four counts higher on 2026-12-23, since the tests want
   NT's answers: `file` (NT opens files together that SE refuses with 32, and
   an open that succeeds leaves the last error alone on SE, where NT sets 0),

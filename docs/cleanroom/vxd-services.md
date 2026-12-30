@@ -1269,7 +1269,7 @@ PCI interrupt.
   of the new devnode and EDX is the load type". It is a C-style system
   control call: the return value in EAX is a CR_* code, and carry must be
   set whenever that code is not CR_SUCCESS [vmm.h]. Load types
-  [configmg.h]: `DLVXD_LOAD_ENUMERATOR` 0, `DLVXD_LOAD_DEVLOADER` 1,
+  in `configmg.h` include `DLVXD_LOAD_ENUMERATOR` 0, `DLVXD_LOAD_DEVLOADER` 1,
   `DLVXD_LOAD_DRIVER` 2. Configuration Manager itself sends only
   DEVLOADER; the default device loaders load enumerators and drivers
   with ENUMERATOR and DRIVER [configmg.h, comment before the DLVXD

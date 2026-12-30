@@ -6,6 +6,21 @@ flags of the kernel, the system DLLs and the system programs differ, and
 the loader of each build refuses to start on a processor that is too old
 for it.
 
+## Local tools
+
+The [build rules](STRUCTURE.md#build) work with the toolchain on `PATH`.
+See [toolchain.env](../scripts/toolchain.env) and [qemu.env](../scripts/qemu.env)
+for the versions used in CI. [`mk/toolchain.mk`](../mk/toolchain.mk)
+selects `i686-elf-gcc` when available and otherwise uses GCC with `-m32`.
+For another compatible ELF toolchain set `CC`, `LD` and `OBJCOPY` together.
+The Win32 programs still need MinGW. Use the shell and host tools required
+by each recipe. A successful compile alone does not exercise a guest.
+
+Run `make help` for the list of component, host and guest targets.
+For example, `make -n CPU=pmmx build-user32` prints the commands without
+building an image. Use `make CPU=pmmx test-user32` to run GUITEST in QEMU.
+For manual device checks, use the [86Box profiles](testing/boot.md#the-step-by-step-disk-in-86box).
+
 ## Choosing a CPU
 
 | Build | `make` | Output | Compiler flags | Needs | For |
@@ -25,7 +40,7 @@ Use `make help` to list the targets. For example, after changing a GDI blit
 you can check the following in order.
 
 ```sh
-make CPU=pmmx build-gdi32     # compile GDI32, its chip modules, GUITEST and ACCTEST
+make CPU=pmmx build-gdi32     # build GDI32, MSIMG32, chip modules and probes
 make CPU=pmmx check-gdi32     # run the bank and chip tests on the host
 make CPU=pmmx test-gdi32      # boot a temporary disk and run GUITEST
 ```

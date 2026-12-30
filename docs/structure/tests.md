@@ -4,6 +4,17 @@
 
 [Kernel and DOS](#kernel-dos-and-drivers) · [Windows](#windows-and-applications) · [Multimedia](#graphics-sound-and-input) · [Host](#host-tests)
 
+### Shared test files
+
+- [`common.inc`](../../tests/common.inc) supplies the DOS test helpers.
+  [`blaster.inc`](../../tests/blaster.inc) parses the `BLASTER` environment
+  variable for SBTEST and VXDTEST.
+- [`comtest.h`](../../tests/comtest.h) defines the class and interface
+  shared by COMTEST and COMTDLL.
+- [`nosuch.def`](../../tests/nosuch.def) builds the import library for
+  W32TDL2's deliberately missing dependency. The [test rules](../../mk/tests.mk)
+  link that library directly.
+
 ## Kernel, DOS and drivers
 
 | Test | Source | What it checks |

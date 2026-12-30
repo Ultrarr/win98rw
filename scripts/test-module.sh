@@ -169,7 +169,7 @@ if ((rc != 1 || !ok)); then
     exit 1
 fi
 echo "PASS $suite ($build_cpu, see $log)"
-# the free memory after each close goes to the CI log (COORDINATION.md item 3)
+# the free memory after each close goes to the CI log (see tests/doscycle.c)
 [[ $suite == dosloop ]] && grep -a 'DOSCYCLE: ' "$log" | tr -d '\r'
 
 if [[ $suite == shell ]]; then

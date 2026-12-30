@@ -2,6 +2,9 @@
 
 [System overview](../STRUCTURE.md) · [Kernel tests](tests.md#kernel-dos-and-drivers)
 
+[`kernel.h`](../../kernel/kernel.h) declares the interfaces shared by the
+kernel modules, including the types and settings used across subsystems.
+
 | File | What it does |
 |---|---|
 | `entry.asm`, `main.c`, `bootinfo.h`, `settings.h` | entry from the loader and what it passes (`bootinfo.h`), move to the upper half, initialisation order; the `W98RW_*` settings from the environment and the registry (`settings.h`) |

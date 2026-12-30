@@ -39,6 +39,19 @@
 | [CLEANROOM.md](CLEANROOM.md) | what code may be written from; how behaviour of the original is described in a specification and implemented from it; fault reports |
 | [../THIRD_PARTY.md](../THIRD_PARTY.md) | third-party code, fonts and downloads with their licenses; sources used only as references |
 | [../README.md#trademarks-and-affiliation](../README.md#trademarks-and-affiliation) | independence from Microsoft, trademarks, no Microsoft files |
+
+### Working on the source
+
+Read the [repository guide](../AGENTS.md) and the guide for the directory
+being changed. The [NE tool](../tools/nefix/README.md) has separate instructions.
+
+| Area | Local guides |
+|---|---|
+| Project | [Documentation](AGENTS.md), [scripts](../scripts/AGENTS.md), [tests](../tests/AGENTS.md) |
+| System | [Shared code](../common/AGENTS.md), [kernel](../kernel/AGENTS.md), [NTKERN](../ntkern/AGENTS.md), [Win16](../w16/AGENTS.md), [shell](../shell/AGENTS.md) |
+| Win32 | [DLLs](../w32/AGENTS.md), [KERNEL32](../w32/kernel32/AGENTS.md), [USER32](../w32/user32/AGENTS.md), [GDI32](../w32/gdi32/AGENTS.md) |
+| DirectX | [DirectDraw](../w32/ddraw/AGENTS.md), [DirectSound](../w32/dsound/AGENTS.md) |
+
 ## Hardware and measurements
 
 | Document | What it holds |

@@ -2722,9 +2722,12 @@ pixel wider, and a popup or tool window with one is held to the smallest size of
 
 Wine's `user32:msg` test records the messages, CBT hook calls and WinEvents of some 990 short scenes. To compare
 with SE, let it print each record (message, hook code or event number), run its functions one at a time on both systems
-and compare the lines. Leave out painting messages: they come when a window is painted, not in a fixed place. Of
-989 records 133 differed, now 69 do, 28 different ones without repeats. The record of `user32:msg` in
-[winetest.lst](../../tests/wine/winetest.lst) keeps the order from getting worse.
+and compare the lines. Leave out painting messages: they come when a window is painted, not in a fixed place. In
+the original #652 comparison, 133 of 988 records differed before the
+fixes and 69 of 989 afterwards (28 distinct differences). This manual
+count of sequences is separate from failed Wine assertions. Compare
+[the parent process on both guests](../directx/winetest.md#user32msg-on-windows-98-se)
+before using the [CI limit](../../tests/wine/winetest.lst).
 
 For an invalid window filter, GetMessageA returns -1 and PeekMessageA returns zero.
 Both preserve the last error on SE. The procedure of the desktop class, used for a

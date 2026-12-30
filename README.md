@@ -47,7 +47,9 @@ from a hard disk or CF card straight into its desktop.
   `COMCTL32`, `COMDLG32`, `SHELL32`, `OLE32`, `WINMM` and more: processes
   with their own address spaces, threads, structured and C++ exceptions,
   tables of processes, handles, windows and GDI objects that grow on
-  demand, windows and controls as in Windows 98, TrueType fonts
+  demand, [controls](docs/testing/win32.md#syspager) and
+  [window messages](docs/testing/win32.md#the-order-of-messages-and-events)
+  checked against Windows 98 SE, TrueType fonts
   (FreeType), a desktop in 8 to 32 bpp, sound
   on Sound Blaster, ESS, WSS, AC'97, DS-XG and the PC speaker, or
   through a card's own Windows 98 driver (16-bit or WDM). Every export
@@ -107,7 +109,9 @@ pre-release that downloads without one
 
 ## Building and testing
 
-All you need is Docker:
+With the [local toolchain](docs/BUILD.md#local-tools), run `make help`
+for focused checks or `make test` for the QEMU profiles. To build the
+toolchain and QEMU in a container instead, use
 
     docker build -t win98rw-tools .
     docker run --rm -v "${PWD}:/src" -w /src win98rw-tools make test
@@ -124,6 +128,7 @@ three builds, one per class of processor: `make` (486, runs everywhere),
 - [Manual checks](docs/TESTING.md) with just the system disk (`make system-only`)
 - Build targets, tests and CI: [docs/STRUCTURE.md](docs/STRUCTURE.md#build)
 - The three CPU builds: [docs/BUILD.md](docs/BUILD.md)
+- [Compare Wine test results with Windows 98 SE](docs/directx/winetest.md#user32msg-on-windows-98-se)
 - Measurements: [docs/BENCH.md](docs/BENCH.md)
 
 ## Rules
