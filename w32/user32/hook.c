@@ -2,7 +2,7 @@
  * calls that have nothing to do here.
  *
  * Hooks are kept per thread; one for every thread acts on all threads of
- * its process, not on other processes. WH_KEYBOARD and WH_GETMESSAGE are called from
+ * its process. WH_MOUSE, WH_KEYBOARD and WH_GETMESSAGE are called from
  * the message queue (msg.c), WH_CALLWNDPROC from SendMessage before the
  * window procedure runs in the sending thread, WH_MSGFILTER from
  * CallMsgFilter, WH_CBT when a window is created (HCBT_CREATEWND, before
@@ -27,6 +27,7 @@ static DWORD hook_seq;
 
 #define HOOK_H(i) ((HHOOK)(u32)(0x6800 + (i)))
 int callwnd_hooks;              /* WH_CALLWNDPROC hooks set, for msg.c */
+static int mouse_hooks;
 static int queue_hooks;         /* WH_KEYBOARD and WH_GETMESSAGE hooks set */
 static int cbt_hooks;           /* WH_CBT hooks set */
 #define QUEUE_HOOK(id) ((id) == WH_KEYBOARD || (id) == WH_GETMESSAGE)
@@ -35,25 +36,23 @@ static inline __attribute__((always_inline)) void hook_off(u32 i)
 {
     callwnd_hooks -= hooks[i].id == WH_CALLWNDPROC;
     queue_hooks -= QUEUE_HOOK(hooks[i].id);
+    mouse_hooks -= hooks[i].id == WH_MOUSE;
     cbt_hooks -= hooks[i].id == WH_CBT;
     hooks[i].fn = NULL;
 }
 
 EXPORT HHOOK WINAPI SetWindowsHookExA(int id, HOOKPROC fn, HINSTANCE mod, DWORD tid)
 {
-    if (!fn || id < WH_MIN || id > WH_MAX) {
+    /* SE leaves last error alone on success, for a missing procedure,
+     * for thread-local requests for global hooks and for both LL hooks. */
+    if (!fn || id == WH_KEYBOARD_LL || id == WH_MOUSE_LL)
+        return NULL;
+    if (id < WH_MIN || id > WH_MAX) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
     }
-    /* SE refuses the global low-level keyboard hook without setting
-     * last error. A handle for an inert hook misleads the caller. */
-    if (!tid && id == WH_KEYBOARD_LL)
+    if (tid && (id == WH_JOURNALRECORD || id == WH_JOURNALPLAYBACK || id == WH_SYSMSGFILTER))
         return NULL;
-    if (tid && (id == WH_JOURNALRECORD || id == WH_JOURNALPLAYBACK || id == WH_SYSMSGFILTER ||
-                id == WH_KEYBOARD_LL || id == WH_MOUSE_LL)) {
-        SetLastError(ERROR_GLOBAL_ONLY_HOOK);   /* these act on the whole system only */
-        return NULL;
-    }
     for (int i = 0; i < MAX_HOOKS; i++)
         if (!hooks[i].fn) {
             hooks[i].id = id;
@@ -64,8 +63,8 @@ EXPORT HHOOK WINAPI SetWindowsHookExA(int id, HOOKPROC fn, HINSTANCE mod, DWORD 
             hooks[i].seq = ++hook_seq;
             callwnd_hooks += id == WH_CALLWNDPROC;
             queue_hooks += QUEUE_HOOK(id);
+            mouse_hooks += id == WH_MOUSE;
             cbt_hooks += id == WH_CBT;
-            SetLastError(NO_ERROR);
             return HOOK_H(i);
         }
     SetLastError(ERROR_NOT_ENOUGH_MEMORY);
@@ -85,7 +84,7 @@ EXPORT BOOL WINAPI UnhookWindowsHookEx(HHOOK h)
 {
     u32 i = (u32)h - 0x6800;
     if (i >= MAX_HOOKS || !hooks[i].fn)
-        return fail(ERROR_INVALID_HOOK_HANDLE);
+        return FALSE;
     hook_off(i);
     return TRUE;
 }
@@ -101,15 +100,17 @@ EXPORT BOOL WINAPI UnhookWindowsHook(int id, HOOKPROC fn)
 }
 
 /* the hook after `after` (index, -1: from the start) for id on this
- * thread or for every thread: the chain runs from the newest hook to the oldest */
+ * thread first, then for all threads. Newest first within each group */
 static int hook_next(int id, int after)
 {
     DWORD me = MET(), pid = ME(), below = after >= 0 ? hooks[after].seq : 0xFFFFFFFFu;
     int best = -1;
     for (int i = 0; i < MAX_HOOKS; i++)
         if (hooks[i].fn && hooks[i].id == id && (hooks[i].tid == me || (hooks[i].all && hooks[i].pid == pid)) &&
-            hooks[i].seq < below &&
-            (best < 0 || hooks[i].seq > hooks[best].seq))
+            (after < 0 || hooks[i].all > hooks[after].all ||
+             (hooks[i].all == hooks[after].all && hooks[i].seq < below)) &&
+            (best < 0 || hooks[i].all < hooks[best].all ||
+             (hooks[i].all == hooks[best].all && hooks[i].seq > hooks[best].seq)))
             best = i;
     return best;
 }
@@ -152,7 +153,24 @@ EXPORT BOOL WINAPI CallMsgFilterA(LPMSG m, int code)
     return i >= 0 && hook_call(i, code, 0, (LPARAM)m);
 }
 
-/* msg.c: a message leaves the queue; 0 if a keyboard hook ate it */
+/* A mouse hook can inspect the input before it leaves the queue. */
+int hooks_mouse(const MSG *m, int remove, int hit)
+{
+    if (!mouse_hooks)
+        return 0;
+    int i = hook_next(WH_MOUSE, -1);
+    if (i < 0)
+        return 0;
+    MOUSEHOOKSTRUCT mouse = { m->pt, m->hwnd, (UINT)hit, 0 };
+    return hook_call(i, remove ? HC_ACTION : HC_NOREMOVE, m->message, (LPARAM)&mouse) != 0;
+}
+
+void mouse_skipped(const MSG *m, int hit)
+{
+    MOUSEHOOKSTRUCT mouse = { m->pt, m->hwnd, (UINT)hit, 0 };
+    hooks_cbt(HCBT_CLICKSKIPPED, m->message, (LPARAM)&mouse);
+}
+
 int hooks_filter(MSG *m, int remove)
 {
     if (!queue_hooks)
@@ -252,40 +270,147 @@ int rgn_excludes(struct wnd *w, int x, int y)
 
 /* ------------------------------------------------ mouse-leave tracking */
 
-static struct { HWND h; DWORD flags; } track;
+/* One request per input thread. A zero delay is the default, also when
+ * the caller passed HOVER_DEFAULT. This is what TME_QUERY reports. */
+struct tracking {
+    HWND h;
+    DWORD pid, tid, flags, delay, due;
+    int x, y, hit, pending;
+};
+static struct tracking tracks[MAX_QS];
+static int ntracks;
+
+static void arm(struct tracking *t)
+{
+    t->x = mouse_x;
+    t->y = mouse_y;
+    t->pending = 0;
+    t->due = GetTickCount() + (t->delay ? t->delay : 400);
+}
+
+static void forget_track(int i)
+{
+    tracks[i] = tracks[--ntracks];
+}
+
+static void leave(HWND h, DWORD flags)
+{
+    if (flags & TME_LEAVE)
+        post(h, flags & TME_NONCLIENT ? 0x02a2 /* WM_NCMOUSELEAVE */ : WM_MOUSELEAVE, 0, 0);
+}
 
 EXPORT BOOL WINAPI TrackMouseEvent(LPTRACKMOUSEEVENT t)
 {
-    if (!t || t->cbSize < sizeof *t)
+    if (!t || t->cbSize != sizeof *t)
         return FALSE;
+    DWORD tid = MET();
+    int i = 0;
+    while (i < ntracks && tracks[i].tid != tid)
+        i++;
+    struct tracking *old = i < ntracks ? &tracks[i] : NULL;
     if (t->dwFlags & TME_QUERY) {
-        t->hwndTrack = track.h;
-        t->dwFlags = track.h ? track.flags : 0;
+        t->hwndTrack = old ? old->h : NULL;
+        t->dwFlags = old ? old->flags : 0;
+        t->dwHoverTime = old ? old->delay : 0;
         return TRUE;
     }
-    if (t->dwFlags & TME_CANCEL) {
-        if (track.h == t->hwndTrack)
-            track.h = NULL;
-        return TRUE;
-    }
-    if (!W(t->hwndTrack))
+    struct wnd *w = W(t->hwndTrack);
+    if (!w || !desktop)
         return FALSE;
-    track.h = t->hwndTrack;
-    track.flags = t->dwFlags & (TME_LEAVE | TME_HOVER | TME_NONCLIENT);
+    DWORD flags = t->dwFlags & (TME_HOVER | TME_LEAVE | TME_NONCLIENT);
+    if (t->dwFlags & TME_CANCEL) {
+        if (old && old->h == w->h) {
+            if (flags & TME_HOVER)
+                old->pending = 0;
+            old->flags &= ~(flags & (TME_LEAVE | TME_HOVER));
+            if (!(old->flags & (TME_LEAVE | TME_HOVER)))
+                forget_track(i);
+        }
+        return TRUE;
+    }
+    /* Asking about another window must neither produce WM_NCHITTEST nor
+     * cancel the original request if the pointer isn't there. */
+    POINT pt = { mouse_x, mouse_y };
+    if ((capture_w ? capture_w : window_at(pt.x, pt.y)) != w ||
+        !!(flags & TME_NONCLIENT) == !!PtInRect(&w->cr, pt)) {
+        leave(w->h, flags);
+        return TRUE;
+    }
+    if (!(flags & (TME_HOVER | TME_LEAVE)))
+        return TRUE;
+    if (!old) {
+        if (ntracks == MAX_QS)
+            return FALSE;
+        old = &tracks[ntracks++];
+    } else if (old->h == w->h && !((flags ^ old->flags) & TME_NONCLIENT)) {
+        if (!(flags & TME_HOVER)) {
+            old->flags |= flags;
+            return TRUE;
+        }
+        flags |= old->flags;
+    }
+    old->h = w->h;
+    old->tid = tid;
+    old->pid = ME();
+    old->hit = HTNOWHERE;
+    old->flags = flags;
+    old->delay = (flags & TME_HOVER) && t->dwHoverTime != HOVER_DEFAULT ? t->dwHoverTime : 0;
+    arm(old);
     return TRUE;
 }
 
-/* msg.c: the mouse moved over w (hit: its hit-test code) */
+/* Leave on the first move outside. Small movements inside the hover
+ * rectangle do not restart the timer. */
 void track_mouse(struct wnd *w, int hit)
 {
-    if (!track.h)
-        return;
-    int in = w && w->h == track.h && ((track.flags & TME_NONCLIENT) ? hit != HTCLIENT : hit == HTCLIENT);
-    if (!in && (track.flags & TME_LEAVE)) {
-        HWND h = track.h;
-        track.h = NULL;
-        post(h, (track.flags & TME_NONCLIENT) ? 0x02A2 /* WM_NCMOUSELEAVE */ : WM_MOUSELEAVE, 0, 0);
+    for (int i = ntracks - 1; i >= 0; i--) {
+        struct tracking *t = &tracks[i];
+        t->hit = hit;
+        if (!w || w->h != t->h || !!(t->flags & TME_NONCLIENT) == (hit == HTCLIENT)) {
+            leave(t->h, t->flags);
+            forget_track(i);
+        } else if ((t->flags & TME_HOVER) &&
+                   (mouse_x < t->x - 2 || mouse_x >= t->x + 2 || mouse_y < t->y - 2 || mouse_y >= t->y + 2))
+            arm(t);
     }
+}
+
+void hover_poll(void)
+{
+    if (!ntracks)
+        return;
+    DWORD now = GetTickCount();
+    for (int i = ntracks - 1; i >= 0; i--) {
+        struct tracking *t = &tracks[i];
+        if (!t->pending && (t->flags & TME_HOVER) && (int)(now - t->due) >= 0) {
+            t->pending = post(t->h, WM_SYSTIMER, HOVER_TIMER, 0);
+        }
+    }
+}
+
+void hover_timer(HWND h)
+{
+    for (int i = ntracks - 1; i >= 0; i--) {
+        struct tracking *t = &tracks[i];
+        struct wnd *w = W(h);
+        if (t->h != h || !w || !t->pending)
+            continue;
+        if (t->flags & TME_NONCLIENT)
+            post(h, 0x02a0 /* WM_NCMOUSEHOVER */, t->hit, MAKELPARAM(mouse_x, mouse_y));
+        else
+            post(h, WM_MOUSEHOVER, mouse_flags(), MAKELPARAM(mouse_x - w->cr.left, mouse_y - w->cr.top));
+        t->pending = 0;
+        t->flags &= ~TME_HOVER;
+        if (!(t->flags & TME_LEAVE))
+            forget_track(i);
+    }
+}
+
+PROCESS_END void track_gone(HWND h, DWORD pid, DWORD tid)
+{
+    for (int i = ntracks - 1; i >= 0; i--)
+        if (h ? tracks[i].h == h : tid ? tracks[i].tid == tid : tracks[i].pid == pid)
+            forget_track(i);
 }
 
 /* ------------------------------------------------------- small calls */

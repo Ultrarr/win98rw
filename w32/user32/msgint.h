@@ -65,7 +65,6 @@ static inline int is_bcast(HWND h) { return h == HWND_BROADCAST || h == HWND_TOP
 static inline int bcast_private(UINT m) { return m >= WM_USER && m < 0xC000; }
 void take_sent(void);                   /* messages of other threads for this one, now */
 int sent_waiting(DWORD me);             /* thread me has not taken all yet */
-int xsize(UINT m, WPARAM wp, LPARAM lp);        /* what lp points to; 0: it is no pointer */
 void send_end(DWORD pid, DWORD tid);
 
 /* keys.c */

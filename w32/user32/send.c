@@ -177,7 +177,7 @@ static u32 xseq;
 
 /* a copy in the shared heap of what lp points to, for the messages whose
  * lParam is a pointer; copied back after the call */
-int xsize(UINT m, WPARAM wp, LPARAM lp)
+static int xsize(UINT m, WPARAM wp, LPARAM lp)
 {
     switch (m) {
     case WM_SETTEXT: case WM_SETTINGCHANGE: case WM_DEVMODECHANGE:

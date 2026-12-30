@@ -60,6 +60,7 @@ struct wnd {
     } upd;
     struct save *save;              /* the picture under it (CS_SAVEBITS, wnd/saves.inc) */
     int upd_erase, need_nc, painting, destroying, created;
+    HDC paint_dc;                   /* BeginPaint without a PAINTSTRUCT */
     int activating;                 /* inside SetWindowPos, which erases it after that */
     HRGN nc_rgn;                    /* the one its WM_NCPAINT brings */
     struct rl *nc_only;             /* the part of its frame that is being drawn */
@@ -232,6 +233,7 @@ HWND menu_owner(DWORD tid, DWORD *flags);
 void menu_end(DWORD pid, DWORD tid);  /* menu.c: the same, the menu it had open */
 
 /* messages and input (msg.c) */
+void post_mouse(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, int hit);
 int post(HWND h, UINT m, WPARAM wp, LPARAM lp);   /* 0: the queue is full */
 void qs_mark(DWORD tid, UINT bits);
 int *hook_depth_of_thread(void);         /* msg.c: nesting of hook calls */      /* msg.c: GetQueueStatus' new bits */
@@ -323,6 +325,8 @@ void ev_end(DWORD pid, DWORD tid);
 int has_queue(int make);                /* msg.c: this thread has looked for messages (make: does now) */
 
 /* hooks, window regions, mouse tracking (hook.c), accelerators (accel.c) */
+int hooks_mouse(const MSG *m, int remove, int hit);
+void mouse_skipped(const MSG *m, int hit);
 int hooks_filter(MSG *m, int remove);   /* 0: a keyboard hook ate it */
 void hooks_thread_end(DWORD pid, DWORD tid);
 extern int callwnd_hooks;
@@ -330,6 +334,15 @@ void hooks_callwnd(HWND h, UINT m, WPARAM wp, LPARAM lp);
 LRESULT hooks_cbt(int code, WPARAM wp, LPARAM lp);   /* WH_CBT; nonzero: forbidden */
 int rgn_excludes(struct wnd *w, int x, int y);
 void rgn_window_gone(HWND h);
+#define MAX_QS 64
+#ifndef WM_SYSTIMER
+#define WM_SYSTIMER 0x0118
+#endif
+#define HOVER_TIMER 0xfffa
+void hover_poll(void);
+void hover_timer(HWND h);
+int mouse_flags(void);
+void track_gone(HWND h, DWORD pid, DWORD tid);
 void track_mouse(struct wnd *w, int hit);
 
 void title_sign(HDC dc, const RECT *r, int kind, HBRUSH ink);     /* frames.c; kind: DFCS_CAPTION* */
@@ -362,6 +375,7 @@ HWND create_window(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int
 
 /* scroll bars (scroll.c) */
 void sb_paint(struct wnd *w, int bar);
+void sb_print(struct wnd *w, int bar, HDC dc);
 void sb_track(struct wnd *w, int bar, int x, int y);    /* screen coordinates */
 void sb_cancel(struct wnd *w);          /* WM_CANCELMODE */
 void sb_forget(struct wnd *w);          /* the window is destroyed */

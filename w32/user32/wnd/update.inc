@@ -377,6 +377,10 @@ static void validate(struct wnd *w, const struct rl *r, int f, int top)
         rl_set(&c, &w->cr);
         upd_sub(w, &c);
     }
+    /* Once the frame was painted, validating the last client pixels
+     * stops WM_PAINT, even for an invalidation extending into the frame. */
+    if (!w->need_nc && w->upd.n && !upd_meets(w, &w->cr))
+        upd_clear(w);
     if (!w->upd.n)
         w->upd_erase = 0;               /* a frame that waits to be drawn still is */
     if (w->iconic || (f & INV_ALONE) || ((w->style & WS_CLIPCHILDREN) && !(f & INV_ALL)))

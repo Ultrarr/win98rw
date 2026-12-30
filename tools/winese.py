@@ -136,7 +136,231 @@ def msg_desktop(text):
     return change(text, body, revised)
 
 
+def msg_interthread(text):
+    # No activation contexts on SE. Check exports in both threads while
+    # keeping the synchronous and asynchronous WM_USER+10 exchanges.
+    first = text.index('static const char manifest_dep[] =')
+    start = text.index('static void test_interthread_messages(void)', first)
+    text = text[:first] + r'''static void check_se_context(void)
+{
+    HMODULE kernel = GetModuleHandleA("kernel32.dll");
+    static const char *names[] = {
+        "CreateActCtxW", "GetCurrentActCtx", "ActivateActCtx", "QueryActCtxW",
+        "DeactivateActCtx", "ReleaseActCtx"
+    };
+    unsigned int i;
+    ok(kernel != NULL, "kernel32 missing\n");
+    for (i = 0; i < ARRAY_SIZE(names); i++)
+        ok(!GetProcAddress(kernel, names[i]), "unexpected export %s\n", names[i]);
+}
+
+''' + text[start:]
+    start = text.index('static void test_interthread_messages(void)')
+    body = text[start:text.index('\n}', start)]
+    revised = change(body, 'HANDLE hThread, context, handle, event;\n    ULONG_PTR cookie;',
+                     'HANDLE hThread, event;')
+    first = revised.index('    if (!wnd_event.start_event)')
+    last = revised.index('    hThread = CreateThread(', first)
+    revised = revised[:first] + r'''    ok(wnd_event.start_event != NULL, "CreateEventA error %lu\n", GetLastError());
+    if (!wnd_event.start_event) return;
+
+''' + revised[last:]
+    # Dispatch to another thread neither copies the string nor sets an error.
+    revised = change(revised, '(!len && GetLastError() == ERROR_MESSAGE_SYNC_ONLY) || broken(len), /* nt4 */',
+                     '!len && !buf[0] && GetLastError() == 0xdeadbeef,')
+    # A callback address here crashes USER.EXE on SE. Dispatch the
+    # window timer without a callback, still to the other thread.
+    revised = change(revised, '    msg.lParam = GetWindowLongPtrA(wnd_event.hwnd, GWLP_WNDPROC);',
+                     '    msg.lParam = 0;')
+    revised = change(revised, '    /* the following test causes an exception in user.exe under win9x */',
+                     '    /* Use a window timer without a callback on SE. */')
+    first = revised.index('    /* Activation context tests */')
+    last = revised.index('    wnd_event.start_event = CreateEventW(', first)
+    revised = revised[:first] + '    check_se_context();\n' + revised[last:]
+    first = revised.index('    /* context is activated after thread creation')
+    last = revised.index('    ret = SendMessageA(wnd_event.hwnd, WM_USER+10', first)
+    revised = revised[:first] + revised[last:]
+    revised = revised[:revised.index('\n\n    ret = DeactivateActCtx(')]
+    revised = change(revised, '    struct wnd_event wnd_event;', '    struct wnd_event wnd_event = {0};')
+    for kind in ('SendMessageA', 'PostMessageA'):
+        revised = change(revised, kind + '(wnd_event.hwnd, WM_USER+10, 0,',
+                         kind + '(wnd_event.hwnd, WM_USER+10, tid,')
+    if revised.count('CreateEventW(') != 3:
+        raise SystemExit('Wine SE check: expected three interthread events')
+    text = change(text, body, revised.replace('CreateEventW(', 'CreateEventA('))
+    first = text.index('\t    ACTIVATION_CONTEXT_BASIC_INFORMATION basicinfo;')
+    last = text.index('\t    if (event) SetEvent(event);', first)
+    text = text[:first] + r'''            HANDLE event = (HANDLE)lParam;
+            ok(wParam == GetCurrentThreadId(), "wrong receiver thread %lu\n", GetCurrentThreadId());
+            ok(!!InSendMessage() == !event, "unexpected delivery mode\n");
+            check_se_context();
+''' + text[last:]
+    # On thread exit neither child procedure sees destroy messages.
+    # A foreground change can deactivate the parent before it paints.
+    text = change(text, '    { WM_NCDESTROY, sent },  /* actually in grandchild */',
+                  '    { WM_ACTIVATEAPP, sent|parent|optional|wparam, FALSE },')
+    text = change(text, '    child_event.start_event = wnd_event->start_event;',
+                  '    wnd_event->child = child_event.hwnd;\n    child_event.start_event = wnd_event->start_event;')
+    text = change(text, 'struct wnd_event\n{\n    HWND hwnd;', 'struct wnd_event\n{\n    HWND hwnd, child;')
+    check = '    ok_sequence(WmExitThreadSeq, "destroy child on thread exit", FALSE);'
+    return change(text, check, check + r'''
+    ok(!IsWindow(wnd_event.child), "child still present after thread exit\n");
+    ok(IsWindow(wnd_event.hwnd), "parent lost after thread exit\n");''')
+
+
+def msg_hooks(text):
+    # ANSI calls reach the hooks on SE. Bound the probes themselves:
+    # unrestricted nested peeks exhaust the guest stack on SE.
+    first = text.index('static LRESULT WINAPI rec_get_message_hook(')
+    last = text.index('\n}', text.index('static void test_recursive_messages(', first))
+    block = text[first:last]
+    revised = block
+    for name, count in (('PeekMessage', 6), ('GetMessage', 1), ('PostMessage', 2), ('SetWindowsHookEx', 1)):
+        if revised.count(name + 'W(') != count:
+            raise SystemExit(f'Wine SE check: unexpected number of {name}W calls')
+        revised = revised.replace(name + 'W(', name + 'A(')
+    get = '    b = PeekMessageA(&msg, hook_hwnd, 0, 0, PM_NOREMOVE);'
+    peek = get + '\n    ok(b, "PeekMessage failed\\n");'
+    revised = change(revised, peek, '    if (hook_depth < 18)\n    {\n        ' +
+                     peek.strip().replace('\n', '\n    ') + '\n    }')
+    revised = change(revised, '15 <= max_hook_depth && max_hook_depth < 45', 'max_hook_depth == 18')
+    mouse = 'PeekMessageA(&msg, NULL, WM_MOUSEFIRST, WM_MOUSELAST, PM_REMOVE);'
+    if revised.count(mouse) != 2:
+        raise SystemExit('Wine SE check: expected both mouse peeks')
+    revised = revised.replace(mouse, 'if (hook_depth < 12) ' + mouse)
+    revised = change(revised, 'ok(max_hook_depth > 10,', 'ok(max_hook_depth == 12,')
+    revised = change(revised, 'ok(max_hook_depth <= 10,', 'ok(max_hook_depth == 4,')
+    text = change(text, block, revised)
+
+    # SE accepts global CBT and journal hooks without a module. Remove
+    # both before the next test, or the CBT procedure sees other threads.
+    start = text.index('static void test_set_hook(void)')
+    block = text[start:text.index('\n}\n\nstatic HWND hook_hwnd;', start)]
+    first = block.index('    SetLastError(0xdeadbeef);')
+    last = block.index('    test_dll_path =', first)
+    checks = block[first:last]
+    install = '    ok(!hhook, "global hook requires hModule != 0\\n");'
+    if checks.count(install) != 2:
+        raise SystemExit('Wine SE check: expected two global hooks without a module')
+    checks = checks.replace(install, '    ok(!!hhook, "missing global hook\\n");')
+    for error in ('ERROR_HOOK_NEEDS_HMOD', 'ERROR_ACCESS_DENIED', 'ERROR_INVALID_FILTER_PROC',
+                  'ERROR_INVALID_HOOK_HANDLE'):
+        after = '0xdeadbeef, "unexpected error %ld\\n", GetLastError());'
+        if error in ('ERROR_HOOK_NEEDS_HMOD', 'ERROR_ACCESS_DENIED'):
+            after += '\n    if (hhook) ok(UnhookWindowsHookEx(hhook), "unhook failed\\n");'
+        checks = change(checks, error + ', "unexpected error %ld\\n", GetLastError());', after)
+    revised = block[:first] + checks + block[last:]
+
+    # All hook types from WH_MIN to WH_MAX leave last error unchanged.
+    first = revised.index('        /* Test that setting hooks')
+    last = revised.index('        winetest_pop_context();', first)
+    revised = revised[:first] + r'''        SetLastError(0xdeadbeef);
+        hhook = SetWindowsHookExA(i, p_dummy_hook_proc, test_dll_module, 0);
+        error = GetLastError();
+        ok(!!hhook == (i != WH_KEYBOARD_LL && i != WH_MOUSE_LL),
+           "unexpected global hook %p\n", hhook);
+        ok(error == 0xdeadbeef, "unexpected error %lu\n", error);
+        if (hhook) ok(UnhookWindowsHookEx(hhook), "unhook failed\n");
+
+        SetLastError(0xdeadbeef);
+        hhook = SetWindowsHookExA(i, p_dummy_hook_proc, test_dll_module, GetCurrentThreadId());
+        error = GetLastError();
+        ok(!!hhook == (i != WH_JOURNALRECORD && i != WH_JOURNALPLAYBACK && i != WH_SYSMSGFILTER &&
+                       i != WH_KEYBOARD_LL && i != WH_MOUSE_LL), "unexpected thread hook %p\n", hhook);
+        ok(error == 0xdeadbeef, "unexpected error %lu\n", error);
+        if (hhook) ok(UnhookWindowsHookEx(hhook), "unhook failed\n");
+
+''' + revised[last:]
+
+    # Inverted ranges and a nonexistent thread still return handles on SE.
+    first = revised.index('    /* even process local incontext')
+    events = revised[first:]
+    for what, count in (('invalid event range', 2), ('invalid tid', 1)):
+        check = '    ok(!hwinevent_hook, "SetWinEventHook with ' + what + ' should fail\\n");'
+        if events.count(check) != count:
+            raise SystemExit('Wine SE check: unexpected event hook checks')
+        events = events.replace(check, '    ok(!!hwinevent_hook, "missing event hook\\n");')
+    events = change(events, '    todo_wine\n', '')
+    for error, count in (('ERROR_HOOK_NEEDS_HMOD', 2), ('ERROR_INVALID_HOOK_FILTER', 2),
+                         ('ERROR_INVALID_THREAD_ID', 1)):
+        check = '    ok(GetLastError() == ' + error + ', "unexpected error %ld\\n", GetLastError());'
+        if events.count(check) != count:
+            raise SystemExit('Wine SE check: unexpected event hook errors')
+        expected = check.replace(error, '0xdeadbeef')
+        if error != 'ERROR_HOOK_NEEDS_HMOD':
+            expected += '\n    if (hwinevent_hook) ok(pUnhookWinEvent(hwinevent_hook), "unhook failed\\n");'
+        events = events.replace(check, expected)
+    events = change(events, 'todo_wine {', '{')
+    events = change(events, 'GetLastError() == ERROR_INVALID_HANDLE,', 'GetLastError() == 0xdeadbeef,')
+    text = change(text, block, revised[:first] + events)
+
+    # Exercise the injected mouse events in both threads. Neither may
+    # arrive through a low-level hook on SE.
+    first = text.index('    hCBT_global_hook = SetWindowsHookExA(WH_MOUSE_LL,')
+    last = text.index('    hevent = CreateEventA(', first)
+    call = text[first:text.index('\n', first)]
+    text = text[:first] + '    SetLastError(0xdeadbeef);\n' + call + r'''
+    ok(!hCBT_global_hook && GetLastError() == 0xdeadbeef, "hook %p, error %lu\n",
+       hCBT_global_hook, GetLastError());
+
+''' + text[last:]
+    first = text.index('static const struct message WmMouseLLHookSeq[]')
+    last = text.index('    { 0 }', first)
+    text = text[:text.index('\n', first) + 1] + text[last:]
+    text = change(text, 'skip_mouse_ll_hook_test:\n', '')
+    first = text.index('    ret = UnhookWindowsHookEx(hCBT_global_hook);', text.index(call))
+    return text[:first] + '    if (hCBT_global_hook) UnhookWindowsHookEx(hCBT_global_hook);\n' + text[text.index('    PostThreadMessageA(', first):]
+
+
+def msg_hover(text):
+    # SE reports a default delay as zero, but remembers an explicit delay.
+    first = text.index('static void test_TrackMouseEvent(void)')
+    last = text.index('#undef track_hover', first)
+    block = text[first:last]
+    revised = change(block, 'tme.dwHoverTime == default_hover_time', 'tme.dwHoverTime == 0')
+    revised = change(revised, 'tme.dwHoverTime, default_hover_time);', 'tme.dwHoverTime, 0u);')
+    query = 'track_query(TME_HOVER, hwnd, default_hover_time);'
+    if revised.count(query) != 4:
+        raise SystemExit('Wine SE check: expected four default hover queries')
+    revised = revised.replace(query, 'track_query(TME_HOVER, hwnd, 0);')
+    revised = change(revised, '    track_hover_cancel(hwnd);', '''    track_hover_cancel(hwnd);
+    track_query(0, NULL, 0);
+    flush_sequence();
+    track_hover(hwnd, 150);
+    track_query(TME_HOVER, hwnd, 150);
+    pump_msg_loop_timeout(default_hover_time, FALSE);
+    ok_sequence(WmMouseHoverSeq, "custom hover", FALSE);
+    flush_sequence();
+    track_query(0, NULL, 0);''')
+    return text[:first] + revised + text[last:]
+
+
+def msg_dispatch(text):
+    # With a null PAINTSTRUCT, SE paints the frame and returns a DC
+    # without sending WM_ERASEBKGND. The two ordinary cases still must erase.
+    first = text.index('static void test_DispatchMessage(void)')
+    last = text.index('\n}', first)
+    block = text[first:last]
+    revised = change(block, '    RECT rect;', '''    static const struct message no_struct[] = {
+        { WM_NCPAINT, sent },
+        { WM_GETTEXT, sent|defwinproc|optional },
+        { WM_GETTEXT, sent|defwinproc|optional },
+        { 0 }
+    };
+    RECT rect;''')
+    revised = change(revised, r'''            ok( !hdc, "got valid hdc %p from BeginPaint\n", hdc );
+            ok( !EndPaint( hwnd, NULL ), "EndPaint succeeded\n" );
+            ok_sequence( WmDispatchPaint, "WmDispatchPaint", FALSE );''', r'''            ok( !!hdc && GetObjectType(hdc) == OBJ_DC, "bad BeginPaint DC %p\n", hdc );
+            ok( EndPaint( hwnd, NULL ), "EndPaint failed\n" );
+            ok_sequence( no_struct, "BeginPaint without PAINTSTRUCT", FALSE );''')
+    return text[:first] + revised + text[last:]
+
+
 def msg(text):
+    text = msg_dispatch(text)
+    text = msg_hover(text)
+    text = msg_hooks(text)
+    text = msg_interthread(text)
     text = msg_desktop(text)
     text = msg_listbox(text)
     # A failed CreateWindowW otherwise leaves the foreground thread
@@ -188,12 +412,6 @@ def msg(text):
     text = change(text, install + '\n    if (!hKBD_hook) win_skip("WH_KEYBOARD_LL is not supported\\n");',
                   '    SetLastError(0xdeadbeef);\n' + install +
                   '\n    ok(!hKBD_hook && GetLastError() == 0xdeadbeef, "unexpected hook %p, error %lu\\n", hKBD_hook, GetLastError());')
-    loop = '        if (i == WH_JOURNALRECORD || i == WH_JOURNALPLAYBACK)\n'
-    text = change(text, loop, '''        if (i == WH_KEYBOARD_LL)
-            ok(!hhook && error == 0xdeadbeef, "unexpected hook %p, error %lu\\n", hhook, error);
-        else if (i == WH_JOURNALRECORD || i == WH_JOURNALPLAYBACK)
-''')
-
     # WM_HOTKEY counts as posted, also in the WM_APP handler.
     query = '    queue_status = GetQueueStatus(QS_HOTKEY);\n'
     check = '    ok((queue_status & (QS_HOTKEY << 16)) == QS_HOTKEY << 16, "expected QS_HOTKEY << 16 set, got %lx\\n", queue_status);'

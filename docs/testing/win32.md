@@ -2370,7 +2370,14 @@ both systems. Still different: the input state, which SE has for each thread and
 GUITEST check 272 ([updates.c](../../tests/guitest/updates.c), alone `make build/UPDTEST.EXE`) records the update regions, the
 messages with their regions and `rcPaint` while windows with and without `WS_CLIPCHILDREN` and `WS_CLIPSIBLINGS` are
 invalidated, scrolled, moved, sized, raised and shown, what each kind of DC is clipped to, and who hears of the mouse
-capture. Its five checksums are of Windows 98 SE. `wnd/update.inc` keeps the regions, `wnd/paint.inc` paints them.
+capture. It also prints into a memory DC with a nonzero viewport origin. Its six checksums are from Windows 98 SE. `wnd/update.inc` keeps the regions, `wnd/paint.inc` paints them.
+
+For `WM_PRINT`, DefWindowProc returns one even for no flags. With `PRF_CHECKVISIBLE` on a hidden
+window it returns zero. `PRF_CLIENT` sends `WM_PRINTCLIENT`, preceded by `WM_ERASEBKGND` if requested.
+With `PRF_CHILDREN` too, visible children receive `WM_PRINT` with flags 0x1e, even if the parent is
+hidden. The child's origin is relative to the outer window. The test checks a pixel inside the child
+and one just outside, both with and without a visible child. The caller's viewport origin survives.
+Drawing owned popups with `PRF_OWNED` is still missing.
 
 The update region:
 
@@ -2389,6 +2396,11 @@ Painting it:
 
 - `WM_PAINT` comes first. `BeginPaint` sends `WM_NCPAINT` and then `WM_ERASEBKGND`, this one only when something of
   the client area is in the region.
+- With a null PAINTSTRUCT, BeginPaint still returns a DC on SE. It paints the frame and
+  consumes the update without sending WM_ERASEBKGND. EndPaint succeeds.
+- If the window procedure ignores WM_PAINT after invalidation of both the frame and client,
+  DispatchMessage paints the frame and erases the background once. The client keeps getting
+  WM_PAINT until it validates the region.
 - `wParam` of `WM_NCPAINT` is the region in screen coordinates, not cut to the window, or 1 when the whole window is
   invalid.
 - `rcPaint` is the part of the client area that can be drawn on. `fErase` says that `WM_ERASEBKGND` returned 0.
@@ -2700,6 +2712,25 @@ with SE, let it print each record (message, hook code or event number), run its 
 and compare the lines. Leave out painting messages: they come when a window is painted, not in a fixed place. Of
 989 records 133 differed, now 69 do, 28 different ones without repeats. The record of `user32:msg` in
 [winetest.lst](../../tests/wine/winetest.lst) keeps the order from getting worse.
+
+A local CBT hook runs before a global one, even if the global one was installed later.
+On SE, SetWindowsHookExA accepts global CBT and journal hooks without a module. It rejects
+both low-level hooks. Last error stays unchanged across the installations checked by Wine.
+Leaving the global CBT hook installed made subsequent tests receive events from other threads.
+The mouse hook can peek at the current input before removal. A hook that consumes a key
+or a mouse message causes the corresponding CBT skipped-input notification.
+
+TrackMouseEvent on SE keeps the request on the calling thread. A query from another
+thread sees an empty request. Both zero and HOVER_DEFAULT report zero, while a 150 ms
+request reports 150. Dispatching WM_SYSTIMER (0xfffa) posts WM_MOUSEHOVER. Requesting
+leave for a second window outside the pointer posts its leave immediately and keeps
+the original window tracked.
+
+Dispatching `WM_GETTEXT` directly to another thread's window returns zero on SE and leaves
+the buffer and last error unchanged. On thread exit the child and grandchild go away without
+application destroy callbacks, including the grandchild in a surviving thread. The parent can
+lose foreground activation before its paint and erase messages. The test checks that it survives
+and that the child is gone. EXITPROB also checks termination with windows and stack overflow.
 
 The four `run_in_temp_desktop` cases use the thread desktop on SE. The calls to create or
 switch desktops fail with error 120. In the 40 child-window move and Z order cases, including
