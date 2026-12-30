@@ -124,10 +124,11 @@ void nc_paint(struct wnd *w) { nc_send(w, NULL); }
 /* the caption: as the window is, or as WM_NCACTIVATE says (that draws only
  * the caption) */
 enum caption { CAP_AS_IS, CAP_ACTIVE, CAP_INACTIVE };
-static void nc_draw_all(struct wnd *w, enum caption as, const char *title)
+static void nc_draw_all(struct wnd *w, enum caption as, const char *title, HDC target)
 {
-    HDC dc = dc_cache_for(w, WHOLE_WINDOW);
-    gdi_cursor(mouse_x, mouse_y, 0);
+    HDC dc = target ? target : dc_cache_for(w, WHOLE_WINDOW);
+    if (!target)
+        gdi_cursor(mouse_x, mouse_y, 0);
     RECT c = w->cr;
     rc_off(&c, -w->wr.left, -w->wr.top);
     ExcludeClipRect(dc, c.left, c.top, c.right, c.bottom);
@@ -155,7 +156,7 @@ static void nc_draw_all(struct wnd *w, enum caption as, const char *title)
         RECT cap = r;
         cap.bottom = cap.top + cap_h(w) - 1;
         int act = !whole ? as == CAP_ACTIVE : (w == active_w || (ISCHILD(w) && !w->iconic)) != w->flashed;
-        if (!whole || !w->nc_only)      /* a part of the title bar may still show the other state */
+        if (!target && (!whole || !w->nc_only))      /* a part of the title bar may still show the other state */
             w->cap_on = act;
         HBRUSH ground = sysbrush(act ? COLOR_ACTIVECAPTION : COLOR_INACTIVECAPTION);
         struct caps bt;
@@ -205,7 +206,8 @@ static void nc_draw_all(struct wnd *w, enum caption as, const char *title)
         r.top = cap.bottom + 1;
     }
     if (w->iconic || !whole) {
-        DeleteDC(dc);
+        if (!target)
+            DeleteDC(dc);
         return;
     }
     int mh = menu_bar_height(w, rc_w(&r));
@@ -231,6 +233,13 @@ static void nc_draw_all(struct wnd *w, enum caption as, const char *title)
             rc_set(&sb, c.right, c.bottom, c.right + GetSystemMetrics(SM_CXVSCROLL), c.bottom + GetSystemMetrics(SM_CYHSCROLL));
             FillRect(dc, &sb, sysbrush(COLOR_BTNFACE));
         }
+    }
+    if (target) {
+        if (w->style & WS_VSCROLL)
+            sb_print(w, SB_VERT, dc);
+        if (w->style & WS_HSCROLL)
+            sb_print(w, SB_HORZ, dc);
+        return;
     }
     DeleteDC(dc);
     if (w->style & WS_VSCROLL)
@@ -259,7 +268,7 @@ static void nc_draw(struct wnd *w, HRGN part, enum caption as)
         w->nc_only = &in;
     else
         w->nc_only = NULL;
-    nc_draw_all(w, as, text);
+    nc_draw_all(w, as, text, NULL);
     if ((w = W(h)) != NULL)
         w->nc_only = was;
 }

@@ -2370,7 +2370,14 @@ both systems. Still different: the input state, which SE has for each thread and
 GUITEST check 272 ([updates.c](../../tests/guitest/updates.c), alone `make build/UPDTEST.EXE`) records the update regions, the
 messages with their regions and `rcPaint` while windows with and without `WS_CLIPCHILDREN` and `WS_CLIPSIBLINGS` are
 invalidated, scrolled, moved, sized, raised and shown, what each kind of DC is clipped to, and who hears of the mouse
-capture. Its five checksums are of Windows 98 SE. `wnd/update.inc` keeps the regions, `wnd/paint.inc` paints them.
+capture. It also prints into a memory DC with a nonzero viewport origin. Its six checksums are from Windows 98 SE. `wnd/update.inc` keeps the regions, `wnd/paint.inc` paints them.
+
+For `WM_PRINT`, DefWindowProc returns one even for no flags. With `PRF_CHECKVISIBLE` on a hidden
+window it returns zero. `PRF_CLIENT` sends `WM_PRINTCLIENT`, preceded by `WM_ERASEBKGND` if requested.
+With `PRF_CHILDREN` too, visible children receive `WM_PRINT` with flags 0x1e, even if the parent is
+hidden. The child's origin is relative to the outer window. The test checks a pixel inside the child
+and one just outside, both with and without a visible child. The caller's viewport origin survives.
+Drawing owned popups with `PRF_OWNED` is still missing.
 
 The update region:
 

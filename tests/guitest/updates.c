@@ -390,6 +390,58 @@ static void mouse(void)
     RemovePropA(win[A], "through");
 }
 
+/* Print into a caller's DC, including a child of a hidden window. */
+static int printed;
+static LRESULT CALLBACK print_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (printed && (m == WM_PRINT || m == WM_PRINTCLIENT || m == WM_ERASEBKGND)) {
+        P2(" %x/%x", m, (unsigned)lp);
+        if (m == WM_PRINT) {
+            HDC dc = (HDC)wp;
+            SetPixel(dc, 0, 0, RGB(255, 0, 0));
+            SetPixel(dc, 20, 20, RGB(255, 0, 0));   /* outside the child */
+            return 1;
+        }
+    }
+    return DefWindowProcA(h, m, wp, lp);
+}
+
+static void print_window(void)
+{
+    HINSTANCE inst = GetModuleHandleA(NULL);
+    WNDCLASSA wc = { 0, print_proc, 0, 0, inst, NULL, NULL, NULL, NULL, "UPDPRINT" };
+    RegisterClassA(&wc);
+    HWND p = CreateWindowA("UPDPRINT", "", WS_POPUP, 0, 0, 80, 80, NULL, NULL, inst, NULL);
+    HWND c = CreateWindowA("UPDPRINT", "", WS_VISIBLE | WS_CHILD, 10, 15, 20, 20, p, NULL, inst, NULL);
+    HDC screen = GetDC(NULL), dc = CreateCompatibleDC(screen);
+    HBITMAP bitmap = CreateCompatibleBitmap(screen, 100, 100), old = SelectObject(dc, bitmap);
+    ReleaseDC(NULL, screen);
+    SetViewportOrgEx(dc, 3, 7, NULL);
+    static const UINT flags[] = { 0, PRF_CHECKVISIBLE, PRF_ERASEBKGND, PRF_CHILDREN,
+                                  PRF_CLIENT | PRF_CHILDREN, PRF_CLIENT | PRF_CHILDREN | PRF_ERASEBKGND,
+                                  PRF_CLIENT | PRF_CHILDREN };
+    for (int i = 0; i < N(flags); i++) {
+        if (i == N(flags) - 1)
+            ShowWindow(c, SW_HIDE);
+        PatBlt(dc, -3, -7, 100, 100, BLACKNESS);
+        POINT origin;
+        P1("print %x", flags[i]);
+        printed = 1;
+        LRESULT result = DefWindowProcA(p, WM_PRINT, (WPARAM)dc, flags[i]);
+        printed = 0;
+        GetViewportOrgEx(dc, &origin);
+        P1(" result %d", (int)result);
+        P2(" origin %d,%d", (int)origin.x, (int)origin.y);
+        P2(" pixels %x,%x", (unsigned)GetPixel(dc, 10, 15), (unsigned)GetPixel(dc, 30, 35));
+        end_rec();
+    }
+    SelectObject(dc, old);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+    DestroyWindow(p);
+    UnregisterClassA("UPDPRINT", inst);
+}
+
 void test_updates(void)
 {
     static const struct { const char *name; UINT style; } more[] = {
@@ -432,6 +484,8 @@ void test_updates(void)
     for (int i = 0; i < N(more); i++)
         UnregisterClassA(more[i].name, wc.hInstance);
     UnregisterClassA("UPDTEST", wc.hInstance);
+    print_window();
+    group("WM_PRINT", 0x4380E7C7);
     pump();
 }
 

@@ -47,6 +47,68 @@ static LRESULT nc_lbutton(struct wnd *w, int hit, LPARAM lp)
     return 0;
 }
 
+/* Printing uses the caller's DC. The origin of a child is relative to
+ * the entire window, even when its frame was not requested. */
+static void print_children(struct wnd *w, HDC dc)
+{
+    HWND h = w->h, few[16], *list = few;
+    int n = 0;
+    for (struct wnd *c = w->child; c; c = c->next)
+        n++;
+    if (n > 16 && !(list = mem_alloc_raw((unsigned)n * sizeof *list)))
+        return;
+    /* Back to front. A procedure can change the child list. */
+    int count = 0;
+    for (struct wnd *c = w->child; c && count < n; c = c->next)
+        list[count++] = c->h;
+    while (count && W(h) == w) {
+        struct wnd *c = W(list[--count]);
+        if (!c || c->parent != w || !ISVIS(c))
+            continue;
+        int saved = SaveDC(dc);
+        if (!saved)
+            break;
+        OffsetWindowOrgEx(dc, w->wr.left - c->wr.left, w->wr.top - c->wr.top, NULL);
+        IntersectClipRect(dc, 0, 0, rc_w(&c->wr), rc_h(&c->wr));
+        SendMessageA(c->h, WM_PRINT, (WPARAM)dc, PRF_NONCLIENT | PRF_CLIENT | PRF_ERASEBKGND | PRF_CHILDREN);
+        RestoreDC(dc, saved);
+    }
+    if (list != few)
+        mem_free(list);
+}
+
+static LRESULT print_window(struct wnd *w, HDC dc, LPARAM flags)
+{
+    HWND h = w->h;
+    if ((flags & PRF_CHECKVISIBLE) && !visible_chain(w))
+        return 0;
+    if ((flags & PRF_NONCLIENT) && !EqualRect(&w->wr, &w->cr)) {
+        int saved = SaveDC(dc);
+        if (!saved)
+            return 0;
+        nc_draw_all(w, CAP_AS_IS, w->text, dc);
+        RestoreDC(dc, saved);
+        if (W(h) != w)
+            return 1;
+    }
+    if (flags & PRF_CLIENT) {
+        int saved = SaveDC(dc);
+        if (!saved)
+            return 0;
+        if (flags & PRF_NONCLIENT)
+            OffsetWindowOrgEx(dc, w->wr.left - w->cr.left, w->wr.top - w->cr.top, NULL);
+        IntersectClipRect(dc, 0, 0, rc_w(&w->cr), rc_h(&w->cr));
+        if (flags & PRF_ERASEBKGND)
+            SendMessageA(h, WM_ERASEBKGND, (WPARAM)dc, 0);
+        if (W(h) == w)
+            SendMessageA(h, WM_PRINTCLIENT, (WPARAM)dc, flags);
+        RestoreDC(dc, saved);
+        if ((flags & PRF_CHILDREN) && W(h) == w)
+            print_children(w, dc);
+    }
+    return 1;
+}
+
 EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
     struct wnd *w = W(h);
@@ -102,6 +164,8 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         FillRect((HDC)wp, &r, b);
         return 1;
     }
+    case WM_PRINT:
+        return print_window(w, (HDC)wp, lp);
     case WM_PAINT: {
         PAINTSTRUCT ps;
         BeginPaint(h, &ps);

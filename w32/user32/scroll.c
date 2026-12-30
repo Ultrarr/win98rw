@@ -259,6 +259,16 @@ static void paint_bar(struct wnd *w, int bar, int only)
 }
 void sb_paint(struct wnd *w, int bar) { paint_bar(w, bar, 0); }
 
+/* WM_PRINT can draw a hidden window. Leave the on-screen thumb cache alone. */
+void sb_print(struct wnd *w, int bar, HDC dc)
+{
+    struct geo g;
+    if (!bar_rect(w, bar, &g.r) || rc_empty(&g.r))
+        return;
+    geometry(w, bar, &g, info(w, bar)->nPos);
+    paint_geo(w, bar, dc, &g, w->wr.left, w->wr.top, NULL);
+}
+
 static void notify(struct wnd *w, int bar, int code, int pos)
 {
     UINT m = vertical(w, bar) ? WM_VSCROLL : WM_HSCROLL;
