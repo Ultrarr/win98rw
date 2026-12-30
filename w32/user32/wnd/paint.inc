@@ -230,7 +230,7 @@ static struct wnd *pending_in(struct wnd *w, DWORD me)
 {
     if (!ISVIS(w) || PARKED(w))
         return NULL;
-    if ((w->need_nc || upd_pending(w)) && (w->tid == me || !w->tid))
+    if ((w->need_nc == NC_NOW || upd_pending(w)) && (w->tid == me || !w->tid))
         return w;
     if (w->iconic)
         return NULL;
@@ -553,6 +553,8 @@ static void update_parents(struct wnd *w)
                 return;
         }
         upd_sub(p, &l);
+        if (!p->upd.n && p->need_nc)
+            p->need_nc = NC_WITH_PAINT;
     }
 }
 
@@ -564,7 +566,7 @@ static BOOL update_one(HWND h)
     if (upd_pending(w) && visible_chain(w)) {
         update_parents(w);
         SendMessageA(h, WM_PAINT, 0, 0);
-    } else if (w->need_nc)
+    } else if (w->need_nc == NC_NOW)
         nc_paint(w);
     return TRUE;
 }
@@ -610,10 +612,16 @@ EXPORT_TURN BOOL WINAPI RedrawWindow(HWND h, const RECT *r, HRGN rgn, UINT f)
     if (!w)
         return FALSE;
     int kids = f & RDW_NOCHILDREN ? INV_ALONE : f & RDW_ALLCHILDREN ? INV_ALL : 0;
+    /* Only an unbounded desktop redraw with ALLCHILDREN fans out
+     * across top-level windows on SE. InvalidateRect(NULL) uses it. */
+    int desktop_only = (f & RDW_INVALIDATE) && w == desktop && (r || rgn || kids != INV_ALL);
+    if (desktop_only)
+        kids = INV_ALONE;
     if (f & RDW_INVALIDATE) {
         struct rl l;
         if (visible_chain(w) && inv_region(w, r, rgn, (f & RDW_FRAME) != 0, &l))
-            inv_in(w, &l, kids | (f & RDW_ERASE ? INV_ERASE : 0) | (f & RDW_FRAME ? INV_NC : 0) | (w == desktop ? INV_CUT : 0));
+            inv_in(w, &l, kids | (f & RDW_ERASE ? INV_ERASE : 0) | (f & RDW_FRAME ? INV_NC : 0) |
+                   (w == desktop && !desktop_only ? INV_CUT : 0));
     } else if (f & RDW_VALIDATE) {
         val_window(w, r, rgn, kids);
         if (f & RDW_NOERASE)
@@ -628,8 +636,13 @@ EXPORT_TURN BOOL WINAPI RedrawWindow(HWND h, const RECT *r, HRGN rgn, UINT f)
     if (f & RDW_UPDATENOW) {
         if (f & RDW_NOCHILDREN) update_one(w->h);
         else update_tree(w);
-    } else if (f & RDW_ERASENOW)
+    } else if ((f & RDW_ERASENOW) && !desktop_only) {
+        /* A parent painting across this child must go first. */
+        for (struct wnd *p = w->parent; p && p != desktop; p = p->parent)
+            if (!(p->style & WS_CLIPCHILDREN) && upd_meets(p, &w->wr))
+                return TRUE;
         erase_now(w, (f & RDW_ALLCHILDREN) != 0);
+    }
     return TRUE;
 }
 

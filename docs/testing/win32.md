@@ -2379,6 +2379,13 @@ hidden. The child's origin is relative to the outer window. The test checks a pi
 and one just outside, both with and without a visible child. The caller's viewport origin survives.
 Drawing owned popups with `PRF_OWNED` is still missing.
 
+In the `user32:msg` painting probe on SE, inverted rectangles leave the update region empty.
+A bounded desktop invalidation by rectangle or region leaves the top-level test window valid.
+An unbounded request with `RDW_ALLCHILDREN` reaches it. A child waits to erase if a parent
+without `WS_CLIPCHILDREN` still has to paint over it. Validating the last client pixels
+can leave a frame to draw with the next paint. Recalculating an unchanged top-level frame
+leaves the child's pending update alone until the erase or paint phase.
+
 The update region:
 
 - A window has one of its own. It can include the frame, and is a real region: two corners are two rectangles.

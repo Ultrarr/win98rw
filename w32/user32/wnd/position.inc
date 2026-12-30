@@ -292,7 +292,7 @@ static void erase_now(struct wnd *w, int all)
         return;
     HWND h = w->h, ch;
     if (w->tid == GetCurrentThreadId()) {
-        if (w->need_nc)
+        if (w->need_nc == NC_NOW || (w->need_nc && upd_pending(w)))
             nc_paint_update(w);
         if ((w = W(h)) != NULL && w->upd_erase && w->upd.n) {
             HDC dc = erase_update(h, w);
@@ -738,13 +738,19 @@ static void place_move(struct place *p, int draw)
     if (w->save && gone && !draw)       /* the screen stays as it is */
         save_drop(w);
     if (draw) {
-        if (placed || zchanged || (f & (SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_HIDEWINDOW)))
+        /* Recalculating an unchanged top-level frame keeps its pixels.
+         * The children can still have their own pending updates. */
+        int frame = (f & SWP_FRAMECHANGED) &&
+                    (w->parent != desktop || w->need_nc || p->client != SAME_CLIENT ||
+                     (f & (SWP_NOCOPYBITS | SWP_STATECHANGED)) ||
+                     !EqualRect(&p->from, &oc) || !EqualRect(&p->to, &w->cr));
+        if (placed || zchanged || frame || (f & (SWP_SHOWWINDOW | SWP_HIDEWINDOW)))
             p->draw = 1;
         p->copy &= !(f & SWP_NOCOPYBITS);
         p->gone = gone && !(f & SWP_SHOWWINDOW);
         p->group = group;
     } else if (f & SWP_FRAMECHANGED)
-        w->need_nc = 1;
+        w->need_nc = NC_NOW;
     if ((p->now_vis || (f & SWP_HIDEWINDOW)) &&
         (placed || zchanged || (f & (SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_HIDEWINDOW))))
         pointer_recheck();              /* also far from the pointer, as on Windows */

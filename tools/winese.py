@@ -687,7 +687,41 @@ def msg_combo(text):
     return text[:first] + block + text[last:]
 
 
+def msg_regions(text):
+    # English SE: an inverted RECT is empty. A bounded redraw of the
+    # desktop does not invalidate this top-level window, even with ALLCHILDREN.
+    first = text.index('    /* Left and right are swapped */')
+    last = text.index('    /* flush pending messages */', first)
+    before = '''    SetRectRgn( hrgn, 7, 12, 21, 30 );
+    check_update_rgn( hwnd, hrgn );'''
+    if text[first:last].count(before) != 3:
+        raise SystemExit('Wine SE check: expected three inverted rectangles')
+    text = text[:first] + text[first:last].replace(before, '    check_update_rgn( hwnd, 0 );') + text[last:]
+    for area in ('&rect, 0', 'NULL, hrgn2'):
+        first = text.index(f'    ok(RedrawWindow(0, {area}, RDW_ALLCHILDREN | RDW_INVALIDATE | RDW_FRAME', first)
+        if area == '&rect, 0':
+            first = text.index('    GetWindowRect( hwnd, &rect );', first)
+            first = text.index('    ok(RedrawWindow(0, &rect, 0, RDW_ALLCHILDREN', first)
+        last = text.index('    RedrawWindow( hwnd, NULL, NULL, RDW_VALIDATE );', first)
+        block = change(text[first:last], 'check_update_rgn( hwnd, hrgn );', 'check_update_rgn( hwnd, 0 );')
+        block = change(block, 'WmInvalidateErase, "InvalidateErase"', 'WmEmptySeq, "bounded desktop erase"')
+        block = change(block, 'WmPaint, "Paint"', 'WmEmptySeq, "bounded desktop paint"')
+        text = text[:first] + block + text[last:]
+
+    # Recalculating an unchanged client rectangle does not dirty the parent.
+    for suffix in ('_clip', 'DeferErase', '_noclip'):
+        first = text.index('static const struct message WmSWP_FrameChanged' + suffix + '[]')
+        last = text.index('\n};', first)
+        block, count = re.subn(r'^    \{ WM_(?:NCPAINT|ERASE|GETTEXT|PAINT).*?\|parent.*\n',
+                               '', text[first:last], flags=re.M)
+        if count != 3:
+            raise SystemExit('Wine SE check: expected parent frame, text and paint or erase')
+        text = text[:first] + block + text[last:]
+    return text
+
+
 def msg(text):
+    text = msg_regions(text)
     text = msg_combo(text)
     text = msg_menus(text)
     text = msg_callback(msg_dialog(text))
