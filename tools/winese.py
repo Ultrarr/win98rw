@@ -113,6 +113,46 @@ def pager(text):
                       '    else ok(measured && ', text, flags=re.M)
     if n != 6:
         raise SystemExit(f'Wine SE check: expected six pager measurements, got {n}')
+    # SE exports the W entry points but rejects both calls. Check them
+    # independently, then exercise both notification formats on real HWNDs.
+    begin = text.index('static LRESULT WINAPI test_notifyformat_proc(')
+    end = text.index('static void notify_generic_text_handler(', begin)
+    block = text[begin:end]
+    ansi = change(block, '''return notify_format == NFR_UNICODE ? DefWindowProcW(hwnd, message, wParam, lParam)
+                                            : DefWindowProcA(hwnd, message, wParam, lParam);''',
+                  'return DefWindowProcA(hwnd, message, wParam, lParam);')
+    for wide, narrow, count in [
+            ('WNDCLASSW', 'WNDCLASSA', 1), ('RegisterClassW(', 'RegisterClassA(', 1),
+            ('CreateWindowW(', 'CreateWindowA(', 3), ('UnregisterClassW(', 'UnregisterClassA(', 1),
+            ('GetModuleHandleW(', 'GetModuleHandleA(', 5), ('WC_PAGESCROLLERW', 'WC_PAGESCROLLERA', 1),
+            ('L"', '"', 7), ('SendMessageW(', 'SendMessageA(', 6)]:
+        if ansi.count(wide) != count:
+            raise SystemExit(f'Wine SE check: expected {count} occurrences of {wide} in pager notifyformat')
+        ansi = ansi.replace(wide, narrow)
+    call = '    bret = register_notifyformat_class();'
+    ansi = change(ansi, call, r'''    WNDCLASSW cls = {0};
+    DWORD error;
+
+    cls.lpfnWndProc = test_notifyformat_proc;
+    cls.hInstance = GetModuleHandleA(NULL);
+    cls.lpszClassName = L"Pager notifyformat class";
+    SetLastError(0xdeadbeef);
+    bret = RegisterClassW(&cls);
+    error = GetLastError();
+    ok(!bret && error == ERROR_CALL_NOT_IMPLEMENTED, "RegisterClassW returned %d, error %lu\n", bret, error);
+
+    SetLastError(0xdeadbeef);
+    child = CreateWindowW(L"STATIC", L"", WS_POPUP, 0, 0, 100, 100, NULL, NULL, cls.hInstance, NULL);
+    error = GetLastError();
+    ok(!child && error == ERROR_CALL_NOT_IMPLEMENTED, "CreateWindowW returned %p, error %lu\n", child, error);
+    if (child) DestroyWindow(child);
+
+''' + call)
+    text = change(text, block, ansi)
+    # The W notification codes and wide buffers travel through SendMessageA
+    # on SE. Keep all the original conversion and reply checks.
+    for args in ['PGM_SETCHILD, 0, (LPARAM)child1_wnd', 'WM_NOTIFY, hdr->idFrom, lParam']:
+        text = change(text, f'SendMessageW(pager, {args});', f'SendMessageA(pager, {args});')
     return text
 
 
