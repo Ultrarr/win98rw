@@ -1673,6 +1673,19 @@ static u8 gc_r(u8 i) { outb(0x3CE, i); return inb(0x3CF); }
 static u8 crtc_r(u8 i) { u16 p = vm_crtc_port(); outb(p, i); return inb((u16)(p + 1)); }
 static void att_reset(void) { (void)inb((u16)(vm_crtc_port() + 6)); }     /* 3DAh or 3BAh: the flip-flop */
 
+/* Full-screen programs can unchain mode 13h or change the write mode
+ * without changing the BIOS mode byte. Preserve both index registers. */
+int vvga_linear_13h(void)
+{
+    u8 seq = inb(0x3C4), gc = inb(0x3CE);
+    int ok = (seq_r(4) & 8) && (seq_r(2) & 15) == 15 &&
+             gc_r(5) == 0x40 && gc_r(6) == 5 && gc_r(8) == 0xFF &&
+             !gc_r(1) && !gc_r(3);
+    outb(0x3CE, gc);
+    outb(0x3C4, seq);
+    return ok;
+}
+
 /* The VM gets the screen: the GUI has set its mode with the BIOS. Load
  * the memory and the DAC, the registers that hold state, and the timing
  * registers the program changed from the mode's defaults. */

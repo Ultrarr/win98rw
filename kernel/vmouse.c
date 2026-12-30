@@ -22,9 +22,8 @@
  * Full screen, the text cursor works like a DOS software cursor:
  * the character cell under the pointer becomes (cell AND screen mask) XOR
  * cursor mask, and gets its old value back when the pointer leaves it,
- * unless the program wrote there meanwhile. Graphics modes get positions
- * and events, but no drawn cursor: in a window (kernel/vvga.c) the GUI's
- * pointer shows where it is; full screen there is none yet.
+ * unless the program wrote there meanwhile. Full-screen mode 13h
+ * uses the same rule per pixel. Leave planar graphics to the program.
  *
  * The event handler (function 0Ch) is called as a far procedure on the
  * VM's own stack, when the VM next runs with interrupts enabled: AX the
@@ -94,6 +93,8 @@ static u16 px(struct vm *v)
     s32 x = M(v)->x;
     if (text(v))
         x -= x % (s32)cellw(v);
+    else if ((*vm_inst(v, 0x449) & 0x7F) == 0x13)
+        x &= 0xFFFE;                    /* 640 units for 320 pixels */
     return (u16)x;
 }
 
@@ -107,12 +108,50 @@ static u16 py(struct vm *v)
 
 /* ------------------------------------------------------------ cursor */
 
+/* Only the VM with the physical screen can own a drawn pointer. Keep
+ * its background outside the INT 33h save area. The hotspot is (0,0). */
+static u8 under[16][11];
+
+static void pointer13(struct vm *v, int show)
+{
+    static const char shape[16][12] = {
+        "##", "#o#", "#oo#", "#ooo#", "#oooo#", "#ooooo#", "#oooooo#", "#ooooooo#",
+        "#oooooooo#", "#ooooo#####", "#oo#oo#", "#o# #oo#", "##  #oo#",
+        "     #oo#", "     #oo#", "      ###"
+    };
+    struct vmouse *m = M(v);
+    if (v != vm_focus || (*vm_inst(v, 0x449) & 0x7F) != 0x13 ||
+        m->x < 0 || m->x >= 640 || m->y < 0 || m->y >= 200 || !vvga_linear_13h())
+        return;
+    u32 x = (u32)m->x / 2, y = (u32)m->y;
+    volatile u8 *fb = P2V(0xA0000);
+    for (u32 j = 0; j < NELEM(shape) && y + j < 200; j++) {
+        for (u32 i = 0; x + i < 320 && shape[j][i]; i++) {
+            if (shape[j][i] == ' ')
+                continue;
+            u8 colour = shape[j][i] == '#' ? 0 : 15;
+            volatile u8 *p = fb + (y + j) * 320 + x + i;
+            if (show) {
+                under[j][i] = *p;
+                *p = colour;
+            } else if (*p == colour)
+                *p = under[j][i];
+        }
+    }
+    m->drawn = show ? 2 : 0;
+}
+
 static void undraw(struct vm *v)
 {
     struct vmouse *m = M(v);
     if (!m->drawn)
         return;
+    int graphics = m->drawn == 2;
     m->drawn = 0;
+    if (graphics) {
+        pointer13(v, 0);
+        return;
+    }
     u16 *p = (u16 *)vm_text(v, m->cell);
     if (*p == (u16)m->cell_drawn) {
         *p = (u16)m->cell_saved;
@@ -123,8 +162,12 @@ static void undraw(struct vm *v)
 static void draw(struct vm *v)
 {
     struct vmouse *m = M(v);
-    if (v != vm_focus || m->drawn || m->shown < 0 || !text(v))
+    if (v != vm_focus || m->drawn || m->shown < 0)
         return;
+    if (!text(v)) {
+        pointer13(v, 1);
+        return;
+    }
     u32 c = cols(v), cx = (u32)m->x / cellw(v), cy = (u32)m->y / 8;
     if (m->x < 0 || m->y < 0 || cx >= c || cy >= rows(v))
         return;

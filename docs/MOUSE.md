@@ -147,10 +147,8 @@ to (cell AND screen mask) XOR cursor mask. The masks default to 77FFh
 and 7700h. Moving or hiding the pointer, setting a video mode or
 returning to the window restores the saved word unless the program
 wrote there meanwhile. Switching screens preserves the show/hide count.
-Graphics modes get positions and events but no
-drawn cursor: in a window the system's pointer shows where it is
-([DOSGFX.md](DOSGFX.md)); full screen, the programs that need a graphics
-cursor drawn by the driver are left for later.
+In a graphics window the desktop draws the cursor. See
+[full-screen mode 13h](#full-screen-mode-13h).
 
 **The event handler** is called as a far procedure on the VM's own stack
 the next time the VM runs with interrupts enabled and no virtual
@@ -323,6 +321,25 @@ software cursor before copying video memory to the window and draws
 it after mapping the incoming full-screen VM. In `kernel/vmouse.c`,
 `draw` leaves a window's text memory alone. The same H07B.COM binary
 gave the SE sequence twice, including after EXIT.
+
+#### Full-screen mode 13h
+
+In a Windows 98 SE DOS session on QEMU (Pentium III, 64 MiB, Cirrus),
+switch to full screen in mode 03h before selecting mode 13h. Confirm the
+switch on the VGA output. A maximized DOS window still uses the desktop
+pointer. Fill 320 × 200 with colour 3, reset INT 33h, set (321, 100)
+and show the pointer. Function 03h reports (320, 100). The tip at
+pixel (160, 100) is black, (161, 101) is colour 15 and 96 bytes change.
+Moving the pointer to (639, 199) restores the centre and changes only
+the last pixel. The reported X is 638. Hiding restores the entire fill.
+
+GFXTEST checks the same move in a DOS window switched to full screen
+by DOSPRMPT (failure 30). In win98rw the driver checks the VGA memory
+layout before touching A000h and restores the sequencer and graphics
+controller indices. It saves the background of the one visible pointer
+and leaves pixels overwritten by the application alone. This covers the
+default arrow on the standard linear mode 13h screen only. Custom masks,
+planar modes and unchained mode X remain open.
 
 #### INT 33h capability queries
 
