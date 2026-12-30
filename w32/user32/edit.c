@@ -1682,7 +1682,7 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         e->focus = 1;
         /* The parent sets the single-line edit's colours before the
          * caret is created. It can also move the focus or close us. */
-        if (!multi(w) && IsWindowVisible(h)) {
+        if (!multi(w) && !combo_edit(w) && IsWindowVisible(h)) {
             HDC dc = GetDC(h);
             HFONT old = SelectObject(dc, ctl_font(e->font));
             edit_colours(w, dc);
@@ -1706,7 +1706,10 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         DestroyCaret();
         if (has_sel(e) && !(w->style & ES_NOHIDESEL))
             InvalidateRect(h, NULL, FALSE);
-        tell(w, EN_KILLFOCUS);
+        if (combo_edit(w))
+            combo_edit_blur(w);
+        else
+            tell(w, EN_KILLFOCUS);
         return 0;
     case WM_GETDLGCODE: {
         LRESULT r = DLGC_WANTCHARS | DLGC_HASSETSEL | DLGC_WANTARROWS;
@@ -1800,7 +1803,7 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         set_text(w, (const char *)lp);
         /* A single-line edit reports the new text like typing does; a
          * multiline one stays quiet. */
-        if (W(h) && E(w) && !multi(w)) {
+        if (W(h) == w && E(w) && !multi(w) && !combo_edit_quiet(w)) {
             E(w)->modified = 1;
             if (tell_changed(w))
                 E(w)->modified = 0;
@@ -1856,6 +1859,8 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
                 InvalidateRect(h, NULL, FALSE);
             place_caret(w);
         }
+        if (had_sel && !a && !b && !e->focus && combo_edit(w))
+            UpdateWindow(h);
         return 1;
     }
     case EM_REPLACESEL: {

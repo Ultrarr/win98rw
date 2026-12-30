@@ -2907,6 +2907,15 @@ fourth follows the location change. The paint DC covers the parent client area w
 the list client area. A `WM_USER+1` marker used to add item 101 on SE. The test now sends `WM_APP+1`
 and verifies the count. All message checks for this list box group passed in isolation on both systems.
 
+In a superclass of ComboBox, `GetComboBoxInfo` still returns the edit and list handles. SE selects
+the text to the end with `EM_SETSEL(0, -1)`. When the edit loses focus to a button it sends
+`CB_GETTOPINDEX` and `WM_USER+36` to the combo. The combo gets `WM_LBUTTONUP` with a position of
+(-1, -1), reports the cancellation, clears the selection and reports the lost focus. The colour
+requests between those last two notifications occur only with selected text in this test.
+Selecting item 4 of 16 scrolls it to the top. Selecting item 13 stops at the last page.
+After selecting item 1, indices 42 and -2 leave it selected, and -1 clears the selection.
+The isolated `user32:msg` combo group passed on both systems, including the hidden owner-drawn case.
+
 Wine's `user32:listbox` has 82 failures (before 436, SE 120) and `user32:combo` 35 (125, SE 57). Most of
 what is left are messages with Unicode strings, which SE fails as well. `LB_SETCOUNT` is not
 copied exactly: SE refuses it once items have data, we allow it.
