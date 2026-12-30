@@ -343,6 +343,40 @@ static void keys(void)
         }
 }
 
+/* An image stays with the caller, including when the button replaces it. */
+static void images(void)
+{
+    HWND h = CreateWindowA("Button", "", WS_CHILD | WS_VISIBLE | BS_BITMAP, 20, 20, 80, 50, top, NULL, NULL, NULL);
+    HDC dc = GetDC(h);
+    HBITMAP a = CreateCompatibleBitmap(dc, 8, 8), b = CreateCompatibleBitmap(dc, 4, 4);
+    HICON icon = LoadIconA(NULL, IDI_APPLICATION);
+    HDC mem = CreateCompatibleDC(dc);
+    HGDIOBJ old = SelectObject(mem, a);
+    PatBlt(mem, 0, 0, 8, 8, BLACKNESS);
+    SelectObject(mem, old);
+    DeleteDC(mem);
+    UpdateWindow(h);
+    if (!h || !a || !b || !icon || SendMessageA(h, BM_SETIMAGE, IMAGE_BITMAP, (LPARAM)a) ||
+        !GetUpdateRect(h, NULL, FALSE) || (HBITMAP)SendMessageA(h, BM_GETIMAGE, IMAGE_BITMAP, 0) != a)
+        fail(CHECK, "bitmap on a push button");
+    UpdateWindow(h);
+    if (GetPixel(dc, 40, 25) != RGB(0, 0, 0))
+        fail(CHECK, "button bitmap at the centre");
+    ReleaseDC(h, dc);
+    if (SendMessageA(h, BM_SETIMAGE, IMAGE_ICON, (LPARAM)icon) || SendMessageA(h, BM_GETIMAGE, IMAGE_ICON, 0) ||
+        (HBITMAP)SendMessageA(h, BM_SETIMAGE, IMAGE_BITMAP, (LPARAM)b) != a)
+        fail(CHECK, "wrong kind or previous button image");
+    DestroyWindow(h);
+    if (!DeleteObject(a) || !DeleteObject(b))
+        fail(CHECK, "button took ownership of a bitmap");
+    h = CreateWindowA("Button", "", WS_CHILD | BS_ICON, 20, 20, 80, 50, top, NULL, NULL, NULL);
+    if (SendMessageA(h, BM_SETIMAGE, IMAGE_ICON, (LPARAM)icon) ||
+        (HICON)SendMessageA(h, BM_GETIMAGE, IMAGE_CURSOR, 0) != icon ||
+        (HICON)SendMessageA(h, BM_SETIMAGE, IMAGE_ICON, 0) != icon || SendMessageA(h, BM_GETIMAGE, IMAGE_ICON, 0))
+        fail(CHECK, "setting and clearing a button icon");
+    DestroyWindow(h);
+}
+
 void test_clicks(void)
 {
     WNDCLASSA wc = { .lpfnWndProc = top_proc, .hInstance = GetModuleHandleA(NULL), .lpszClassName = "CLICKTOP" };
@@ -352,6 +386,7 @@ void test_clicks(void)
         fail(CHECK, "a window for the buttons");
     SetForegroundWindow(top);
     pump();
+    images();
     clicks();
     group("BM_CLICK", 0x5D59E50B);
     focuses();

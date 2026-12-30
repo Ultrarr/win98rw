@@ -14,6 +14,43 @@ def change(text, old, new):
 
 
 def msg(text):
+    # A failed CreateWindowW otherwise leaves the foreground thread
+    # with no window. Exercise its creation, subclass and loop on SE.
+    start = text.index('static HWND create_foreground_window_(')
+    stop = text.index('static void start_foreground_window_thread(', start)
+    block = text[start:stop]
+    for name in ('CreateWindow', 'GetMonitorInfo', 'DefWindowProc', 'SetWindowLongPtr',
+                 'GetMessage', 'DispatchMessage'):
+        block = change(block, name + 'W(', name + 'A(')
+    block = change(block, 'L"static"', '"static"')
+    for name in ('CreateWindow', 'GetMonitorInfo'):
+        block = change(block, name + 'W failed', name + 'A failed')
+    text = text[:start] + block + text[stop:]
+
+    # All 16 button types can be read with the ANSI call. The W call
+    # returns zero even after a successful change to a nonzero type.
+    start = text.index('static void test_button_style(void)')
+    body = text[start:text.index('\n}', start)]
+    query = 'GetWindowLongW(button, GWL_STYLE)'
+    if body.count(query) != 2:
+        raise SystemExit('Wine SE check: expected both button style queries')
+    ansi = body.replace(query, 'GetWindowLongA(button, GWL_STYLE)')
+    created = '        ok(button != NULL, "Expected button not null.\\n");'
+    ansi = change(ansi, created, created + r'''
+        SetLastError(0xdeadbeef);
+        ret = GetWindowLongW(button, GWL_STYLE);
+        ok(!ret && GetLastError() == ERROR_CALL_NOT_IMPLEMENTED,
+           "unexpected wide style %ld, error %lu\n", (LONG)ret, GetLastError());''')
+    text = change(text, body, ansi)
+
+    # GetObjectW fails even for a BITMAP on SE. Read all five sizes
+    # through GetObjectA, including the images returned by BM_GETIMAGE.
+    start = text.index('static void test_button_bm_get_set_image(void)')
+    body = text[start:text.index('\n}', start)]
+    if body.count('ok(GetObjectW(') != 5:
+        raise SystemExit('Wine SE check: expected five button bitmap queries')
+    text = change(text, body, body.replace('GetObjectW(', 'GetObjectA('))
+
     # No WH_KEYBOARD_LL callbacks on SE. Keep the ordinary key, CBT
     # and hot key messages and require the hook installation to fail.
     start = text.index('static const struct message WmHotkeyPressLWIN[]')

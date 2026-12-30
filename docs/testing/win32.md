@@ -2308,6 +2308,10 @@ the real menu key only. Here a `WM_KEYUP` with `VK_APPS` that a program sends do
 GUITEST check 13 ([clicks.c](../../tests/guitest/clicks.c), alone `make build/CLICKTST.EXE`) records what the nine kinds of
 buttons and their parent hear, against checksums of Windows 98 SE.
 
+- A button with BS_BITMAP keeps the caller's bitmap. BS_ICON takes an icon and returns it for IMAGE_ICON and
+  IMAGE_CURSOR. A mismatched image or a plain text button returns zero and leaves the old image alone.
+  `BM_SETIMAGE` returns the previous image and invalidates the button. The caller still owns both images.
+  On 30 December 2026 CLICKTST checked these handles and a pixel at the centre of a bitmap button on SE and win98rw.
 - `BM_CLICK` is `WM_LBUTTONDOWN` and `WM_LBUTTONUP` at 0, 0. The button takes the focus, unless it is disabled. A disabled
   one clicks all the same.
 - The mouse and the space bar capture the mouse and send `BM_SETSTATE` 1 and 0. An automatic button then sends itself

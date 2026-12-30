@@ -238,6 +238,10 @@ setup edits on the pinned Wine 11.0 sources. It changes the following
 checks in the generated tree. A missing edit location stops the build.
 The historical SE measurements below used the earlier tests.
 
+- `user32:msg` creates and subclasses the foreground helper with ANSI calls and runs its ANSI message loop.
+  The button style test checks that GetWindowLongW fails with error 120, then reads all 16 initial styles and
+  256 transitions with GetWindowLongA. The image test uses GetObjectA for the five bitmap sizes since
+  GetObjectW fails on SE. Both button tests passed in isolation on SE and win98rw with no skips.
 - `user32:msg` expects the [hot key messages observed on SE](../testing/win32.md#hot-keys).
   It checks that a global WH_KEYBOARD_LL hook fails without changing the
   last error, so there are no low-level callbacks in the sequences. It
