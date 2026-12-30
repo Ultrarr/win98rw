@@ -779,7 +779,6 @@ static void t_drag(void)
     keybd_event(VK_RIGHT, 0x4D, 0, 0);
     keybd_event(VK_RIGHT, 0x4D, 0, 0);
     keybd_event(VK_DOWN, 0x50, 0, 0);
-    PostMessageA(win, WM_APP, 0, 0);
     keybd_event(VK_RETURN, 0x1C, 0, 0);
     wait_exit(1);
     GetWindowRect(win, &r);
@@ -875,7 +874,12 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     }
     case WM_ENTERSIZEMOVE: n_enter += h == win; break;
     case WM_EXITSIZEMOVE: n_exit += h == win; break;
-    case WM_MOVING: n_moving += h == win; break;
+    case WM_MOVING:
+        /* Posted messages run before pending keys. Request the sample
+         * on the fourth arrow, after which the loop draws the outline. */
+        if (h == win && ++n_moving == 4 && last_sc == SC_MOVE)
+            PostMessageA(h, WM_APP, 0, 0);
+        break;
     case WM_SIZING:
         if (h == win)
             n_sizing++, last_wmsz = wp;
