@@ -238,6 +238,11 @@ setup edits on the pinned Wine 11.0 sources. It changes the following
 checks in the generated tree. A missing edit location stops the build.
 The historical SE measurements below used the earlier tests.
 
+- `user32:msg` checks the [SE sequences](../testing/win32.md#the-order-of-messages-and-events)
+  for Ctrl+N, context requests, atom titles, radio keys, minimized windows, first painting
+  and changes of child position during scrolling. It uses ANSI style and paint calls and
+  checks that DrawMenuBar preserves the last error on a destroyed window. The cross-process
+  copy checks a 1 MiB buffer on both sides, within the 64 MiB guest's memory budget.
 - `user32:msg` checks a peeked timer after cancellation, both forms of queued quit after window
   destruction, all eight asynchronous WM_NOTIFY returns, class creation and replacement of a
   window procedure on a registered ANSI class. The region test checks one location event on clear.

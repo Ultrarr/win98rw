@@ -173,7 +173,8 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_SETTEXT:
-        wnd_set_text(w, (const char *)lp);
+        /* SE clears the caption but reports failure for an atom. */
+        wnd_set_text(w, IS_INTRESOURCE(lp) ? NULL : (const char *)lp);
         if (has_caption(w)) {
             nc_paint(w);
         }
@@ -181,7 +182,7 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
             shell_notify(HSHELL_REDRAW, h);
         if ((w = W(h)) != NULL && !w->quiet && !w->destroying)
             ev(EVENT_OBJECT_NAMECHANGE, h, OBJID_WINDOW, 0);
-        return TRUE;
+        return !lp || !IS_INTRESOURCE(lp);
     case WM_GETTEXT: {
         if (!wp || !lp)
             return 0;
@@ -197,9 +198,9 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_SETICON: {
         HICON old = w->icon[wp == ICON_BIG];
         w->icon[wp == ICON_BIG] = (HICON)lp;
-        if (has_caption(w)) {
-            nc_paint(w);
-        }
+        /* Redraw the caption without calling back for WM_NCPAINT or text. */
+        if (has_caption(w) && nc_hears(w))
+            nc_draw_all(w, w->cap_on ? CAP_ACTIVE : CAP_INACTIVE, w->text, NULL);
         if (w->shell)
             shell_notify(HSHELL_REDRAW, h);
         return (LRESULT)old;
@@ -242,7 +243,7 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
             alt_released = f10_down = 0;
             SendMessageA(GetAncestor(h, GA_ROOT), WM_SYSCOMMAND, SC_KEYMENU, 0);
         } else if (wp == VK_APPS && m == WM_KEYUP)
-            SendMessageA(h, WM_CONTEXTMENU, (WPARAM)h, (LPARAM)-1);
+            PostMessageA(h, WM_CONTEXTMENU, (WPARAM)h, (LPARAM)-1);
         return 0;
     /* A right click (or the Menu key, or Shift+F10 above) asks the window
      * for its shortcut menu; a child that does not show one passes the
@@ -253,13 +254,39 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         SendMessageA(h, WM_CONTEXTMENU, (WPARAM)h, MAKELPARAM(pt.x, pt.y));
         return 0;
     }
+    case WM_NCRBUTTONDOWN:
+        if (wp == HTCAPTION) {
+            MSG m;
+            SetCapture(h);
+            while (W(h) && GetCapture() == h) {
+                if (!PeekMessageA(&m, NULL, 0, 0, PM_NOREMOVE) && !(mouse_buttons_down() & 2))
+                    break;
+                if (!GetMessageA(&m, NULL, 0, 0)) {
+                    PostQuitMessage((int)m.wParam);
+                    if (GetCapture() == h)
+                        ReleaseCapture();
+                    return 0;
+                }
+                if (m.message == WM_RBUTTONUP || m.message == WM_NCRBUTTONUP) {
+                    lp = MAKELPARAM(m.pt.x, m.pt.y);
+                    break;
+                }
+                DispatchMessageA(&m);
+            }
+            if (GetCapture() == h) {
+                ReleaseCapture();
+                if (W(h) == w)
+                    SendMessageA(h, WM_CONTEXTMENU, (WPARAM)h, lp);
+            }
+        }
+        return 0;
     case WM_NCRBUTTONUP:
         if (wp != HTCAPTION && wp != HTSYSMENU)
             SendMessageA(h, WM_CONTEXTMENU, (WPARAM)h, lp);
         return 0;
     case WM_CONTEXTMENU:
-        if (ISCHILD(w) && GetParent(h))
-            SendMessageA(GetParent(h), WM_CONTEXTMENU, wp, lp);
+        if (ISCHILD(w) && W((HWND)wp) && GetParent(h))
+            SendMessageA(GetParent(h), WM_CONTEXTMENU, (WPARAM)h, lp);
         return 0;
     case WM_SYSCHAR:
         if (wp == '-')                  /* the system menu of the MDI child it is in */
@@ -280,6 +307,8 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_MOUSEACTIVATE:
         if (ISCHILD(w) && w->parent != desktop)
             return SendMessageA(w->parent->h, WM_MOUSEACTIVATE, wp, lp);
+        if (LOWORD(lp) == HTCAPTION && HIWORD(lp) == WM_LBUTTONDOWN)
+            return MA_NOACTIVATE;
         return MA_ACTIVATE;
     case WM_SETCURSOR: {
         if (ISCHILD(w) && w->parent != desktop && SendMessageA(w->parent->h, WM_SETCURSOR, wp, lp))

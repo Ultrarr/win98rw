@@ -692,8 +692,8 @@ EXPORT BOOL WINAPI LockWindowUpdate(HWND h)
     return TRUE;
 }
 
-/* WM_MOVE to the children that were scrolled, those that lay in the
- * rectangle; nothing else tells them */
+/* SE tests the original scroll argument against the previous screen
+ * rectangle for WM_MOVE. The actual displacement uses client coordinates. */
 static void children_moved(struct wnd *w, const RECT *from, int dx, int dy)
 {
     HWND next, h = w->h;
@@ -770,7 +770,8 @@ EXPORT_TURN int WINAPI ScrollWindowEx(HWND h, int dx, int dy, const RECT *scroll
     rl_merge(&want, 0);
     saves_above(w, &from);
     saves_above(w, &to);
-    if (f & SW_SCROLLCHILDREN)
+    int move = (f & SW_SCROLLCHILDREN) && (!scroll || visible_chain(w));
+    if (move)
         for (struct wnd *c = w->child; c; c = c->next) {
             if (scroll && !rc_meet(&c->wr, &from))
                 continue;
@@ -799,8 +800,8 @@ EXPORT_TURN int WINAPI ScrollWindowEx(HWND h, int dx, int dy, const RECT *scroll
     if (want.n && (f & SW_INVALIDATE) && visible_chain(w))
         inv_in(w, &want, f & SW_ERASE ? INV_ERASE : 0);
     int kind = want.n > 1 ? COMPLEXREGION : want.n ? SIMPLEREGION : NULLREGION;
-    if (f & SW_SCROLLCHILDREN)
-        children_moved(w, scroll ? &from : NULL, dx, dy);
+    if (move)
+        children_moved(w, scroll, dx, dy);
     return kind;
 }
 

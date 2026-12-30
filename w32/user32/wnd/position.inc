@@ -834,6 +834,10 @@ static void place_erase(struct place *p)
     struct wnd *w;
     if ((p->f & (SWP_NOREDRAW | SWP_DEFERERASE)) || !(w = W(p->h)) || w->activating)
         return;
+    /* Showing an already visible popup with no other change does
+     * not flush pending erases for the thread. */
+    if (w->parent == desktop && (p->wp.flags & SWP_SHOWWINDOW) && !(p->f & SWP_SHOWWINDOW) && !p->draw)
+        return;
     if (w->parent != desktop) {
         w = w->parent;
         for (struct wnd *u = w; u->parent; u = u->parent)

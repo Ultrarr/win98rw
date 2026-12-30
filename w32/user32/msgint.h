@@ -68,6 +68,7 @@ int sent_waiting(DWORD me);             /* thread me has not taken all yet */
 void send_end(DWORD pid, DWORD tid);
 
 /* keys.c */
+u8 mouse_modifiers(void);
 u8 bios_flags(void);                    /* 1 right Shift, 2 left Shift, 4 Ctrl, 8 Alt, 10h-40h the locks */
 struct wnd *key_target(void);           /* the window that gets the keys */
 void user_input(DWORD pid);             /* the user's key or button went to pid: it may take the foreground */

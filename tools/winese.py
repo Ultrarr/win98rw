@@ -850,7 +850,230 @@ def msg_set_region(text):
     return change(text, 'ok_sequence( WmSetWindowRgn_clear,', 'ok_sequence( WmSetWindowRgn,')
 
 
+def msg_key_menu(text):
+    # Both accelerator tables consume Ctrl+N on SE. Only the command
+    # follows the queued N press, with no intervening character.
+    first = text.index('static const struct message WmCtrlVkN[]')
+    last = text.index('\n};', first) + 3
+    text = text[:first] + text[last:]
+    text = change(text, 'ok_sequence(WmCtrlVkN,', 'ok_sequence(WmCtrlVkN_2,')
+    first = text.index('static void test_defwinproc(')
+    last = text.index('\n}', first)
+    block = text[first:last]
+    first_set = block.index('    /* Zero high word')
+    check = 'ok(!strcmp(buffA, "test_defwndproc"),'
+    if block[first_set:].count(check) != 2:
+        raise SystemExit('Wine SE check: expected two title checks')
+    block = block[:first_set] + block[first_set:].replace(check, 'ok(!buffA[0],')
+    block = change(block, '    DefWindowProcA(child[2], WM_CONTEXTMENU, 0xcafe, 0);',
+                   '''    DefWindowProcA(child[2], WM_CONTEXTMENU, 0xcafe, 0);
+    ok_sequence(WmEmptySeq, "invalid context source", FALSE);
+    DefWindowProcA(child[2], WM_CONTEXTMENU, 0, 0);
+    ok_sequence(WmEmptySeq, "null context source", FALSE);
+    DefWindowProcA(child[2], WM_CONTEXTMENU, (WPARAM)child[2], 0);''')
+    for n in ('1', '2'):
+        block = change(block, 'ok_sequence(NCXBUTTONUPSeq' + n + ',', 'ok_sequence(WmEmptySeq,')
+    text = text[:first] + block + text[last:]
+    for n in ('1', '2'):
+        first = text.index('static const struct message NCXBUTTONUPSeq' + n + '[]')
+        last = text.index('\n};', first) + 3
+        text = text[:first] + text[last:]
+    return text
+
+
+def msg_placement(text):
+    # Both resize attempts operate on the minimized icon. Even after
+    # switching to WS_POPUP, SE keeps its rectangle. Only the overlapped
+    # window gets WM_GETMINMAXINFO.
+    for name in ('WmSWP_ResizeSeq', 'WmSWP_ResizePopupSeq'):
+        start = text.index('static const struct message ' + name + '[]')
+        first = text.index('    { WM_GETMINMAXINFO,', start)
+        last = text.index('    { 0 }', first)
+        limits = '    { WM_GETMINMAXINFO, sent|defwinproc },\n' if name == 'WmSWP_ResizeSeq' else ''
+        text = text[:first] + limits + text[last:]
+        check = '    ok_sequence(' + name + ','
+        pos = text.rindex('    SetWindowPos(', 0, text.index(check))
+        text = text[:pos] + '''    {
+        RECT before = {0}, after;
+        ok(IsIconic(hwnd) && GetWindowRect(hwnd, &before), "expected minimized window\\n");
+''' + '    ' + text[pos:]
+        text = change(text, check, '''        ok(GetWindowRect(hwnd, &after) && EqualRect(&before, &after), "icon moved or resized\\n");
+    }
+''' + check)
+    text = change(text, '''    /* popups don't get WM_GETMINMAXINFO */
+    SetWindowLongW( hwnd, GWL_STYLE, WS_VISIBLE|WS_POPUP );''',
+                  '''    SetWindowLongA( hwnd, GWL_STYLE, WS_VISIBLE|WS_POPUP );
+    ok(GetWindowLongA(hwnd, GWL_STYLE) & WS_POPUP, "expected popup style\\n");''')
+    first = text.index('static const struct message WmCreateVisibleChildSeq[]')
+    last = text.index('\n};', first)
+    text = text[:first] + change(text[first:last],
+        '    { EVENT_OBJECT_LOCATIONCHANGE, winevent_hook|wparam|lparam|msg_todo, 0, 0 },\n', '') + text[last:]
+    first = text.index('    ok(!DrawMenuBar(hwnd),')
+    last = text.index('    ok_sequence(', first)
+    text = text[:first] + '    SetLastError(0xface);\n' + change(
+        text[first:last], 'ERROR_INVALID_WINDOW_HANDLE', '0xface') + text[last:]
+
+    # The shell's topmost windows can cause a second positioning pass,
+    # after the palette query. The two client flags do not suppress it.
+    for name in ('WmShowPopupExtremeLocationSeq', 'WmShowPopupFirstDrawSeq_1',
+                 'WmShowPopupFirstDrawSeq_2', 'WmFirstDrawSetWindowPosSeq1',
+                 'WmFirstDrawSetWindowPosSeq4', 'WmFirstDrawSetWindowPosSeq5'):
+        start = text.index('static const struct message ' + name + '[]')
+        pos = text.index('    { WM_WINDOWPOSCHANGING, sent|optional },', start)
+        palette = text.index('    { WM_QUERYNEWPALETTE, sent|optional },', pos)
+        end = text.index('\n', palette) + 1
+        text = text[:pos] + text[palette:end] + text[pos:palette] + text[end:]
+    for n in ('3', '6'):
+        name = 'WmFirstDrawSetWindowPosSeq' + n
+        start = text.index('static const struct message ' + name + '[]')
+        end = text.index('\n};', start) + 3
+        text = text[:start] + text[end:]
+        for line in text.splitlines():
+            if 'test_msg_setpos(' + name in line:
+                seq = '4' if n == '6' else '2' if 'SWP_DEFERERASE' in line or 'SWP_NOREDRAW' in line else '1'
+                text = change(text, line, line.replace(name, 'WmFirstDrawSetWindowPosSeq' + seq))
+    return change(text, 'SendMessageW(hwnd, WM_PAINT, 0, 0);', 'SendMessageA(hwnd, WM_PAINT, 0, 0);')
+
+
+def msg_scroll_children(text):
+    first = text.index('static void test_scrollwindowex(')
+    last = text.index('\n}', first)
+    block = text[first:last]
+    block = change(block, '    RECT rect=', '    RECT child;\n    RECT rect=')
+    block = change(block, '''    ShowWindow(hwnd, SW_HIDE);
+    flush_sequence();
+    flush_events();''', '''    ShowWindow(hwnd, SW_HIDE);
+    flush_events();
+    flush_sequence();''')
+    # Check the displacement independently of WM_MOVE, including the
+    # difference between a bounded and an unbounded scroll while hidden.
+    pos = block.index('    /* now scroll the child window')
+    for x in (20, 30, 35, 45):
+        pos = block.index('    ok_sequence(', pos)
+        pos = block.index('\n', pos) + 1
+        check = '''    ok(GetWindowRect(hchild, &child), "missing child rectangle\\n");
+    MapWindowPoints(NULL, hwnd, (POINT *)&child, 2);
+    ok(child.left == %d && child.top == %d, "child at %%ld,%%ld\\n", child.left, child.top);
+''' % (x, x)
+        block = block[:pos] + check + block[pos:]
+        if x == 30:
+            pos = block.index('    ShowWindow(hwnd, SW_HIDE);', pos)
+        elif x != 45:
+            pos = block.index('    ret = ScrollWindowEx(', pos)
+    return text[:first] + block + text[last:]
+
+
+def msg_copydata(text):
+    # The 64 MiB send fails on a 64 MiB SE guest. Both ends use the
+    # same 1 MiB payload, checked byte for byte by the receiving process.
+    for decl in ('expected_data_sizes[3] = {0, 64, ', 'LARGE_DATA_SIZE = '):
+        text = change(text, decl + '64 * 1024 * 1024', decl + '1024 * 1024')
+    return text
+
+
+def msg_palette(text):
+    # The first foreground event can be absent during shell startup.
+    # The palette query is visible even then, and precedes any move in Z.
+    for name in ('WmSWP_ShowOverlappedSeq', 'WmShowMaxPopupResizedSeq', 'WmShowMaxPopupSeq',
+                 'WmCreateMaxPopupSeq', 'WmCreatePopupSeq', 'WmRestoreMinimizedOverlappedSeq',
+                 'WmShowRestoreMinimizedOverlappedSeq'):
+        first = text.index('static const struct message ' + name + '[]')
+        last = text.index('\n};', first)
+        block = text[first:last]
+        if name == 'WmShowRestoreMinimizedOverlappedSeq':
+            block = change(block, 'EVENT_SYSTEM_FOREGROUND, winevent_hook|wparam|lparam|msg_todo, 0, 0 },',
+                           '''EVENT_SYSTEM_FOREGROUND, winevent_hook|wparam|lparam|optional, 0, 0 },
+    { WM_QUERYNEWPALETTE, sent|wparam|lparam, 0, 0 },''')
+        elif name != 'WmRestoreMinimizedOverlappedSeq':
+            block = change(block, 'EVENT_SYSTEM_FOREGROUND, winevent_hook|wparam|lparam,',
+                           'EVENT_SYSTEM_FOREGROUND, winevent_hook|wparam|lparam|optional,')
+            block = change(block, 'WM_QUERYNEWPALETTE, sent|wparam|lparam|optional,',
+                           'WM_QUERYNEWPALETTE, sent|wparam|lparam,')
+        else:
+            block = change(block, '    { WM_WINDOWPOSCHANGING, sent|wparam, SWP_NOSIZE|SWP_NOMOVE },',
+                           '''    { WM_QUERYNEWPALETTE, sent|wparam|lparam, 0, 0 },
+    { WM_WINDOWPOSCHANGING, sent|wparam|optional, SWP_NOSIZE|SWP_NOMOVE },''')
+        text = text[:first] + block + text[last:]
+    return text
+
+
+def msg_radio_keys(text):
+    # The hook logs a packed key code instead of an MSG pointer. Passing
+    # that value to the original procedure stops SE during VK_DOWN.
+    first = text.index('static LRESULT CALLBACK button_hook_proc(')
+    last = text.index('\n}', first)
+    block = change(text[first:last], '    LRESULT ret;', '''    WPARAM original_wp = wParam;
+    LPARAM original_lp = lParam;
+    LRESULT ret;''')
+    block = change(block, 'old_button_proc, hwnd, message, wParam, lParam',
+                   'old_button_proc, hwnd, message, original_wp, original_lp')
+    text = text[:first] + block + text[last:]
+    # VK_DOWN addressed to the dialog moves focus without a synthetic
+    # BM_CLICK. No previous group item means VK_UP reaches the dialog.
+    first = text.index('static const struct message auto_radio_button_VK_DOWN_dialog[]')
+    pos = text.index('    { BM_GETCHECK,', first)
+    last = text.index('    { WM_NCHITTEST,', pos)
+    text = text[:pos] + text[last:]
+    first = text.index('static const struct message auto_radio_button_VK_DOWN_radio3[]')
+    last = text.index('\n};', first)
+    text = text[:first] + change(text[first:last], '''    { WM_USER, sent|parent, 0, 0 },
+    { BM_GETCHECK, sent|wparam|lparam, 0, ID_RADIO1 },''', '    { DM_GETDEFID, sent|parent, 0, 0 },') + text[last:]
+    first = text.index('static const struct message auto_radio_button_VK_UP_radio1[]')
+    pos = text.index('    { 0 }', first)
+    text = text[:pos] + '    { WM_KEYDOWN, sent|parent|wparam, VK_UP, 0 },\n' + text[pos:]
+    first = text.index('static void test_autoradio_kbd_move(')
+    last = text.index('\n}', first)
+    check = 'test_radio(radio1, 1, radio2, 0, radio3, 0);'
+    if text[first:last].count(check) != 4:
+        raise SystemExit('Wine SE check: expected four radio state checks')
+    return text[:first] + text[first:last].replace(check, 'test_radio(radio1, 0, radio2, 1, radio3, 1);') + text[last:]
+
+
+def msg_restore_events(text):
+    # SE reports focus after MINIMIZEEND, even for SW_SHOWNOACTIVATE.
+    for active in ('', 'Active'):
+        first = text.index('static const struct message WmShowNoActivate' + active + 'MinimizedOverlappedSeq[]')
+        start = text.index('    { HCBT_SETFOCUS,', first)
+        last = text.index('    { WM_SYNCPAINT,', start)
+        events = '''    { HCBT_SETFOCUS, hook },
+'''
+        if not active:
+            events += '''    { HCBT_ACTIVATE, hook },
+    { EVENT_SYSTEM_FOREGROUND, winevent_hook|wparam|lparam, 0, 0 },
+    { WM_QUERYNEWPALETTE, sent|wparam|lparam, 0, 0 },
+    { WM_WINDOWPOSCHANGING, sent|wparam|optional, SWP_NOSIZE|SWP_NOMOVE },
+    { WM_NCACTIVATE, sent },
+    { WM_GETTEXT, sent|defwinproc|optional },
+    { WM_ACTIVATE, sent|wparam, WA_ACTIVE },
+    { HCBT_SETFOCUS, hook },
+    { EVENT_OBJECT_FOCUS, winevent_hook|wparam|lparam, OBJID_CLIENT, 0 },
+    { WM_SETFOCUS, sent|defwinproc },
+    { WM_KILLFOCUS, sent },
+'''
+        text = text[:start] + events + '''    { EVENT_OBJECT_FOCUS, winevent_hook|wparam|lparam, OBJID_CLIENT, 0 },
+    { WM_SETFOCUS, sent },
+    { WM_ACTIVATE, sent|wparam|lparam, WA_ACTIVE, 0 },
+''' + text[last:]
+    return text
+
+
+def msg_events(text):
+    # SE lacks CreateEventW. All four events are unnamed and have no
+    # text parameter to convert.
+    text, count = re.subn(r'CreateEventW\(([^()\n]*,\s*NULL\s*)\)', r'CreateEventA(\1)', text)
+    if count != 4:
+        raise SystemExit('Wine SE check: expected four unnamed events')
+    return text
+
+
 def msg(text):
+    text = msg_restore_events(text)
+    text = msg_radio_keys(text)
+    text = msg_palette(text)
+    text = msg_copydata(text)
+    text = msg_scroll_children(text)
+    text = msg_placement(text)
+    text = msg_key_menu(text)
     text = msg_set_region(text)
     text = msg_quit(text)
     text = msg_names(text)
@@ -871,6 +1094,7 @@ def msg(text):
     text = msg_hover(text)
     text = msg_hooks(text)
     text = msg_interthread(text)
+    text = msg_events(text)
     text = msg_desktop(text)
     text = msg_listbox(text)
     # A failed CreateWindowW otherwise leaves the foreground thread
