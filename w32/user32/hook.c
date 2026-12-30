@@ -45,6 +45,10 @@ EXPORT HHOOK WINAPI SetWindowsHookExA(int id, HOOKPROC fn, HINSTANCE mod, DWORD 
         SetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
     }
+    /* SE refuses the global low-level keyboard hook without setting
+     * last error. A handle for an inert hook misleads the caller. */
+    if (!tid && id == WH_KEYBOARD_LL)
+        return NULL;
     if (tid && (id == WH_JOURNALRECORD || id == WH_JOURNALPLAYBACK || id == WH_SYSMSGFILTER ||
                 id == WH_KEYBOARD_LL || id == WH_MOUSE_LL)) {
         SetLastError(ERROR_GLOBAL_ONLY_HOOK);   /* these act on the whole system only */
@@ -67,7 +71,14 @@ EXPORT HHOOK WINAPI SetWindowsHookExA(int id, HOOKPROC fn, HINSTANCE mod, DWORD 
     SetLastError(ERROR_NOT_ENOUGH_MEMORY);
     return NULL;
 }
-EXPORT HHOOK WINAPI SetWindowsHookExW(int id, HOOKPROC fn, HINSTANCE mod, DWORD tid) { return SetWindowsHookExA(id, fn, mod, tid); }
+EXPORT HHOOK WINAPI SetWindowsHookExW(int id, HOOKPROC fn, HINSTANCE mod, DWORD tid)
+{
+    if (!tid && id == WH_KEYBOARD_LL) {
+        SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+        return NULL;
+    }
+    return SetWindowsHookExA(id, fn, mod, tid);
+}
 EXPORT HHOOK WINAPI SetWindowsHookA(int id, HOOKPROC fn) { return SetWindowsHookExA(id, fn, NULL, MET()); }
 
 EXPORT BOOL WINAPI UnhookWindowsHookEx(HHOOK h)

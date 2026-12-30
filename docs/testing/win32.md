@@ -2116,8 +2116,16 @@ answer as Windows 98 SE does, measured with `HOTKPROB /R` and `/H` ([source](../
   The release goes to the window in front, with bit 30 of lParam clear.
 - None works while `SPI_SETSCREENSAVERRUNNING` is set or DirectDraw has exclusive mode: the key is an ordinary one then.
 
-Keys from `keybd_event` count too, which was not compared with SE. What the shell does with them: [the Windows
-key](shell.md#the-windows-key).
+On 30 December 2026 a QEMU comparison with SE used `keybd_event` for Win+A and Alt+A, both one key at a time and
+before reading the queue. The press still counts for `GetAsyncKeyState` when the hot key takes it. The release has
+lParam 80000001h (A) or A0000001h (A with Alt), with a zero scan code. Use VK_MENU to inject Alt. VK_LMENU gave
+ordinary key messages on SE. What the shell does with the Windows key is [here](shell.md#the-windows-key).
+
+Both generated and explicitly posted `WM_HOTKEY` set QS_POSTMESSAGE and leave QS_HOTKEY clear. Post WM_APP,
+press and release the combination, then post WM_APP+1 from the WM_APP handler. SE reads WM_APP, WM_HOTKEY and
+WM_APP+1 before the ordinary key messages. GUITEST 304 checks both queue flags and the order with F9.
+SE refuses a global WH_KEYBOARD_LL hook. SetWindowsHookExA leaves the last error alone and SetWindowsHookExW
+sets ERROR_CALL_NOT_IMPLEMENTED. [Wine checks](../directx/winetest.md#windows-98-se-expectations) cover both.
 
 ### Keys that a program presses
 

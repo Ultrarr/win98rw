@@ -343,7 +343,7 @@ void menu_swap_popup(HMENU bar, HMENU old, HMENU now);
 void frame_metrics(struct wnd *w, int *border, int *caption);
 int menu_bar_height(struct wnd *w, int width);
 extern int alt_alone, alt_released;     /* keys.c: Alt is down, or was let go, with no other key between */
-void post_first(HWND h, UINT m, WPARAM wp, LPARAM lp);
+int post_first(HWND h, UINT m, WPARAM wp, LPARAM lp);
 int key_waiting(void);
 extern int f10_down;                    /* menu.c: DefWindowProc saw F10 go down; the menu bar opens as it goes up */
 void menu_cancel(HWND h);               /* WM_CANCELMODE */
