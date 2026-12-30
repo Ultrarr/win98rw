@@ -171,8 +171,7 @@ void qs_mark(DWORD tid, UINT bits)
 /* the kind of a queued message, as GetQueueStatus names it */
 static UINT qs_kind(UINT m)
 {
-    if (m == WM_HOTKEY)
-        return QS_HOTKEY;
+    /* WM_HOTKEY counts as a posted message on Windows 98 SE. */
     if (m >= WM_KEYFIRST && m <= WM_KEYLAST)
         return QS_KEY;
     if (m == WM_MOUSEMOVE || m == WM_NCMOUSEMOVE)
@@ -237,10 +236,12 @@ void post_key(struct wnd *t, UINT m, int vk, LPARAM lp)
 
 /* a message that is read before the keys already pressed, as posted ones
  * are: a key's character, the command of a menu */
-void post_first(HWND h, UINT m, WPARAM wp, LPARAM lp)
+int post_first(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
-    if (post(h, m, wp, lp))
-        last_before_keys();
+    if (!post(h, m, wp, lp))
+        return 0;
+    last_before_keys();
+    return 1;
 }
 
 /* the message posted last, before the keys its thread has not read */
@@ -278,7 +279,7 @@ EXPORT_TURN BOOL WINAPI PostMessageA(HWND h, UINT m, WPARAM wp, LPARAM lp)
     /* a DDE message's memory is the sender's: a copy goes to another process (dde.c) */
     if (w && IS_DDE_MSG(m) && w->tid && w->pid != ME())
         return dde_post_remote(w, m, wp, lp);
-    return post(h, m, wp, lp) || fail(ERROR_NOT_ENOUGH_QUOTA);
+    return post_first(h, m, wp, lp) || fail(ERROR_NOT_ENOUGH_QUOTA);
 }
 EXPORT_TURN BOOL WINAPI PostThreadMessageA(DWORD t, UINT m, WPARAM wp, LPARAM lp)
 {

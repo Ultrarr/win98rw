@@ -13,6 +13,63 @@ def change(text, old, new):
     return text.replace(old, new)
 
 
+def msg(text):
+    # No WH_KEYBOARD_LL callbacks on SE. Keep the ordinary key, CBT
+    # and hot key messages and require the hook installation to fail.
+    start = text.index('static const struct message WmHotkeyPressLWIN[]')
+    seq = text[start:text.index('static int hotkey_letter;', start)]
+    expected, n = re.subn(r'^    \{ WM_(?:SYS)?KEY(?:DOWN|UP), kbd_hook[^\n]*\n', '', seq, flags=re.M)
+    if n != 18:
+        raise SystemExit(f'Wine SE check: expected 18 low-level keyboard events, got {n}')
+    text = change(text, seq, expected)
+    install = '    hKBD_hook = SetWindowsHookExA(WH_KEYBOARD_LL, KeyboardHookProc, GetModuleHandleA(NULL), 0);'
+    text = change(text, install + '\n    if (!hKBD_hook) win_skip("WH_KEYBOARD_LL is not supported\\n");',
+                  '    SetLastError(0xdeadbeef);\n' + install +
+                  '\n    ok(!hKBD_hook && GetLastError() == 0xdeadbeef, "unexpected hook %p, error %lu\\n", hKBD_hook, GetLastError());')
+    loop = '        if (i == WH_JOURNALRECORD || i == WH_JOURNALPLAYBACK)\n'
+    text = change(text, loop, '''        if (i == WH_KEYBOARD_LL)
+            ok(!hhook && error == 0xdeadbeef, "unexpected hook %p, error %lu\\n", hhook, error);
+        else if (i == WH_JOURNALRECORD || i == WH_JOURNALPLAYBACK)
+''')
+
+    # WM_HOTKEY counts as posted, also in the WM_APP handler.
+    query = '    queue_status = GetQueueStatus(QS_HOTKEY);\n'
+    check = '    ok((queue_status & (QS_HOTKEY << 16)) == QS_HOTKEY << 16, "expected QS_HOTKEY << 16 set, got %lx\\n", queue_status);'
+    if text.count(check) != 3:
+        raise SystemExit('Wine SE check: expected three QS_HOTKEY checks')
+    cleared = '    ok(!queue_status, "unexpected QS_HOTKEY status %lx\\n", queue_status);'
+    text = text.replace(check, cleared)
+    text = change(text, 'normal posted WM_HOTKEY messages set QS_HOTKEY',
+                  'posted WM_HOTKEY sets QS_POSTMESSAGE only')
+    press = '    keybd_event(hotkey_letter, 0, 0, 0);\n' + query + cleared
+    text = change(text, press, press + '''
+    queue_status = GetQueueStatus(QS_POSTMESSAGE);
+    ok(queue_status & (QS_POSTMESSAGE << 16), "missing posted hot key, status %lx\\n", queue_status);''')
+
+    # VK_LMENU alone gives ordinary key messages on SE.
+    start = text.index('static void test_hotkey(void)')
+    body = text[start:text.index('\n}', start)]
+    for flags in ('0', 'KEYEVENTF_KEYUP'):
+        key = f'keybd_event(VK_LMENU, 0, {flags}, 0);'
+        body = change(body, key, key.replace('VK_LMENU', 'VK_MENU'))
+    return text[:start] + body + text[text.index('\n}', start):]
+
+
+def input_hooks(text):
+    # The wide entry point reports ERROR_CALL_NOT_IMPLEMENTED. Keep
+    # both input sequences, including all the ordinary key checks.
+    for proc in ('ll_hook_kbd_proc', 'll_keyboard_event_wait'):
+        call = f'    hook = SetWindowsHookExW( WH_KEYBOARD_LL, {proc}, GetModuleHandleW( NULL ), 0 );'
+        start = text.index(call)
+        end = text.index('\n}', start)
+        block = change(text[start:end], call + '\n    ok_ne( NULL, hook, HHOOK, "%p" );',
+                       '    SetLastError( 0xdeadbeef );\n' + call +
+                       '\n    ok( !hook && GetLastError() == ERROR_CALL_NOT_IMPLEMENTED, "unexpected hook %p, error %lu\\n", hook, GetLastError() );')
+        unhook = 'ok_ret( 1, UnhookWindowsHookEx( hook ) );'
+        text = text[:start] + change(block, unhook, 'if (hook) ' + unhook) + text[end:]
+    return text
+
+
 def dce(text):
     text = change(text, 'INT i, rop, def_rop, caps;',
                   'INT i, rop, def_rop, caps, screen_x, screen_y, screen_colors;')
@@ -156,5 +213,6 @@ def pager(text):
     return text
 
 
-checks = {('user32', 'dce'): dce, ('user32', 'monitor'): monitor,
+checks = {('user32', 'msg'): msg, ('user32', 'input'): input_hooks,
+          ('user32', 'dce'): dce, ('user32', 'monitor'): monitor,
           ('gdi32', 'bitmap'): bitmap, ('gdi32', 'dib'): dib, ('comctl32', 'pager'): pager}
