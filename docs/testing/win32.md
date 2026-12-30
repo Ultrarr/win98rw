@@ -2724,6 +2724,10 @@ selected, even with a different button font. An owner-drawn button reports ODA_F
 when focus changes and ODA_SELECT when pressed or released. Setting the title asks for
 colours once after the name change. A group box also asks before removing the old title.
 
+PostMessageA rejects WM_DEVICECHANGE even for DBT_DEVNODES_CHANGED on SE. Last error
+stays unchanged and there is no posted message. Once EndDialog has marked a dialog
+as ended, DM_GETDEFID returns zero even after a successful DM_SETDEFID.
+
 A local CBT hook runs before a global one, even if the global one was installed later.
 On SE, SetWindowsHookExA accepts global CBT and journal hooks without a module. It rejects
 both low-level hooks. Last error stays unchanged across the installations checked by Wine.

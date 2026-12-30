@@ -184,10 +184,12 @@ def msg_interthread(text):
     revised = change(revised, '    struct wnd_event wnd_event;', '    struct wnd_event wnd_event = {0};')
     for kind in ('SendMessageA', 'PostMessageA'):
         revised = change(revised, kind + '(wnd_event.hwnd, WM_USER+10, 0,',
-                         kind + '(wnd_event.hwnd, WM_USER+10, tid,')
+                         kind + '(wnd_event.hwnd, WM_APP+10, tid,')
     if revised.count('CreateEventW(') != 3:
         raise SystemExit('Wine SE check: expected three interthread events')
     text = change(text, body, revised.replace('CreateEventW(', 'CreateEventA('))
+    # SE uses WM_USER+10 for GetScrollInfo(SB_CTL). Its lParam is not an event.
+    text = change(text, 'case WM_USER+10:', 'case WM_APP+10:')
     first = text.index('\t    ACTIVATION_CONTEXT_BASIC_INFORMATION basicinfo;')
     last = text.index('\t    if (event) SetEvent(event);', first)
     text = text[:first] + r'''            HANDLE event = (HANDLE)lParam;
@@ -431,7 +433,27 @@ def msg_button_paint(text):
     return text[:first] + revised + text[last:]
 
 
+def msg_device(text):
+    # SE rejects all 15 posts without setting last error. Keep checking
+    # the wait and the queue even for the seven high-bit notifications.
+    first = text.index('static void test_WM_DEVICECHANGE(HWND hwnd)')
+    last = text.index('\n}', first)
+    block = text[first:last]
+    start = block.index('        if (wparams[i] & 0x8000)')
+    end = block.index('\n    }', start)
+    if block[start:end].count('ok(') != 5:
+        raise SystemExit('Wine SE check: expected five device post checks')
+    revised = block[:start] + r'''        ok(!ret, "posted device event %#Ix\n", wparams[i]);
+        ok(GetLastError() == 0xdeadbeef, "PostMessage error %08lx\n", GetLastError());
+        ret = MsgWaitForMultipleObjects(0, NULL, FALSE, 0, QS_POSTMESSAGE);
+        ok(ret == WAIT_TIMEOUT, "unexpected queue wake %lx\n", ret);
+        ok(!PeekMessageA(&msg, hwnd, WM_DEVICECHANGE, WM_DEVICECHANGE, PM_REMOVE),
+           "queued device event %#Ix\n", wparams[i]);''' + block[end:]
+    return text[:first] + revised + text[last:]
+
+
 def msg(text):
+    text = msg_device(text)
     text = msg_button_paint(text)
     text = msg_edit(text)
     # Destruction of a captured popup on SE includes the capture-end event.

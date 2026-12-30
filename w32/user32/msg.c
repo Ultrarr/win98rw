@@ -293,6 +293,10 @@ int key_waiting(void)
 EXPORT_TURN BOOL WINAPI PostMessageA(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
     USER_TURN;
+    /* SE accepts WM_DEVICECHANGE through SendMessage, but refuses
+     * posting it for both the configuration and device notifications. */
+    if (m == WM_DEVICECHANGE)
+        return FALSE;
     if (is_bcast(h)) {
         wnd_init();
         for (struct wnd *c = bcast_private(m) ? NULL : desktop->child; c; c = c->next)
