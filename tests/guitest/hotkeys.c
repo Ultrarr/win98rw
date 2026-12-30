@@ -49,6 +49,21 @@ static int check(void)
     if (!PostMessageA(win, WM_HOTKEY, 0, 0) || GetQueueStatus(QS_HOTKEY) ||
         !(HIWORD(GetQueueStatus(QS_POSTMESSAGE)) & QS_POSTMESSAGE) || !next(WM_HOTKEY, 0, 0))
         return 10;
+    /* A posted character overtakes the injected keys on SE, even with
+     * PM_QS_INPUT. Only the posted bit is new when both are waiting. */
+    const UINT mask = QS_KEY | QS_POSTMESSAGE;
+    GetQueueStatus(mask);
+    press('N');
+    if (GetQueueStatus(mask) != MAKELONG(QS_KEY, QS_KEY) || !PostMessageA(win, WM_CHAR, 'z', 0) ||
+        GetQueueStatus(mask) != MAKELONG(QS_POSTMESSAGE, mask))
+        return 13;
+    MSG g;
+    if (!PeekMessageA(&g, NULL, 0, 0, PM_REMOVE | (QS_INPUT << 16)) || g.message != WM_CHAR || g.wParam != 'z' ||
+        !next(WM_KEYDOWN, 'N', 0) || !next(WM_KEYUP, 'N', 0x40000000))
+        return 14;
+    if (!PostMessageA(win, WM_KEYDOWN, 'N', 0) || GetQueueStatus(mask) != MAKELONG(QS_POSTMESSAGE, QS_POSTMESSAGE) ||
+        !next(WM_KEYDOWN, 'N', 0) || !PostMessageA(win, WM_KEYUP, 'N', 0) || !next(WM_KEYUP, 'N', 0))
+        return 15;
     press('X');
     press(VK_F9);
     if (GetQueueStatus(QS_HOTKEY) || !(HIWORD(GetQueueStatus(QS_POSTMESSAGE)) & QS_POSTMESSAGE))

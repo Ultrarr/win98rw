@@ -2121,6 +2121,12 @@ before reading the queue. The press still counts for `GetAsyncKeyState` when the
 lParam 80000001h (A) or A0000001h (A with Alt), with a zero scan code. Use VK_MENU to inject Alt. VK_LMENU gave
 ordinary key messages on SE. What the shell does with the Windows key is [here](shell.md#the-windows-key).
 
+`GetQueueStatus` counts a press or release from `keybd_event` as QS_KEY. In the SE comparison, every message
+from 0100h to 0108h sent by `PostMessageA` and a WM_CHAR from `TranslateMessage` counted as QS_POSTMESSAGE.
+After injecting N down and up, then posting WM_CHAR, the new bits are QS_POSTMESSAGE and the current bits
+are QS_POSTMESSAGE | QS_KEY. Even with PM_QS_INPUT, `PeekMessageA` takes WM_CHAR first. GUITEST 304 checks
+this order and both words of the status. Wine's own PM_QS check skips the dependent cases on this result.
+
 Both generated and explicitly posted `WM_HOTKEY` set QS_POSTMESSAGE and leave QS_HOTKEY clear. Post WM_APP,
 press and release the combination, then post WM_APP+1 from the WM_APP handler. SE reads WM_APP, WM_HOTKEY and
 WM_APP+1 before the ordinary key messages. GUITEST 304 checks both queue flags and the order with F9.
