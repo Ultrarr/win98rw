@@ -169,10 +169,12 @@ void qs_mark(DWORD tid, UINT bits)
 }
 
 /* the kind of a queued message, as GetQueueStatus names it */
-static UINT qs_kind(UINT m)
+static UINT qs_kind(const struct qmsg *x)
 {
-    /* WM_HOTKEY counts as a posted message on Windows 98 SE. */
-    if (m >= WM_KEYFIRST && m <= WM_KEYLAST)
+    UINT m = x->m.message;
+    /* SE counts a key press or release as input. A posted key message,
+     * a translated character and WM_HOTKEY are posted messages. */
+    if (x->key)
         return QS_KEY;
     if (m == WM_MOUSEMOVE || m == WM_NCMOUSEMOVE)
         return QS_MOUSEMOVE;
@@ -188,7 +190,7 @@ static UINT qs_kind(UINT m)
 static int no_hurry;                    /* what is posted now waits for its thread's turn (shell_notify) */
 
 /* 0 when the queue, or tid's share of it (QCAP), is full */
-int post_to(HWND h, DWORD pid, DWORD tid, UINT m, WPARAM wp, LPARAM lp)
+static int enqueue(HWND h, DWORD pid, DWORD tid, UINT m, WPARAM wp, LPARAM lp, int key)
 {
     if (qlen == QLEN)
         return 0;
@@ -203,13 +205,18 @@ int post_to(HWND h, DWORD pid, DWORD tid, UINT m, WPARAM wp, LPARAM lp)
         wake(tid);
     else
         wake_now(tid);
-    qs_mark(tid, qs_kind(m));
     struct qmsg *x = Q(qlen++);
     x->m = (MSG){ h, m, wp, lp, GetTickCount(), { mouse_x, mouse_y } };
     x->pid = pid;
     x->tid = tid;
-    x->key = 0;
+    x->key = key;
+    qs_mark(tid, qs_kind(x));
     return 1;
+}
+
+int post_to(HWND h, DWORD pid, DWORD tid, UINT m, WPARAM wp, LPARAM lp)
+{
+    return enqueue(h, pid, tid, m, wp, lp, 0);
 }
 
 void last_to(int at)
@@ -220,18 +227,21 @@ void last_to(int at)
     *Q(at) = c;
 }
 
+static int queue_window(HWND h, struct wnd *w, UINT m, WPARAM wp, LPARAM lp, int key)
+{
+    if (w && w->tid)
+        return enqueue(h, w->pid, w->tid, m, wp, lp, key);
+    return enqueue(h, ME(), MET(), m, wp, lp, key);  /* the desktop's (or a thread message): ours */
+}
+
 int post(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
-    struct wnd *w = h ? W(h) : NULL;
-    if (w && w->tid)
-        return post_to(h, w->pid, w->tid, m, wp, lp);
-    return post_to(h, ME(), MET(), m, wp, lp);  /* the desktop's (or a thread message): ours */
+    return queue_window(h, h ? W(h) : NULL, m, wp, lp, 0);
 }
 
 void post_key(struct wnd *t, UINT m, int vk, LPARAM lp)
 {
-    if (post(t ? t->h : NULL, m, (WPARAM)vk, lp))
-        Q(qlen - 1)->key = 1;
+    queue_window(t ? t->h : NULL, t, m, (WPARAM)vk, lp, 1);
 }
 
 /* a message that is read before the keys already pressed, as posted ones
@@ -922,7 +932,7 @@ static UINT qs_now(DWORD me)
     UINT b = 0;
     for (int i = 0; i < qlen; i++)
         if (Q(i)->tid == me)
-            b |= qs_kind(Q(i)->m.message);
+            b |= qs_kind(Q(i));
     if (quit_of(me) >= 0)
         b |= QS_POSTMESSAGE | QS_ALLPOSTMESSAGE;
     if (sent_waiting(me))
