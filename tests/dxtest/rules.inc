@@ -105,6 +105,8 @@ static void t_cubes(void)
         CHECK(IDirectDrawSurface7_Release(s) == 0, "cube map still referenced");
     }
     s = NULL;
+    /* The public DirectDraw 7 rule differs from CreateTexture in D3D8. */
+    HR(make_cube(dd, mip, 0, 7, 5, 16, &s), DDERR_INVALIDPARAMS);
     HR(make_cube(dd, mip, DDSCAPS2_CUBEMAP, 32, 32, 16, &s), DDERR_INVALIDPARAMS);
     HR(make_cube(dd, mip, DDSCAPS2_CUBEMAP_ALLFACES, 32, 32, 16, &s), DDERR_INVALIDCAPS);
     HR(make_cube(dd, mip, all, 32, 16, 16, &s), DDERR_INVALIDPARAMS);

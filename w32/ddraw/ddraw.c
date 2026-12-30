@@ -387,7 +387,7 @@ static HRESULT WINAPI dd_CreatePalette(void *This, DWORD flags, PALETTEENTRY *e,
     return pal_create(dd, ver, flags, e, out);
 }
 
-static HRESULT WINAPI dd_CreateSurface(void *This, void *desc, void **out, IUnknown *outer)
+static HRESULT create_surface(void *This, void *desc, void **out, IUnknown *outer, int texture8)
 {
     /* it may get system memory: at most about so much */
     const DWORD *size = desc;           /* dwSize, dwFlags, dwHeight, dwWidth in every version */
@@ -408,7 +408,7 @@ static HRESULT WINAPI dd_CreateSurface(void *This, void *desc, void **out, IUnkn
     DDSURFACEDESC2 d2;
     desc_get(&d2, ver >= DD4, desc);
     struct surface *s;
-    HRESULT hr = surf_create(dd, ddver_number(ver), &d2, &s);
+    HRESULT hr = surf_create(dd, ddver_number(ver), &d2, &s, texture8);
     if (FAILED(hr)) {
         TRACE("CreateSurface %ux%u flags %x caps %x/%x back buffers %u pixel format %x %u bits: error %x\n",
               d2.dwWidth, d2.dwHeight, d2.dwFlags, d2.ddsCaps.dwCaps, d2.ddsCaps.dwCaps2, d2.dwBackBufferCount,
@@ -417,6 +417,17 @@ static HRESULT WINAPI dd_CreateSurface(void *This, void *desc, void **out, IUnkn
     }
     *out = surf_iface(s, surf_slot(ver));
     return DD_OK;
+}
+
+static HRESULT WINAPI dd_CreateSurface(void *This, void *desc, void **out, IUnknown *outer)
+{
+    return create_surface(This, desc, out, outer, 0);
+}
+
+/* Private to D3D8. Only its 2D texture mip chains accept arbitrary sides. */
+EXPORT HRESULT WINAPI W98RW_DDCreateTexture8(void *This, DDSURFACEDESC2 *desc, void **out)
+{
+    return create_surface(This, desc, out, NULL, 1);
 }
 
 static HRESULT WINAPI dd_DuplicateSurface(void *This, void *src, void **out)

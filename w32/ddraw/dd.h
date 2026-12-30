@@ -428,7 +428,7 @@ HRESULT hel_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT
                 const DDBLTFX *fx, struct blt_keys keys, struct clip_iter *clips);
 
 /* surface.c */
-HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct surface **out);
+HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct surface **out, int texture8);
 struct surface *surf_from(void *iface, int *slot);
 void *surf_iface(struct surface *s, int slot);     /* no AddRef */
 void *surf_give(struct surface *s, int slot);      /* with a new reference */

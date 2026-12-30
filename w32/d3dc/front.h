@@ -1,6 +1,6 @@
 /* What the front ends of D3D8.DLL and D3D9.DLL have in common: the
- * objects behind the COM interfaces. d3d8i.h and d3d9i.h define D3D_VER
- * and include their SDK header first, so front.h, adapter.h, resource.h
+ * objects behind the COM interfaces. The DLL build sets D3D_VER. Both
+ * front ends include their SDK header first, so front.h, adapter.h, resource.h
  * and device.h are compiled in each DLL with the types of its version.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #ifndef D3DC_FRONT_H

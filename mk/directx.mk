@@ -99,12 +99,12 @@ $(eval $(call system_dll,D3DIM.DLL,0x6C000000,$(D3DSRC),user32 uuid,$(RAST_OBJS)
 D3DCSRC := $(wildcard w32/d3dc/*.c)
 
 D3D8SRC := $(wildcard w32/d3d8/*.c) $(D3DCSRC) w32/lib/mini.c
-$(eval $(call system_dll,D3D8.DLL,0x6F000000,$(D3D8SRC),ddraw user32 uuid,,-fno-math-errno))
+$(eval $(call system_dll,D3D8.DLL,0x6F000000,$(D3D8SRC),ddraw user32 uuid,,-DD3D_VER=8 -fno-math-errno))
 
 # Direct3D 9 (the same document): D3D9.DLL at 06F800000h on the same core;
 # D3D9TEST.EXE checks it.
 D3D9SRC := $(wildcard w32/d3d9/*.c) $(D3DCSRC) w32/lib/mini.c
-$(eval $(call system_dll,D3D9.DLL,0x6F800000,$(D3D9SRC),ddraw user32 uuid,,-fno-math-errno))
+$(eval $(call system_dll,D3D9.DLL,0x6F800000,$(D3D9SRC),ddraw user32 uuid,,-DD3D_VER=9 -fno-math-errno))
 
 # Direct3D Retained Mode (docs/directx/d3drm.md, stage DX-9): D3DRM.DLL at
 # 072000000h and D3DXOF.DLL (the DirectX file format) at 072800000h, private
