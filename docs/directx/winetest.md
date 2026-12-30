@@ -271,10 +271,19 @@ The historical SE measurements below used the earlier tests.
   of the 486 build on QEMU Pentium III gave 24 failures. Bringing the
   selected child to the top restored the missing WM_WINDOWPOSCHANGED
   when switching back to a visible child. Two more runs gave 23
-  failures involving Unicode class registration, window creation and the checks
-  that use those windows. SE itself does not deliver the test's
-  SendMessageW in the list-view probe. PAGETEST checks the Unicode
-  payloads via SendMessageA on both systems.
+  failures in `test_wm_notifyformat`. All 23 also failed on SE.
+  Its other 319 failures came from the notification tests that sent
+  WM_NOTIFY with SendMessageW.
+
+  On 30 December 2026, the same local i486 test executable passed
+  2960 checks with no skips on both Windows 98 SE and win98rw in
+  QEMU (Pentium III, 64 MiB). Check RegisterClassW and CreateWindowW
+  independently for a zero result and ERROR_CALL_NOT_IMPLEMENTED
+  (120). Use the built-in STATIC class for the second call. Then
+  register and create ANSI windows and run both NFR_ANSI and
+  NFR_UNICODE cases. SendMessageA carries the original Unicode
+  notification codes and wide buffers, as in PAGETEST. The historical
+  `win98.lst` entry of 342 predates this change.
 
 ## What they find today
 
@@ -344,7 +353,7 @@ The [current CI limits](../../tests/wine/winetest.lst) can change after a
 measurement. For `user32:input` the table records 526 failures on
 23 December. The limit became 638 in #768 on 24 December. The runner
 accepts a count up to and including the limit. With the SE checks above,
-the limits for bitmap, dib and pager are 312810, 2752 and 23 respectively.
+the limits for bitmap, dib and pager are 312810, 2752 and 0 respectively.
 The dce and monitor limits remain 1 and 86.
 
 | DLL | Test: win98rw / Windows 98 |
