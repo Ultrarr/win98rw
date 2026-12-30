@@ -226,7 +226,7 @@ EXPORT HWND WINAPI GetNextDlgGroupItem(HWND dlg, HWND ctl, BOOL prev)
 static void focus_on(HWND c)
 {
     if (SendMessageA(c, WM_GETDLGCODE, 0, 0) & DLGC_HASSETSEL)
-        SendMessageA(c, EM_SETSEL, 0, -1);
+        SendMessageA(c, EM_SETSEL, 0, -2);
     if (W(c))
         SetFocus(c);
 }

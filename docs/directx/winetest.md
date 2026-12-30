@@ -247,6 +247,8 @@ The historical SE measurements below used the earlier tests.
   visible top-level and child window. Frame changes must not add a reorder event.
 - The 15 WM_DEVICECHANGE posts must fail without changing last error or waking the queue.
   The interthread probe uses WM_APP+10 because SE uses WM_USER+10 for scrollbar queries.
+- The dialog tests use ANSI subclassing and set WS_CHILD through SetWindowLongA.
+  The Unicode callback tests require ERROR_CALL_NOT_IMPLEMENTED and no delivery.
 - The EDIT IME checks in `user32:msg` expect zero status and failed composition calls on
   US English SE. They verify the absence of generated characters and the unchanged text.
   Closing a popup with capture must report EVENT_SYSTEM_CAPTUREEND before WM_CAPTURECHANGED.

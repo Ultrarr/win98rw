@@ -2734,6 +2734,11 @@ PostMessageA rejects WM_DEVICECHANGE even for DBT_DEVNODES_CHANGED on SE. Last e
 stays unchanged and there is no posted message. Once EndDialog has marked a dialog
 as ended, DM_GETDEFID returns zero even after a successful DM_SETDEFID.
 
+When a dialog selects its edit text during creation, EM_SETSEL ends at -2.
+Changing the style of the owner to WS_CHILD makes EndDialog activate its parent.
+With a null callback in the sending thread, SendMessageCallbackA queues data 1
+and sets QS_SENDMESSAGE. Data 0 and 2 through 5 delivered immediately on SE.
+
 A local CBT hook runs before a global one, even if the global one was installed later.
 On SE, SetWindowsHookExA accepts global CBT and journal hooks without a module. It rejects
 both low-level hooks. Last error stays unchanged across the installations checked by Wine.

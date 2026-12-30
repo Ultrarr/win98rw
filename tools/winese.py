@@ -477,7 +477,79 @@ def msg_scroll(text):
     return text[:first] + revised + text[last:]
 
 
+def msg_dialog_creation(text):
+    # The opening reorder precedes CREATE for the controls in these
+    # dialogs. The foreground WinEvent depends on the previous foreground.
+    for name in ('WmCreateDialogParamSeq_1', 'WmCreateDialogParamSeq_3',
+                 'WmCreateDialogParamSeq_4', 'create_visible_dialog_seq'):
+        first = text.index('struct message ' + name + '[]')
+        last = text.index('\n};', first)
+        block = text[first:last]
+        revised = block.replace('EVENT_SYSTEM_FOREGROUND, winevent_hook|wparam|lparam',
+                                'EVENT_SYSTEM_FOREGROUND, winevent_hook|wparam|lparam|optional')
+        if name != 'WmCreateDialogParamSeq_1':
+            before = 'WM_CREATE' if name.endswith('_4') else 'EVENT_OBJECT_CREATE'
+            pos = revised.index('    { ' + before + ',')
+            revised = (revised[:pos] + '    { EVENT_OBJECT_REORDER, winevent_hook|wparam|lparam, 0, 0 },\n'
+                       + revised[pos:])
+        if name.endswith(('_3', '_4')):
+            revised = change(revised, 'EM_SETSEL, sent|wparam|lparam, 0, INT_MAX',
+                             'EM_SETSEL, sent|wparam|lparam, 0, -2')
+        if name == 'create_visible_dialog_seq':
+            pos = revised.index('    { WM_WINDOWPOSCHANGING,')
+            revised = revised[:pos] + '    { WM_QUERYNEWPALETTE, sent },\n' + revised[pos:]
+        text = text[:first] + revised + text[last:]
+    return text
+
+
+def msg_dialog(text):
+    text = msg_dialog_creation(text)
+    # Subclass the EDIT in both creation paths. DefWindowProcW returns
+    # zero for WM_NCCREATE on SE, so the fourth dialog otherwise fails.
+    first = text.index('static LRESULT WINAPI dlg_creation_edit_proc(')
+    last = text.index('\n}', text.index('static LRESULT WINAPI test_dlg_proc4(', first))
+    block = text[first:last]
+    revised = change(block, 'CallWindowProcW(orig_edit_proc,', 'CallWindowProcA(orig_edit_proc,')
+    revised = change(revised, 'DefWindowProcW(', 'DefWindowProcA(')
+    if revised.count('SetWindowLongPtrW(GetDlgItem(hwnd, 200)') != 2:
+        raise SystemExit('Wine SE check: expected both edit subclasses')
+    revised = revised.replace('SetWindowLongPtrW(GetDlgItem(hwnd, 200)', 'SetWindowLongPtrA(GetDlgItem(hwnd, 200)')
+    text = text[:first] + revised + text[last:]
+    text = change(text, 'SetWindowLongW(hchild, GWL_STYLE, GetWindowLongW(hchild, GWL_STYLE) | WS_CHILD);',
+                  r'''SetWindowLongA(hchild, GWL_STYLE, GetWindowLongA(hchild, GWL_STYLE) | WS_CHILD);
+    ok(GetWindowLongA(hchild, GWL_STYLE) & WS_CHILD, "failed to set WS_CHILD\n");''')
+    first = text.index('static void test_enddialog_seq(')
+    last = text.index('\n}', first)
+    block = text[first:last]
+    a = block.index('        /* FIXME: Following two')
+    b = block.index('        { WM_NCACTIVATE,', a)
+    revised = block[:a] + '''        { WM_QUERYNEWPALETTE, sent },
+        { WM_WINDOWPOSCHANGING, sent|wparam, SWP_NOSIZE|SWP_NOMOVE },
+''' + block[b:]
+    return text[:first] + revised + text[last:]
+
+
+def msg_callback(text):
+    first = text.index('static void test_nullCallback(void)')
+    last = text.index('\n}', first)
+    block = text[first:last]
+    call = 'ret = SendMessageCallbackW('
+    check = 'ok(ret, "SendMessageCallbackW failed, error %ld.", GetLastError());'
+    if block.count(call) != 3 or block.count(check) != 3:
+        raise SystemExit('Wine SE check: expected three Unicode null callback cases')
+    revised = block.replace(call, 'SetLastError(0xdeadbeef);\n    ' + call)
+    revised = revised.replace(check, r'''ok(!ret && GetLastError() == ERROR_CALL_NOT_IMPLEMENTED,
+       "SendMessageCallbackW returned %d, error %ld\n", ret, GetLastError());''')
+    revised, count = re.subn(r'(SendMessageCallbackW returned.*?GetLastError\(\)\);'
+                             r'(?:\n    ok_sequence\(WmEmptySeq, [^\n]+\n    flush_events\(\);)?'
+                             r'\n    ok_sequence\()WmUserSeq', r'\1WmEmptySeq', revised)
+    if count != 3:
+        raise SystemExit('Wine SE check: expected three missing Unicode deliveries')
+    return text[:first] + revised + text[last:]
+
+
 def msg(text):
+    text = msg_callback(msg_dialog(text))
     text = msg_scroll(text)
     text = msg_device(text)
     text = msg_button_paint(text)
