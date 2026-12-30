@@ -77,6 +77,7 @@ struct wnd {
     unsigned char sbflags[2];       /* ESB_DISABLE_* of each bar */
     short sbthumb[2][2];            /* as last drawn: where the thumb starts and ends in the bar; */
     unsigned char sbseen[2];        /* 0: not known, else 1 + the disabled arrows, 80h: a thumb */
+    unsigned char combo;            /* owns combo state, including a superclass */
     unsigned char sbmade;           /* the window bars' info exists (the first Set*, as Windows 98) */
     HMENU sysmenu;                  /* its own copy (GetSystemMenu) */
     unsigned char mdi_bar;          /* a maximized MDI child: the frame's bar has its WS_SYSMENU */
@@ -452,6 +453,9 @@ const char *regmsg_name(UINT m);    /* msg.c: a registered message's name, NULL 
 void clip_end(DWORD pid, DWORD tid);    /* clip.c: the clipboard is closed for a process or thread that ended */
 void clip_window_gone(HWND w);      /* clip.c: the clipboard forgets a destroyed window */
 /* list.c for the list of a combo box, and what combo.c does with its messages */
+int combo_edit(struct wnd *e);
+int combo_edit_quiet(struct wnd *e);
+void combo_edit_blur(struct wnd *e);
 int combo_list_message(struct wnd *l, UINT m, WPARAM wp, LPARAM lp, LRESULT *res);
 int list_item_at(struct wnd *w, int x, int y);      /* client point; -1: none */
 int list_rows(struct wnd *w);

@@ -1226,7 +1226,7 @@ LRESULT WINAPI listbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case LB_GETCURSEL:
         return l->mode == ONE ? l->cur : l->caret;
     case LB_SETCURSEL:
-        if (l->mode != ONE)
+        if (l->mode != ONE || ((w->style & LBS_COMBOBOX) && !ok && i != -1))
             return LB_ERR;
         set_cur(w, ok ? i : -1);
         return ok ? i : LB_ERR;

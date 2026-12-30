@@ -505,6 +505,9 @@ EXPORT LONG WINAPI SetWindowLongA(HWND h, int i, LONG v)
             ss.styleNew |= WS_CLIPSIBLINGS;
         if (w->iconic)                      /* the same for a minimized one */
             ss.styleNew |= WS_MINIMIZE;
+        if (!w->need_nc && ((w->style ^ ss.styleNew) &
+            (WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_THICKFRAME)))
+            w->need_nc = NC_WITH_PAINT;
         w->style = ss.styleNew;
         w->exstyle = fix_exstyle(w->style, w->exstyle);
         vis_gen++;
@@ -529,6 +532,9 @@ EXPORT LONG WINAPI SetWindowLongA(HWND h, int i, LONG v)
         SendMessageA(h, WM_STYLECHANGING, GWL_EXSTYLE, (LPARAM)&ss);
         if (!(w = W(h)))
             return o;
+        if (!w->need_nc && ((w->exstyle ^ ss.styleNew) &
+            (WS_EX_TOOLWINDOW | WS_EX_CONTEXTHELP | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE)))
+            w->need_nc = NC_WITH_PAINT;
         w->exstyle = fix_exstyle(w->style, w == shell_w ? ss.styleNew & ~WS_EX_TOPMOST : ss.styleNew);
         SendMessageA(h, WM_STYLECHANGED, GWL_EXSTYLE, (LPARAM)&ss);
         return o;

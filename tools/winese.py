@@ -636,7 +636,93 @@ def msg_menus(text):
     return text[:first] + revised + text[last:]
 
 
+def msg_combo(text):
+    # Superclassed dropdown on English SE. The edit selects to the end
+    # with -1 and sends two messages to its combo when focus leaves.
+    for name in ('SetCurSelComboSeq_edit', 'WMSetFocusComboBoxSeq',
+                 'SetFocusComboBoxSeq', 'SetFocusButtonSeq', 'SetFocusButtonSeq2'):
+        first = text.index('static const struct message ' + name + '[]')
+        last = text.index('\n};', first)
+        block = text[first:last]
+        if 'Button' in name:
+            start = block.index('    { CB_GETCOMBOBOXINFO,')
+            end = block.index('    { WM_COMMAND,', start)
+            block = block[:start] + '''    { CB_GETTOPINDEX, sent|wparam|lparam, 0, 0 },
+    { WM_USER + 36, sent|wparam|lparam, 0, 0 },
+    { WM_LBUTTONUP, sent|defwinproc|wparam|lparam, 0, -1 },
+''' + block[end:]
+        else:
+            block = change(block, ', 0, INT_MAX }', ', 0, -1 }')
+        block = re.sub(r'^    \{ (?:WM_CTLCOLOREDIT|EM_GETPASSWORDCHAR), .*?\|optional \}.*\n',
+                       '', block, flags=re.M)
+        text = text[:first] + block + text[last:]
+    first = text.index('static void test_combobox_messages(')
+    last = text.index('\n}', first)
+    block, count = re.subn(r'(ok_sequence\((?:WM)?SetFocus(?:Button|ComboBox)Seq2?, "[^"]+", )TRUE',
+                           r'\1FALSE', text[first:last])
+    if count != 4:
+        raise SystemExit('Wine SE check: expected four combo focus sequences')
+    marker = '    ShowWindow(combo, SW_HIDE);'
+    block = change(block, marker, r'''    {
+        static const int choice[] = {4, 13, 1, 42, -2, -1};
+        static const int current[] = {4, 13, 1, 1, 1, -1};
+        unsigned int i;
+
+        for (i = 1; i < 16; i++)
+            ok(SendMessageA(combo, CB_ADDSTRING, 0, (LPARAM)"extra") == i, "add %u failed\n", i);
+        for (i = 0; i < ARRAY_SIZE(choice); i++)
+        {
+            ret = SendMessageA(combo, CB_SETCURSEL, choice[i], 0);
+            ok(ret == (i < 3 ? choice[i] : CB_ERR), "selection %d returned %ld\n", choice[i], (long)ret);
+            ret = SendMessageA(combo, CB_GETCURSEL, 0, 0);
+            ok(ret == current[i], "selection %d left %ld\n", choice[i], (long)ret);
+            ret = SendMessageA(combo, CB_GETTOPINDEX, 0, 0);
+            if (i == 1)
+                ok(ret > 4 && ret <= 13, "unexpected last page %ld\n", (long)ret);
+            else
+                ok(ret == (i ? 1 : 4), "selection %d scrolled to %ld\n", choice[i], (long)ret);
+        }
+    }
+''' + marker)
+    return text[:first] + block + text[last:]
+
+
+def msg_regions(text):
+    # English SE: an inverted RECT is empty. A bounded redraw of the
+    # desktop does not invalidate this top-level window, even with ALLCHILDREN.
+    first = text.index('    /* Left and right are swapped */')
+    last = text.index('    /* flush pending messages */', first)
+    before = '''    SetRectRgn( hrgn, 7, 12, 21, 30 );
+    check_update_rgn( hwnd, hrgn );'''
+    if text[first:last].count(before) != 3:
+        raise SystemExit('Wine SE check: expected three inverted rectangles')
+    text = text[:first] + text[first:last].replace(before, '    check_update_rgn( hwnd, 0 );') + text[last:]
+    for area in ('&rect, 0', 'NULL, hrgn2'):
+        first = text.index(f'    ok(RedrawWindow(0, {area}, RDW_ALLCHILDREN | RDW_INVALIDATE | RDW_FRAME', first)
+        if area == '&rect, 0':
+            first = text.index('    GetWindowRect( hwnd, &rect );', first)
+            first = text.index('    ok(RedrawWindow(0, &rect, 0, RDW_ALLCHILDREN', first)
+        last = text.index('    RedrawWindow( hwnd, NULL, NULL, RDW_VALIDATE );', first)
+        block = change(text[first:last], 'check_update_rgn( hwnd, hrgn );', 'check_update_rgn( hwnd, 0 );')
+        block = change(block, 'WmInvalidateErase, "InvalidateErase"', 'WmEmptySeq, "bounded desktop erase"')
+        block = change(block, 'WmPaint, "Paint"', 'WmEmptySeq, "bounded desktop paint"')
+        text = text[:first] + block + text[last:]
+
+    # Recalculating an unchanged client rectangle does not dirty the parent.
+    for suffix in ('_clip', 'DeferErase', '_noclip'):
+        first = text.index('static const struct message WmSWP_FrameChanged' + suffix + '[]')
+        last = text.index('\n};', first)
+        block, count = re.subn(r'^    \{ WM_(?:NCPAINT|ERASE|GETTEXT|PAINT).*?\|parent.*\n',
+                               '', text[first:last], flags=re.M)
+        if count != 3:
+            raise SystemExit('Wine SE check: expected parent frame, text and paint or erase')
+        text = text[:first] + block + text[last:]
+    return text
+
+
 def msg(text):
+    text = msg_regions(text)
+    text = msg_combo(text)
     text = msg_menus(text)
     text = msg_callback(msg_dialog(text))
     text = msg_scroll(text)

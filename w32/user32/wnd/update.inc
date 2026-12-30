@@ -260,6 +260,10 @@ static int upd_meets(const struct wnd *w, const RECT *r)
     return 0;
 }
 
+/* After the last client pixels are validated a frame can wait for the
+ * next paint. A changed decoration also needs a new frame then. */
+enum { NC_NOW = 1, NC_WITH_PAINT };
+
 static int upd_pending(const struct wnd *w) { return w->upd.n || w->upd.internal; }
 
 static int rl_meets(const struct rl *l, const RECT *r)
@@ -277,7 +281,7 @@ static void inv_self(struct wnd *w, const struct rl *r, const RECT *reach, int f
     if (f & INV_ERASE)
         w->upd_erase = 1;
     if (f & INV_NC)
-        w->need_nc = 1;
+        w->need_nc = NC_NOW;
     if (f & INV_INTERNAL)
         w->upd.internal = 1;
     wake(w->tid);                       /* it has painting to do */
@@ -368,9 +372,12 @@ void invalidate(struct wnd *w, const RECT *r, int erase, int children)
  * frames stay to be drawn: Windows 98 SE) */
 static void validate(struct wnd *w, const struct rl *r, int f, int top)
 {
-    if (r)
+    if (r) {
+        int had = w->upd.n;
         upd_sub(w, r);
-    else if (top)
+        if (had && !w->upd.n && w->need_nc)
+            w->need_nc = top ? NC_WITH_PAINT : 0;
+    } else if (top)
         upd_clear(w);
     else {
         struct rl c;

@@ -76,9 +76,12 @@ static int no_strings(struct wnd *w) { return ownerdraw(w) && !(w->style & CBS_H
  * sends for WM_SETTEXT turning into CBN_EDITUPDATE/CBN_EDITCHANGE. */
 static BOOL edit_text(struct cb *c, const char *s)
 {
+    HWND edit = c->edit;
     c->quiet++;
-    BOOL r = (BOOL)SendMessageA(c->edit, WM_SETTEXT, 0, (LPARAM)(s ? s : ""));
-    c->quiet--;
+    BOOL r = (BOOL)SendMessageA(edit, WM_SETTEXT, 0, (LPARAM)(s ? s : ""));
+    struct wnd *e = W(edit);
+    if (e && combo_edit(e) && C(e->parent) == c)
+        c->quiet--;
     return r;
 }
 
@@ -90,32 +93,35 @@ static HBRUSH colours(struct wnd *w, HDC dc)
 }
 
 /* the field of a CBS_DROPDOWNLIST: the selected item */
-static void draw_field(struct wnd *w, HDC dc, HBRUSH bg)
+static void draw_field(struct wnd *w, HDC dc, HBRUSH bg, int i, const char *s)
 {
     struct cb *c = C(w);
-    int i = cur(c), en = !(w->style & WS_DISABLED), lit = c->focus && !c->dropped;
+    int en = !(w->style & WS_DISABLED), lit = c->focus && !c->dropped;
     HFONT of = SelectObject(dc, ctl_font(c->font));
     RECT r;
     item_rect(w, &r);
     if (ownerdraw(w)) {
+        HWND h = w->h;
+        LRESULT data = lb(c, LB_GETITEMDATA, (WORD)i, 0);
+        if (W(h) != w || !w->combo) {
+            SelectObject(dc, of);
+            return;
+        }
         DRAWITEMSTRUCT di = { ODT_COMBOBOX, (UINT)(u32)w->menu, (UINT)i, ODA_DRAWENTIRE,
                               ODS_COMBOBOXEDIT | (lit ? ODS_SELECTED | ODS_FOCUS : 0) | (en ? 0 : ODS_DISABLED),
-                              w->h, dc, r, i >= 0 ? (ULONG_PTR)lb(c, LB_GETITEMDATA, (WPARAM)i, 0) : 0 };
+                              w->h, dc, r, i >= 0 ? (ULONG_PTR)data : 0 };
         int id = SaveDC(dc);
         IntersectClipRect(dc, r.left, r.top, r.right, r.bottom);
         ctl_send(w, WM_DRAWITEM, di.CtlID, (LPARAM)&di);
         RestoreDC(dc, id);
     } else {
-        char *s = item_text(c, i);
         FillRect(dc, &r, lit ? sysbrush(COLOR_HIGHLIGHT) : bg);
         if (lit)
             SetBkColor(dc, syscolor(COLOR_HIGHLIGHT));
         if (lit || !en)
             SetTextColor(dc, syscolor(en ? COLOR_HIGHLIGHTTEXT : COLOR_GRAYTEXT));
-        if (s) {
+        if (s)
             ExtTextOutA(dc, r.left + 1, r.top + 1, ETO_CLIPPED, &r, s, (UINT)strlen(s), NULL);
-            mem_free(s);
-        }
         if (lit)                        /* in the colours of the text, as on Windows 98 */
             DrawFocusRect(dc, &r);
     }
@@ -123,7 +129,7 @@ static void draw_field(struct wnd *w, HDC dc, HBRUSH bg)
 }
 
 /* the field again at once, as the list or the focus changed */
-static void field(struct wnd *w)
+static void field_item(struct wnd *w, int i, const char *s)
 {
     struct cb *c = C(w);
     if (kind(w) != CBS_DROPDOWNLIST || c->noredraw || !visible_chain(w))
@@ -131,8 +137,22 @@ static void field(struct wnd *w)
     HDC dc = GetDC(w->h);
     if (!dc)
         return;
-    draw_field(w, dc, colours(w, dc));
-    ReleaseDC(w->h, dc);
+    HWND h = w->h;
+    HBRUSH bg = colours(w, dc);
+    if (W(h) == w && w->combo)
+        draw_field(w, dc, bg, i, s);
+    ReleaseDC(h, dc);
+}
+
+static void field(struct wnd *w)
+{
+    struct cb *c = C(w);
+    if (kind(w) != CBS_DROPDOWNLIST || c->noredraw || !visible_chain(w))
+        return;
+    int i = cur(c);
+    char *s = ownerdraw(w) ? NULL : item_text(c, i);
+    field_item(w, i, s);
+    mem_free(s);
 }
 
 static void draw_button(struct wnd *w, HDC dc)
@@ -181,7 +201,10 @@ static void paint(struct wnd *w, HDC dc)
             InflateRect(&t, -1, -1);
             FillRect(dc, &t, bg);
         }
-        draw_field(w, dc, bg);
+        int i = cur(c);
+        char *s = ownerdraw(w) ? NULL : item_text(c, i);
+        draw_field(w, dc, bg, i, s);
+        mem_free(s);
     } else {
         if (t.right < t.left)               /* no room: Windows 98 fills what is between them */
             rc_set(&t, t.right, t.top, t.left, t.bottom);
@@ -193,14 +216,21 @@ static void paint(struct wnd *w, HDC dc)
 static void show_item(struct wnd *w)
 {
     struct cb *c = C(w);
-    if (c->edit) {
-        char *s = no_strings(w) ? NULL : item_text(c, cur(c));
-        edit_text(c, s);
-        mem_free(s);
-        if (c->focus)
-            SendMessageA(c->edit, EM_SETSEL, 0, -1);
-    } else
-        field(w);
+    HWND h = w->h;
+    int i = cur(c);
+    if (W(h) != w || !w->combo)
+        return;
+    /* SE reads the selection even for a hidden owner-drawn field. */
+    char *s = item_text(c, i);
+    if (W(h) == w && w->combo) {
+        if (c->edit) {
+            edit_text(c, no_strings(w) ? NULL : s);
+            if (W(h) == w && w->combo && c->focus)
+                SendMessageA(c->edit, EM_SETSEL, 0, -1);
+        } else
+            field_item(w, i, s);
+    }
+    mem_free(s);
 }
 
 /* ---------------------------------------------------------------- sizes */
@@ -418,7 +448,7 @@ static void track(struct wnd *w, struct wnd *l, int x, int y, int button)
 int combo_list_message(struct wnd *l, UINT m, WPARAM wp, LPARAM lp, LRESULT *res)
 {
     struct wnd *w = l->owner ? l->owner : l->parent;
-    struct cb *c = w && w->cls && w->ctl && w->cls->wc.lpfnWndProc == combo_proc ? C(w) : NULL;
+    struct cb *c = w && w->combo ? C(w) : NULL;
     if (!c || c->list != l->h)
         return 0;
     int x = (short)LOWORD(lp), y = (short)HIWORD(lp);
@@ -544,11 +574,37 @@ static int dialog_keys(struct cb *c, LPARAM lp)
            (q->wParam == VK_RETURN || q->wParam == VK_ESCAPE) ? DLGC_WANTMESSAGE : 0;
 }
 
+/* The edit in SE asks the combo to cancel the selection before the
+ * parent receives CBN_KILLFOCUS. Either message can destroy the pair. */
+#define CB_EDITBLUR (WM_USER + 36)
+
+int combo_edit(struct wnd *e)
+{
+    struct wnd *w = e->parent;
+    return w && w->combo && C(w)->edit == e->h;
+}
+
+int combo_edit_quiet(struct wnd *e)
+{
+    return combo_edit(e) && C(e->parent)->quiet;
+}
+
+void combo_edit_blur(struct wnd *e)
+{
+    struct wnd *w = e->parent;
+    HWND h = w->h;
+    if (C(w)->inner)
+        return;
+    SendMessageA(h, CB_GETTOPINDEX, 0, 0);
+    if (W(h) == w && w->combo && C(w)->focus)
+        SendMessageA(h, CB_EDITBLUR, 0, 0);
+}
+
 /* the EDIT of a combo box */
 static LRESULT WINAPI cb_edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
     struct wnd *e = W(h), *w = e ? e->parent : NULL;
-    struct cb *c = w ? C(w) : NULL;
+    struct cb *c = e && combo_edit(e) ? C(w) : NULL;
     if (!c)
         return DefWindowProcA(h, m, wp, lp);
     switch (m) {
@@ -586,8 +642,12 @@ static void focus_gone(struct wnd *w)
     if (!W(h))
         return;
     c->focus = 0;
-    field(w);
-    ctl_notify(w, CBN_KILLFOCUS);
+    if (c->edit)
+        SendMessageA(c->edit, EM_SETSEL, 0, 0);
+    else
+        field(w);
+    if (W(h) == w)
+        ctl_notify(w, CBN_KILLFOCUS);
 }
 
 static void command(struct wnd *w, int code, HWND from)
@@ -618,8 +678,6 @@ static void command(struct wnd *w, int code, HWND from)
             if (c->inner)
                 break;
             focus_gone(w);
-            if (W(h) && c->edit)
-                SendMessageA(c->edit, EM_SETSEL, 0, 0);
             break;
         }
     } else if (from && from == c->list) {
@@ -757,6 +815,7 @@ LRESULT WINAPI combo_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (!c)
             return FALSE;
         w->ctl = c;
+        w->combo = 1;
         c->tracked = NOT_TRACKED;
         if (!kind(w))
             w->style |= CBS_SIMPLE;
@@ -778,6 +837,7 @@ LRESULT WINAPI combo_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         c->list = NULL;
         return 0;
     case WM_NCDESTROY:
+        w->combo = 0;
         mem_free(c);
         w->ctl = NULL;
         return 0;
@@ -888,6 +948,13 @@ LRESULT WINAPI combo_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (c->dropped && c->opening && (HWND)lp != h && (HWND)lp != c->list)
             close_up(w, 0);
         return 0;
+    case CB_EDITBLUR:
+        if (c->edit && c->focus) {
+            SendMessageA(h, WM_LBUTTONUP, 0, -1);
+            if (W(h) == w && w->combo && c->focus)
+                focus_gone(w);
+        }
+        return 0;
     case WM_COMMAND:
         command(w, HIWORD(wp), (HWND)lp);
         return 0;
@@ -927,14 +994,19 @@ LRESULT WINAPI combo_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return 1;
     case CB_GETCOUNT: return lb(c, LB_GETCOUNT, 0, 0);
     case CB_GETCURSEL: return cur(c);
-    case CB_SETCURSEL:
-        if ((int)wp < -1 || (int)wp >= (int)lb(c, LB_GETCOUNT, 0, 0))
-            return CB_ERR;
-        if (c->dropped && c->tracked == NOT_TRACKED && (int)wp != cur(c))
-            c->tracked = cur(c);            /* the same as by the mouse, then */
-        lb(c, LB_SETCURSEL, wp, 0);
-        show_item(w);
-        return (LRESULT)wp;
+    case CB_SETCURSEL: {
+        int was = c->dropped && c->tracked == NOT_TRACKED ? cur(c) : NOT_TRACKED;
+        LRESULT i = lb(c, LB_SETCURSEL, wp, 0);
+        if (W(h) != w || !w->combo)
+            return i;
+        if (was != NOT_TRACKED && (int)wp != was && (i >= 0 || (int)wp == -1))
+            c->tracked = was;
+        if (i >= 0)
+            lb(c, LB_SETTOPINDEX, (WPARAM)i, 0);
+        if (W(h) == w && w->combo)
+            show_item(w);
+        return i;
+    }
     case CB_GETLBTEXT: return lb(c, LB_GETTEXT, wp, lp);
     case CB_GETLBTEXTLEN: return lb(c, LB_GETTEXTLEN, wp, 0);
     case CB_FINDSTRING: return lb(c, LB_FINDSTRING, wp, lp);
@@ -1020,7 +1092,7 @@ LRESULT WINAPI combo_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 EXPORT BOOL WINAPI GetComboBoxInfo(HWND h, PCOMBOBOXINFO ci)
 {
     struct wnd *w = W(h);
-    if (!w || !w->cls || w->cls->wc.lpfnWndProc != combo_proc || !C(w))
+    if (!w || !w->combo)
         return fail(ERROR_INVALID_WINDOW_HANDLE);
     if (!ci || ci->cbSize != sizeof *ci)
         return fail(ERROR_INVALID_PARAMETER);

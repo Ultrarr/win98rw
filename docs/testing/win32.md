@@ -2379,6 +2379,13 @@ hidden. The child's origin is relative to the outer window. The test checks a pi
 and one just outside, both with and without a visible child. The caller's viewport origin survives.
 Drawing owned popups with `PRF_OWNED` is still missing.
 
+In the `user32:msg` painting probe on SE, inverted rectangles leave the update region empty.
+A bounded desktop invalidation by rectangle or region leaves the top-level test window valid.
+An unbounded request with `RDW_ALLCHILDREN` reaches it. A child waits to erase if a parent
+without `WS_CLIPCHILDREN` still has to paint over it. Validating the last client pixels
+can leave a frame to draw with the next paint. Recalculating an unchanged top-level frame
+leaves the child's pending update alone until the erase or paint phase.
+
 The update region:
 
 - A window has one of its own. It can include the frame, and is a real region: two corners are two rectangles.
@@ -2906,6 +2913,15 @@ reports items 1 through 100. The vertical bar appears. Three value changes follo
 fourth follows the location change. The paint DC covers the parent client area while `rcPaint` covers
 the list client area. A `WM_USER+1` marker used to add item 101 on SE. The test now sends `WM_APP+1`
 and verifies the count. All message checks for this list box group passed in isolation on both systems.
+
+In a superclass of ComboBox, `GetComboBoxInfo` still returns the edit and list handles. SE selects
+the text to the end with `EM_SETSEL(0, -1)`. When the edit loses focus to a button it sends
+`CB_GETTOPINDEX` and `WM_USER+36` to the combo. The combo gets `WM_LBUTTONUP` with a position of
+(-1, -1), reports the cancellation, clears the selection and reports the lost focus. The colour
+requests between those last two notifications occur only with selected text in this test.
+Selecting item 4 of 16 scrolls it to the top. Selecting item 13 stops at the last page.
+After selecting item 1, indices 42 and -2 leave it selected, and -1 clears the selection.
+The isolated `user32:msg` combo group passed on both systems, including the hidden owner-drawn case.
 
 Wine's `user32:listbox` has 82 failures (before 436, SE 120) and `user32:combo` 35 (125, SE 57). Most of
 what is left are messages with Unicode strings, which SE fails as well. `LB_SETCOUNT` is not
