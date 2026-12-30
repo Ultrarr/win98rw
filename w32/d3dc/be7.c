@@ -77,6 +77,12 @@ static void fmt_to_pf(DWORD fmt, DDPIXELFORMAT *pf)
         pf->dwStencilBitMask = (1u << f->stencil) - 1;
         return;
     }
+    if (fmt == FMT_A8) {
+        pf->dwFlags = DDPF_ALPHA;
+        pf->dwAlphaBitDepth = 8;
+        pf->dwRGBAlphaBitMask = f->a;
+        return;
+    }
     if (fmt == FMT_P8) {
         pf->dwFlags = DDPF_RGB | DDPF_PALETTEINDEXED8;
         pf->dwRGBBitCount = 8;
@@ -214,6 +220,18 @@ static IDirectDrawSurface7 *mk_surf2(IDirectDraw7 *dd, DWORD w, DWORD h, DWORD f
     }
     fmt_to_pf(fmt, &d.ddpfPixelFormat);
     IDirectDrawSurface7 *s = NULL;
+#if D3D_VER == 8
+    /* DirectDraw 7 rejects non-power-of-two mip chains. Keep that rule
+     * on its public interface and use the same allocator underneath. */
+    if (levels > 1 && !caps2 && ((w & (w - 1)) || (h & (h - 1)))) {
+        HRESULT (WINAPI *create)(IDirectDraw7 *, DDSURFACEDESC2 *, IDirectDrawSurface7 **) =
+            (void *)GetProcAddress(GetModuleHandleA("DDRAW.DLL"), "W98RW_DDCreateTexture8");
+        if (create) {
+            *hr = create(dd, &d, &s);
+            return SUCCEEDED(*hr) ? s : NULL;
+        }
+    }
+#endif
     *hr = IDirectDraw7_CreateSurface(dd, &d, &s, NULL);
     return SUCCEEDED(*hr) ? s : NULL;
 }

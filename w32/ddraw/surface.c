@@ -665,7 +665,7 @@ static HRESULT cube_allowed(int ver, const DDSURFACEDESC2 *d)
 
 /* Requests that Windows 98 SE refuses with every driver, before it asks
  * about the width (docs/directx/ddraw.md, "What no driver changes"). */
-static HRESULT kind_allowed(const DDSURFACEDESC2 *d)
+static HRESULT kind_allowed(const DDSURFACEDESC2 *d, int texture8)
 {
     DWORD caps = d->ddsCaps.dwCaps;
     if ((caps & DDSCAPS_TEXTURE) && (caps & DDSCAPS_OFFSCREENPLAIN))
@@ -680,7 +680,7 @@ static HRESULT kind_allowed(const DDSURFACEDESC2 *d)
     if ((caps & DDSCAPS_TEXTURE) && (caps & DDSCAPS_ZBUFFER) && (d->dwFlags & DDSD_PIXELFORMAT) &&
         !(d->ddpfPixelFormat.dwFlags & DDPF_ZBUFFER))
         return DDERR_INVALIDPARAMS;
-    if ((caps & DDSCAPS_MIPMAP) && (d->dwFlags & DDSD_WIDTH) && (d->dwFlags & DDSD_HEIGHT) &&
+    if (!texture8 && (caps & DDSCAPS_MIPMAP) && (d->dwFlags & DDSD_WIDTH) && (d->dwFlags & DDSD_HEIGHT) &&
         ((d->dwWidth & (d->dwWidth - 1)) || (d->dwHeight & (d->dwHeight - 1))))
         return DDERR_INVALIDPARAMS;
     /* the top level of a DXTn texture has whole blocks */
@@ -790,7 +790,7 @@ static HRESULT add_levels(struct surface *top, int nmip, int where)
     return DD_OK;
 }
 
-HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct surface **out)
+HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct surface **out, int texture8)
 {
     DDSURFACEDESC2 d = *in;
     /* the caps count without DDSD_CAPS too, as on Windows 98: MechWarrior 2
@@ -827,7 +827,7 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
     faces &= faces - 1;
     d.ddsCaps.dwCaps2 &= ~faces;
     if (!(caps & DDSCAPS_PRIMARYSURFACE)) {
-        HRESULT hr = kind_allowed(&d);
+        HRESULT hr = kind_allowed(&d, texture8);
         if (SUCCEEDED(hr) && (caps & DDSCAPS_TEXTURE) && (caps & DDSCAPS_SYSTEMMEMORY) &&
             dd_creation == DDCREATE_HARDWAREONLY)
             hr = DDERR_NOTEXTUREHW;

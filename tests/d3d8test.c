@@ -494,6 +494,52 @@ static void t_texture_locks(void)
     note("Default-pool texture and surface locks: PASS");
 }
 
+/* DirectX 8.1 REF on SE supports a full chain even with odd sides.
+ * Size uses DWORD alignment. The managed lock can have a larger pitch. */
+static void t_odd_textures(void)
+{
+    static const D3DFORMAT formats[] = { D3DFMT_A8, D3DFMT_A8R8G8B8 };
+    for (UINT k = 0; k < 2; k++) {
+        for (UINT i = 0; i < 4; i++) {
+            D3DPOOL pool = (D3DPOOL)i;
+            IDirect3DTexture8 *t = NULL;
+            HR(IDirect3DDevice8_CreateTexture(dev, 7, 5, 0, 0, formats[k], pool, &t), D3D_OK);
+            if (!t)
+                continue;
+            CHECK(IDirect3DTexture8_GetLevelCount(t) == 3, "odd mip count");
+            for (UINT j = 0; j < 3; j++) {
+                UINT w = 7u >> j, h = 5u >> j, bytes = k ? w * 4 : w;
+                D3DSURFACE_DESC sd;
+                HR(IDirect3DTexture8_GetLevelDesc(t, j, &sd), D3D_OK);
+                CHECK(sd.Width == w && sd.Height == h && sd.Format == formats[k] && sd.Pool == pool,
+                      "odd texture description");
+                CHECK(sd.Size == ((bytes + 3) / 4 * 4) * h, "odd texture size");
+                D3DLOCKED_RECT lr;
+                if (pool == D3DPOOL_DEFAULT) {
+                    HR(IDirect3DTexture8_LockRect(t, j, &lr, NULL, 0), D3DERR_INVALIDCALL);
+                    continue;
+                }
+                HR(IDirect3DTexture8_LockRect(t, j, &lr, NULL, 0), D3D_OK);
+                UINT align = pool == D3DPOOL_MANAGED ? 8 : 4;
+                CHECK(lr.Pitch == (INT)((bytes + align - 1) / align * align), "odd texture pitch %d", lr.Pitch);
+                ((BYTE *)lr.pBits)[(h - 1) * lr.Pitch + bytes - 1] = (BYTE)(42 + j);
+                HR(IDirect3DTexture8_UnlockRect(t, j), D3D_OK);
+            }
+            if (pool != D3DPOOL_DEFAULT) {
+                for (UINT j = 0; j < 3; j++) {
+                    D3DLOCKED_RECT lr;
+                    UINT h = 5u >> j, bytes = (7u >> j) * (k ? 4 : 1);
+                    HR(IDirect3DTexture8_LockRect(t, j, &lr, NULL, D3DLOCK_READONLY), D3D_OK);
+                    CHECK(((BYTE *)lr.pBits)[(h - 1) * lr.Pitch + bytes - 1] == 42 + j, "odd texture contents");
+                    HR(IDirect3DTexture8_UnlockRect(t, j), D3D_OK);
+                }
+            }
+            IDirect3DTexture8_Release(t);
+        }
+    }
+    note("Odd-sized A8 and ARGB mip chains: PASS");
+}
+
 /* System and scratch levels share one DWORD-aligned block on SE. */
 static void t_cpu_mips(void)
 {
@@ -1025,6 +1071,7 @@ void __stdcall start(void)
     t_buffers();
     t_light();
     t_storage();
+    t_odd_textures();
     t_texture_locks();
     t_cpu_mips();
     t_texture();

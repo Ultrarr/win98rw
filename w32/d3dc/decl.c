@@ -13,6 +13,9 @@ static const struct fmt_info fmts[] = {
     { FMT_A8R8G8B8, 32, 0, 0, FI_TEXTURE | FI_TARGET, 0xFF0000, 0xFF00, 0xFF, 0xFF000000 },
     { FMT_R8G8B8, 24, 0, 0, FI_DISPLAY | FI_TARGET, 0xFF0000, 0xFF00, 0xFF, 0 },
     { FMT_R3G3B2, 8, 0, 0, 0, 0xE0, 0x1C, 0x03, 0 },
+#if D3D_VER == 8
+    { FMT_A8, 8, 0, 0, FI_TEXTURE, 0, 0, 0, 0xFF },
+#endif
     { FMT_P8, 8, 0, 0, FI_TEXTURE, 0, 0, 0, 0 },
     { FMT_D16, 16, 16, 0, FI_DEPTH, 0, 0, 0, 0 },
     { FMT_D16_LOCKABLE, 16, 16, 0, FI_DEPTH | FI_LOCKABLE, 0, 0, 0, 0 },

@@ -7,7 +7,6 @@
 #define COBJMACROS
 #include "../d3dc/d3dc.h"
 #include <d3d8.h>
-#define D3D_VER 8
 #include "../d3dc/front.h"
 
 struct shader {                 /* a vertex shader handle */
