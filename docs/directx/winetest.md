@@ -238,6 +238,9 @@ setup edits on the pinned Wine 11.0 sources. It changes the following
 checks in the generated tree. A missing edit location stops the build.
 The historical SE measurements below used the earlier tests.
 
+- `user32:msg` checks a peeked timer after cancellation, both forms of queued quit after window
+  destruction, all eight asynchronous WM_NOTIFY returns, class creation and replacement of a
+  window procedure on a registered ANSI class. The region test checks one location event on clear.
 - `user32:msg` checks [combo focus and list selection](../testing/win32.md#list-boxes-and-combo-boxes)
   on SE, including two out-of-range indices and a cleared selection. The [paint checks](../testing/win32.md#what-is-painted-when)
   expect empty regions for inverted rectangles and no extra parent messages during a frame recalculation.

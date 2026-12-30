@@ -137,6 +137,8 @@ EXPORT LRESULT WINAPI SendMessageTimeoutA(HWND h, UINT m, WPARAM wp, LPARAM lp, 
  * when it next takes messages. HWND_BROADCAST: every top-level window. */
 static BOOL send_async(HWND h, UINT m, WPARAM wp, LPARAM lp, SENDASYNCPROC cb, ULONG_PTR d)
 {
+    if (m == WM_NOTIFY)             /* the NMHDR belongs to the synchronous caller */
+        return FALSE;
     if (is_bcast(h)) {
         broadcast(&(struct broadcast){ m, wp, lp, .async = 1, .cb = cb, .data = d });
         return TRUE;

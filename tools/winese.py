@@ -745,7 +745,116 @@ def msg_timers(text):
     return text[:first] + block + text[last:]
 
 
+def msg_notify(text):
+    # SE rejects WM_NOTIFY on the asynchronous paths, including a post
+    # to the calling thread. Only the W entries set last error.
+    first = text.index('static void test_notify_message(')
+    last = text.index('\n}', first)
+    block = text[first:last]
+    for base in ('SendNotifyMessage', 'SendMessageCallback', 'PostMessage', 'PostThreadMessage'):
+        for kind in ('A', 'W'):
+            api = base + kind
+            call = '    ret = ' + api + '('
+            block = change(block, call, '    SetLastError(0xface);\n' + call)
+            error = '0xface' if kind == 'A' else 'ERROR_CALL_NOT_IMPLEMENTED'
+            block = change(block, f'    ok(ret == TRUE, "{api} failed with error %lu\\n", GetLastError());',
+                           f'    ok(!ret && GetLastError() == {error}, "{api} returned %d, error %lu\\n", ret, GetLastError());')
+    check = '    ok_sequence(WmNotifySeq, "WmNotifySeq", FALSE);'
+    if block.count(check) != 8:
+        raise SystemExit('Wine SE check: expected eight asynchronous notifications')
+    block = block.replace(check, '    ok_sequence(WmEmptySeq, "no asynchronous WM_NOTIFY", FALSE);')
+    block = change(block, '    flush_sequence();', '''    flush_sequence();
+    SendMessageA(hwnd, WM_NOTIFY, 0x1234, 0xdeadbeef);
+    ok_sequence(WmNotifySeq, "synchronous WM_NOTIFY", FALSE);''')
+    return text[:first] + block + text[last:]
+
+
+def msg_names(text):
+    # A failed W registration never called either creation procedure
+    # on SE. Check the failures, then exercise the original ANSI bytes.
+    first = text.index('static LRESULT WINAPI test_create_name_procW(')
+    last = text.index('static LRESULT WINAPI changed_window_proc(', first)
+    block = text[first:last]
+    block = change(block, '    WCHAR name_buf[3];', '''    WCHAR name_buf[3] = {0};
+    WNDCLASSA clsA = { 0 };''')
+    block = change(block, '    RegisterClassW( &clsW );', r'''    SetLastError(0xface);
+    ok(!RegisterClassW(&clsW) && GetLastError() == ERROR_CALL_NOT_IMPLEMENTED,
+       "RegisterClassW error %lu\n", GetLastError());''')
+    for kind, error in (('W', 'ERROR_CALL_NOT_IMPLEMENTED'), ('A', '0xface')):
+        start = block.index('    hwnd = CreateWindowEx' + kind)
+        end = block.index('    DestroyWindow( hwnd );', start) + len('    DestroyWindow( hwnd );')
+        call = block[start:block.index('    ok(', start)]
+        block = block[:start] + '    SetLastError(0xface);\n' + call + f'''    ok(!hwnd && GetLastError() == {error}, "CreateWindowEx{kind} returned %p, error %lu\\n", hwnd, GetLastError());
+    ok(!name_buf[0] && !name_buf[1], "unexpected creation callback\\n");''' + block[end:]
+    block = r'''static LRESULT WINAPI capture_name_a(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    if (msg == WM_NCCREATE || msg == WM_CREATE)
+    {
+        CREATESTRUCTA *cs = (CREATESTRUCTA *)lp;
+        ok(!memcmp(cs->lpszName, "\xff\0\x61\x60", 4), "unexpected name at %#x\n", msg);
+        *(unsigned *)cs->lpCreateParams |= msg == WM_NCCREATE ? 1 : 2;
+    }
+    return DefWindowProcA(hwnd, msg, wp, lp);
+}
+
+''' + block
+    block = change(block, '    UnregisterClassW( L"TestCreateNameClassW", NULL );', r'''    {
+        unsigned seen = 0;
+        clsA.lpfnWndProc = capture_name_a;
+        clsA.lpszClassName = "TestCreateNameClassA";
+        ok(RegisterClassA(&clsA) != 0, "RegisterClassA failed\n");
+        hwnd = CreateWindowExA(0, clsA.lpszClassName, "\xff\0\x61\x60", WS_POPUP, 0,0,0,0,0,0,0, &seen);
+        ok(hwnd && seen == 3, "missing name callbacks %u\n", seen);
+        DestroyWindow(hwnd);
+        ok(UnregisterClassA(clsA.lpszClassName, NULL), "UnregisterClassA failed\n");
+    }''')
+    end = text.index('\n}', text.index('static void test_hook_changing_window_proc(', last))
+    hook = text[last:end]
+    for api in ('DefWindowProc', 'SetWindowLongPtr', 'SetWindowsHookEx', 'SendMessage', 'CreateWindowEx'):
+        hook = hook.replace(api + 'W', api + 'A')
+    # SE routes WM_USER on its own Static without entering this hook.
+    # A registered ANSI class delivers the original message to the hook.
+    hook = change(hook, 'L"static"', '"TestWindowClass"')
+    hook = change(hook, '    hook = SetWindowsHookExA(', r'''    ok(!!hwnd, "test window creation failed\n");
+    hook = SetWindowsHookExA(''')
+    return text[:first] + block + hook + text[end:]
+
+
+def msg_quit(text):
+    # The high-word queue mask is ignored on SE. A modal loop with
+    # WM_QUIT already waiting ends before reporting DIALOGSTART.
+    first = text.index('static const struct message WmQuitDialogSeq[]')
+    last = text.index('static const struct message WmNotifySeq[]', first)
+    block = text[first:last]
+    block = change(block, '    { HCBT_CREATEWND, hook },', '''    { HCBT_CREATEWND, hook },
+    { EVENT_OBJECT_REORDER, winevent_hook|wparam|lparam, 0, 0 },''')
+    block = change(block, '    { WM_CLOSE, posted },', '''    { WM_CLOSE, posted },
+    { WM_QUIT, posted|wparam|lparam, 0x4321, 0x8765 },''')
+    block = change(block, '    ok(!ret, "got %x message\\n", msg.message);',
+                   r'''    ok(ret && msg.message == WM_QUIT && msg.wParam == 0xbeef,
+       "expected the pending quit, got %x\n", msg.message);''')
+    block = change(block, '    CreateWindowExA(0, "StopQuitClass",',
+                   '    HWND stopped = CreateWindowExA(0, "StopQuitClass",')
+    block = change(block, 'ok(!msg.hwnd, "The WM_QUIT hwnd was %p instead of NULL\\n", msg.hwnd);',
+                   r'''ok(msg.hwnd == (msg.wParam == 0x4321 ? stopped : NULL),
+               "unexpected quit window %p\n", msg.hwnd);''')
+    return text[:first] + block + text[last:]
+
+
+def msg_set_region(text):
+    # On SE clearing a region recalculates the frame once, like replacing
+    # it. The paint messages depend on whether the window is exposed.
+    first = text.index('static const struct message WmSetWindowRgn_clear[]')
+    last = text.index('\n};', first) + 3
+    text = text[:first] + text[last:]
+    return change(text, 'ok_sequence( WmSetWindowRgn_clear,', 'ok_sequence( WmSetWindowRgn,')
+
+
 def msg(text):
+    text = msg_set_region(text)
+    text = msg_quit(text)
+    text = msg_names(text)
+    text = msg_notify(text)
     text = msg_timers(text)
     text = msg_regions(text)
     text = msg_combo(text)

@@ -305,7 +305,7 @@ EXPORT_TURN BOOL WINAPI PostMessageA(HWND h, UINT m, WPARAM wp, LPARAM lp)
     USER_TURN;
     /* SE accepts WM_DEVICECHANGE through SendMessage, but refuses
      * posting it for both the configuration and device notifications. */
-    if (m == WM_DEVICECHANGE)
+    if (m == WM_DEVICECHANGE || m == WM_NOTIFY)
         return FALSE;
     if (is_bcast(h)) {
         wnd_init();
@@ -324,6 +324,8 @@ EXPORT_TURN BOOL WINAPI PostMessageA(HWND h, UINT m, WPARAM wp, LPARAM lp)
 EXPORT_TURN BOOL WINAPI PostThreadMessageA(DWORD t, UINT m, WPARAM wp, LPARAM lp)
 {
     USER_TURN;
+    if (m == WM_NOTIFY)
+        return FALSE;
     return post_to(NULL, t == MET() ? ME() : 0, t, m, wp, lp) || fail(ERROR_NOT_ENOUGH_QUOTA);
 }
 
@@ -334,17 +336,19 @@ static int quit_of(DWORD tid)
             return i;
     return -1;
 }
-EXPORT void WINAPI PostQuitMessage(int code)
+static void thread_quit(DWORD pid, DWORD tid, int code)
 {
-    int k = quit_of(MET());
+    int k = quit_of(tid);
     if (k < 0)
         k = quit_of(0);             /* a free one */
     if (k >= 0) {
-        quits[k].pid = ME();
-        quits[k].tid = MET();
+        quits[k].pid = pid;
+        quits[k].tid = tid;
         quits[k].code = code;
     }
 }
+
+EXPORT void WINAPI PostQuitMessage(int code) { thread_quit(ME(), MET(), code); }
 
 /* --------------------------------------------------------------- timers */
 
@@ -516,10 +520,19 @@ static int matches(const MSG *m, HWND h, UINT lo, UINT hi)
 PROCESS_END void queue_window_gone(HWND h)
 {
     track_gone(h, 0, 0);
+    int quit = 0;
     for (int i = 0; i < qlen; i++) {
         MSG *m = &Q(i)->m;
         if (m->hwnd != h)
             continue;
+        /* The first posted quit becomes the thread's quit. Later
+         * ones keep their parameters and position, including the HWND. */
+        if (m->message == WM_QUIT) {
+            if (quit)
+                continue;
+            thread_quit(Q(i)->pid, Q(i)->tid, (int)m->wParam);
+            quit = 1;
+        }
         if (Q(i)->key) {                            /* its thread reads it all the same */
             m->hwnd = NULL;
             continue;
@@ -591,7 +604,7 @@ static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
             MSG *m = &x->m;
             if (x->key && x->tid == me)
                 key_to_focus(m);
-            if (m->hwnd && !W(m->hwnd)) {           /* window gone: drop */
+            if (m->hwnd && m->message != WM_QUIT && !W(m->hwnd)) {
                 if (IS_DDE_MSG(m->message))
                     dde_msg_dropped(m);
                 if (i == 0) { qhead = (qhead + 1) % QLEN; qlen--; i--; }

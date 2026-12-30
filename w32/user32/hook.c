@@ -252,6 +252,10 @@ EXPORT int WINAPI SetWindowRgn(HWND h, HRGN r, BOOL redraw)
     }
     if (redraw && ISVIS(w))
         expose(&w->wr);
+    /* Both setting and clearing a region recalculate the frame on SE,
+     * even with redraw off. WINDOWPOS already reports an unchanged client. */
+    SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER |
+                 SWP_FRAMECHANGED | SWP_NOCLIENTSIZE | SWP_NOCLIENTMOVE | (redraw ? 0 : SWP_NOREDRAW));
     return 1;
 }
 
