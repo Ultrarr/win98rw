@@ -688,8 +688,7 @@ def msg_combo(text):
 
 
 def msg_regions(text):
-    # English SE: an inverted RECT is empty. A bounded redraw of the
-    # desktop does not invalidate this top-level window, even with ALLCHILDREN.
+    # English SE: an inverted RECT is empty.
     first = text.index('    /* Left and right are swapped */')
     last = text.index('    /* flush pending messages */', first)
     before = '''    SetRectRgn( hrgn, 7, 12, 21, 30 );
@@ -697,26 +696,38 @@ def msg_regions(text):
     if text[first:last].count(before) != 3:
         raise SystemExit('Wine SE check: expected three inverted rectangles')
     text = text[:first] + text[first:last].replace(before, '    check_update_rgn( hwnd, 0 );') + text[last:]
+    # A bounded desktop redraw on SE either leaves the top-level window
+    # valid or invalidates the entire client. Check the full sequence and
+    # require the subsequent region and frame cases to use the same mode.
+    text = change(text, 'static void test_paint_messages(void)\n{',
+                  'static void test_paint_messages(void)\n{\n    BOOL desktop_paint;')
     for area in ('&rect, 0', 'NULL, hrgn2'):
         first = text.index(f'    ok(RedrawWindow(0, {area}, RDW_ALLCHILDREN | RDW_INVALIDATE | RDW_FRAME', first)
         if area == '&rect, 0':
             first = text.index('    GetWindowRect( hwnd, &rect );', first)
             first = text.index('    ok(RedrawWindow(0, &rect, 0, RDW_ALLCHILDREN', first)
         last = text.index('    RedrawWindow( hwnd, NULL, NULL, RDW_VALIDATE );', first)
-        block = change(text[first:last], 'check_update_rgn( hwnd, hrgn );', 'check_update_rgn( hwnd, 0 );')
-        block = change(block, 'WmInvalidateErase, "InvalidateErase"', 'WmEmptySeq, "bounded desktop erase"')
-        block = change(block, 'WmPaint, "Paint"', 'WmEmptySeq, "bounded desktop paint"')
+        mode = 'desktop_paint = GetUpdateRect(hwnd, NULL, FALSE);\n    ' if area == '&rect, 0' else ''
+        block = change(text[first:last], 'check_update_rgn( hwnd, hrgn );',
+                       mode + 'check_update_rgn( hwnd, desktop_paint ? hrgn : 0 );')
+        block = change(block, 'WmInvalidateErase, "InvalidateErase"',
+                       'desktop_paint ? WmInvalidateErase : WmEmptySeq, "bounded desktop erase"')
+        block = change(block, 'WmPaint, "Paint"', 'desktop_paint ? WmPaint : WmEmptySeq, "bounded desktop paint"')
         text = text[:first] + block + text[last:]
 
-    # Recalculating an unchanged client rectangle does not dirty the parent.
     for suffix in ('_clip', 'DeferErase', '_noclip'):
-        first = text.index('static const struct message WmSWP_FrameChanged' + suffix + '[]')
-        last = text.index('\n};', first)
+        name = 'WmSWP_FrameChanged' + suffix
+        first = text.index('static const struct message ' + name + '[]')
+        last = text.index('\n};', first) + 3
         block, count = re.subn(r'^    \{ WM_(?:NCPAINT|ERASE|GETTEXT|PAINT).*?\|parent.*\n',
                                '', text[first:last], flags=re.M)
         if count != 3:
             raise SystemExit('Wine SE check: expected parent frame, text and paint or erase')
-        text = text[:first] + block + text[last:]
+        text = text[:last] + '\n' + change(block, name + '[]', name + '_child[]') + text[last:]
+        call = 'ok_sequence(' + name + ','
+        if text.count(call) != (2 if suffix == 'DeferErase' else 1):
+            raise SystemExit('Wine SE check: missing frame check')
+        text = text.replace(call, 'ok_sequence(desktop_paint ? ' + name + ' : ' + name + '_child,')
     return text
 
 
@@ -972,11 +983,15 @@ def msg_copydata(text):
 
 
 def msg_palette(text):
-    # The first foreground event can be absent during shell startup.
+    # SE sometimes omits the foreground event for the current thread.
     # The palette query is visible even then, and precedes any move in Z.
     for name in ('WmSWP_ShowOverlappedSeq', 'WmShowMaxPopupResizedSeq', 'WmShowMaxPopupSeq',
                  'WmCreateMaxPopupSeq', 'WmCreatePopupSeq', 'WmRestoreMinimizedOverlappedSeq',
-                 'WmShowRestoreMinimizedOverlappedSeq'):
+                 'WmShowRestoreMinimizedOverlappedSeq', 'WmShowVisiblePopupSeq_3', 'WmCreateCustomDialogSeq',
+                 'WmShowCustomDialogSeq',
+                 'WmShowPopupExtremeLocationSeq', 'WmShowPopupFirstDrawSeq_1', 'WmShowPopupFirstDrawSeq_2',
+                 'WmFirstDrawSetWindowPosSeq1', 'WmFirstDrawSetWindowPosSeq2',
+                 'WmFirstDrawSetWindowPosSeq4', 'WmFirstDrawSetWindowPosSeq5'):
         first = text.index('static const struct message ' + name + '[]')
         last = text.index('\n};', first)
         block = text[first:last]
@@ -985,10 +1000,15 @@ def msg_palette(text):
                            '''EVENT_SYSTEM_FOREGROUND, winevent_hook|wparam|lparam|optional, 0, 0 },
     { WM_QUERYNEWPALETTE, sent|wparam|lparam, 0, 0 },''')
         elif name != 'WmRestoreMinimizedOverlappedSeq':
-            block = change(block, 'EVENT_SYSTEM_FOREGROUND, winevent_hook|wparam|lparam,',
-                           'EVENT_SYSTEM_FOREGROUND, winevent_hook|wparam|lparam|optional,')
-            block = change(block, 'WM_QUERYNEWPALETTE, sent|wparam|lparam|optional,',
-                           'WM_QUERYNEWPALETTE, sent|wparam|lparam,')
+            event = 'EVENT_SYSTEM_FOREGROUND, winevent_hook|wparam|lparam'
+            todo = name in ('WmCreateCustomDialogSeq', 'WmShowCustomDialogSeq')
+            block = change(block, event + ('|msg_todo,' if todo else ','),
+                           event + '|optional,')
+            palette = 'WM_QUERYNEWPALETTE, sent'
+            if palette + '|optional }' in block:
+                block = change(block, palette + '|optional }', palette + '|wparam|lparam, 0, 0 }')
+            else:
+                block = change(block, palette + '|wparam|lparam|optional,', palette + '|wparam|lparam,')
         else:
             block = change(block, '    { WM_WINDOWPOSCHANGING, sent|wparam, SWP_NOSIZE|SWP_NOMOVE },',
                            '''    { WM_QUERYNEWPALETTE, sent|wparam|lparam, 0, 0 },
@@ -1066,13 +1086,148 @@ def msg_events(text):
     return text
 
 
+def msg_timer_tick(text):
+    # The SE median for SetTimer(..., 0, ...) is one BIOS tick. Keep
+    # the original tolerance around each supported timer resolution.
+    first = text.index('static void test_timers(void)')
+    last = text.index('    /* Perform the same check on SetSystemTimer', first)
+    block = change(text[first:last], '    ok(abs(timer_duration-TIMER_DURATION_EXPECTED)',
+                   '''    ok(abs(timer_duration - 54925) < TIMER_DURATION_TOLERANCE ||
+       abs(timer_duration-TIMER_DURATION_EXPECTED)''')
+    block = change(block, '(%d != ~%d).\\n",', '(%d, expected 54925, 15600 or %d us).\\n",')
+    return text[:first] + block + text[last:]
+
+
+def msg_show_activation(text):
+    # On SE the helper thread can still own the foreground when the
+    # test starts. A CBT activation may then bring foreground and focus
+    # events, in the same order as a change to a different application.
+    event = '    { EVENT_SYSTEM_FOREGROUND, winevent_hook|wparam|lparam|optional, 0, 0 },\n'
+    focus = '    { EVENT_OBJECT_FOCUS, winevent_hook|wparam|lparam|optional, OBJID_CLIENT, 0 },\n'
+    for name in ('WmShowNormal', 'WmShow', 'WmShowMinimized_1', 'WmShowMaximized_1',
+                 'WmRestore_1', 'WmShowNoActivate_2', 'WmSWP_HideOverlappedSeq', 'WmEndCustomDialogSeq'):
+        first = text.index('static const struct message ' + name + '[]')
+        last = text.index('\n};', first)
+        block = text[first:last]
+        if name in ('WmShowNormal', 'WmEndCustomDialogSeq'):
+            block = change(block, event.replace('|optional', ''), event)
+        elif name == 'WmShowNoActivate_2':
+            # SE sends a complete activation either before or after
+            # WM_WINDOWPOSCHANGED, according to SWP_NOACTIVATE.
+            pos = block.index('    { HCBT_ACTIVATE,')
+            initial = block[:pos].replace(', 0, SWP_NOACTIVATE }', ' }')
+            finish = '''    { WM_WINDOWPOSCHANGED, sent|wparam, SWP_SHOWWINDOW|SWP_NOACTIVATE|SWP_FRAMECHANGED|SWP_NOCOPYBITS|SWP_STATECHANGED },
+    { WM_MOVE, sent|defwinproc },
+    { WM_SIZE, sent|wparam|defwinproc, SIZE_RESTORED },
+    { EVENT_OBJECT_LOCATIONCHANGE, winevent_hook|wparam|lparam, 0, 0 },
+    { EVENT_SYSTEM_MINIMIZEEND, winevent_hook|wparam|lparam, 0, 0 },
+'''
+            activate = '    { HCBT_ACTIVATE, hook },\n' + event + '''    { WM_WINDOWPOSCHANGING, sent|wparam|optional, SWP_NOSIZE|SWP_NOMOVE },
+    { HCBT_SETFOCUS, hook },
+'''
+            required = focus.replace('|optional', '')
+            early = (initial + activate + required + finish).replace('|SWP_NOACTIVATE', '')
+            late = initial.replace(name, name + '_late') + finish + '    { HCBT_SETFOCUS, hook },\n'
+            block = early + '    { 0 }\n};\n' + late + activate + required * 2 + '    { 0 }'
+        else:
+            if 'EVENT_SYSTEM_FOREGROUND' in block:
+                block = change(block, event.replace('|optional', '|wine_only'), event)
+            else:
+                pos = block.index('\n', block.index('    { HCBT_ACTIVATE,')) + 1
+                block = block[:pos] + event + block[pos:]
+            if name == 'WmSWP_HideOverlappedSeq':
+                block = change(block, event, event + '    { WM_QUERYNEWPALETTE, sent|wparam|lparam|optional, 0, 0 },\n')
+            elif name != 'WmShowMinimized_1':
+                block = change(block, focus.replace('|optional', '|wine_only'), focus)
+        text = text[:first] + block + text[last:]
+    call = '        ok_sequence(sw[i].msg, comment, sw[i].todo_msg);'
+    return change(text, call, '''        if (sw[i].msg == WmShowNoActivate_2 && sequence_cnt > 1 &&
+            sequence[1].message == WM_WINDOWPOSCHANGING && (sequence[1].wParam & SWP_NOACTIVATE))
+            ok_sequence(WmShowNoActivate_2_late, comment, sw[i].todo_msg);
+        else
+    ''' + call)
+
+
+def msg_timer_dispatch(text):
+    # SE puts a thunk in the queued timer message. Fabricating an
+    # lParam with the callback address stops the guest before entry.
+    first = text.index('static void test_timers_exception(DWORD code)')
+    last = text.index('\n}', first)
+    block = text[first:last]
+    start = block.index('    memset(&msg,')
+    end = block.index('    ok(count == 1,', start)
+    block = block[:start] + r'''    if (!id) return;
+    count = 0;
+    if (GetMessageA(&msg, NULL, WM_TIMER, WM_TIMER) > 0)
+    {
+        NT_TIB *tib = (NT_TIB *)NtCurrentTeb();
+        EXCEPTION_REGISTRATION_RECORD record;
+        ok(!msg.hwnd && msg.message == WM_TIMER && msg.wParam == id && msg.lParam,
+           "unexpected timer %p %x %lx %lx\n", msg.hwnd, msg.message, (DWORD)msg.wParam, (DWORD)msg.lParam);
+        record.Next = tib->ExceptionList;
+        record.Handler = check_timer_exception;
+        escaped_code = 0;
+        tib->ExceptionList = &record;
+        DispatchMessageA(&msg);
+        tib->ExceptionList = record.Next;
+        ok(escaped_code == (msg.lParam == (LPARAM)callback_exception ? 0 : code),
+           "timer exception %lx escaped as %lx\n", code, escaped_code);
+    }
+''' + block[end:]
+    block = change(block, 'SetTimer(NULL, 0, 1000, callback_exception)', 'SetTimer(NULL, 0, 1, callback_exception)')
+    return text[:first] + '''static volatile DWORD escaped_code;
+static EXCEPTION_DISPOSITION __cdecl check_timer_exception(EXCEPTION_RECORD *rec, void *frame, CONTEXT *ctx, void *dc)
+{
+    if (rec->ExceptionCode != exception || rec->ExceptionFlags || escaped_code)
+        return ExceptionContinueSearch;
+    escaped_code = rec->ExceptionCode;
+    return ExceptionContinueExecution;
+}
+
+''' + block + text[last:]
+
+
+def msg_parent_status(text):
+    # An invalid self-parent can be rejected immediately or leave
+    # QS_SENDMESSAGE pending until the window is destroyed on SE.
+    first = text.index('static DWORD WINAPI SetParent_thread(')
+    last = text.index('\n}', text.index('static void test_setparent_status(', first))
+    block = text[first:last]
+    block = change(block, '    SetParent(wnd_event->hwnd, wnd_event->hwnd);',
+                   '''    SetLastError(0xface);
+    parent_result = SetParent(wnd_event->hwnd, wnd_event->hwnd);
+    parent_error = GetLastError();''')
+    block = change(block, '    DWORD ret;', '    DWORD ret, status;')
+    pos = block.index('    /* background thread')
+    end = block.index('    CloseHandle(hthread);', pos)
+    block = block[:pos] + r'''    ret = MsgWaitForMultipleObjects(1, &hthread, FALSE, 1000, QS_SENDMESSAGE);
+    status = GetQueueStatus(QS_SENDMESSAGE);
+    ok(ret == WAIT_OBJECT_0 || ret == WAIT_OBJECT_0 + 1, "unexpected wait %lx\n", ret);
+    ok(status == (ret == WAIT_OBJECT_0 ? 0 : MAKELONG(QS_SENDMESSAGE, QS_SENDMESSAGE)),
+       "wait %lx, status %08lx\n", ret, status);
+    ok(DestroyWindow(wnd_event.hwnd), "failed to destroy window\n");
+    ok(WaitForSingleObject(hthread, INFINITE) == WAIT_OBJECT_0, "thread did not finish\n");
+    if (ret == WAIT_OBJECT_0)
+        ok(!parent_result && parent_error == ERROR_INVALID_PARAMETER,
+           "immediate result %p, error %lu\n", parent_result, parent_error);
+    else
+        ok(parent_result == GetDesktopWindow() && !parent_error,
+           "delayed result %p, error %lu\n", parent_result, parent_error);
+''' + block[end:]
+    return text[:first] + 'static HWND parent_result;\nstatic DWORD parent_error;\n\n' + block + text[last:]
+
+
 def msg(text):
+    text = msg_parent_status(text)
+    text = msg_timer_dispatch(text)
+    text = msg_show_activation(text)
+    text = msg_timer_tick(text)
     text = msg_restore_events(text)
     text = msg_radio_keys(text)
-    text = msg_palette(text)
     text = msg_copydata(text)
     text = msg_scroll_children(text)
     text = msg_placement(text)
+    text = msg_palette(text)
     text = msg_key_menu(text)
     text = msg_set_region(text)
     text = msg_quit(text)

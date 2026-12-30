@@ -248,7 +248,12 @@ The historical SE measurements below used the earlier tests.
   window procedure on a registered ANSI class. The region test checks one location event on clear.
 - `user32:msg` checks [combo focus and list selection](../testing/win32.md#list-boxes-and-combo-boxes)
   on SE, including two out-of-range indices and a cleared selection. The [paint checks](../testing/win32.md#what-is-painted-when)
-  expect empty regions for inverted rectangles and no extra parent messages during a frame recalculation.
+  expect empty regions for inverted rectangles and check both SE desktop redraw paths.
+  The rectangle, region and four frame checks must agree within a run.
+- `user32:msg` checks both outcomes of a cross-thread self-parent request. It uses queued timer
+  messages for all ten callback exceptions and checks the 55 ms SE tick as well as faster clocks.
+  Popup tests require WM_QUERYNEWPALETTE even when SE omits the foreground event. The two
+  observed SW_SHOWNOACTIVATE orders depend on the SWP_NOACTIVATE flag.
 - `user32:msg` removes global hooks that SE accepts without a module. It checks all hook
   IDs for both thread and global installations, the last error and successful removal.
   The injected mouse inputs still run in both threads with no low-level callback on SE.
