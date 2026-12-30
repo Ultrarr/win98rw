@@ -184,10 +184,12 @@ def msg_interthread(text):
     revised = change(revised, '    struct wnd_event wnd_event;', '    struct wnd_event wnd_event = {0};')
     for kind in ('SendMessageA', 'PostMessageA'):
         revised = change(revised, kind + '(wnd_event.hwnd, WM_USER+10, 0,',
-                         kind + '(wnd_event.hwnd, WM_USER+10, tid,')
+                         kind + '(wnd_event.hwnd, WM_APP+10, tid,')
     if revised.count('CreateEventW(') != 3:
         raise SystemExit('Wine SE check: expected three interthread events')
     text = change(text, body, revised.replace('CreateEventW(', 'CreateEventA('))
+    # SE uses WM_USER+10 for GetScrollInfo(SB_CTL). Its lParam is not an event.
+    text = change(text, 'case WM_USER+10:', 'case WM_APP+10:')
     first = text.index('\t    ACTIVATION_CONTEXT_BASIC_INFORMATION basicinfo;')
     last = text.index('\t    if (event) SetEvent(event);', first)
     text = text[:first] + r'''            HANDLE event = (HANDLE)lParam;
@@ -356,7 +358,294 @@ def msg_dispatch(text):
     return text[:first] + revised + text[last:]
 
 
+def msg_edit(text):
+    # The English SE image has no IME. Keep all status requests and both
+    # composition attempts, including the checks for unsolicited characters.
+    first = text.index('static DWORD WINAPI test_edit_ime_messages(')
+    last = text.index('\n}', first)
+    block = text[first:last]
+    revised = change(block, '    MSG msg;', '''    MSG msg;
+    BOOL us;
+    char content[16];
+    static const struct message ime_char_only[] = {
+        {WM_IME_CHAR, sent | wparam, '0'}, {0}
+    };''')
+    revised = change(revised, '    hkl = GetKeyboardLayout(0);', '''    hkl = GetKeyboardLayout(0);
+    us = hkl == (HKL)0x04090409;''')
+    revised, count = re.subn(r'ok\(lr == ([^,]+),(\s*"Got unexpected lr)',
+                             r'ok(lr == (us ? 0 : \1),\2', revised)
+    if count != 23:
+        raise SystemExit('Wine SE check: expected 23 edit IME status checks')
+    revised = change(revised, '    himc = ImmGetContext(hwnd);', r'''    himc = ImmGetContext(hwnd);
+    if (us) ok(!himc, "unexpected input context %p\n", himc);''')
+    for name in ('ImmSetCompositionStringA', 'ImmNotifyIME'):
+        check = f'ok(ret, "{name} failed.'
+        if revised.count(check) != 2:
+            raise SystemExit(f'Wine SE check: expected both {name} calls')
+        revised = revised.replace(check, f'ok(!!ret == !us, "unexpected {name} result.')
+    if revised.count('if (hkl == korean_hkl)') != 2 or revised.count('ok_sequence(edit_wm_ime_char_seq,') != 2:
+        raise SystemExit('Wine SE check: expected both IME sequences')
+    revised = revised.replace('if (hkl == korean_hkl)', '''if (us)
+        ok_sequence(WmEmptySeq, "no composition without an IME", FALSE);
+    else if (hkl == korean_hkl)''')
+    revised = revised.replace('ok_sequence(edit_wm_ime_char_seq,',
+                              'ok_sequence(us ? ime_char_only : edit_wm_ime_char_seq,')
+    revised = change(revised, '    ImmReleaseContext(hwnd, himc);', r'''    ret = ImmReleaseContext(hwnd, himc);
+    if (us)
+    {
+        ok(!ret, "released a null input context\n");
+        ok(GetWindowTextA(hwnd, content, sizeof(content)) == 4 && !strcmp(content, "Test"),
+           "IME messages changed the text\n");
+    }''')
+    return text[:first] + revised + text[last:]
+
+
+def msg_button_paint(text):
+    # Changing the text sends one name event and one colour request.
+    # A group box also erases its old title before changing the name.
+    for seq, colour in (('Button', 'BTN'), ('Static', 'STATIC'), ('Group', 'STATIC')):
+        first = text.index('static const struct message WmSetText' + seq + 'Seq[]')
+        last = text.index('\n};', first)
+        block = text[first:last]
+        request = f'    {{ WM_CTLCOLOR{colour}, sent|parent'
+        if seq == 'Group':
+            duplicate = request + '|msg_todo }, /* FIXME: Missing in Wine */'
+            revised = change(block, duplicate + '\n' + duplicate, request + ' },')
+        else:
+            duplicate = ('    { EVENT_OBJECT_NAMECHANGE, winevent_hook|wparam|lparam|wine_only, 0, 0 },\n'
+                         + request + ' },\n')
+            revised = change(block, duplicate, '')
+            revised = change(revised, 'winevent_hook|wparam|lparam|msg_todo', 'winevent_hook|wparam|lparam')
+        text = text[:first] + revised + text[last:]
+    # The preceding popup takes the foreground. Restore the parent before
+    # recording focus so that reactivation is not counted as a focus event.
+    for msg_name in ('WM_PRINTCLIENT', 'WM_PAINT'):
+        font = 'ok(hfont2 != GetCurrentObject(hdc, OBJ_FONT), "button[%u]: unexpected font selected after ' + msg_name
+        text = change(text, font, font.replace('hfont2 !=', 'prevfont =='))
+    first = text.index('static void test_button_messages(void)')
+    last = text.index('        log_all_parent_messages++;', first)
+    block = text[first:last]
+    show = '        ShowWindow(hwnd, SW_SHOW);'
+    revised = change(block, show, '''        SetForegroundWindow(parent);
+        UpdateWindow(parent);
+        flush_events();
+''' + show)
+    return text[:first] + revised + text[last:]
+
+
+def msg_device(text):
+    # SE rejects all 15 posts without setting last error. Keep checking
+    # the wait and the queue even for the seven high-bit notifications.
+    first = text.index('static void test_WM_DEVICECHANGE(HWND hwnd)')
+    last = text.index('\n}', first)
+    block = text[first:last]
+    start = block.index('        if (wparams[i] & 0x8000)')
+    end = block.index('\n    }', start)
+    if block[start:end].count('ok(') != 5:
+        raise SystemExit('Wine SE check: expected five device post checks')
+    revised = block[:start] + r'''        ok(!ret, "posted device event %#Ix\n", wparams[i]);
+        ok(GetLastError() == 0xdeadbeef, "PostMessage error %08lx\n", GetLastError());
+        ret = MsgWaitForMultipleObjects(0, NULL, FALSE, 0, QS_POSTMESSAGE);
+        ok(ret == WAIT_TIMEOUT, "unexpected queue wake %lx\n", ret);
+        ok(!PeekMessageA(&msg, hwnd, WM_DEVICECHANGE, WM_DEVICECHANGE, PM_REMOVE),
+           "queued device event %#Ix\n", wparams[i]);''' + block[end:]
+    return text[:first] + revised + text[last:]
+
+
+def msg_scroll(text):
+    # SB_CTL goes through USER's 16-bit scrollbar messages. Turn Wine's
+    # diagnostic traces into assertions on the exact message IDs.
+    first = text.index('static void test_scroll_messages(')
+    last = text.index('\n}', first)
+    block = text[first:last]
+    check = re.compile(r'    if \(sequence->message != Wm(Get|Set)Scroll(?:Range|Info)Seq\[0\].message\)\n'
+                       r'        trace\("([^"]+?) generated unknown message %04x\\n", sequence->message\);')
+
+    def verify(m):
+        offset = 10 if m[1] == 'Get' else 9
+        return (f'    ok(sequence->message == WM_USER + {offset},\n'
+                f'       "{m[2]} generated message %04x\\n", sequence->message);')
+
+    revised, count = check.subn(verify, block)
+    if count != 7:
+        raise SystemExit(f'Wine SE check: unexpected number of scrollbar probes: {count}')
+    text = text[:first] + revised + text[last:]
+    first = text.index('static const struct message WmSetScrollRangeHV_NC_Seq[]')
+    last = text.index('\n};', first)
+    block = text[first:last]
+    revised = change(block, '    { EVENT_OBJECT_REORDER, winevent_hook|wparam|lparam|msg_todo, 0, 0 },\n', '')
+    return text[:first] + revised + text[last:]
+
+
+def msg_dialog_creation(text):
+    # The opening reorder precedes CREATE for the controls in these
+    # dialogs. The foreground WinEvent depends on the previous foreground.
+    for name in ('WmCreateDialogParamSeq_1', 'WmCreateDialogParamSeq_3',
+                 'WmCreateDialogParamSeq_4', 'create_visible_dialog_seq'):
+        first = text.index('struct message ' + name + '[]')
+        last = text.index('\n};', first)
+        block = text[first:last]
+        revised = block.replace('EVENT_SYSTEM_FOREGROUND, winevent_hook|wparam|lparam',
+                                'EVENT_SYSTEM_FOREGROUND, winevent_hook|wparam|lparam|optional')
+        if name != 'WmCreateDialogParamSeq_1':
+            before = 'WM_CREATE' if name.endswith('_4') else 'EVENT_OBJECT_CREATE'
+            pos = revised.index('    { ' + before + ',')
+            revised = (revised[:pos] + '    { EVENT_OBJECT_REORDER, winevent_hook|wparam|lparam, 0, 0 },\n'
+                       + revised[pos:])
+        if name.endswith(('_3', '_4')):
+            revised = change(revised, 'EM_SETSEL, sent|wparam|lparam, 0, INT_MAX',
+                             'EM_SETSEL, sent|wparam|lparam, 0, -2')
+        if name == 'create_visible_dialog_seq':
+            pos = revised.index('    { WM_WINDOWPOSCHANGING,')
+            revised = revised[:pos] + '    { WM_QUERYNEWPALETTE, sent },\n' + revised[pos:]
+        text = text[:first] + revised + text[last:]
+    return text
+
+
+def msg_dialog(text):
+    text = msg_dialog_creation(text)
+    # Subclass the EDIT in both creation paths. DefWindowProcW returns
+    # zero for WM_NCCREATE on SE, so the fourth dialog otherwise fails.
+    first = text.index('static LRESULT WINAPI dlg_creation_edit_proc(')
+    last = text.index('\n}', text.index('static LRESULT WINAPI test_dlg_proc4(', first))
+    block = text[first:last]
+    revised = change(block, 'CallWindowProcW(orig_edit_proc,', 'CallWindowProcA(orig_edit_proc,')
+    revised = change(revised, 'DefWindowProcW(', 'DefWindowProcA(')
+    if revised.count('SetWindowLongPtrW(GetDlgItem(hwnd, 200)') != 2:
+        raise SystemExit('Wine SE check: expected both edit subclasses')
+    revised = revised.replace('SetWindowLongPtrW(GetDlgItem(hwnd, 200)', 'SetWindowLongPtrA(GetDlgItem(hwnd, 200)')
+    text = text[:first] + revised + text[last:]
+    text = change(text, 'SetWindowLongW(hchild, GWL_STYLE, GetWindowLongW(hchild, GWL_STYLE) | WS_CHILD);',
+                  r'''SetWindowLongA(hchild, GWL_STYLE, GetWindowLongA(hchild, GWL_STYLE) | WS_CHILD);
+    ok(GetWindowLongA(hchild, GWL_STYLE) & WS_CHILD, "failed to set WS_CHILD\n");''')
+    first = text.index('static void test_enddialog_seq(')
+    last = text.index('\n}', first)
+    block = text[first:last]
+    a = block.index('        /* FIXME: Following two')
+    b = block.index('        { WM_NCACTIVATE,', a)
+    revised = block[:a] + '''        { WM_QUERYNEWPALETTE, sent },
+        { WM_WINDOWPOSCHANGING, sent|wparam, SWP_NOSIZE|SWP_NOMOVE },
+''' + block[b:]
+    return text[:first] + revised + text[last:]
+
+
+def msg_callback(text):
+    first = text.index('static void test_nullCallback(void)')
+    last = text.index('\n}', first)
+    block = text[first:last]
+    call = 'ret = SendMessageCallbackW('
+    check = 'ok(ret, "SendMessageCallbackW failed, error %ld.", GetLastError());'
+    if block.count(call) != 3 or block.count(check) != 3:
+        raise SystemExit('Wine SE check: expected three Unicode null callback cases')
+    revised = block.replace(call, 'SetLastError(0xdeadbeef);\n    ' + call)
+    revised = revised.replace(check, r'''ok(!ret && GetLastError() == ERROR_CALL_NOT_IMPLEMENTED,
+       "SendMessageCallbackW returned %d, error %ld\n", ret, GetLastError());''')
+    revised, count = re.subn(r'(SendMessageCallbackW returned.*?GetLastError\(\)\);'
+                             r'(?:\n    ok_sequence\(WmEmptySeq, [^\n]+\n    flush_events\(\);)?'
+                             r'\n    ok_sequence\()WmUserSeq', r'\1WmEmptySeq', revised)
+    if count != 3:
+        raise SystemExit('Wine SE check: expected three missing Unicode deliveries')
+    return text[:first] + revised + text[last:]
+
+
+def msg_abort_menu(text):
+    # EndMenu inside WM_ENTERMENULOOP closes the provisional popup before
+    # capture. The outer call still tries to initialize it, then fails.
+    first = text.index('struct message WmTrackPopupMenuAbort[]')
+    last = text.index('\n};', first)
+    block = text[first:last]
+    a = block.index('    { WM_ENTERMENULOOP,')
+    b = block.index('    { EVENT_SYSTEM_MENUPOPUPEND,')
+    revised = block[:a] + block[b:]
+    revised = change(revised, '    { WM_UNINITMENUPOPUP, sent|lparam, 0, 0 },\n', '')
+    revised = change(revised, '    { EVENT_OBJECT_HIDE, winevent_hook|wparam|lparam, 0, 0 },\n', '')
+    revised = change(revised, '    { 0 }', '''    { WM_ENTERMENULOOP, sent|wparam|lparam, 1, 0 },
+    { WM_INITMENUPOPUP, sent|lparam, 0, 0 },
+    { EVENT_SYSTEM_MENUEND, winevent_hook|wparam|lparam, 0, 0 },
+    { WM_EXITMENULOOP, sent|wparam|lparam, 1, 0 },
+    { 0 }''')
+    text = text[:first] + revised.replace('|msg_todo', '') + text[last:]
+    first = text.index(' cancel_init_proc(')
+    last = text.index('\n}', first)
+    block = text[first:last]
+    revised = change(block, 'EndMenu() == TRUE, "EndMenu() failed', 'EndMenu() == FALSE, "EndMenu() succeeded')
+    text = text[:first] + revised + text[last:]
+    return change(text, 'ok_sequence(WmTrackPopupMenuAbort, "WmTrackPopupMenuAbort", TRUE);\n'
+                  '    ok(ret == TRUE, "TrackPopupMenu failed',
+                  'ok_sequence(WmTrackPopupMenuAbort, "WmTrackPopupMenuAbort", FALSE);\n'
+                  '    ok(ret == FALSE, "TrackPopupMenu succeeded')
+
+
+def msg_menus(text):
+    text = msg_abort_menu(text)
+    # SE reuses the first popup window. Only the nested popup has a
+    # create/destroy pair. Queued keys can defer SHOW until it opens.
+    parent = '    { EVENT_OBJECT_PARENTCHANGE, winevent_hook|wparam|lparam, 0, 0 },\n'
+    location = '    { EVENT_OBJECT_LOCATIONCHANGE, winevent_hook|wparam|lparam, 0, 0 },\n'
+    show = '    { EVENT_OBJECT_SHOW, winevent_hook|wparam|lparam, 0, 0 },\n'
+    hide = '    { EVENT_OBJECT_HIDE, winevent_hook|wparam|lparam, 0, 0 },\n'
+    for index in (1, 2, 3):
+        first = text.index(f'struct message wm_popup_menu_{index}[]')
+        last = text.index('\n};', first)
+        block = text[first:last]
+        a = block.index('    { HCBT_CREATEWND,')
+        b = block.index('    { EVENT_SYSTEM_MENUPOPUPSTART,', a)
+        block = block[:a] + parent + (location * 2 if index != 3 else '') + block[b:]
+        if index != 1:
+            a = block.index('    { EVENT_OBJECT_SHOW,')
+            block = block[:a] + block[a + len(show):]
+            b = block.index('    { EVENT_OBJECT_INVOKED,')
+            block = block[:b] + show + block[b:]
+            a = block.index('    { EVENT_OBJECT_HIDE,')
+            block = block[:a] + block[a + len(hide):]
+        a = block.index('    { EVENT_OBJECT_INVOKED,')
+        b = block.index('    { EVENT_SYSTEM_MENUPOPUPEND,', a)
+        block = block[:a] + block[b:]
+        a = block.rindex('    { HCBT_DESTROYWND,')
+        b = block.index('    { WM_UNINITMENUPOPUP,', a)
+        block = block[:a] + (hide if index != 1 else '') + parent + block[b:]
+        if index != 3:
+            block = change(block, '{ WM_MENUCOMMAND, sent },',
+                           '{ WM_MENUCOMMAND, sent|wparam, %d },' % (200 if index == 1 else 100))
+        text = text[:first] + block.replace('|msg_todo', '') + text[last:]
+    first = text.index('struct message wm_single_menu_item[]')
+    last = text.index('\n};', first)
+    block = text[first:last]
+    text = text[:first] + change(block, '{ WM_MENUCOMMAND, sent },',
+                                 '{ WM_MENUCOMMAND, sent|wparam, MAKEWPARAM(300, 2) },') + text[last:]
+
+    # EndMenu from WM_ENTERIDLE closes the popup before the message is logged.
+    for suffix in ('', 'Capture', 'Empty'):
+        first = text.index('struct message WmTrackPopupMenu' + suffix + '[]')
+        last = text.index('\n};', first)
+        block = text[first:last]
+        msg = ('WM_EXITMENULOOP, sent|wparam|lparam, 1, 0' if suffix == 'Empty'
+               else 'WM_ENTERIDLE, sent|wparam, 2')
+        line = '    { ' + msg + ' },'
+        revised = change(block, line + '\n', '')
+        revised = change(revised, '    { 0 }', line + '\n    { 0 }')
+        text = text[:first] + revised + text[last:]
+    first = text.index('static void test_sys_menu(void)')
+    last = text.index('\n}', first)
+    block = text[first:last]
+    revised = change(block, 'SetWindowLongW(hwnd, GWL_STYLE, WS_POPUP);',
+                     r'''SetWindowLongA(hwnd, GWL_STYLE, WS_POPUP);
+    ok(!(GetWindowLongA(hwnd, GWL_STYLE) & WS_SYSMENU), "WS_SYSMENU still set\n");''')
+    revised = change(revised, '    ok(state == 0xffffffff,', r'''    ok(GetMenuItemCount(hmenu) == 5, "expected five entries without Close\n");
+    ok(state == 0xffffffff,''')
+    return text[:first] + revised + text[last:]
+
+
 def msg(text):
+    text = msg_menus(text)
+    text = msg_callback(msg_dialog(text))
+    text = msg_scroll(text)
+    text = msg_device(text)
+    text = msg_button_paint(text)
+    text = msg_edit(text)
+    # Destruction of a captured popup on SE includes the capture-end event.
+    text = change(text, 'EVENT_SYSTEM_CAPTUREEND, winevent_hook|wparam|lparam|wine_only, 0, 0 }, /* popup */',
+                  'EVENT_SYSTEM_CAPTUREEND, winevent_hook|wparam|lparam, 0, 0 }, /* popup */')
     text = msg_dispatch(text)
     text = msg_hover(text)
     text = msg_hooks(text)

@@ -2713,6 +2713,33 @@ and compare the lines. Leave out painting messages: they come when a window is p
 989 records 133 differed, now 69 do, 28 different ones without repeats. The record of `user32:msg` in
 [winetest.lst](../../tests/wine/winetest.lst) keeps the order from getting worse.
 
+On SE a visible single-line EDIT asks for colours before creating its caret. A hidden
+one creates the caret without asking. On the English installation there is no IME input
+context. Trying to compose text and sending WM_IME_CHAR leave the text unchanged.
+A timed send between threads of one process expires if the recipient waits on an event
+and then sleeps instead of pumping messages.
+
+A button painted into a supplied DC by WM_PRINTCLIENT or WM_PAINT leaves SYSTEM_FONT
+selected, even with a different button font. An owner-drawn button reports ODA_FOCUS
+when focus changes and ODA_SELECT when pressed or released. Setting the title asks for
+colours once after the name change. A group box also asks before removing the old title.
+
+For SB_CTL, a subclass on SE sees WM_USER+9 when setting a range or scroll
+information, and WM_USER+10 when reading either. MapSL on lParam gives a
+28-byte SCROLLINFO. GetScrollRange starts both limits at zero. The 16-bit
+alias is for the duration of the call in the same process. A range change with
+unchanged client size sends no EVENT_OBJECT_REORDER. On a list box where the
+new bar shrinks the client area the event comes right after WM_NCCALCSIZE.
+
+PostMessageA rejects WM_DEVICECHANGE even for DBT_DEVNODES_CHANGED on SE. Last error
+stays unchanged and there is no posted message. Once EndDialog has marked a dialog
+as ended, DM_GETDEFID returns zero even after a successful DM_SETDEFID.
+
+When a dialog selects its edit text during creation, EM_SETSEL ends at -2.
+Changing the style of the owner to WS_CHILD makes EndDialog activate its parent.
+With a null callback in the sending thread, SendMessageCallbackA queues data 1
+and sets QS_SENDMESSAGE. Data 0 and 2 through 5 delivered immediately on SE.
+
 A local CBT hook runs before a global one, even if the global one was installed later.
 On SE, SetWindowsHookExA accepts global CBT and journal hooks without a module. It rejects
 both low-level hooks. Last error stays unchanged across the installations checked by Wine.
@@ -2763,7 +2790,11 @@ What SE does:
   keys that wait.
 - **Menus.** The window of a `TrackPopupMenu` is made before `WM_ENTERMENULOOP`, the first popup of a bar without a CBT
   call. A popup is not shown while keys wait. `EndMenu` ends an idle menu at once. `WM_MENUCOMMAND`
-  replaces `WM_COMMAND` with `MNS_NOTIFYBYPOS`.
+  replaces `WM_COMMAND` with `MNS_NOTIFYBYPOS`. SE puts the command ID in the low word and the position in the high word.
+  A popup cancelled from WM_ENTERMENULOOP closes before it gets capture. EndMenu returns
+  FALSE and TrackPopupMenu still sends WM_INITMENUPOPUP before its final exit and FALSE result.
+  A new window without WS_SYSMENU has no system menu. Removing the style leaves an existing
+  menu alive. CS_NOCLOSE removes the separator and the Close item.
 - **EDIT.** `EN_UPDATE`, the caret, `EN_CHANGE`, then `EVENT_OBJECT_VALUECHANGE`. A click takes the capture and moves the caret
   before the focus arrives. The scroll bars hear of a new selection only when the text scrolls.
 

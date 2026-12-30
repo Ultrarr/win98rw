@@ -795,6 +795,7 @@ static struct track {
     HMENU from;
     HWND first;                     /* TrackPopupMenu's window, made before anybody hears of the menu */
     int picked, shown;              /* something was selected; there was a menu to see */
+    int entering;                   /* popup owner is in WM_ENTERMENULOOP */
     int idle, over;                 /* the loop runs somebody else's code; finish() is through */
 } *tk;
 static HWND in_loop;                    /* its bar has the keys: until WM_EXITMENULOOP is through */
@@ -1745,10 +1746,21 @@ static UINT track(struct wnd *owner, HMENU hm, int bar, int start, int c, int ke
         t.first = popup_window(0);
     if (!silent()) {
         t.idle = 1;
+        t.entering = !bar;
         SendMessageA(oh, WM_ENTERMENULOOP, !bar, 0);
-        t.idle = 0;
-        if (t.over)                     /* EndMenu already */
-            return !bar && !(flags & TPM_RETURNCMD) ? (UINT)-1 : 0;
+        t.entering = t.idle = 0;
+        if (t.over) {
+            /* EndMenu ran before the popup had capture. SE finishes
+             * the attempted initialization even after the early exit. */
+            if (!bar && W(oh) && M(hm)) {
+                SendMessageA(oh, WM_INITMENUPOPUP, (WPARAM)hm, 0);
+                if (W(oh))
+                    ev(EVENT_SYSTEM_MENUEND, oh, OBJID_WINDOW, 0);
+                if (W(oh))
+                    SendMessageA(oh, WM_EXITMENULOOP, TRUE, 0);
+            }
+            return 0;
+        }
     }
     struct wnd *old_cap = capture_w;    /* the window that has it hears of it */
     ev_capture(old_cap ? old_cap->h : NULL, oh);
@@ -1878,7 +1890,7 @@ static UINT track(struct wnd *owner, HMENU hm, int bar, int start, int c, int ke
         if (t.sys)
             SendMessageA(oh, WM_SYSCOMMAND, t.result, 0);
         else if (M(hm) && (M(hm)->style & MNS_NOTIFYBYPOS) && !(flags & TPM_RETURNCMD))
-            post_first(oh, WM_MENUCOMMAND, (WPARAM)t.pos, (LPARAM)t.from);
+            post_first(oh, WM_MENUCOMMAND, MAKEWPARAM(t.result, t.pos), (LPARAM)t.from);
         else if (!(flags & (TPM_RETURNCMD | TPM_NONOTIFY)))
             post_first(oh, WM_COMMAND, t.result, 0);
     }
@@ -1910,8 +1922,11 @@ EXPORT BOOL WINAPI EndMenu(void)
 {
     if (tk) {
         cancel();
-        if (tk->idle && loop_tid == GetCurrentThreadId())
+        if (tk->idle && loop_tid == GetCurrentThreadId()) {
+            int entering = tk->entering;
             finish();
+            return !entering;
+        }
     }
     return TRUE;
 }
@@ -2104,6 +2119,9 @@ EXPORT HMENU WINAPI GetSystemMenu(HWND h, BOOL revert)
     }
     if (w->sysmenu)
         return w->sysmenu;
+    if (!(w->style & WS_SYSMENU))
+        return NULL;
+    int close = !(w->cls->wc.style & CS_NOCLOSE);
     static const struct { WORD id, text; HBITMAP pic; } sys[] = {
         { SC_RESTORE, UI_RESTORE, HBMMENU_POPUP_RESTORE }, { SC_MOVE, UI_MOVE, NULL }, { SC_SIZE, UI_SIZE, NULL },
         { SC_MINIMIZE, UI_MINIMIZE, HBMMENU_POPUP_MINIMIZE }, { SC_MAXIMIZE, UI_MAXIMIZE, HBMMENU_POPUP_MAXIMIZE },
@@ -2112,7 +2130,9 @@ EXPORT HMENU WINAPI GetSystemMenu(HWND h, BOOL revert)
     HMENU m = CreatePopupMenu();
     if (!m)
         return NULL;
-    for (unsigned i = 0; i < sizeof sys / sizeof *sys; i++) {
+    /* CS_NOCLOSE omits both the separator and the Close command. */
+    unsigned n = sizeof sys / sizeof *sys - (close ? 0 : 2);
+    for (unsigned i = 0; i < n; i++) {
         AppendMenuA(m, MF_STRING, sys[i].id, sys[i].id ? ui_text(sys[i].text, 0) : NULL);
         M(m)->it[i].bmp = sys[i].pic;
     }

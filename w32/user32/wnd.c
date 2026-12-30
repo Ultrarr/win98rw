@@ -282,7 +282,9 @@ int wsend_x(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, UINT f, UINT ms, LRESUL
  * lend it its address space. FALSE only when no message slot was free. */
 BOOL wsend_async(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, SENDASYNCPROC cb, ULONG_PTR d)
 {
-    if (w->proc && w->tid && w->tid != MET()) {
+    /* With a null callback SE reserves data == 1 for queued delivery
+     * even within the sending thread. Other values are synchronous. */
+    if (w->proc && w->tid && (w->tid != MET() || (!cb && d == 1))) {
         if (xsend_async(w, m, wp, lp, cb, d))
             return TRUE;
         return fail(ERROR_NOT_ENOUGH_QUOTA);

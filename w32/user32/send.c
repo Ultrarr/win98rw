@@ -167,6 +167,7 @@ static struct xmsg {
     LRESULT r;
     LPARAM copy;                    /* lp's copy in the shared heap, or 0, */
     int size;                       /* and its size */
+    int timed;                      /* a bounded SendMessageTimeout */
     int orphan;                     /* the sender has ended, gave up or does not wait (frees copy) */
     SENDASYNCPROC cb;               /* SendMessageCallback: called in the sender with the answer */
     ULONG_PTR cbdata;
@@ -267,10 +268,12 @@ static void xanswer(struct xmsg *x, LRESULT r)
     }
 }
 
-/* other_only: only what other processes sent (KERNEL32's Sleep; a
- * thread of this process that sends waits until we look for messages,
- * as in Windows) */
-static void take_sent_from(int other_only)
+/* An ordinary kernel wait is not a message pump. In particular, a
+ * WaitForSingleObject followed by Sleep must not pick up a timed send
+ * from another thread here. Keep servicing unbounded sends during
+ * kernel waits to avoid deadlocking processes that wait on each other. */
+enum pump { PUMP_MESSAGES, PUMP_WAIT, PUMP_SLEEP };
+static void take_sent_from(enum pump how)
 {
     if (!xwaiting && !xcallbacks)
         return;
@@ -287,7 +290,9 @@ static void take_sent_from(int other_only)
         }
         if (!xwaiting)
             continue;
-        if (x->state != X_WAIT || x->to != me || (other_only && x->from_p == ME()))
+        if (x->state != X_WAIT || x->to != me)
+            continue;
+        if (how != PUMP_MESSAGES && (how == PUMP_SLEEP || x->timed) && x->from_p == ME())
             continue;
         x->state = X_TAKEN;
         x->seq = ++xseq;
@@ -303,7 +308,7 @@ static void take_sent_from(int other_only)
         i = -1;                     /* others may have come meanwhile */
     }
 }
-void take_sent(void) { take_sent_from(0); }
+void take_sent(void) { take_sent_from(PUMP_MESSAGES); }
 
 /* ReplyMessage: the message from another thread this one is handling
  * (the innermost) is answered now; the sender goes on */
@@ -345,6 +350,7 @@ static int xput(struct xmsg *x, struct wnd *w, UINT m, WPARAM wp, LPARAM lp, int
     x->lp = copy ? copy : lp;
     x->copy = copy;
     x->size = n;
+    x->timed = 0;
     x->orphan = orphan;
     x->cb = cb;
     x->cbdata = d;
@@ -369,8 +375,8 @@ int xsend_async(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, SENDASYNCPROC cb, U
 /* KERNEL32 calls this when a process waits elsewhere (Sleep,
  * WaitForSingleObject): a process that waits for another one would
  * otherwise never take that one's messages, and both would hang */
-EXPORT void WINAPI W98RW_UserTakeSent(void) { take_sent(); }
-EXPORT void WINAPI W98RW_UserTakeSentOther(void) { take_sent_from(1); }
+EXPORT void WINAPI W98RW_UserTakeSent(void) { take_sent_from(PUMP_WAIT); }
+EXPORT void WINAPI W98RW_UserTakeSentOther(void) { take_sent_from(PUMP_SLEEP); }
 
 /* the sender gives up on x: unanswered, or still being handled (then the
  * receiver frees it and the copy) */
@@ -412,7 +418,8 @@ int xsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, UINT f, UINT ms, LRESULT 
     }
     if (!xput(x, w, m, wp, lp, 0, NULL, 0))
         return 0;
-    int limited = ms != INFINITE || (f & SMTO_ABORTIFHUNG);
+    x->timed = ms != INFINITE;
+    int limited = x->timed || (f & SMTO_ABORTIFHUNG);
     DWORD step = 100;
     if (ms != INFINITE && ms < step)
         step = ms ? ms : 1;

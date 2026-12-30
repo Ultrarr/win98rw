@@ -51,6 +51,8 @@ EXPORT LRESULT WINAPI DefDlgProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_GETFONT:
         return GetWindowLongA(h, DWL_FONT_);
     case DM_GETDEFID: {
+        if (dlg_ended(h))
+            return 0;
         int id = GetWindowLongA(h, DWL_DEFID_);
         return MAKELONG(id ? id : IDOK, DC_HASDEFID);
     }
@@ -224,7 +226,7 @@ EXPORT HWND WINAPI GetNextDlgGroupItem(HWND dlg, HWND ctl, BOOL prev)
 static void focus_on(HWND c)
 {
     if (SendMessageA(c, WM_GETDLGCODE, 0, 0) & DLGC_HASSETSEL)
-        SendMessageA(c, EM_SETSEL, 0, -1);
+        SendMessageA(c, EM_SETSEL, 0, -2);
     if (W(c))
         SetFocus(c);
 }

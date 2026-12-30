@@ -243,6 +243,17 @@ The historical SE measurements below used the earlier tests.
   The injected mouse inputs still run in both threads with no low-level callback on SE.
   The recursive tests use ANSI APIs. The get-message and mouse callbacks stop peeking at
   depths 18 and 12 because unbounded peeks hang SE. Both must reach those depths.
+- Seven scrollbar diagnostics in `user32:msg` check the actual WM_USER offsets for each
+  visible top-level and child window. An unchanged client size must not add a reorder event.
+- The menu sequences check reuse of the first popup, the nested window lifetime,
+  WM_MENUCOMMAND packing and early termination during WM_ENTERMENULOOP.
+- The 15 WM_DEVICECHANGE posts must fail without changing last error or waking the queue.
+  The interthread probe uses WM_APP+10 because SE uses WM_USER+10 for scrollbar queries.
+- The dialog tests use ANSI subclassing and set WS_CHILD through SetWindowLongA.
+  The Unicode callback tests require ERROR_CALL_NOT_IMPLEMENTED and no delivery.
+- The EDIT IME checks in `user32:msg` expect zero status and failed composition calls on
+  US English SE. They verify the absence of generated characters and the unchanged text.
+  Closing a popup with capture must report EVENT_SYSTEM_CAPTUREEND before WM_CAPTURECHANGED.
 - `user32:msg` uses ANSI events to run the interthread test on SE. It dispatches a window timer
   with no callback because passing a procedure address here hangs SE. Both the sending and
   receiving threads check that activation context exports are absent. The receiver checks

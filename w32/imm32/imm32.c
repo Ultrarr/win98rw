@@ -13,7 +13,7 @@
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
 EXPORT HIMC WINAPI ImmGetContext(HWND w) { return NULL; }
-EXPORT BOOL WINAPI ImmReleaseContext(HWND w, HIMC c) { return TRUE; }
+EXPORT BOOL WINAPI ImmReleaseContext(HWND w, HIMC c) { return FALSE; }
 EXPORT HIMC WINAPI ImmAssociateContext(HWND w, HIMC c) { return NULL; }
 EXPORT BOOL WINAPI ImmAssociateContextEx(HWND w, HIMC c, DWORD f) { return TRUE; }
 EXPORT HIMC WINAPI ImmCreateContext(void) { return NULL; }
