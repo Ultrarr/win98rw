@@ -647,6 +647,54 @@ static void t_cpu_mips(void)
     note("CPU mip layout and surface contents: PASS");
 }
 
+/* The surface interface has its own UnlockRect result on SE. */
+static void check_surface_lock(IDirect3DSurface8 *s, int lockable)
+{
+    D3DLOCKED_RECT lr = { 77, (void *)99 };
+    HR(IDirect3DSurface8_LockRect(s, &lr, NULL, 0), lockable ? D3D_OK : D3DERR_INVALIDCALL);
+    if (lockable) {
+        CHECK(lr.Pitch > 0 && lr.pBits, "missing surface data");
+        HR(IDirect3DSurface8_UnlockRect(s), D3D_OK);
+    } else
+        CHECK(!lr.Pitch && !lr.pBits, "failed surface lock output");
+    HR(IDirect3DSurface8_UnlockRect(s), D3DERR_INVALIDCALL);
+    IDirect3DSurface8_Release(s);
+}
+
+static void t_surface_locks(void)
+{
+    static const DWORD usage[] = { 0, D3DUSAGE_RENDERTARGET, D3DUSAGE_DYNAMIC };
+    for (UINT i = 0; i < 3; i++) {
+        IDirect3DCubeTexture8 *t = NULL;
+        IDirect3DSurface8 *s = NULL;
+        HR(IDirect3DDevice8_CreateCubeTexture(dev, 16, 1, usage[i], D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &t), D3D_OK);
+        HR(IDirect3DCubeTexture8_GetCubeMapSurface(t, D3DCUBEMAP_FACE_POSITIVE_X, 0, &s), D3D_OK);
+        IDirect3DCubeTexture8_Release(t);
+        check_surface_lock(s, usage[i] == D3DUSAGE_DYNAMIC);
+    }
+    for (int lock = 0; lock < 2; lock++) {
+        IDirect3DSurface8 *s = NULL;
+        HR(IDirect3DDevice8_CreateRenderTarget(dev, 16, 16, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE, lock, &s), D3D_OK);
+        check_surface_lock(s, lock);
+        D3DFORMAT depth = lock ? D3DFMT_D16_LOCKABLE : D3DFMT_D16;
+        HR(IDirect3DDevice8_CreateDepthStencilSurface(dev, 16, 16, depth, D3DMULTISAMPLE_NONE, &s), D3D_OK);
+        check_surface_lock(s, lock);
+    }
+    /* Unlocking an idle texture differs from unlocking its level. */
+    for (UINT i = 0; i < 4; i++) {
+        D3DPOOL pool = (D3DPOOL)i;
+        IDirect3DTexture8 *t = NULL;
+        IDirect3DSurface8 *s = NULL;
+        HR(IDirect3DDevice8_CreateTexture(dev, 16, 16, 1, 0, D3DFMT_A8R8G8B8, pool, &t), D3D_OK);
+        HR(IDirect3DTexture8_GetSurfaceLevel(t, 0, &s), D3D_OK);
+        HR(IDirect3DTexture8_UnlockRect(t, 0), i < 2 ? D3DERR_DRIVERINTERNALERROR : D3D_OK);
+        HR(IDirect3DSurface8_UnlockRect(s), pool < D3DPOOL_SYSTEMMEM ? D3DERR_INVALIDCALL : D3D_OK);
+        IDirect3DSurface8_Release(s);
+        IDirect3DTexture8_Release(t);
+    }
+    note("Cube face, render target and depth surface locks: PASS");
+}
+
 static void t_texture(void)
 {
     set_camera();
@@ -1123,6 +1171,7 @@ void __stdcall start(void)
     t_odd_textures();
     t_texture_locks();
     t_cpu_mips();
+    t_surface_locks();
     t_texture();
     t_shaders();
     t_cube();

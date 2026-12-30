@@ -92,7 +92,124 @@ struct nv { float x, y, z, nx, ny, nz; };
 struct tv { float x, y, z; DWORD c; float u, v; };
 #define TV_FVF (D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1)
 
+/* DirectX 9.0c exports this COM interface separately from IDirect3D9. */
+typedef HRESULT (WINAPI *diagnostic_fn)(const char *, int, DWORD_PTR, DWORD_PTR, const char *, void *);
+struct validation;
+struct validation_ops {
+    HRESULT (WINAPI *query)(struct validation *, REFIID, void **);
+    ULONG (WINAPI *addref)(struct validation *);
+    ULONG (WINAPI *release)(struct validation *);
+    HRESULT (WINAPI *begin)(struct validation *, diagnostic_fn, void *, DWORD_PTR);
+    HRESULT (WINAPI *instruction)(struct validation *, const char *, int, const DWORD *, UINT);
+    HRESULT (WINAPI *end)(struct validation *);
+};
+struct validation { const struct validation_ops *vt; };
+struct diagnostics {
+    UINT count;
+    struct { int line; DWORD_PTR level, id; int named; } msg[2];
+};
+
+static HRESULT WINAPI diagnostic(const char *file, int line, DWORD_PTR level, DWORD_PTR id, const char *text, void *ctx)
+{
+    struct diagnostics *d = ctx;
+    if (d->count < 2) {
+        d->msg[d->count].line = line;
+        d->msg[d->count].level = level;
+        d->msg[d->count].id = id;
+        d->msg[d->count].named = file != NULL;
+    }
+    d->count++;
+    return S_OK;
+}
+
+static void t_validator(void)
+{
+    struct validation *(WINAPI *create)(void) = (void *)GetProcAddress(GetModuleHandleA("d3d9.dll"),
+                                                                      "Direct3DShaderValidatorCreate9");
+    CHECK(create != NULL, "shader validator factory");
+    if (!create)
+        return;
+    struct validation *v = create(), *other = create();
+    CHECK(v && other && v != other, "independent validators");
+    if (!v || !other)
+        return;
+    struct diagnostics log = { 0 }, second = { 0 };
+    HR(other->vt->begin(other, diagnostic, &second, 0), S_OK);
+    DWORD version = D3DPS_VERSION(3, 0), end = D3DSIO_END;
+    static const struct { UINT input, declarations, read, error; } cases[] = {
+        { 9, 1, 1, 0 }, { 10, 1, 0, 0x12c }, { 12, 0, 1, 0x167 },
+        { 3, 0, 1, 0x3d8 }, { 4, 2, 0, 0x12d }, { 0, 1, 1, 0 }
+    };
+    for (UINT i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        DWORD input = 0x90000000 | cases[i].input;
+        DWORD declare[] = { 0x0200001f, 0x80010005, input | 0x000f0000 };
+        DWORD read[] = { 0x02000001, 0x800f0001, input | 0x00e40000 };
+        log.count = 0;
+        HR(v->vt->begin(v, diagnostic, &log, 0), S_OK);
+        HR(v->vt->instruction(v, "shader", 1, &version, 1), S_OK);
+        for (UINT j = 0; j < cases[i].declarations; j++)
+            HR(v->vt->instruction(v, "shader", 8, declare, 3), S_OK);
+        if (cases[i].read)
+            HR(v->vt->instruction(v, "shader", 9, read, 3), S_OK);
+        HR(v->vt->instruction(v, "shader", 10, &end, 1), S_OK);
+        HR(v->vt->end(v), cases[i].error ? E_FAIL : S_OK);
+        CHECK(log.count == !!cases[i].error, "case %u diagnostics", i);
+        if (cases[i].error) {
+            CHECK(log.msg[0].named && log.msg[0].line == (cases[i].read ? 9 : 8), "diagnostic location");
+            CHECK(log.msg[0].level == 2 && log.msg[0].id == cases[i].error, "diagnostic id");
+        }
+    }
+    /* A malformed stream fails immediately and this validator cannot restart. */
+    DWORD first[] = { 0x02000001, 0x800f0000, 0x90e40000 };
+    HR(other->vt->instruction(other, "shader", 7, first, 3), E_FAIL);
+    CHECK(second.count == 2 && second.msg[0].id == 0xef && second.msg[1].id == 0xf0, "missing version");
+    CHECK(!second.msg[0].named && second.msg[0].line == -1 && second.msg[0].level == 6 &&
+          !second.msg[1].named && !second.msg[1].line, "stream diagnostic location");
+    HR(other->vt->end(other), E_FAIL);
+    second.count = 0;
+    HR(other->vt->begin(other, diagnostic, &second, 0), E_FAIL);
+    CHECK(second.count == 1 && second.msg[0].id == 0xeb, "restart after stream error");
+    CHECK(other->vt->release(other) == 0, "failed validator release");
+    HR(v->vt->begin(v, diagnostic, &log, 0), S_OK);
+    HR(v->vt->instruction(v, NULL, 0, &version, 1), S_OK);
+    HR(v->vt->end(v), E_FAIL);
+    CHECK(log.count == 1 && log.msg[0].id == 0xf3, "missing end");
+    CHECK(v->vt->release(v) == 0, "validator release");
+    note("Shader validator diagnostics: PASS");
+}
+
 /* ------------------------------------------------------ adapter checks */
+
+/* These queries also run on SE with DirectX 9.0c without a 3D device. */
+static void t_adapter_args(IDirect3D9 *d3d)
+{
+    const D3DFORMAT f = D3DFMT_X1R5G5B5;
+    D3DCAPS9 caps;
+    for (UINT i = 0; i < 2; i++) {
+        D3DDEVTYPE t = (D3DDEVTYPE)(i * 4);
+        DWORD q = 99;
+        HR(IDirect3D9_GetDeviceCaps(d3d, 0, t, &caps), D3DERR_INVALIDDEVICE);
+        HR(IDirect3D9_CheckDeviceFormatConversion(d3d, 0, t, f, f), D3DERR_INVALIDDEVICE);
+        HR(IDirect3D9_CheckDeviceType(d3d, 0, t, f, f, TRUE), D3DERR_INVALIDCALL);
+        HR(IDirect3D9_CheckDepthStencilMatch(d3d, 0, t, f, f, D3DFMT_D16), D3DERR_INVALIDCALL);
+        HR(IDirect3D9_CheckDeviceFormat(d3d, 0, t, f, 0, D3DRTYPE_TEXTURE, f), D3DERR_INVALIDCALL);
+        HR(IDirect3D9_CheckDeviceMultiSampleType(d3d, 0, t, f, TRUE, D3DMULTISAMPLE_NONE, &q), D3DERR_INVALIDCALL);
+        CHECK(q == 99, "invalid device changed quality");
+    }
+    DWORD q = 99;
+    HR(IDirect3D9_CheckDeviceMultiSampleType(d3d, 1, D3DDEVTYPE_HAL, f, TRUE, D3DMULTISAMPLE_NONE, &q), D3DERR_INVALIDCALL);
+    CHECK(q == 99, "invalid adapter changed quality");
+    HR(IDirect3D9_CheckDeviceMultiSampleType(d3d, 0, D3DDEVTYPE_HAL, D3DFMT_UNKNOWN, FALSE,
+                                              D3DMULTISAMPLE_4_SAMPLES, &q), D3DERR_INVALIDCALL);
+    CHECK(q == 99, "unknown format changed quality");
+    for (int i = -1; i <= 17; i++) {
+        HRESULT want = i < 0 || i > 16 ? D3DERR_INVALIDCALL : i ? D3DERR_NOTAVAILABLE : D3D_OK;
+        q = 99;
+        HR(IDirect3D9_CheckDeviceMultiSampleType(d3d, 0, D3DDEVTYPE_HAL, f, FALSE, (D3DMULTISAMPLE_TYPE)i, &q), want);
+        CHECK(q == 1, "sample type %d quality %u", i, (unsigned)q);
+    }
+    note("Adapter argument checks: PASS");
+}
 
 static void t_adapter(IDirect3D9 *d3d)
 {
@@ -111,9 +228,7 @@ static void t_adapter(IDirect3D9 *d3d)
         HR(IDirect3D9_EnumAdapterModes(d3d, 0, f, n, &dm), D3DERR_INVALIDCALL);
         for (UINT i = 0; i < n; i++) {
             HR(IDirect3D9_EnumAdapterModes(d3d, 0, f, i, &dm), D3D_OK);
-            /* the two 16-bit formats have the same modes */
-            CHECK(dm.Format == f || (f != D3DFMT_X8R8G8B8 && (dm.Format == D3DFMT_R5G6B5 || dm.Format == D3DFMT_X1R5G5B5)),
-                  "mode format");
+            CHECK(dm.Format == f, "mode format");
             if (f != D3DFMT_X8R8G8B8 && dm.Width == W && dm.Height == H)
                 fmt16 = dm.Format;
         }
@@ -208,12 +323,14 @@ static void t_modes(IDirect3D9 *d3d)
             CHECK(hr == D3D_OK || big, "%ux%u, %s is in the list, CreateDevice gives %x", m.Width, m.Height, name[k], (unsigned)hr);
         }
         note("full screen, %s: %u modes", name[k], listed);
-        HRESULT want = listed ? D3D_OK : D3DERR_NOTAVAILABLE;
+        /* Presentation can convert to the other native 16-bit layout. */
+        int convertible = k < 2 && IDirect3D9_GetAdapterModeCount(d3d, 0, f[1 - k]);
+        HRESULT want = listed || convertible ? D3D_OK : D3DERR_NOTAVAILABLE;
         HR(IDirect3D9_CheckDeviceType(d3d, 0, D3DDEVTYPE_HAL, f[k], f[k], FALSE), want);
         if (f[k] == D3DFMT_X8R8G8B8)
             HR(IDirect3D9_CheckDeviceType(d3d, 0, D3DDEVTYPE_HAL, f[k], D3DFMT_A8R8G8B8, FALSE), want);
         if (!listed)
-            HR(try_device(d3d, W, H, f[k], FALSE), D3DERR_NOTAVAILABLE);
+            HR(try_device(d3d, W, H, f[k], FALSE), want);
         /* in a window the desktop's format is the only one */
         HRESULT in_window = desk.Format == f[k] ? D3D_OK : D3DERR_NOTAVAILABLE;
         HR(IDirect3D9_CheckDeviceType(d3d, 0, D3DDEVTYPE_HAL, f[k], f[k], TRUE), in_window);
@@ -1287,6 +1404,8 @@ void __stdcall start(void)
 
     IDirect3D9 *d3d = Direct3DCreate9(D3D_SDK_VERSION);
     CHECK(d3d != NULL, "Direct3DCreate9");
+    t_adapter_args(d3d);
+    t_validator();
     t_adapter(d3d);
     t_modes(d3d);
     D3DPRESENT_PARAMETERS pp;
