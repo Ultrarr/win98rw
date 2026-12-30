@@ -1574,6 +1574,22 @@ void __stdcall start(void)
     r = smap_arg(mapme);
     if (!(r >> 16) || mapped_at != (u32)mapme)
         fail(39, "SMapLS_IP_EBP_8, SUnMapLS_IP_EBP_8", r);
+    /* UnMapLS frees what MapLS made, not the selector of the 16-bit side */
+    typedef DWORD(WINAPI * maplsk_fn)(const void *);
+    typedef void(WINAPI * unmaplsk_fn)(DWORD);
+    maplsk_fn mapls_k = (maplsk_fn)GetProcAddress(k32, "MapLS");
+    unmaplsk_fn unmapls_k = (unmaplsk_fn)GetProcAddress(k32, "UnMapLS");
+    mapsl_fn mapsl_k = (mapsl_fn)GetProcAddress(k32, "MapSL");     /* asks for the selector itself */
+    r = W16_MapLS(mapme, sizeof mapme);
+    unmapls_k(r);
+    if (!r || mapsl_k(r) != mapme)
+        fail(166, "UnMapLS freed a selector that MapLS did not make", r);
+    r = mapls_k(mapme);
+    if (!r || mapsl_k(r) != mapme)
+        fail(167, "MapLS", r);
+    unmapls_k(r);
+    if (mapsl_k(r) == mapme)
+        fail(168, "UnMapLS did not free the selector of MapLS", r);
     /* 16 -> 32: ThunkConnect16 from the 16-bit DLL, a call before our
      * half is connected (the stub is rewritten, the API database's error
      * value comes back), ThunkConnect32, calls through the new stub */
