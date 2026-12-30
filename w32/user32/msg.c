@@ -902,10 +902,9 @@ EXPORT LRESULT WINAPI DispatchMessageA(const MSG *m)
 static LRESULT dispatch(const MSG *m)
 {
     struct wnd *o = m->hwnd ? W(m->hwnd) : NULL;
-    if (o && o->tid && o->tid != MET()) {
-        /* another thread's window: its messages go through its queue */
-        return xsize(m->message, m->wParam, m->lParam) ? fail(ERROR_MESSAGE_SYNC_ONLY) : 0;
-    }
+    /* SE leaves last error alone even for WM_GETTEXT to another thread. */
+    if (o && o->tid && o->tid != MET())
+        return 0;
     if (m->message == WM_TIMER && m->lParam) {
         u32 a[4] = { (u32)m->hwnd, WM_TIMER, (u32)m->wParam, GetTickCount() };
         guard_call((void *)m->lParam, 4, a);

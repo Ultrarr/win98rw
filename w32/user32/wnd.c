@@ -310,8 +310,28 @@ PROCESS_END static void end_windows(DWORD pid, DWORD tid)
     for (int i = 1; i < top; i++) {
         struct wnd *w = wins[i];
         doomed[i] = w && GONE(w);
+        /* When a thread goes, the children under its windows go too. SE
+         * does not run the application procedures of its descendants
+         * in other threads of the same process. */
+        if (!tid || !w || doomed[i])
+            continue;
+        for (struct wnd *p = w; ISCHILD(p) && p->parent && p->parent != desktop; ) {
+            p = p->parent;
+            if (p->tid == tid && p->pid == w->pid) {
+                doomed[i] = 1;
+                break;
+            }
+        }
+    }
+    for (int i = 1; i < top; i++) {
         if (!doomed[i])
             continue;
+        struct wnd *w = wins[i];
+        if (tid && ISCHILD(w)) {
+            w->exstyle |= WS_EX_NOPARENTNOTIFY;
+            if (focus_w == w)
+                focus_w = NULL;
+        }
         if (IS_PRIVATE(w->proc))
             w->proc = DefWindowProcA;
         if (w->proc == DefDlgProcA && w->nextra >= DWL_DLGPROC + 4)

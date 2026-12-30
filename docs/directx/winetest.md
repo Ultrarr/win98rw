@@ -238,6 +238,10 @@ setup edits on the pinned Wine 11.0 sources. It changes the following
 checks in the generated tree. A missing edit location stops the build.
 The historical SE measurements below used the earlier tests.
 
+- `user32:msg` uses ANSI events to run the interthread test on SE. It dispatches a window timer
+  with no callback because passing a procedure address here hangs SE. Both the sending and
+  receiving threads check that activation context exports are absent. The receiver checks
+  its thread ID and delivery mode for both SendMessage and PostMessage.
 - `user32:msg` checks the single desktop before running all four desktop painting tests.
   It requires error 120 from CreateDesktopA, OpenInputDesktop, GetUserObjectInformationA and
   SwitchDesktop, checks the thread desktop and runs the callbacks in their original threads.

@@ -136,7 +136,80 @@ def msg_desktop(text):
     return change(text, body, revised)
 
 
+def msg_interthread(text):
+    # No activation contexts on SE. Check exports in both threads while
+    # keeping the synchronous and asynchronous WM_USER+10 exchanges.
+    first = text.index('static const char manifest_dep[] =')
+    start = text.index('static void test_interthread_messages(void)', first)
+    text = text[:first] + r'''static void check_se_context(void)
+{
+    HMODULE kernel = GetModuleHandleA("kernel32.dll");
+    static const char *names[] = {
+        "CreateActCtxW", "GetCurrentActCtx", "ActivateActCtx", "QueryActCtxW",
+        "DeactivateActCtx", "ReleaseActCtx"
+    };
+    unsigned int i;
+    ok(kernel != NULL, "kernel32 missing\n");
+    for (i = 0; i < ARRAY_SIZE(names); i++)
+        ok(!GetProcAddress(kernel, names[i]), "unexpected export %s\n", names[i]);
+}
+
+''' + text[start:]
+    start = text.index('static void test_interthread_messages(void)')
+    body = text[start:text.index('\n}', start)]
+    revised = change(body, 'HANDLE hThread, context, handle, event;\n    ULONG_PTR cookie;',
+                     'HANDLE hThread, event;')
+    first = revised.index('    if (!wnd_event.start_event)')
+    last = revised.index('    hThread = CreateThread(', first)
+    revised = revised[:first] + r'''    ok(wnd_event.start_event != NULL, "CreateEventA error %lu\n", GetLastError());
+    if (!wnd_event.start_event) return;
+
+''' + revised[last:]
+    # Dispatch to another thread neither copies the string nor sets an error.
+    revised = change(revised, '(!len && GetLastError() == ERROR_MESSAGE_SYNC_ONLY) || broken(len), /* nt4 */',
+                     '!len && !buf[0] && GetLastError() == 0xdeadbeef,')
+    # A callback address here crashes USER.EXE on SE. Dispatch the
+    # window timer without a callback, still to the other thread.
+    revised = change(revised, '    msg.lParam = GetWindowLongPtrA(wnd_event.hwnd, GWLP_WNDPROC);',
+                     '    msg.lParam = 0;')
+    revised = change(revised, '    /* the following test causes an exception in user.exe under win9x */',
+                     '    /* Use a window timer without a callback on SE. */')
+    first = revised.index('    /* Activation context tests */')
+    last = revised.index('    wnd_event.start_event = CreateEventW(', first)
+    revised = revised[:first] + '    check_se_context();\n' + revised[last:]
+    first = revised.index('    /* context is activated after thread creation')
+    last = revised.index('    ret = SendMessageA(wnd_event.hwnd, WM_USER+10', first)
+    revised = revised[:first] + revised[last:]
+    revised = revised[:revised.index('\n\n    ret = DeactivateActCtx(')]
+    revised = change(revised, '    struct wnd_event wnd_event;', '    struct wnd_event wnd_event = {0};')
+    for kind in ('SendMessageA', 'PostMessageA'):
+        revised = change(revised, kind + '(wnd_event.hwnd, WM_USER+10, 0,',
+                         kind + '(wnd_event.hwnd, WM_USER+10, tid,')
+    if revised.count('CreateEventW(') != 3:
+        raise SystemExit('Wine SE check: expected three interthread events')
+    text = change(text, body, revised.replace('CreateEventW(', 'CreateEventA('))
+    first = text.index('\t    ACTIVATION_CONTEXT_BASIC_INFORMATION basicinfo;')
+    last = text.index('\t    if (event) SetEvent(event);', first)
+    text = text[:first] + r'''            HANDLE event = (HANDLE)lParam;
+            ok(wParam == GetCurrentThreadId(), "wrong receiver thread %lu\n", GetCurrentThreadId());
+            ok(!!InSendMessage() == !event, "unexpected delivery mode\n");
+            check_se_context();
+''' + text[last:]
+    # On thread exit neither child procedure sees destroy messages.
+    # A foreground change can deactivate the parent before it paints.
+    text = change(text, '    { WM_NCDESTROY, sent },  /* actually in grandchild */',
+                  '    { WM_ACTIVATEAPP, sent|parent|optional|wparam, FALSE },')
+    text = change(text, '    child_event.start_event = wnd_event->start_event;',
+                  '    wnd_event->child = child_event.hwnd;\n    child_event.start_event = wnd_event->start_event;')
+    text = change(text, 'struct wnd_event\n{\n    HWND hwnd;', 'struct wnd_event\n{\n    HWND hwnd, child;')
+    check = '    ok_sequence(WmExitThreadSeq, "destroy child on thread exit", FALSE);'
+    return change(text, check, check + r'''
+    ok(!IsWindow(wnd_event.child), "child still present after thread exit\n");
+    ok(IsWindow(wnd_event.hwnd), "parent lost after thread exit\n");''')
+
+
 def msg(text):
+    text = msg_interthread(text)
     text = msg_desktop(text)
     text = msg_listbox(text)
     # A failed CreateWindowW otherwise leaves the foreground thread
