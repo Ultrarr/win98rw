@@ -764,7 +764,7 @@ static void place_activate(struct place *p, int *done)
     UINT f = p->f;
     if (ev_hooks && w) {
         HWND up = w->parent->h;
-        if (w->parts == 3 || (has_caption(w) && (w->parts == 1 || (w->parts == 2 && p->client != SAME_CLIENT))))
+        if (has_caption(w) && (w->parts == 1 || (w->parts == 2 && p->client != SAME_CLIENT)))
             ev(EVENT_OBJECT_REORDER, h, OBJID_WINDOW, 0);
         if (f & (SWP_SHOWWINDOW | SWP_HIDEWINDOW))
             ev(f & SWP_SHOWWINDOW ? EVENT_OBJECT_SHOW : EVENT_OBJECT_HIDE, h, OBJID_WINDOW, 0);

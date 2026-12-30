@@ -2724,6 +2724,12 @@ selected, even with a different button font. An owner-drawn button reports ODA_F
 when focus changes and ODA_SELECT when pressed or released. Setting the title asks for
 colours once after the name change. A group box also asks before removing the old title.
 
+For SB_CTL, a subclass on SE sees WM_USER+9 when setting a range or scroll
+information, and WM_USER+10 when reading either. MapSL on lParam gives a
+28-byte SCROLLINFO. GetScrollRange starts both limits at zero. The 16-bit
+alias is for the duration of the call in the same process. A frame bar
+appearing or disappearing by a range change sends no EVENT_OBJECT_REORDER.
+
 PostMessageA rejects WM_DEVICECHANGE even for DBT_DEVNODES_CHANGED on SE. Last error
 stays unchanged and there is no posted message. Once EndDialog has marked a dialog
 as ended, DM_GETDEFID returns zero even after a successful DM_SETDEFID.

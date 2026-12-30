@@ -87,7 +87,7 @@ struct wnd {
     unsigned char was_active;       /* it has been the active window */
     unsigned char above;            /* a move in the Z order: it was above the window that moves */
     unsigned char quiet;            /* a text change is no WinEvent (STATIC) */
-    unsigned char parts;            /* EVENT_OBJECT_REORDER in the next SetWindowPos: 1, 2 if the client area changes, 3 also without a title bar */
+    unsigned char parts;            /* EVENT_OBJECT_REORDER in the next SetWindowPos: 1, 2 if the client area changes */
     unsigned char flashed;          /* FlashWindow: the caption shows the other state */
     unsigned char dialog;           /* made from a dialog template */
     unsigned char ended;            /* EndDialog hid it while it was active, and nothing is active since */

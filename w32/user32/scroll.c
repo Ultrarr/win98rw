@@ -529,9 +529,8 @@ void sb_track(struct wnd *w, int bar, int x, int y)
 
 /* ---------------------------------------------------------------- the API */
 
-/* A SCROLLBAR control keeps its own info: the functions ask it with SBM_*
- * messages (so a subclassed control sees them, as on Windows 98); the bars
- * in a window's frame are done here. */
+/* A SCROLLBAR control keeps its own info. The bars in a window's
+ * frame are handled here without messaging a control. */
 
 static BOOL show_bar(HWND h, int bar, BOOL show);
 
@@ -677,13 +676,38 @@ static struct wnd *bar_window(HWND h, int bar)
     return w;
 }
 
+/* A subclass sees the original SE messages for a control, including
+ * the 16:16 alias of the SCROLLINFO. Keep the flat SBM_* entry points
+ * for direct messages and for a window outside our address space. */
+#define SB_SET16 (WM_USER + 9)
+#define SB_GET16 (WM_USER + 10)
+
+static LRESULT control_info(struct wnd *w, int get, BOOL redraw, LPCSCROLLINFO si)
+{
+    static DWORD (WINAPI *map)(const void *);
+    static void (WINAPI *unmap)(DWORD);
+    if (!map) {
+        map = sys_proc("KERNEL32.DLL", "MapLS");
+        unmap = sys_proc("KERNEL32.DLL", "UnMapLS");
+    }
+    if (w->pid != ME() || !map || !unmap)
+        return SendMessageA(w->h, get ? SBM_GETSCROLLINFO : SBM_SETSCROLLINFO, redraw, (LPARAM)si);
+    DWORD alias = map(si);
+    if (!alias)
+        return 0;
+    LRESULT r = SendMessageA(w->h, get ? SB_GET16 : SB_SET16, redraw, alias);
+    unmap(alias);
+    /* A window that ignores SB_GET16 still answers a successful query. */
+    return get ? TRUE : r;
+}
+
 EXPORT int WINAPI SetScrollInfo(HWND h, int bar, LPCSCROLLINFO si, BOOL redraw)
 {
     struct wnd *w = bar_window(h, bar);
     if (!w || !si)
         return 0;
     if (bar == SB_CTL)
-        return (int)SendMessageA(h, SBM_SETSCROLLINFO, redraw, (LPARAM)si);
+        return (int)control_info(w, 0, redraw, si);
     return set_info(w, bar, si, redraw);
 }
 
@@ -693,7 +717,7 @@ EXPORT BOOL WINAPI GetScrollInfo(HWND h, int bar, LPSCROLLINFO si)
     if (!w || !si)
         return FALSE;
     if (bar == SB_CTL)
-        return (BOOL)SendMessageA(h, SBM_GETSCROLLINFO, 0, (LPARAM)si);
+        return (BOOL)control_info(w, 1, FALSE, si);
     return get_info(w, bar, si);
 }
 
@@ -718,10 +742,8 @@ EXPORT BOOL WINAPI SetScrollRange(HWND h, int bar, int lo, int hi, BOOL redraw)
     struct wnd *w = bar_window(h, bar);
     if (!w)
         return FALSE;
-    if (bar == SB_CTL)
-        return SendMessageA(h, redraw ? SBM_SETRANGEREDRAW : SBM_SETRANGE, lo, hi), TRUE;
     SCROLLINFO si = { sizeof si, SIF_RANGE, lo, hi, 0, 0, 0 };
-    set_info(w, bar, &si, redraw);
+    SetScrollInfo(h, bar, &si, redraw);
     return TRUE;
 }
 
@@ -730,8 +752,14 @@ EXPORT BOOL WINAPI GetScrollRange(HWND h, int bar, int *lo, int *hi)
     struct wnd *w = bar_window(h, bar);
     if (!w || !lo || !hi)
         return FALSE;
-    if (bar == SB_CTL)
-        return (BOOL)SendMessageA(h, SBM_GETRANGE, (WPARAM)lo, (LPARAM)hi);
+    if (bar == SB_CTL) {
+        SCROLLINFO si = { sizeof si, SIF_RANGE, 0, 0, 0, 0, 0 };
+        if (!GetScrollInfo(h, bar, &si))
+            return FALSE;
+        *lo = si.nMin;
+        *hi = si.nMax;
+        return TRUE;
+    }
     *lo = *hi = 0;
     if (w->sbmade) {
         *lo = info(w, bar)->nMin;
@@ -751,7 +779,6 @@ static BOOL show_bar(HWND h, int bar, BOOL show)
     DWORD ns = show ? w->style | bits : w->style & ~bits;
     if (ns != w->style) {
         w->style = ns;
-        w->parts = 3;
         set_state(h, SWP_FRAMECHANGED);
     }
     return TRUE;
@@ -850,6 +877,15 @@ LRESULT WINAPI scrollbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (wp) *(int *)wp = info(w, SB_CTL)->nMin;
         if (lp) *(int *)lp = info(w, SB_CTL)->nMax;
         return TRUE;
+    case SB_GET16: case SB_SET16: {
+        static void *(WINAPI *flat)(DWORD);
+        if (!flat)
+            flat = sys_proc("KERNEL32.DLL", "MapSL");
+        SCROLLINFO *si = flat ? flat(lp) : NULL;
+        if (!si)
+            return 0;
+        return m == SB_GET16 ? get_info(w, SB_CTL, si) : set_info(w, SB_CTL, si, (BOOL)wp);
+    }
     case SBM_SETSCROLLINFO: return lp ? set_info(w, SB_CTL, (LPCSCROLLINFO)lp, (BOOL)wp) : 0;
     case SBM_GETSCROLLINFO: return lp ? get_info(w, SB_CTL, (LPSCROLLINFO)lp) : FALSE;
     case SBM_ENABLE_ARROWS: return enable_bar(w, SB_CTL, (UINT)wp);

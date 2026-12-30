@@ -452,7 +452,33 @@ def msg_device(text):
     return text[:first] + revised + text[last:]
 
 
+def msg_scroll(text):
+    # SB_CTL goes through USER's 16-bit scrollbar messages. Turn Wine's
+    # diagnostic traces into assertions on the exact message IDs.
+    first = text.index('static void test_scroll_messages(')
+    last = text.index('\n}', first)
+    block = text[first:last]
+    check = re.compile(r'    if \(sequence->message != Wm(Get|Set)Scroll(?:Range|Info)Seq\[0\].message\)\n'
+                       r'        trace\("([^"]+?) generated unknown message %04x\\n", sequence->message\);')
+
+    def verify(m):
+        offset = 10 if m[1] == 'Get' else 9
+        return (f'    ok(sequence->message == WM_USER + {offset},\n'
+                f'       "{m[2]} generated message %04x\\n", sequence->message);')
+
+    revised, count = check.subn(verify, block)
+    if count != 7:
+        raise SystemExit(f'Wine SE check: unexpected number of scrollbar probes: {count}')
+    text = text[:first] + revised + text[last:]
+    first = text.index('static const struct message WmSetScrollRangeHV_NC_Seq[]')
+    last = text.index('\n};', first)
+    block = text[first:last]
+    revised = change(block, '    { EVENT_OBJECT_REORDER, winevent_hook|wparam|lparam|msg_todo, 0, 0 },\n', '')
+    return text[:first] + revised + text[last:]
+
+
 def msg(text):
+    text = msg_scroll(text)
     text = msg_device(text)
     text = msg_button_paint(text)
     text = msg_edit(text)
