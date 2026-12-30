@@ -59,7 +59,7 @@ void vis_region(struct wnd *w, int part, const RECT *clip, struct rl *out) { vis
 
 /* GetDC and BeginPaint: a class with CS_PARENTDC lets its child windows
  * draw outside, unless the window has WS_CLIPSIBLINGS. Our own controls
- * rely on being clipped, all but the combo box (OUTSIDE). */
+ * rely on being clipped, except combo boxes and list boxes (OUTSIDE). */
 static int client_part(struct wnd *w)
 {
     return (w->cls->wc.style & CS_PARENTDC) && w->cls->builtin != 1 && ISCHILD(w) && !(w->style & WS_CLIPSIBLINGS) ? PARENT_AREA : CLIENT_AREA;

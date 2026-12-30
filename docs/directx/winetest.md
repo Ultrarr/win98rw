@@ -238,6 +238,10 @@ setup edits on the pinned Wine 11.0 sources. It changes the following
 checks in the generated tree. A missing edit location stops the build.
 The historical SE measurements below used the earlier tests.
 
+- `user32:msg` keeps the [list box](../testing/win32.md#list-boxes-and-combo-boxes) visible during
+  painting. It checks all 100 creation events, the four scrollbar value changes and the final count.
+  It reads the strings back with LB_GETTEXT because WM_MEASUREITEM on SE supplies opaque data for
+  LBS_HASSTRINGS. The sorted owner-data case still checks the application's pointers.
 - `user32:msg` creates and subclasses the foreground helper with ANSI calls and runs its ANSI message loop.
   The button style test checks that GetWindowLongW fails with error 120, then reads all 16 initial styles and
   256 transitions with GetWindowLongA. The image test uses GetObjectA for the five bitmap sizes since

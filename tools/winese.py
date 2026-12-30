@@ -13,7 +13,74 @@ def change(text, old, new):
     return text.replace(old, new)
 
 
+def msg_listbox(text):
+    # With LBS_HASSTRINGS itemData at WM_MEASUREITEM is opaque on SE.
+    # Read back the strings through the control. Keep hashing application
+    # data for the sorted list without LBS_HASSTRINGS.
+    ctrl = 'HWND ctrl = GetDlgItem(msg->hwnd, mis->CtlID);\n                    '
+    text = change(text, ctrl + 'is_unicode_data = GetWindowLongA(ctrl, GWL_STYLE) & LBS_HASSTRINGS;',
+                  ctrl + 'is_unicode_data = !ctrl || (GetWindowLongA(ctrl, GWL_STYLE) & LBS_HASSTRINGS);')
+    test = 'if (is_unicode_data)\n                    seq->lParam = mis->itemData'
+    text = change(text, test, '''if (mis->CtlType == ODT_LISTBOX && is_unicode_data)
+                    seq->lParam = 0;
+                else ''' + test)
+    start = text.index('static const struct message wm_lb_addstring_ownerdraw[]')
+    seq = text[start:text.index('\n};', start)]
+    expected, n = re.subn(r'(WM_MEASUREITEM, [^\n]+?, 0x\w+, )0x\w+', r'\g<1>0', seq)
+    if n != 3:
+        raise SystemExit('Wine SE check: expected three list box measurements')
+    text = change(text, seq, expected)
+    start = text.index('static void test_listbox_messages(void)')
+    body = text[start:text.index('\n}', start)]
+    added = '    ok_sequence(wm_lb_addstring_ownerdraw, "LB_ADDSTRING", FALSE);'
+    revised = change(body, added, added + r'''
+    {
+        char str[16];
+        int i;
+        for (i = 0; i < 3; i++)
+        {
+            ret = CallWindowProcA(listbox_orig_proc, listbox, LB_GETTEXTLEN, i, 0);
+            ok(ret == 6, "item %d length %Id\n", i, ret);
+            if (ret != 6) continue;
+            memset(str, 0xff, sizeof(str));
+            ret = CallWindowProcA(listbox_orig_proc, listbox, LB_GETTEXT, i, (LPARAM)str);
+            ok(ret == 6 && !memcmp(str, "item ", 5) && str[5] == '0' + i && !str[6],
+               "unexpected list box text for item %d\n", i);
+        }
+    }''')
+    # The first reset follows deletion of the last item. The others
+    # discard a populated list and return one on SE.
+    reset = '    ret = SendMessageA(listbox, LB_RESETCONTENT, 0, 0);\n'
+    empty = '    ok(ret == LB_OKAY, "expected LB_OKAY, got %Id\\n", ret);'
+    parts = revised.split(reset + empty)
+    if len(parts) != 5:
+        raise SystemExit('Wine SE check: expected four list box resets')
+    full = '    ok(ret == 1, "expected 1, got %Id\\n", ret);'
+    revised = parts[0] + reset + empty + (reset + full).join(parts[1:])
+
+    # WM_USER+1 inserts an item on SE. Use a marker outside that range.
+    # The foreground helper can cover the whole list, leaving an empty clip.
+    revised = change(revised, 'CreateWindowExA(0, "TestParentClass"',
+                     'CreateWindowExA(WS_EX_TOPMOST, "TestParentClass"')
+    marker = '    SendMessageA(listbox, WM_USER+1, 0, 0); /* Mark */'
+    revised = change(revised, marker, marker.replace('WM_USER', 'WM_APP') + r'''
+    ret = CallWindowProcA(listbox_orig_proc, listbox, LB_GETCOUNT, 0, 0);
+    ok(ret == 100, "expected 100 items, got %Id\n", ret);''')
+    revised = change(revised, '    todo_wine\n    ok(EqualRect(&rc, &rc1)', '    ok(EqualRect(&rc, &rc1)')
+    text = change(text, body, revised)
+    start = text.index('static const struct message wm_lb_setcount[]')
+    seq = text[start:text.index('\n};', start)]
+    count = '    { LB_SETCOUNT, sent|wparam|lparam, 100, 0 },\n'
+    create = '    { EVENT_OBJECT_CREATE, winevent_hook|wparam|lparam, OBJID_CLIENT, %d },\n'
+    expected = change(seq, count, count + ''.join(create % i for i in range(1, 101)))
+    value = '    { EVENT_OBJECT_VALUECHANGE, winevent_hook|wparam|lparam, OBJID_VSCROLL, 0 },\n'
+    expected = change(expected, value, value * 3)
+    expected = change(expected, '{ WM_USER+1, sent|', '{ WM_APP+1, sent|')
+    return change(text, seq, expected.replace('|msg_todo', ''))
+
+
 def msg(text):
+    text = msg_listbox(text)
     # A failed CreateWindowW otherwise leaves the foreground thread
     # with no window. Exercise its creation, subclass and loop on SE.
     start = text.index('static HWND create_foreground_window_(')
