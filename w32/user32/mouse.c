@@ -73,6 +73,11 @@ static int mk_flags(int b)
            (f & 3 ? MK_SHIFT : 0) | (f & 4 ? MK_CONTROL : 0);
 }
 
+/* 1: hit-test again, 2: its thread has been woken, 3 and up: the
+ * disabled window is processing a move and can peek at it again. */
+enum { CURSOR_PENDING = 3, CURSOR_LIMIT = CURSOR_PENDING + 24 };
+static volatile int pointer_stale;
+
 /* one mouse event: a move, or a button going down (0, 2, 4) or up (1, 3, 5) */
 static void mouse_event_at(int x, int y, int ev, int buttons)
 {
@@ -94,7 +99,13 @@ static void mouse_event_at(int x, int y, int ev, int buttons)
         HWND h = t->h;
         if (ev < 0)
             track_mouse(t, hit);
+        /* A nested PeekMessage still sees the move over the disabled
+         * window until WM_SETCURSOR returns. Keep a new recheck request. */
+        if (ev < 0 && !pointer_stale)
+            pointer_stale = CURSOR_PENDING;
         SendMessageA(h, WM_SETCURSOR, (WPARAM)h, MAKELPARAM(HTERROR, m));
+        if (ev < 0 && pointer_stale == CURSOR_PENDING)
+            pointer_stale = 0;
         if (ev >= 0 && !up) {
             struct wnd *p = W(GetLastActivePopup(h));
             if (p && p->h != h && p != active_w && ISVIS(p) && !(p->style & WS_DISABLED)) {
@@ -115,9 +126,9 @@ static void mouse_event_at(int x, int y, int ev, int buttons)
         } else
             SendMessageA(t->h, WM_SETCURSOR, (WPARAM)t->h, MAKELPARAM(hit, WM_MOUSEMOVE));
         if (hit == HTCLIENT)
-            post(t->h, WM_MOUSEMOVE, (WPARAM)mk_flags(buttons), MAKELPARAM(x - t->cr.left, y - t->cr.top));
+            post_mouse(t, WM_MOUSEMOVE, (WPARAM)mk_flags(buttons), MAKELPARAM(x - t->cr.left, y - t->cr.top), hit);
         else
-            post(t->h, WM_NCMOUSEMOVE, (WPARAM)hit, MAKELPARAM(x, y));
+            post_mouse(t, WM_NCMOUSEMOVE, (WPARAM)hit, MAKELPARAM(x, y), hit);
         return;
     }
     UINT said = m;                      /* for WM_SETCURSOR: the button's message, also at a double click */
@@ -151,9 +162,9 @@ static void mouse_event_at(int x, int y, int ev, int buttons)
             return;
     }
     if (hit == HTCLIENT)
-        post(t->h, m, (WPARAM)mk_flags(buttons), MAKELPARAM(x - t->cr.left, y - t->cr.top));
+        post_mouse(t, m, (WPARAM)mk_flags(buttons), MAKELPARAM(x - t->cr.left, y - t->cr.top), hit);
     else
-        post(t->h, m - WM_LBUTTONDOWN + WM_NCLBUTTONDOWN, (WPARAM)hit, MAKELPARAM(x, y));
+        post_mouse(t, m - WM_LBUTTONDOWN + WM_NCLBUTTONDOWN, (WPARAM)hit, MAKELPARAM(x, y), hit);
 }
 
 /* A button message a loop with the capture took, for the window that is
@@ -364,8 +375,8 @@ static void mouse_poll_kernel(void)
                 moves_done(&g);
                 struct wnd *t = key_target();
                 if (t)
-                    post(t->h, WM_MOUSEWHEEL, MAKEWPARAM(mk_flags(mouse_btn), (WORD)(short)e[i].dz),
-                         MAKELPARAM(mouse_x, mouse_y));
+                    post_mouse(t, WM_MOUSEWHEEL, MAKEWPARAM(mk_flags(mouse_btn), (WORD)(short)e[i].dz),
+                               MAKELPARAM(mouse_x, mouse_y), HTCLIENT);
             }
         }
         moves_done(&g);
@@ -401,7 +412,6 @@ static void mouse_poll(void)
  * Else the hourglass of a program that ended stays until the mouse moves
  * (InstallShield's setup), and the arrow stays over a game's full-screen
  * window that takes it away in WM_SETCURSOR (Tomb Raider II). */
-static volatile int pointer_stale;
 PROCESS_END void pointer_recheck(void) { pointer_stale = 1; }
 
 void input_poll(void)
@@ -414,8 +424,12 @@ void input_poll(void)
          * program sleeps) */
         struct wnd *t = capture_w && W(capture_w->h) ? capture_w : window_at(mouse_x, mouse_y);
         if (!t || !t->tid || t->tid == MET()) {
-            pointer_stale = 0;
-            mouse_event_at(mouse_x, mouse_y, -1, mouse_btn);
+            int pending = pointer_stale;
+            pointer_stale = pending >= CURSOR_PENDING ? pending + 1 : 0;
+            if (pending < CURSOR_LIMIT)
+                mouse_event_at(mouse_x, mouse_y, -1, mouse_btn);
+            if (pointer_stale > CURSOR_PENDING)
+                pointer_stale = 0;
         } else if (pointer_stale == 1) {
             pointer_stale = 2;
             wake(t->tid);

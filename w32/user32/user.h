@@ -232,6 +232,7 @@ HWND menu_owner(DWORD tid, DWORD *flags);
 void menu_end(DWORD pid, DWORD tid);  /* menu.c: the same, the menu it had open */
 
 /* messages and input (msg.c) */
+void post_mouse(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, int hit);
 int post(HWND h, UINT m, WPARAM wp, LPARAM lp);   /* 0: the queue is full */
 void qs_mark(DWORD tid, UINT bits);
 int *hook_depth_of_thread(void);         /* msg.c: nesting of hook calls */      /* msg.c: GetQueueStatus' new bits */
@@ -323,6 +324,8 @@ void ev_end(DWORD pid, DWORD tid);
 int has_queue(int make);                /* msg.c: this thread has looked for messages (make: does now) */
 
 /* hooks, window regions, mouse tracking (hook.c), accelerators (accel.c) */
+int hooks_mouse(const MSG *m, int remove, int hit);
+void mouse_skipped(const MSG *m, int hit);
 int hooks_filter(MSG *m, int remove);   /* 0: a keyboard hook ate it */
 void hooks_thread_end(DWORD pid, DWORD tid);
 extern int callwnd_hooks;

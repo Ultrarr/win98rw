@@ -208,7 +208,112 @@ def msg_interthread(text):
     ok(IsWindow(wnd_event.hwnd), "parent lost after thread exit\n");''')
 
 
+def msg_hooks(text):
+    # ANSI calls reach the hooks on SE. Bound the probes themselves:
+    # unrestricted nested peeks exhaust the guest stack on SE.
+    first = text.index('static LRESULT WINAPI rec_get_message_hook(')
+    last = text.index('\n}', text.index('static void test_recursive_messages(', first))
+    block = text[first:last]
+    revised = block
+    for name, count in (('PeekMessage', 6), ('GetMessage', 1), ('PostMessage', 2), ('SetWindowsHookEx', 1)):
+        if revised.count(name + 'W(') != count:
+            raise SystemExit(f'Wine SE check: unexpected number of {name}W calls')
+        revised = revised.replace(name + 'W(', name + 'A(')
+    get = '    b = PeekMessageA(&msg, hook_hwnd, 0, 0, PM_NOREMOVE);'
+    peek = get + '\n    ok(b, "PeekMessage failed\\n");'
+    revised = change(revised, peek, '    if (hook_depth < 18)\n    {\n        ' +
+                     peek.strip().replace('\n', '\n    ') + '\n    }')
+    revised = change(revised, '15 <= max_hook_depth && max_hook_depth < 45', 'max_hook_depth == 18')
+    mouse = 'PeekMessageA(&msg, NULL, WM_MOUSEFIRST, WM_MOUSELAST, PM_REMOVE);'
+    if revised.count(mouse) != 2:
+        raise SystemExit('Wine SE check: expected both mouse peeks')
+    revised = revised.replace(mouse, 'if (hook_depth < 12) ' + mouse)
+    revised = change(revised, 'ok(max_hook_depth > 10,', 'ok(max_hook_depth == 12,')
+    revised = change(revised, 'ok(max_hook_depth <= 10,', 'ok(max_hook_depth == 4,')
+    text = change(text, block, revised)
+
+    # SE accepts global CBT and journal hooks without a module. Remove
+    # both before the next test, or the CBT procedure sees other threads.
+    start = text.index('static void test_set_hook(void)')
+    block = text[start:text.index('\n}\n\nstatic HWND hook_hwnd;', start)]
+    first = block.index('    SetLastError(0xdeadbeef);')
+    last = block.index('    test_dll_path =', first)
+    checks = block[first:last]
+    install = '    ok(!hhook, "global hook requires hModule != 0\\n");'
+    if checks.count(install) != 2:
+        raise SystemExit('Wine SE check: expected two global hooks without a module')
+    checks = checks.replace(install, '    ok(!!hhook, "missing global hook\\n");')
+    for error in ('ERROR_HOOK_NEEDS_HMOD', 'ERROR_ACCESS_DENIED', 'ERROR_INVALID_FILTER_PROC',
+                  'ERROR_INVALID_HOOK_HANDLE'):
+        after = '0xdeadbeef, "unexpected error %ld\\n", GetLastError());'
+        if error in ('ERROR_HOOK_NEEDS_HMOD', 'ERROR_ACCESS_DENIED'):
+            after += '\n    if (hhook) ok(UnhookWindowsHookEx(hhook), "unhook failed\\n");'
+        checks = change(checks, error + ', "unexpected error %ld\\n", GetLastError());', after)
+    revised = block[:first] + checks + block[last:]
+
+    # All hook types from WH_MIN to WH_MAX leave last error unchanged.
+    first = revised.index('        /* Test that setting hooks')
+    last = revised.index('        winetest_pop_context();', first)
+    revised = revised[:first] + r'''        SetLastError(0xdeadbeef);
+        hhook = SetWindowsHookExA(i, p_dummy_hook_proc, test_dll_module, 0);
+        error = GetLastError();
+        ok(!!hhook == (i != WH_KEYBOARD_LL && i != WH_MOUSE_LL),
+           "unexpected global hook %p\n", hhook);
+        ok(error == 0xdeadbeef, "unexpected error %lu\n", error);
+        if (hhook) ok(UnhookWindowsHookEx(hhook), "unhook failed\n");
+
+        SetLastError(0xdeadbeef);
+        hhook = SetWindowsHookExA(i, p_dummy_hook_proc, test_dll_module, GetCurrentThreadId());
+        error = GetLastError();
+        ok(!!hhook == (i != WH_JOURNALRECORD && i != WH_JOURNALPLAYBACK && i != WH_SYSMSGFILTER &&
+                       i != WH_KEYBOARD_LL && i != WH_MOUSE_LL), "unexpected thread hook %p\n", hhook);
+        ok(error == 0xdeadbeef, "unexpected error %lu\n", error);
+        if (hhook) ok(UnhookWindowsHookEx(hhook), "unhook failed\n");
+
+''' + revised[last:]
+
+    # Inverted ranges and a nonexistent thread still return handles on SE.
+    first = revised.index('    /* even process local incontext')
+    events = revised[first:]
+    for what, count in (('invalid event range', 2), ('invalid tid', 1)):
+        check = '    ok(!hwinevent_hook, "SetWinEventHook with ' + what + ' should fail\\n");'
+        if events.count(check) != count:
+            raise SystemExit('Wine SE check: unexpected event hook checks')
+        events = events.replace(check, '    ok(!!hwinevent_hook, "missing event hook\\n");')
+    events = change(events, '    todo_wine\n', '')
+    for error, count in (('ERROR_HOOK_NEEDS_HMOD', 2), ('ERROR_INVALID_HOOK_FILTER', 2),
+                         ('ERROR_INVALID_THREAD_ID', 1)):
+        check = '    ok(GetLastError() == ' + error + ', "unexpected error %ld\\n", GetLastError());'
+        if events.count(check) != count:
+            raise SystemExit('Wine SE check: unexpected event hook errors')
+        expected = check.replace(error, '0xdeadbeef')
+        if error != 'ERROR_HOOK_NEEDS_HMOD':
+            expected += '\n    if (hwinevent_hook) ok(pUnhookWinEvent(hwinevent_hook), "unhook failed\\n");'
+        events = events.replace(check, expected)
+    events = change(events, 'todo_wine {', '{')
+    events = change(events, 'GetLastError() == ERROR_INVALID_HANDLE,', 'GetLastError() == 0xdeadbeef,')
+    text = change(text, block, revised[:first] + events)
+
+    # Exercise the injected mouse events in both threads. Neither may
+    # arrive through a low-level hook on SE.
+    first = text.index('    hCBT_global_hook = SetWindowsHookExA(WH_MOUSE_LL,')
+    last = text.index('    hevent = CreateEventA(', first)
+    call = text[first:text.index('\n', first)]
+    text = text[:first] + '    SetLastError(0xdeadbeef);\n' + call + r'''
+    ok(!hCBT_global_hook && GetLastError() == 0xdeadbeef, "hook %p, error %lu\n",
+       hCBT_global_hook, GetLastError());
+
+''' + text[last:]
+    first = text.index('static const struct message WmMouseLLHookSeq[]')
+    last = text.index('    { 0 }', first)
+    text = text[:text.index('\n', first) + 1] + text[last:]
+    text = change(text, 'skip_mouse_ll_hook_test:\n', '')
+    first = text.index('    ret = UnhookWindowsHookEx(hCBT_global_hook);', text.index(call))
+    return text[:first] + '    if (hCBT_global_hook) UnhookWindowsHookEx(hCBT_global_hook);\n' + text[text.index('    PostThreadMessageA(', first):]
+
+
 def msg(text):
+    text = msg_hooks(text)
     text = msg_interthread(text)
     text = msg_desktop(text)
     text = msg_listbox(text)
@@ -261,12 +366,6 @@ def msg(text):
     text = change(text, install + '\n    if (!hKBD_hook) win_skip("WH_KEYBOARD_LL is not supported\\n");',
                   '    SetLastError(0xdeadbeef);\n' + install +
                   '\n    ok(!hKBD_hook && GetLastError() == 0xdeadbeef, "unexpected hook %p, error %lu\\n", hKBD_hook, GetLastError());')
-    loop = '        if (i == WH_JOURNALRECORD || i == WH_JOURNALPLAYBACK)\n'
-    text = change(text, loop, '''        if (i == WH_KEYBOARD_LL)
-            ok(!hhook && error == 0xdeadbeef, "unexpected hook %p, error %lu\\n", hhook, error);
-        else if (i == WH_JOURNALRECORD || i == WH_JOURNALPLAYBACK)
-''')
-
     # WM_HOTKEY counts as posted, also in the WM_APP handler.
     query = '    queue_status = GetQueueStatus(QS_HOTKEY);\n'
     check = '    ok((queue_status & (QS_HOTKEY << 16)) == QS_HOTKEY << 16, "expected QS_HOTKEY << 16 set, got %lx\\n", queue_status);'

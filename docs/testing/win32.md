@@ -2708,6 +2708,13 @@ and compare the lines. Leave out painting messages: they come when a window is p
 989 records 133 differed, now 69 do, 28 different ones without repeats. The record of `user32:msg` in
 [winetest.lst](../../tests/wine/winetest.lst) keeps the order from getting worse.
 
+A local CBT hook runs before a global one, even if the global one was installed later.
+On SE, SetWindowsHookExA accepts global CBT and journal hooks without a module. It rejects
+both low-level hooks. Last error stays unchanged across the installations checked by Wine.
+Leaving the global CBT hook installed made subsequent tests receive events from other threads.
+The mouse hook can peek at the current input before removal. A hook that consumes a key
+or a mouse message causes the corresponding CBT skipped-input notification.
+
 Dispatching `WM_GETTEXT` directly to another thread's window returns zero on SE and leaves
 the buffer and last error unchanged. On thread exit the child and grandchild go away without
 application destroy callbacks, including the grandchild in a surviving thread. The parent can

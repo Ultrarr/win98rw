@@ -2,7 +2,7 @@
  * calls that have nothing to do here.
  *
  * Hooks are kept per thread; one for every thread acts on all threads of
- * its process, not on other processes. WH_KEYBOARD and WH_GETMESSAGE are called from
+ * its process. WH_MOUSE, WH_KEYBOARD and WH_GETMESSAGE are called from
  * the message queue (msg.c), WH_CALLWNDPROC from SendMessage before the
  * window procedure runs in the sending thread, WH_MSGFILTER from
  * CallMsgFilter, WH_CBT when a window is created (HCBT_CREATEWND, before
@@ -27,6 +27,7 @@ static DWORD hook_seq;
 
 #define HOOK_H(i) ((HHOOK)(u32)(0x6800 + (i)))
 int callwnd_hooks;              /* WH_CALLWNDPROC hooks set, for msg.c */
+static int mouse_hooks;
 static int queue_hooks;         /* WH_KEYBOARD and WH_GETMESSAGE hooks set */
 static int cbt_hooks;           /* WH_CBT hooks set */
 #define QUEUE_HOOK(id) ((id) == WH_KEYBOARD || (id) == WH_GETMESSAGE)
@@ -35,25 +36,23 @@ static inline __attribute__((always_inline)) void hook_off(u32 i)
 {
     callwnd_hooks -= hooks[i].id == WH_CALLWNDPROC;
     queue_hooks -= QUEUE_HOOK(hooks[i].id);
+    mouse_hooks -= hooks[i].id == WH_MOUSE;
     cbt_hooks -= hooks[i].id == WH_CBT;
     hooks[i].fn = NULL;
 }
 
 EXPORT HHOOK WINAPI SetWindowsHookExA(int id, HOOKPROC fn, HINSTANCE mod, DWORD tid)
 {
-    if (!fn || id < WH_MIN || id > WH_MAX) {
+    /* SE leaves last error alone on success, for a missing procedure,
+     * for thread-local requests for global hooks and for both LL hooks. */
+    if (!fn || id == WH_KEYBOARD_LL || id == WH_MOUSE_LL)
+        return NULL;
+    if (id < WH_MIN || id > WH_MAX) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
     }
-    /* SE refuses the global low-level keyboard hook without setting
-     * last error. A handle for an inert hook misleads the caller. */
-    if (!tid && id == WH_KEYBOARD_LL)
+    if (tid && (id == WH_JOURNALRECORD || id == WH_JOURNALPLAYBACK || id == WH_SYSMSGFILTER))
         return NULL;
-    if (tid && (id == WH_JOURNALRECORD || id == WH_JOURNALPLAYBACK || id == WH_SYSMSGFILTER ||
-                id == WH_KEYBOARD_LL || id == WH_MOUSE_LL)) {
-        SetLastError(ERROR_GLOBAL_ONLY_HOOK);   /* these act on the whole system only */
-        return NULL;
-    }
     for (int i = 0; i < MAX_HOOKS; i++)
         if (!hooks[i].fn) {
             hooks[i].id = id;
@@ -64,8 +63,8 @@ EXPORT HHOOK WINAPI SetWindowsHookExA(int id, HOOKPROC fn, HINSTANCE mod, DWORD 
             hooks[i].seq = ++hook_seq;
             callwnd_hooks += id == WH_CALLWNDPROC;
             queue_hooks += QUEUE_HOOK(id);
+            mouse_hooks += id == WH_MOUSE;
             cbt_hooks += id == WH_CBT;
-            SetLastError(NO_ERROR);
             return HOOK_H(i);
         }
     SetLastError(ERROR_NOT_ENOUGH_MEMORY);
@@ -85,7 +84,7 @@ EXPORT BOOL WINAPI UnhookWindowsHookEx(HHOOK h)
 {
     u32 i = (u32)h - 0x6800;
     if (i >= MAX_HOOKS || !hooks[i].fn)
-        return fail(ERROR_INVALID_HOOK_HANDLE);
+        return FALSE;
     hook_off(i);
     return TRUE;
 }
@@ -101,15 +100,17 @@ EXPORT BOOL WINAPI UnhookWindowsHook(int id, HOOKPROC fn)
 }
 
 /* the hook after `after` (index, -1: from the start) for id on this
- * thread or for every thread: the chain runs from the newest hook to the oldest */
+ * thread first, then for all threads. Newest first within each group */
 static int hook_next(int id, int after)
 {
     DWORD me = MET(), pid = ME(), below = after >= 0 ? hooks[after].seq : 0xFFFFFFFFu;
     int best = -1;
     for (int i = 0; i < MAX_HOOKS; i++)
         if (hooks[i].fn && hooks[i].id == id && (hooks[i].tid == me || (hooks[i].all && hooks[i].pid == pid)) &&
-            hooks[i].seq < below &&
-            (best < 0 || hooks[i].seq > hooks[best].seq))
+            (after < 0 || hooks[i].all > hooks[after].all ||
+             (hooks[i].all == hooks[after].all && hooks[i].seq < below)) &&
+            (best < 0 || hooks[i].all < hooks[best].all ||
+             (hooks[i].all == hooks[best].all && hooks[i].seq > hooks[best].seq)))
             best = i;
     return best;
 }
@@ -152,7 +153,24 @@ EXPORT BOOL WINAPI CallMsgFilterA(LPMSG m, int code)
     return i >= 0 && hook_call(i, code, 0, (LPARAM)m);
 }
 
-/* msg.c: a message leaves the queue; 0 if a keyboard hook ate it */
+/* A mouse hook can inspect the input before it leaves the queue. */
+int hooks_mouse(const MSG *m, int remove, int hit)
+{
+    if (!mouse_hooks)
+        return 0;
+    int i = hook_next(WH_MOUSE, -1);
+    if (i < 0)
+        return 0;
+    MOUSEHOOKSTRUCT mouse = { m->pt, m->hwnd, (UINT)hit, 0 };
+    return hook_call(i, remove ? HC_ACTION : HC_NOREMOVE, m->message, (LPARAM)&mouse) != 0;
+}
+
+void mouse_skipped(const MSG *m, int hit)
+{
+    MOUSEHOOKSTRUCT mouse = { m->pt, m->hwnd, (UINT)hit, 0 };
+    hooks_cbt(HCBT_CLICKSKIPPED, m->message, (LPARAM)&mouse);
+}
+
 int hooks_filter(MSG *m, int remove)
 {
     if (!queue_hooks)

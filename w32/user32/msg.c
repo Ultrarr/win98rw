@@ -27,7 +27,9 @@
 static struct qmsg {
     MSG m;
     DWORD pid, tid;                 /* the process and thread it is for */
-    int key;                        /* a key pressed or let go, not posted by a program */
+    unsigned key : 1;               /* hardware key */
+    signed hit : 7;                 /* hit test for a mouse message */
+    unsigned mouse : 24;            /* serial for a mouse message, zero for posted messages */
 } q[QLEN];
 static int qhead;
 int qlen;
@@ -210,6 +212,8 @@ static int enqueue(HWND h, DWORD pid, DWORD tid, UINT m, WPARAM wp, LPARAM lp, i
     x->pid = pid;
     x->tid = tid;
     x->key = key;
+    x->mouse = 0;
+    x->hit = 0;
     qs_mark(tid, qs_kind(x));
     return 1;
 }
@@ -237,6 +241,19 @@ static int queue_window(HWND h, struct wnd *w, UINT m, WPARAM wp, LPARAM lp, int
 int post(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
     return queue_window(h, h ? W(h) : NULL, m, wp, lp, 0);
+}
+
+/* A hook can read the very same mouse message again. Identify it even
+ * when another thread changes the queue while the hook is running. */
+void post_mouse(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, int hit)
+{
+    static unsigned serial;
+    if (queue_window(w->h, w, m, wp, lp, 0)) {
+        struct qmsg *x = Q(qlen - 1);
+        serial = serial == 0xffffff ? 1 : serial + 1;
+        x->mouse = serial;
+        x->hit = hit;
+    }
 }
 
 void post_key(struct wnd *t, UINT m, int vk, LPARAM lp)
@@ -580,7 +597,15 @@ static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
             /* a key a WH_KEYBOARD hook eats is gone even for PM_NOREMOVE
              * (HC_NOREMOVE), or GetMessage would wait for a message that
              * PeekMessage said was there (Fallout's hook eats Esc) */
-            int eaten = !remove && !hooks_filter(out, 0);
+            unsigned serial = x->mouse;
+            int hit = x->hit;
+            int eaten = serial && hooks_mouse(out, remove, hit);
+            if (serial && (i >= qlen || Q(i)->mouse != serial)) {
+                i = -1;                 /* consumed or moved in the hook */
+                continue;
+            }
+            if (!remove && !eaten)
+                eaten = !hooks_filter(out, 0);
             if (remove || eaten) {
                 for (int j = i; j > 0; j--)
                     *Q(j) = *Q(j - 1);
@@ -590,7 +615,11 @@ static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
                 last_pos = out->pt;
                 key_read(out);
                 if (eaten || !hooks_filter(out, 1)) {
-                    i--;
+                    if (serial)
+                        mouse_skipped(out, hit);
+                    else
+                        hooks_cbt(HCBT_KEYSKIPPED, out->wParam, out->lParam);
+                    i = -1;
                     continue;
                 }
                 /* F1: after the key, whatever the window does with that,
