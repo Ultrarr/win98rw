@@ -494,6 +494,54 @@ static void t_texture_locks(void)
     note("Default-pool texture and surface locks: PASS");
 }
 
+/* SE packs levels within a CPU cube face and pads between faces. */
+static void t_cpu_cubes(void)
+{
+    static const struct {
+        D3DFORMAT fmt;
+        UINT edge, levels, stride, pitch[5];
+    } cases[] = {
+        { D3DFMT_A8, 16, 5, 352, { 16, 8, 4, 4, 4 } },
+        { D3DFMT_A8R8G8B8, 16, 5, 1376, { 64, 32, 16, 8, 4 } },
+        { D3DFMT_A8R8G8B8, 1, 1, 32, { 4 } }
+    };
+    for (UINT i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        UINT levels = cases[i].levels;
+        for (UINT p = D3DPOOL_SYSTEMMEM; p <= D3DPOOL_SCRATCH; p++) {
+            IDirect3DCubeTexture8 *t = NULL;
+            HR(IDirect3DDevice8_CreateCubeTexture(dev, cases[i].edge, 0, 0, cases[i].fmt,
+                                                  (D3DPOOL)p, &t), D3D_OK);
+            if (!t)
+                continue;
+            CHECK(IDirect3DCubeTexture8_GetLevelCount(t) == levels, "CPU cube levels");
+            ULONG_PTR base = 0;
+            for (UINT face = 0; face < 6; face++) {
+                UINT offset = face * cases[i].stride;
+                for (UINT j = 0; j < levels; j++) {
+                    D3DLOCKED_RECT lr;
+                    HR(IDirect3DCubeTexture8_LockRect(t, (D3DCUBEMAP_FACES)face, j, &lr, NULL, 0), D3D_OK);
+                    if (!offset)
+                        base = (ULONG_PTR)lr.pBits;
+                    CHECK(lr.Pitch == (INT)cases[i].pitch[j] && (ULONG_PTR)lr.pBits == base + offset,
+                          "CPU cube face %u level %u", face, j);
+                    *(BYTE *)lr.pBits = (BYTE)(face * levels + j);
+                    offset += lr.Pitch * (cases[i].edge >> j);
+                    HR(IDirect3DCubeTexture8_UnlockRect(t, (D3DCUBEMAP_FACES)face, j), D3D_OK);
+                }
+            }
+            IDirect3DSurface8 *last = NULL;
+            HR(IDirect3DCubeTexture8_GetCubeMapSurface(t, D3DCUBEMAP_FACE_NEGATIVE_Z, levels - 1, &last), D3D_OK);
+            IDirect3DCubeTexture8_Release(t);
+            D3DLOCKED_RECT lr;
+            HR(IDirect3DSurface8_LockRect(last, &lr, NULL, D3DLOCK_READONLY), D3D_OK);
+            CHECK(*(BYTE *)lr.pBits == 6 * levels - 1, "last cube level after release");
+            HR(IDirect3DSurface8_UnlockRect(last), D3D_OK);
+            IDirect3DSurface8_Release(last);
+        }
+    }
+    note("CPU cube layout and lifetime: PASS");
+}
+
 /* DirectX 8.1 REF on SE supports a full chain even with odd sides.
  * Size uses DWORD alignment. The managed lock can have a larger pitch. */
 static void t_odd_textures(void)
@@ -1071,6 +1119,7 @@ void __stdcall start(void)
     t_buffers();
     t_light();
     t_storage();
+    t_cpu_cubes();
     t_odd_textures();
     t_texture_locks();
     t_cpu_mips();

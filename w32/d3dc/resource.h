@@ -417,7 +417,7 @@ static void tex_destroy(struct obj *o)
         priv_clear(&TEX(o)->levels[i].o.priv);
     /* Independent DirectDraw views borrow the storage freed by surf_destroy. */
     if (o->r.mem && o->r.surf)
-        for (UINT i = 0; i < o->r.levels; i++)
+        for (UINT i = 0; i < o->r.levels * TEX(o)->faces; i++)
             be_surf_release(TEX(o)->levels[i].o.r.surf);
     surf_destroy(o);
 }
@@ -437,12 +437,12 @@ static HRESULT build_texture(struct dev *d, UINT faces, UINT w, UINT h, UINT lev
                              D3DPOOL pool, struct tex **out)
 {
     const struct fmt_info *f = fmt_find(fmt);
-    int cpu = D3D_VER == 8 && faces == 1 && !usage &&
-              (pool == D3DPOOL_SCRATCH || (f && pool == D3DPOOL_SYSTEMMEM));
+    int cpu = D3D_VER == 8 && !usage &&
+              (f ? pool == D3DPOOL_SYSTEMMEM || pool == D3DPOOL_SCRATCH : faces == 1 && pool == D3DPOOL_SCRATCH);
     struct storage_block b = { 0 };
     if (cpu) {
         b = storage_block(fmt);
-        if (!storage_ok(b, w, h))
+        if (!storage_ok(b, w, h) || (faces == 6 && (w & (w - 1))))
             return D3DERR_INVALIDCALL;
     } else if (!w || !h || !f || !(f->flags & FI_TEXTURE) || pool > D3DPOOL_SCRATCH || (usage & D3DUSAGE_DEPTHSTENCIL))
         return D3DERR_INVALIDCALL;
@@ -493,17 +493,25 @@ static HRESULT build_texture(struct dev *d, UINT faces, UINT w, UINT h, UINT lev
         s->level = (int)n;
         if (cpu) {
             s->o.r.size = storage_size(b, s->o.r.w, s->o.r.h);
-            t->o.r.size += s->o.r.size;
+            if (i < levels)
+                t->o.r.size += s->o.r.size;
         }
     }
     if (cpu) {
+        /* A cube pads each face, never the levels within it. */
+        UINT stride = t->o.r.size;
+        if (faces == 6)
+            stride = (stride + 31) & ~31u;
+        t->o.r.size = faces * stride;
         BYTE *mem = mem_alloc(t->o.r.size);
         if (!mem) {
             mem_free(t);
             return E_OUTOFMEMORY;
         }
         t->o.r.mem = mem;
-        for (UINT i = 0; i < levels; i++) {
+        for (UINT i = 0; i < faces * levels; i++) {
+            if (faces == 6 && i % levels == 0)
+                mem = t->o.r.mem + (i / levels) * stride;
             struct dc_res *r = &t->levels[i].o.r;
             if (f) {
                 HRESULT hr;
