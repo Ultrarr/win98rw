@@ -1294,16 +1294,6 @@ def msg_active_restore(text):
     quiet = change(quiet, '    { EVENT_SYSTEM_FOREGROUND, winevent_hook|wparam|lparam, 0, 0 },\n', '')
     quiet = change(quiet, 'WM_NCACTIVATE, sent|wparam, TRUE', 'WM_NCACTIVATE, sent|wparam, FALSE')
     text = text[:last] + '\n\n' + quiet + text[last:]
-    text = change(text, '    ok_sequence(' + name + ', "DefWindowProcA(SC_RESTORE):overlapped", TRUE);',
-                  '''    {
-        int i;
-        for (i = 0; i < sequence_cnt; i++)
-            if ((sequence[i].flags & winevent_hook) && sequence[i].message == EVENT_SYSTEM_FOREGROUND)
-                break;
-        ok_sequence(i < sequence_cnt ? WmRestoreMinimizedOverlappedSeq : WmRestoreMinimizedOverlappedSeqNoEvent,
-                    "DefWindowProcA(SC_RESTORE):overlapped", TRUE);
-    }''')
-
     # SE can restore directly or reactivate the minimized window first.
     # Check the entire selected sequence, including the paired position change.
     name = 'WmRestoreActiveMinimizedOverlappedSeq'
@@ -1314,13 +1304,36 @@ def msg_active_restore(text):
     end = seq.index('    { WM_WINDOWPOSCHANGING, sent|wparam, SWP_FRAMECHANGED')
     direct = change(seq[:start] + seq[end:], name, name + 'Direct')
     text = text[:last] + '\n\n' + direct + text[last:]
-    return change(text, '    ok_sequence(' + name + ', "DefWindowProcA(SC_RESTORE):active minimized overlapped", TRUE);',
-                  '''    {
-        int i = sequence_cnt > 3 && sequence[3].message == WM_GETTEXT ? 4 : 3;
-        ok_sequence(sequence_cnt > i && sequence[i].message == WM_WINDOWPOSCHANGING ?
-                    WmRestoreActiveMinimizedOverlappedSeqDirect : WmRestoreActiveMinimizedOverlappedSeq,
-                    "DefWindowProcA(SC_RESTORE):active minimized overlapped", TRUE);
-    }''')
+
+    # In isolation SW_MINIMIZE can leave this thread's window active
+    # even though another thread owns the foreground. Record it before
+    # restoring. The second case still explicitly requires activation.
+    marker = 'static void test_defwinproc(void)\n{'
+    text = change(text, marker, '''static const struct message *restore_sequence(BOOL active)
+{
+    int i;
+    if (active)
+    {
+        i = sequence_cnt > 3 && sequence[3].message == WM_GETTEXT ? 4 : 3;
+        return sequence_cnt > i && sequence[i].message == WM_WINDOWPOSCHANGING ?
+               WmRestoreActiveMinimizedOverlappedSeqDirect : WmRestoreActiveMinimizedOverlappedSeq;
+    }
+    for (i = 0; i < sequence_cnt; i++)
+        if ((sequence[i].flags & winevent_hook) && sequence[i].message == EVENT_SYSTEM_FOREGROUND)
+            return WmRestoreMinimizedOverlappedSeq;
+    return WmRestoreMinimizedOverlappedSeqNoEvent;
+}
+
+''' + marker + '\n    BOOL was_active;')
+    call = '''    ShowWindow(hwnd, SW_MINIMIZE);
+    flush_events();
+    flush_sequence();
+
+    DefWindowProcA(hwnd, WM_SYSCOMMAND, SC_RESTORE, 0);'''
+    text = change(text, call, call.replace('    flush_sequence();',
+                                           '    was_active = GetActiveWindow() == hwnd;\n    flush_sequence();'))
+    text = change(text, 'ok_sequence(WmRestoreMinimizedOverlappedSeq,', 'ok_sequence(restore_sequence(was_active),')
+    return change(text, 'ok_sequence(WmRestoreActiveMinimizedOverlappedSeq,', 'ok_sequence(restore_sequence(TRUE),')
 
 
 def msg(text):

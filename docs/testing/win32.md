@@ -2731,6 +2731,10 @@ Both preserve the last error on SE. The procedure of the desktop class, used for
 test window, changes the title on WM_SETTEXT and returns zero. Its WM_NCCALCSIZE
 rectangle matches DefWindowProcA. The wide stub left the comparison rectangle untouched.
 
+After SW_MINIMIZE the window can remain active for its thread while another thread
+owns the foreground. The first restore checks GetActiveWindow before SC_RESTORE.
+The second explicitly activates the minimized window and checks that it is active.
+
 SC_RESTORE on an active minimized window can go straight from WM_QUERYOPEN to
 the frame change. In separate runs SE first sent WM_NCACTIVATE and a position
 change without moving or resizing. Both paths check the frame change and the
