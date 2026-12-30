@@ -388,6 +388,7 @@ int kin_keys = -1;
 const volatile u32 *kin_next;
 static u8 kdown[32];                /* the keys down, by DirectInput code */
 static u8 async_ks[256];            /* 80h down, 1 pressed since the last look */
+#define PREVIOUS_DOWN 4             /* bit 30 for the next injected key */
 #define ASYNC_HOT 2                 /* keybd_event press consumed by a hot key */
 static u8 rep_dik;                  /* the key USER32 repeats, 0 none */
 static DWORD rep_at;                /* when it repeats next */
@@ -441,10 +442,18 @@ static int dik_vk(u8 d, u8 fl)
     return 0;
 }
 
+/* Mouse messages include injected modifiers before the program has
+ * read the corresponding key messages. Do not consume the press bit. */
+u8 mouse_modifiers(void)
+{
+    return bios_flags() | ((async_ks[VK_SHIFT] & 0x80) ? 3 : 0) |
+           ((async_ks[VK_CONTROL] & 0x80) ? 4 : 0);
+}
+
 static void async_set(int vk, int down)
 {
     if (down)
-        async_ks[vk] = 0x81;
+        async_ks[vk] = 0x81 | PREVIOUS_DOWN;
     else
         async_ks[vk] &= 1;
 }
@@ -659,6 +668,10 @@ EXPORT BOOL WINAPI GetKeyboardState(BYTE *k)
 EXPORT BOOL WINAPI SetKeyboardState(BYTE *k)
 {
     memcpy(keystate, k, 256);
+    /* The previous-state bit follows SetKeyboardState on SE without
+     * making GetAsyncKeyState report an actual press. */
+    for (int i = 0; i < 256; i++)
+        async_ks[i] = (async_ks[i] & ~PREVIOUS_DOWN) | (k[i] & 0x80 ? PREVIOUS_DOWN : 0);
     set_lock(VK_CAPITAL, k[VK_CAPITAL] & 1);
     set_lock(VK_NUMLOCK, k[VK_NUMLOCK] & 1);
     set_lock(VK_SCROLL, k[VK_SCROLL] & 1);
@@ -724,10 +737,11 @@ EXPORT void WINAPI keybd_event(BYTE vk, BYTE scan, DWORD f, ULONG_PTR x)
     if (input_blocker)
         return;
     int up = (f & KEYEVENTF_KEYUP) != 0, was = async_ks[vk] & 0x80;
+    int previous = async_ks[vk] & PREVIOUS_DOWN;
     /* GetAsyncKeyState sees a hot key go down, but the window did
      * not get that press: bit 30 of its release is clear on SE. */
     if (up && (async_ks[vk] & ASYNC_HOT))
-        was = 0;
+        previous = 0;
     async_set(vk, !up);
     int alt = async_ks[VK_MENU] & 0x80, ctrl = async_ks[VK_CONTROL] & 0x80;
     int win = !IS_WIN(vk) && ((async_ks[VK_LWIN] | async_ks[VK_RWIN]) & 0x80);
@@ -750,7 +764,7 @@ EXPORT void WINAPI keybd_event(BYTE vk, BYTE scan, DWORD f, ULONG_PTR x)
     if (up || !was)
         alt_watch(vk, !up, nheld || ctrl);
     post_key(key_target(), syskey ? (up ? WM_SYSKEYUP : WM_SYSKEYDOWN) : up ? WM_KEYUP : WM_KEYDOWN, vk,
-             key_lp(scan, f & KEYEVENTF_EXTENDEDKEY, alt) | (was ? 0x40000000 : 0) | (up ? 0x80000000 : 0));
+             key_lp(scan, f & KEYEVENTF_EXTENDEDKEY, alt) | (previous ? 0x40000000 : 0) | (up ? 0x80000000 : 0));
 }
 
 /* the message m was read: what GetKeyState says from now on */

@@ -210,8 +210,12 @@ static LPARAM marshal(UINT m, WPARAM wp, LPARAM lp, int n)
     } else if (m == WM_COPYDATA) {
         COPYDATASTRUCT *c = (COPYDATASTRUCT *)b;
         *c = *(COPYDATASTRUCT *)lp;
-        memcpy(c + 1, c->lpData, c->cbData);
-        c->lpData = c + 1;
+        if (c->cbData) {
+            memcpy(c + 1, c->lpData, c->cbData);
+            c->lpData = c + 1;
+        } else {
+            c->lpData = NULL;
+        }
     } else if (m != WM_GETTEXT) {
         memcpy(b, (void *)lp, (unsigned)n);
     }

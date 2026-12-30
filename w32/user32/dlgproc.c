@@ -408,7 +408,18 @@ EXPORT BOOL WINAPI IsDialogMessageA(HWND dlg, MSG *msg)
                 break;
             {
                 HWND n = GetNextDlgGroupItem(dlg, msg->hwnd, msg->wParam == VK_LEFT || msg->wParam == VK_UP);
-                if (n && n != msg->hwnd) {
+                if (msg->hwnd == dlg) {
+                    /* A key addressed to the dialog starts at the first
+                     * group item. SE moves focus but does not click it.
+                     * With no previous item the dialog gets the key. */
+                    if (!n)
+                        break;
+                    SendMessageA(n, WM_GETDLGCODE, msg->wParam, (LPARAM)msg);
+                    if (W(n))
+                        focus_on(n);
+                    if (W(dlg) && W(n))
+                        show_default(dlg, dlg, n);
+                } else if (n && n != msg->hwnd) {
                     dlg_go_to(dlg, n);
                     if ((SendMessageA(n, WM_GETDLGCODE, 0, 0) & DLGC_RADIOBUTTON) &&
                         (GetWindowLongA(n, GWL_STYLE) & 0xF) == BS_AUTORADIOBUTTON && !SendMessageA(n, BM_GETCHECK, 0, 0))

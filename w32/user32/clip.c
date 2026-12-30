@@ -111,9 +111,14 @@ static void clip_stale(UINT f)
 
 static void clip_draw(void)
 {
+    static int notifying;
     clip_changed = 0;
-    if (living(clip_viewer))
+    if (!notifying && living(clip_viewer)) {
+        /* A viewer may itself empty and close the clipboard. */
+        notifying = 1;
         SendMessageA(clip_viewer, WM_DRAWCLIPBOARD, (WPARAM)living(clip_owner), 0);
+        notifying = 0;
+    }
 }
 
 /* It stays open for the window it was opened with: another thread that

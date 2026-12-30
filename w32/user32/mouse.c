@@ -68,7 +68,7 @@ static struct click { HWND h; UINT msg; DWORD t; int x, y; } last_click, click_b
 
 static int mk_flags(int b)
 {
-    u8 f = bios_flags();
+    u8 f = mouse_modifiers();
     return (b & 1 ? MK_LBUTTON : 0) | (b & 2 ? MK_RBUTTON : 0) | (b & 4 ? MK_MBUTTON : 0) |
            (f & 3 ? MK_SHIFT : 0) | (f & 4 ? MK_CONTROL : 0);
 }

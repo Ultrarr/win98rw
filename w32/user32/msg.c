@@ -731,9 +731,11 @@ EXPORT BOOL WINAPI PeekMessageA(MSG *m, HWND h, UINT lo, UINT hi, UINT flags)
     cursor_tick();
     if (peek(m, h, lo, hi, flags))
         return TRUE;
-    input_idle();
-    if (!(flags & PM_NOYIELD))
+    if (!(flags & PM_NOYIELD)) {
+        if (h != HWND_BOTTOM)
+            input_idle();
         yield();
+    }
     return FALSE;
 }
 
@@ -767,10 +769,6 @@ static DWORD msgwait(DWORD n, const HANDLE *h, BOOL all, DWORD ms, DWORD mask, D
     DWORD me = MET();
     wnd_init();
     for (;;) {
-        /* MWMO_ALERTABLE: QueueUserAPC calls and the completion routines
-         * of waitable timers run here, and end the wait */
-        if ((f & MWMO_ALERTABLE) && sys.run_apcs())
-            return WAIT_IO_COMPLETION;
         if (n) {
             DWORD r = WaitForMultipleObjects(n, h, all, 0);
             if (r != WAIT_TIMEOUT)
@@ -781,6 +779,10 @@ static DWORD msgwait(DWORD n, const HANDLE *h, BOOL all, DWORD ms, DWORD mask, D
         UINT got = (f & MWMO_INPUTAVAILABLE) ? now_bits : qs_new(me, now_bits);
         if (got & mask)
             return WAIT_OBJECT_0 + n;
+        /* SE leaves a queued APC for the next alertable wait when
+         * a posted message already satisfies this one. */
+        if ((f & MWMO_ALERTABLE) && sys.run_apcs())
+            return WAIT_IO_COMPLETION;
         DWORD now = GetTickCount();
         if (!ms || (ms != INFINITE && (int)(now - end) >= 0))
             return WAIT_TIMEOUT;
@@ -815,7 +817,11 @@ EXPORT DWORD WINAPI MsgWaitForMultipleObjectsEx(DWORD n, const HANDLE *h, DWORD 
 /* Processes that have looked for a message and found none: they are
  * through with their start and wait for input (WaitForInputIdle) */
 #define MAX_IDLE 16                 /* KERNEL32 runs no more processes */
-static DWORD idle_pids[MAX_IDLE];
+static struct {
+    DWORD pid;
+    int seen;                       /* startup feedback has ended */
+    int waiting, ready;             /* WaitForInputIdle requested, then satisfied */
+} idle[MAX_IDLE];
 static DWORD idle_last;             /* the one that went idle last: nothing to note */
 
 /* Start feedback, as in Windows: from W98RW_StartFeedback (the shell, as
@@ -824,60 +830,88 @@ static DWORD idle_last;             /* the one that went idle last: nothing to n
 #define FEEDBACK_MS 5000
 static DWORD fb_pid, fb_until;
 
-/* where pid is in idle_pids, -1: it has not waited for input yet */
+/* index of pid, or -1 if neither side has asked about input */
 static int idle_find(DWORD pid)
 {
     for (int i = 0; i < MAX_IDLE; i++)
-        if (idle_pids[i] == pid)
+        if (idle[i].pid == pid)
             return i;
     return -1;
 }
 
+static int idle_slot(DWORD pid)
+{
+    int i = idle_find(pid);
+    if (i < 0) {
+        i = idle_find(0);
+        if (i >= 0)
+            idle[i].pid = pid;
+    }
+    return i;
+}
+
+static int took_input(DWORD pid)
+{
+    int i = idle_find(pid);
+    return i >= 0 && idle[i].seen;
+}
+
 int start_feedback(void)
 {
-    if (fb_pid && ((int)(GetTickCount() - fb_until) >= 0 || idle_find(fb_pid) >= 0))
+    if (fb_pid && ((int)(GetTickCount() - fb_until) >= 0 || took_input(fb_pid)))
         fb_pid = 0;
     return fb_pid != 0;
 }
 
 EXPORT void WINAPI W98RW_StartFeedback(DWORD pid)
 {
-    if (!pid || idle_find(pid) >= 0)    /* already took input */
+    if (!pid || took_input(pid))    /* already took input */
         return;
     fb_until = GetTickCount() + FEEDBACK_MS;
     fb_pid = pid;
     SetCursor(GetCursor());             /* the arrow becomes the starting pointer now */
 }
 
+/* SE remembers success, but an empty peek before the first wait
+ * only clears startup feedback. A non-yielding peek cannot signal it. */
 static void input_idle(void)
 {
     DWORD p = ME();
     if (p == idle_last)
         return;
-    idle_last = p;
-    if (idle_find(p) >= 0)
+    int i = idle_slot(p);
+    if (i < 0)
         return;
-    int free_i = idle_find(0);
-    if (free_i >= 0)
-        idle_pids[free_i] = p;
-    wake(0);                        /* whoever waits for it looks again */
+    idle_last = p;
+    idle[i].seen = 1;
+    if (idle[i].waiting && !idle[i].ready) {
+        idle[i].ready = 1;
+        wake(0);
+    }
 }
 
 EXPORT DWORD WINAPI WaitForInputIdle(HANDLE h, DWORD ms)
 {
     DWORD end = GetTickCount() + ms;
-    for (;;) {
-        DWORD p = sys.pid_of(h);
-        if (!p || p == ME())
-            return WAIT_FAILED;
-        if (idle_find(p) >= 0)
-            return 0;
+    DWORD p = sys.pid_of(h);
+    if (!p || p == ME())
+        return WAIT_FAILED;
+    int i = idle_slot(p);
+    if (i < 0)
+        return WAIT_FAILED;
+    if (!idle[i].waiting) {
+        idle[i].waiting = 1;
+        if (idle_last == p)
+            idle_last = 0;
+    }
+    while (idle[i].pid == p && !idle[i].ready) {
         int left = ms == INFINITE ? 100 : (int)(end - GetTickCount());
         if (left <= 0)
             return WAIT_TIMEOUT;
         sys.wait((DWORD)imin(left, 100), 0, 0);
         take_sent();
     }
+    return 0;                       /* also when the process exited */
 }
 
 /* A timer procedure runs under a handler that ends an exception it
@@ -1158,7 +1192,7 @@ PROCESS_END void msg_end(DWORD pid, DWORD tid)
         colours_end(pid);
         int i = idle_find(pid);
         if (i >= 0)
-            idle_pids[i] = 0;
+            memset(&idle[i], 0, sizeof idle[i]);
         if (idle_last == pid)
             idle_last = 0;
         if (fb_pid == pid)

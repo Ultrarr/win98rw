@@ -2720,6 +2720,28 @@ and compare the lines. Leave out painting messages: they come when a window is p
 989 records 133 differed, now 69 do, 28 different ones without repeats. The record of `user32:msg` in
 [winetest.lst](../../tests/wine/winetest.lst) keeps the order from getting worse.
 
+With a 64 MiB QEMU guest, the SE sender and receiver agree on empty, 64 byte and 1 MiB
+WM_COPYDATA messages. The empty payload has a null pointer. With 64 MiB of data the SE
+sender returns zero and the receiver reports an invalid header. The test checks every byte
+of the 1 MiB buffer. Both processes must finish.
+
+In the 21 child scenarios for WaitForInputIdle, SE times out in cases 0, 3, 4, 7, 12 and
+16 through 19. An empty peek before the parent waits is insufficient. A peek with PM_NOYIELD
+does not signal the wait. After success a second wait also succeeds. In an alertable message
+wait a queued post takes precedence over the APC, which runs on the next wait.
+
+ScrollWindowEx uses client coordinates to move children. On SE the WM_MOVE test compares
+the old screen rectangle with the supplied scroll rectangle directly. With a parent at
+(100,100) and its child at (10,10), the first right and bottom bounds that triggered the
+message were 115 and 134 on the test desktop. A 130 by 130 scroll moved the child without
+that message. With the parent hidden a bounded scroll left the child in place, and a scroll
+without a rectangle moved it.
+
+With the arrow key addressed to the radio test dialog, Down moves focus to the first
+control without a BM_CLICK. The previous checks stay set. Up reaches the dialog.
+The button hook must pass the original MSG pointer to the button procedure. It records
+a packed message and key only in the trace.
+
 On SE a visible single-line EDIT asks for colours before creating its caret. A hidden
 one creates the caret without asking. On the English installation there is no IME input
 context. Trying to compose text and sending WM_IME_CHAR leave the text unchanged.
