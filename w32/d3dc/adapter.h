@@ -146,9 +146,16 @@ static int back_ok(DWORD disp, DWORD back)
     return back == disp || display_for_back(back) == disp;
 }
 
+/* The retail Win9x D3D9 runtime recognises HAL, REF and SW.
+ * Unsupported devices and invalid device numbers have different errors. */
+static int bad_device_type(D3DDEVTYPE t)
+{
+    return D3D_VER == 9 && t != D3DDEVTYPE_HAL && t != D3DDEVTYPE_REF && t != D3DDEVTYPE_SW;
+}
+
 static HRESULT check_device_type(UINT a, D3DDEVTYPE t, D3DFORMAT disp, D3DFORMAT back, WINBOOL windowed)
 {
-    if (a)
+    if (a || bad_device_type(t))
         return D3DERR_INVALIDCALL;
     struct be_caps c;
     if (t != D3DDEVTYPE_HAL || !be_get_caps(&c) || !display_fmt(disp) || !back_ok(disp, back))
@@ -210,7 +217,7 @@ static HRESULT check_format(DWORD usage, D3DRESOURCETYPE rt, D3DFORMAT fmt)
 static HRESULT WINAPI d_CheckDepthStencilMatch(D3DIface *This, UINT a, D3DDEVTYPE t, D3DFORMAT disp, D3DFORMAT rt,
                                                D3DFORMAT ds)
 {
-    if (a)
+    if (a || bad_device_type(t))
         return D3DERR_INVALIDCALL;
     const struct fmt_info *r = fmt_find(rt);
     if (t != D3DDEVTYPE_HAL || !adapter_fmt(disp) || !r || !(r->flags & FI_TARGET) || !depth_ok(ds))
@@ -318,6 +325,8 @@ static HRESULT WINAPI d_GetDeviceCaps(D3DIface *This, UINT a, D3DDEVTYPE t, DX(D
 {
     if (a || !c)
         return D3DERR_INVALIDCALL;
+    if (bad_device_type(t))
+        return D3DERR_INVALIDDEVICE;
     if (t != D3DDEVTYPE_HAL)
         return D3DERR_NOTAVAILABLE;
     return get_caps(c) ? D3D_OK : D3DERR_NOTAVAILABLE;

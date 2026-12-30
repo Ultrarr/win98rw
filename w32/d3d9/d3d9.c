@@ -8,9 +8,8 @@
 #include "d3d9i.h"
 #include "../d3dc/adapter.h"
 
-/* D3D9 enumerates modes within one format, and the two 16-bit formats have
- * the same modes (mode_serves). Index each format on first use
- * in the original DirectDraw order. Counts may reach 256, indices end at 255. */
+/* Enumeration reports only the native format, even when Present can
+ * convert a different back buffer. Index in DirectDraw order on first use. */
 struct mode_group {
     DWORD fmt;
     int count;
@@ -40,7 +39,7 @@ static struct mode_group *modes_for_format(DWORD fmt)
         UINT n = load_modes();
         int count = 0;
         for (UINT i = 0; i < n; i++)
-            if (mode_serves(&modes[i], fmt))
+            if (modes[i].fmt == fmt)
                 g->index[count++] = (BYTE)i;
         g->count = count;
     }
@@ -76,7 +75,7 @@ static HRESULT WINAPI d_CheckDeviceFormat(IDirect3D9 *This, UINT a, D3DDEVTYPE t
 {
     if (a)
         return D3DERR_INVALIDCALL;
-    if (disp == D3DFMT_UNKNOWN || rt == D3DRTYPE_VERTEXBUFFER || rt == D3DRTYPE_INDEXBUFFER)
+    if (bad_device_type(t) || disp == D3DFMT_UNKNOWN || rt == D3DRTYPE_VERTEXBUFFER || rt == D3DRTYPE_INDEXBUFFER)
         return D3DERR_INVALIDCALL;
     if (t != D3DDEVTYPE_HAL || !adapter_fmt(disp))
         return D3DERR_NOTAVAILABLE;
@@ -89,13 +88,16 @@ static HRESULT WINAPI d_CheckDeviceFormat(IDirect3D9 *This, UINT a, D3DDEVTYPE t
 static HRESULT WINAPI d_CheckDeviceMultiSampleType(IDirect3D9 *This, UINT a, D3DDEVTYPE t, D3DFORMAT f, WINBOOL w,
                                                    D3DMULTISAMPLE_TYPE ms, DWORD *quality)
 {
-    if (a)
+    if (a || bad_device_type(t) || f == D3DFMT_UNKNOWN)
         return D3DERR_INVALIDCALL;
-    if (ms != D3DMULTISAMPLE_NONE)
+    if (t != D3DDEVTYPE_HAL)
         return D3DERR_NOTAVAILABLE;
+    /* SE writes the quality count before checking the sample type. */
     if (quality)
         *quality = 1;
-    return D3D_OK;
+    if ((UINT)ms > D3DMULTISAMPLE_16_SAMPLES)
+        return D3DERR_INVALIDCALL;
+    return ms == D3DMULTISAMPLE_NONE ? D3D_OK : D3DERR_NOTAVAILABLE;
 }
 
 static HRESULT WINAPI d_CheckDeviceFormatConversion(IDirect3D9 *This, UINT a, D3DDEVTYPE t, D3DFORMAT src,
@@ -103,6 +105,8 @@ static HRESULT WINAPI d_CheckDeviceFormatConversion(IDirect3D9 *This, UINT a, D3
 {
     if (a)
         return D3DERR_INVALIDCALL;
+    if (bad_device_type(t))
+        return D3DERR_INVALIDDEVICE;
     const struct fmt_info *s = fmt_find(src), *d = fmt_find(dst);
     if (t != D3DDEVTYPE_HAL || !s || !d || !(d->flags & FI_TARGET) || (s->flags & FI_DEPTH) || src == D3DFMT_P8)
         return D3DERR_NOTAVAILABLE;
@@ -131,38 +135,6 @@ EXPORT WINBOOL WINAPI D3DPERF_QueryRepeatFrame(void) { return FALSE; }
 EXPORT void WINAPI D3DPERF_SetMarker(D3DCOLOR c, const WCHAR *name) { }
 EXPORT void WINAPI D3DPERF_SetOptions(DWORD o) { perf_options = o; }
 EXPORT void WINAPI D3DPERF_SetRegion(D3DCOLOR c, const WCHAR *name) { }
-/* D3DX9 gives a shader it assembles to this object, instruction by
- * instruction. There is no debug runtime here to find fault with one. */
-struct validator {
-    const struct validator_vt *vt;
-};
-struct validator_vt {
-    HRESULT (WINAPI *QueryInterface)(struct validator *This, REFIID riid, void **out);
-    ULONG (WINAPI *AddRef)(struct validator *This);
-    ULONG (WINAPI *Release)(struct validator *This);
-    HRESULT (WINAPI *Begin)(struct validator *This, void *callback, void *context, DWORD_PTR arg);
-    HRESULT (WINAPI *Instruction)(struct validator *This, const char *file, int line, const DWORD *tokens, UINT n);
-    HRESULT (WINAPI *End)(struct validator *This);
-};
-static HRESULT WINAPI val_QueryInterface(struct validator *This, REFIID riid, void **out)
-{
-    if (out)
-        *out = NULL;
-    return E_NOINTERFACE;
-}
-static ULONG WINAPI val_ref(struct validator *This) { return 1; }       /* one for all, never freed */
-static HRESULT WINAPI val_Begin(struct validator *This, void *callback, void *context, DWORD_PTR arg) { return S_OK; }
-static HRESULT WINAPI val_Instruction(struct validator *This, const char *file, int line, const DWORD *tokens, UINT n)
-{
-    return S_OK;
-}
-static HRESULT WINAPI val_End(struct validator *This) { return S_OK; }
-EXPORT void *WINAPI Direct3DShaderValidatorCreate9(void)
-{
-    static const struct validator_vt vt = { val_QueryInterface, val_ref, val_ref, val_Begin, val_Instruction, val_End };
-    static struct validator v = { &vt };
-    return &v;
-}
 
 EXPORT void WINAPI DebugSetMute(void) { }
 EXPORT int WINAPI DebugSetLevel(void) { return 0; }

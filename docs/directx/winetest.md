@@ -399,8 +399,13 @@ The failures of `device` by line (Wine 11.0), most of them in Direct3D 8's:
 | 6902 to 6957 | 16 | textures whose sides are no power of two |
 | the rest | 16 | D32 as a depth buffer, creating P8 textures, palettes with alpha, `UpdateTexture` on a locked texture |
 
-Of Direct3D 9's 48, 27 are messages of the shader validator (`Direct3DShaderValidatorCreate9` accepts everything), the others as above or
-choices: X1R5G5B5 modes are listed, a windowed device takes the desktop's format only.
+A separate seven-test QEMU run on 30 December 2026 compared the same
+486 build and VBE profile before and after the texture, adapter and
+validator fixes. `device` went from 418 to 396 failures for Direct3D 8
+and from 49 to 20 for Direct3D 9. The 27 [shader validator](d3d8.md#adapter-queries-and-shader-validation-on-se)
+failures disappeared. Both `stateblock` counts stayed at zero and both
+`visual` counts at five. `d3d9ex` was skipped. These are local results
+for that order, separate from the full Wine sequence and its limits.
 
 DirectInput's tests are not built: most of them need a HID driver stack
 (Wine's test drivers, `hid.dll`, `setupapi`) that Windows 98 does not
