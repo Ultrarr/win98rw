@@ -248,11 +248,23 @@ The historical SE measurements below used the earlier tests.
   window procedure on a registered ANSI class. The region test checks one location event on clear.
 - `user32:msg` checks [combo focus and list selection](../testing/win32.md#list-boxes-and-combo-boxes)
   on SE, including two out-of-range indices and a cleared selection. The [paint checks](../testing/win32.md#what-is-painted-when)
-  expect empty regions for inverted rectangles and no extra parent messages during a frame recalculation.
+  expect empty regions for inverted rectangles and check both SE desktop redraw paths.
+  The rectangle, region and four frame checks must agree within a run.
+- `user32:msg` checks both outcomes of a cross-thread self-parent request. It uses queued timer
+  messages for all ten callback exceptions and checks the 55 ms SE tick as well as faster clocks.
+  Popup tests require WM_QUERYNEWPALETTE even when SE omits the foreground event. The two
+  observed SW_SHOWNOACTIVATE orders depend on the SWP_NOACTIVATE flag.
 - `user32:msg` removes global hooks that SE accepts without a module. It checks all hook
   IDs for both thread and global installations, the last error and successful removal.
   The injected mouse inputs still run in both threads with no low-level callback on SE.
-  The recursive tests use ANSI APIs. The get-message and mouse callbacks stop peeking at
+  The hook cleanup test gets its module with GetModuleHandleA. The recursive tests use
+  ANSI APIs, verify the keyboard target before injecting input and release F3 afterwards.
+  The global event and mouse hook tests run last among input tests. When they ran first,
+  SE reported no queued keys in both PeekMessage and the accelerator test. The former
+  can now reach its PM_QS check and the latter exercises its key sequences. In some
+  boots the queue tests still report that key or mouse events did not arrive.
+  The menu test releases Alt before the first shortcut. An Alt+Tab retry resets the input
+  flags before pressing Alt again. The get-message and mouse callbacks stop peeking at
   depths 18 and 12 because unbounded peeks hang SE. Both must reach those depths.
 - Seven scrollbar diagnostics in `user32:msg` check the actual WM_USER offsets for each
   visible top-level and child window. An unchanged client size must not add a reorder event.

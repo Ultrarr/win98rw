@@ -2380,7 +2380,12 @@ and one just outside, both with and without a visible child. The caller's viewpo
 Drawing owned popups with `PRF_OWNED` is still missing.
 
 In the `user32:msg` painting probe on SE, inverted rectangles leave the update region empty.
-A bounded desktop invalidation by rectangle or region leaves the top-level test window valid.
+Two paths occurred for a bounded desktop invalidation with `RDW_ALLCHILDREN` on SE.
+In the isolated combo and painting run the window stayed valid. After the window message
+tests, some runs invalidated the entire client and sent nonclient paint, erase and paint.
+In those runs the parent also participated in the later frame checks. The test uses
+the first rectangle to distinguish the two paths, checks the exact region and messages,
+then requires the same path for the region argument and all four frame checks.
 An unbounded request with `RDW_ALLCHILDREN` reaches it. A child waits to erase if a parent
 without `WS_CLIPCHILDREN` still has to paint over it. Validating the last client pixels
 can leave a frame to draw with the next paint. Recalculating an unchanged top-level frame
@@ -2404,7 +2409,8 @@ Painting it:
 - `WM_PAINT` comes first. `BeginPaint` sends `WM_NCPAINT` and then `WM_ERASEBKGND`, this one only when something of
   the client area is in the region.
 - With a null PAINTSTRUCT, BeginPaint still returns a DC on SE. It paints the frame and
-  consumes the update without sending WM_ERASEBKGND. EndPaint succeeds.
+  consumes the update. WM_ERASEBKGND appeared in the complete run but was absent from
+  several isolated runs. EndPaint succeeds in both cases.
 - If the window procedure ignores WM_PAINT after invalidation of both the frame and client,
   DispatchMessage paints the frame and erases the background once. The client keeps getting
   WM_PAINT until it validates the region.
@@ -2719,6 +2725,38 @@ with SE, let it print each record (message, hook code or event number), run its 
 and compare the lines. Leave out painting messages: they come when a window is painted, not in a fixed place. Of
 989 records 133 differed, now 69 do, 28 different ones without repeats. The record of `user32:msg` in
 [winetest.lst](../../tests/wine/winetest.lst) keeps the order from getting worse.
+
+For an invalid window filter, GetMessageA returns -1 and PeekMessageA returns zero.
+Both preserve the last error on SE. The procedure of the desktop class, used for a
+test window, changes the title on WM_SETTEXT and returns zero. Its WM_NCCALCSIZE
+rectangle matches DefWindowProcA. The wide stub left the comparison rectangle untouched.
+
+After SW_MINIMIZE the window can remain active for its thread while another thread
+owns the foreground. The first restore checks GetActiveWindow before SC_RESTORE.
+The second explicitly activates the minimized window and checks that it is active.
+
+SC_RESTORE on an active minimized window can go straight from WM_QUERYOPEN to
+the frame change. In separate runs SE first sent WM_NCACTIVATE and a position
+change without moving or resizing. Both paths check the frame change and the
+subsequent focus and activation messages. When restoring an inactive window, SE
+sent WM_NCACTIVATE(TRUE) with EVENT_SYSTEM_FOREGROUND and WM_NCACTIVATE(FALSE)
+without it. WM_ACTIVATE followed in both cases. During a Z-order change and on entry
+to and exit from a modal dialog, the thread sometimes sees WM_QUERYNEWPALETTE
+without an EVENT_SYSTEM_FOREGROUND notification.
+
+On SE, setting a window as its own parent from another thread can wake the owner with
+QS_SENDMESSAGE set in both halves of GetQueueStatus. After the owner destroys the window,
+SetParent returns the desktop handle and leaves error zero. Dispatching the pending work
+before destruction stalled a separate SE probe. win98rw rejects the cycle immediately
+with ERROR_INVALID_PARAMETER. The test checks the corresponding queue bits, thread exit,
+return value and last error together.
+
+In two SE runs the median interval of a zero-period window timer was 54,991 and 54,960
+microseconds. The test allows the 54,925 microsecond tick with the same 1 ms tolerance
+as the faster clocks. SE delivers a timer procedure through a thunk. Using the callback
+address as the message parameter stalled SE before callback entry. The test therefore
+dispatches the actual queued messages. All ten exceptions reached an outer handler on SE.
+With direct callbacks on win98rw the dispatcher handles the exceptions itself.
 
 With a 64 MiB QEMU guest, the SE sender and receiver agree on empty, 64 byte and 1 MiB
 WM_COPYDATA messages. The empty payload has a null pointer. With 64 MiB of data the SE
