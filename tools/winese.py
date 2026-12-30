@@ -13,7 +13,169 @@ def change(text, old, new):
     return text.replace(old, new)
 
 
+def msg_listbox(text):
+    # With LBS_HASSTRINGS itemData at WM_MEASUREITEM is opaque on SE.
+    # Read back the strings through the control. Keep hashing application
+    # data for the sorted list without LBS_HASSTRINGS.
+    ctrl = 'HWND ctrl = GetDlgItem(msg->hwnd, mis->CtlID);\n                    '
+    text = change(text, ctrl + 'is_unicode_data = GetWindowLongA(ctrl, GWL_STYLE) & LBS_HASSTRINGS;',
+                  ctrl + 'is_unicode_data = !ctrl || (GetWindowLongA(ctrl, GWL_STYLE) & LBS_HASSTRINGS);')
+    test = 'if (is_unicode_data)\n                    seq->lParam = mis->itemData'
+    text = change(text, test, '''if (mis->CtlType == ODT_LISTBOX && is_unicode_data)
+                    seq->lParam = 0;
+                else ''' + test)
+    start = text.index('static const struct message wm_lb_addstring_ownerdraw[]')
+    seq = text[start:text.index('\n};', start)]
+    expected, n = re.subn(r'(WM_MEASUREITEM, [^\n]+?, 0x\w+, )0x\w+', r'\g<1>0', seq)
+    if n != 3:
+        raise SystemExit('Wine SE check: expected three list box measurements')
+    text = change(text, seq, expected)
+    start = text.index('static void test_listbox_messages(void)')
+    body = text[start:text.index('\n}', start)]
+    added = '    ok_sequence(wm_lb_addstring_ownerdraw, "LB_ADDSTRING", FALSE);'
+    revised = change(body, added, added + r'''
+    {
+        char str[16];
+        int i;
+        for (i = 0; i < 3; i++)
+        {
+            ret = CallWindowProcA(listbox_orig_proc, listbox, LB_GETTEXTLEN, i, 0);
+            ok(ret == 6, "item %d length %Id\n", i, ret);
+            if (ret != 6) continue;
+            memset(str, 0xff, sizeof(str));
+            ret = CallWindowProcA(listbox_orig_proc, listbox, LB_GETTEXT, i, (LPARAM)str);
+            ok(ret == 6 && !memcmp(str, "item ", 5) && str[5] == '0' + i && !str[6],
+               "unexpected list box text for item %d\n", i);
+        }
+    }''')
+    # The first reset follows deletion of the last item. The others
+    # discard a populated list and return one on SE.
+    reset = '    ret = SendMessageA(listbox, LB_RESETCONTENT, 0, 0);\n'
+    empty = '    ok(ret == LB_OKAY, "expected LB_OKAY, got %Id\\n", ret);'
+    parts = revised.split(reset + empty)
+    if len(parts) != 5:
+        raise SystemExit('Wine SE check: expected four list box resets')
+    full = '    ok(ret == 1, "expected 1, got %Id\\n", ret);'
+    revised = parts[0] + reset + empty + (reset + full).join(parts[1:])
+
+    # WM_USER+1 inserts an item on SE. Use a marker outside that range.
+    # The foreground helper can cover the whole list, leaving an empty clip.
+    revised = change(revised, 'CreateWindowExA(0, "TestParentClass"',
+                     'CreateWindowExA(WS_EX_TOPMOST, "TestParentClass"')
+    marker = '    SendMessageA(listbox, WM_USER+1, 0, 0); /* Mark */'
+    revised = change(revised, marker, marker.replace('WM_USER', 'WM_APP') + r'''
+    ret = CallWindowProcA(listbox_orig_proc, listbox, LB_GETCOUNT, 0, 0);
+    ok(ret == 100, "expected 100 items, got %Id\n", ret);''')
+    revised = change(revised, '    todo_wine\n    ok(EqualRect(&rc, &rc1)', '    ok(EqualRect(&rc, &rc1)')
+    text = change(text, body, revised)
+    start = text.index('static const struct message wm_lb_setcount[]')
+    seq = text[start:text.index('\n};', start)]
+    count = '    { LB_SETCOUNT, sent|wparam|lparam, 100, 0 },\n'
+    create = '    { EVENT_OBJECT_CREATE, winevent_hook|wparam|lparam, OBJID_CLIENT, %d },\n'
+    expected = change(seq, count, count + ''.join(create % i for i in range(1, 101)))
+    value = '    { EVENT_OBJECT_VALUECHANGE, winevent_hook|wparam|lparam, OBJID_VSCROLL, 0 },\n'
+    expected = change(expected, value, value * 3)
+    expected = change(expected, '{ WM_USER+1, sent|', '{ WM_APP+1, sent|')
+    return change(text, seq, expected.replace('|msg_todo', ''))
+
+
+def msg_desktop(text):
+    # SE has one desktop. Test the unsupported APIs directly, then run all
+    # four painting tests in their original worker threads on that desktop.
+    start = text.index('static DWORD WINAPI run_in_temp_desktop_thread_func(')
+    end = text.index('\n}', start)
+    body = text[start:end]
+    first = body.index('    temp_desktop = CreateDesktopA(')
+    last = body.index('    return 0;', first)
+    revised = body[:first] + r'''    SetLastError(0xdeadbeef);
+    temp_desktop = CreateDesktopA(temp_desktop_name, NULL, NULL, 0, GENERIC_ALL, NULL);
+    ok_(file, line)(!temp_desktop && GetLastError() == ERROR_CALL_NOT_IMPLEMENTED,
+                    "CreateDesktopA returned %p, error %lu\n", temp_desktop, GetLastError());
+    SetLastError(0xdeadbeef);
+    prev_inp_desktop = OpenInputDesktop(0, FALSE, DESKTOP_SWITCHDESKTOP);
+    ok_(file, line)(!prev_inp_desktop && GetLastError() == ERROR_CALL_NOT_IMPLEMENTED,
+                    "OpenInputDesktop returned %p, error %lu\n", prev_inp_desktop, GetLastError());
+    prev_thr_desktop = GetThreadDesktop(GetCurrentThreadId());
+    ok_(file, line)(prev_thr_desktop != NULL, "GetThreadDesktop error %lu\n", GetLastError());
+    SetLastError(0xdeadbeef);
+    result = GetUserObjectInformationA(prev_thr_desktop, UOI_NAME, curr_desktop_name,
+                                       sizeof(curr_desktop_name), &length);
+    ok_(file, line)(!result && GetLastError() == ERROR_CALL_NOT_IMPLEMENTED,
+                    "GetUserObjectInformationA returned %d, error %lu\n", result, GetLastError());
+    SetLastError(0xdeadbeef);
+    result = SwitchDesktop(prev_thr_desktop);
+    ok_(file, line)(!result && GetLastError() == ERROR_CALL_NOT_IMPLEMENTED,
+                    "SwitchDesktop returned %d, error %lu\n", result, GetLastError());
+    result = SetThreadDesktop(prev_thr_desktop);
+    ok_(file, line)(result, "SetThreadDesktop error %lu\n", GetLastError());
+
+    args->test_func();
+
+    ok_(file, line)(GetThreadDesktop(GetCurrentThreadId()) == prev_thr_desktop, "desktop changed\n");
+    SetLastError(0xdeadbeef);
+    post_inp_desktop = OpenInputDesktop(0, FALSE, DESKTOP_ENUMERATE);
+    ok_(file, line)(!post_inp_desktop && GetLastError() == ERROR_CALL_NOT_IMPLEMENTED,
+                    "OpenInputDesktop returned %p, error %lu\n", post_inp_desktop, GetLastError());
+''' + body[last:]
+    text = change(text, body, revised)
+
+    # Still set WS_EX_COMPOSITED in every original case. SE draws these
+    # windows without composition, including when the Z order changes.
+    start = text.index('static void subtest_swp_paint_regions_(')
+    body = text[start:text.index('\n}', start)]
+    first = body.index('    is_composition_possible =')
+    last = body.index(';', first)
+    revised = body[:first] + '    is_composition_possible = FALSE' + body[last:]
+    # EqualRgn on SE can report different empty regions after the move.
+    # Compare emptiness directly, retaining exact equality for nonempty ones.
+    equal = '            rgn_ok = EqualRgn( hrgn_expect_child, hrgn_actual_child );'
+    revised = change(revised, equal, '''            if (GetRgnBox(hrgn_expect_child, &rect_child_clip) == NULLREGION)
+                rgn_ok = GetRgnBox(hrgn_actual_child, &rect_child_clip) == NULLREGION;
+            else
+    ''' + equal)
+    return change(text, body, revised)
+
+
 def msg(text):
+    text = msg_desktop(text)
+    text = msg_listbox(text)
+    # A failed CreateWindowW otherwise leaves the foreground thread
+    # with no window. Exercise its creation, subclass and loop on SE.
+    start = text.index('static HWND create_foreground_window_(')
+    stop = text.index('static void start_foreground_window_thread(', start)
+    block = text[start:stop]
+    for name in ('CreateWindow', 'GetMonitorInfo', 'DefWindowProc', 'SetWindowLongPtr',
+                 'GetMessage', 'DispatchMessage'):
+        block = change(block, name + 'W(', name + 'A(')
+    block = change(block, 'L"static"', '"static"')
+    for name in ('CreateWindow', 'GetMonitorInfo'):
+        block = change(block, name + 'W failed', name + 'A failed')
+    text = text[:start] + block + text[stop:]
+
+    # All 16 button types can be read with the ANSI call. The W call
+    # returns zero even after a successful change to a nonzero type.
+    start = text.index('static void test_button_style(void)')
+    body = text[start:text.index('\n}', start)]
+    query = 'GetWindowLongW(button, GWL_STYLE)'
+    if body.count(query) != 2:
+        raise SystemExit('Wine SE check: expected both button style queries')
+    ansi = body.replace(query, 'GetWindowLongA(button, GWL_STYLE)')
+    created = '        ok(button != NULL, "Expected button not null.\\n");'
+    ansi = change(ansi, created, created + r'''
+        SetLastError(0xdeadbeef);
+        ret = GetWindowLongW(button, GWL_STYLE);
+        ok(!ret && GetLastError() == ERROR_CALL_NOT_IMPLEMENTED,
+           "unexpected wide style %ld, error %lu\n", (LONG)ret, GetLastError());''')
+    text = change(text, body, ansi)
+
+    # GetObjectW fails even for a BITMAP on SE. Read all five sizes
+    # through GetObjectA, including the images returned by BM_GETIMAGE.
+    start = text.index('static void test_button_bm_get_set_image(void)')
+    body = text[start:text.index('\n}', start)]
+    if body.count('ok(GetObjectW(') != 5:
+        raise SystemExit('Wine SE check: expected five button bitmap queries')
+    text = change(text, body, body.replace('GetObjectW(', 'GetObjectA('))
+
     # No WH_KEYBOARD_LL callbacks on SE. Keep the ordinary key, CBT
     # and hot key messages and require the hook installation to fail.
     start = text.index('static const struct message WmHotkeyPressLWIN[]')

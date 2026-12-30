@@ -29,6 +29,7 @@ static void is(int n, const char *name)
 /* ---------------------------------------------------------------- the parent */
 
 static HWND dad, box;
+static int tracking;
 static int making;                      /* in CreateWindow */
 static int on;                          /* 1: notifications, 2: drawing too */
 static int item_h = 20, vkey = -1, chritem = -1;
@@ -50,6 +51,14 @@ static LRESULT CALLBACK dad_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
     char b[120];
     switch (m) {
+    case 0x0131:                        /* WM_LBTRACKPOINT */
+        if (tracking) {
+            number("track", (long)wp);
+            number("x", (short)LOWORD(lp));
+            number("y", (short)HIWORD(lp));
+            number("captured", GetCapture() == box);
+        }
+        return 0;
     case WM_COMMAND:
         if (on) {
             wsprintfA(b, "%s", LOWORD(wp) == 1 ? lbn((short)HIWORD(wp)) : cbn((short)HIWORD(wp)));
@@ -1105,6 +1114,24 @@ static void ranges(void)
     }
 }
 
+/* A click away from item zero distinguishes the item from the key flags. */
+static void track_point(void)
+{
+    for (int notify = 0; notify <= 1; notify++) {
+        make("LISTBOX", 0, notify ? LBS_NOTIFY : 0, 110, 110, 1);
+        fill(LB_ADDSTRING, 5);
+        tracking = 1;
+        s(WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(7, 37));
+        s(WM_LBUTTONUP, 0, MAKELPARAM(7, 37));
+        tracking = 0;
+        r("sel", LB_GETCURSEL, 0, 0);
+        r("reset", LB_RESETCONTENT, 0, 0);
+        r("empty", LB_RESETCONTENT, 0, 0);
+        DestroyWindow(box);
+    }
+    is(14, "list track point and reset");
+}
+
 void test_lists(void)
 {
     if (font_height(SYSTEM_FONT) != 16 || font_height(ANSI_VAR_FONT) != 13) {
@@ -1137,6 +1164,7 @@ void test_lists(void)
     combo_rest();
     combo_draws();
     ranges();
+    track_point();
     DestroyWindow(dad);
     if (bad)
         fail(bad, "list boxes and combo boxes");

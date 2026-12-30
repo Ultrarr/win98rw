@@ -81,6 +81,7 @@ static HBRUSH ctl_color(struct wnd *w, HDC dc, UINT msg) { return ctl_colours(w,
 struct btn {
     int check, pushed, focus, held;     /* held: what keeps it down */
     int quiet;                          /* the focus is no click (BM_SETDONTCLICK) */
+    HANDLE image;                       /* owned by the caller */
     HFONT font;
 };
 enum { HELD_MOUSE = 1, HELD_KEY };
@@ -91,6 +92,35 @@ static int is_radio(struct wnd *w) { return btype(w) == BS_RADIOBUTTON || btype(
 
 static void btn_text(struct wnd *w, HDC dc, RECT *r, UINT f, int focus)
 {
+    if (w->style & (BS_BITMAP | BS_ICON)) {
+        HANDLE image = B(w)->image;
+        int cx, cy;
+        UINT kind;
+        if (!image)
+            return;
+        if (w->style & BS_BITMAP) {
+            BITMAP bm;
+            if (!GetObjectA(image, sizeof bm, &bm))
+                return;
+            cx = bm.bmWidth;
+            cy = bm.bmHeight;
+            kind = DST_BITMAP;
+        } else {
+            icon_size(image, &cx, &cy);
+            kind = DST_ICON;
+        }
+        int x = r->left + (rc_w(r) - cx) / 2, y = r->top + (rc_h(r) - cy) / 2;
+        if ((w->style & BS_CENTER) == BS_LEFT)
+            x = r->left;
+        else if ((w->style & BS_CENTER) == BS_RIGHT)
+            x = r->right - cx;
+        if ((w->style & BS_VCENTER) == BS_TOP)
+            y = r->top;
+        else if ((w->style & BS_VCENTER) == BS_BOTTOM)
+            y = r->bottom - cy;
+        DrawStateA(dc, NULL, NULL, (LPARAM)image, 0, x, y, cx, cy, kind | (w->style & WS_DISABLED ? DSS_DISABLED : 0));
+        return;
+    }
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, syscolor((w->style & WS_DISABLED) ? COLOR_GRAYTEXT : COLOR_BTNTEXT));
     RECT t = *r;
@@ -445,8 +475,17 @@ static LRESULT WINAPI button_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         SendMessageA(h, WM_LBUTTONDOWN, 0, 0);
         SendMessageA(h, WM_LBUTTONUP, 0, 0);
         return 0;
-    case BM_GETIMAGE: case BM_SETIMAGE:
-        return 0;
+    case BM_GETIMAGE: case BM_SETIMAGE: {
+        DWORD kind = w->style & (BS_BITMAP | BS_ICON);
+        if (wp == IMAGE_BITMAP ? kind != BS_BITMAP : (wp != IMAGE_ICON && wp != IMAGE_CURSOR) || kind != BS_ICON)
+            return 0;
+        HANDLE old = b->image;
+        if (m == BM_SETIMAGE) {
+            b->image = (HANDLE)lp;
+            InvalidateRect(h, NULL, TRUE);
+        }
+        return (LRESULT)old;
+    }
     }
     return DefWindowProcA(h, m, wp, lp);
 }

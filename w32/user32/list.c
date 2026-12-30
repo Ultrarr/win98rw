@@ -155,7 +155,7 @@ static int selected(struct lb *l, int i)
 /* what the parent says about colours; the background */
 static HBRUSH colours(struct wnd *w, HDC dc) { return ctl_colours(w, ctl_owner(w), dc, WM_CTLCOLORLISTBOX); }
 
-/* one item, for ODA_*; bg: NULL with ODA_FOCUS of a list we draw */
+/* one item, for ODA_*; bg: NULL with ODA_FOCUS */
 static void draw_item(struct wnd *w, HDC dc, int i, UINT action, int caret, HBRUSH bg)
 {
     struct lb *l = L(w);
@@ -218,10 +218,11 @@ static void draw_now(struct wnd *w, int i, UINT action, int caret)
     HDC dc;
     if (!can_draw(w) || !(dc = GetDC(w->h)))
         return;
+    IntersectClipRect(dc, 0, 0, width(w), height(w));
     HFONT of = SelectObject(dc, ctl_font(l->font));
     if (l->xoff)
         SetViewportOrgEx(dc, -l->xoff, 0, NULL);
-    draw_item(w, dc, i, action, caret, l->od || action != ODA_FOCUS ? colours(w, dc) : NULL);
+    draw_item(w, dc, i, action, caret, action != ODA_FOCUS ? colours(w, dc) : NULL);
     SelectObject(dc, of);
     ReleaseDC(w->h, dc);
 }
@@ -265,6 +266,7 @@ static void paint(struct wnd *w, HDC dc, const RECT *upd)
     RECT cr, r, x;
     rc_set(&cr, 0, 0, width(w) + l->xoff, height(w));
     HFONT of = SelectObject(dc, ctl_font(l->font));
+    IntersectClipRect(dc, 0, 0, width(w), height(w));
     HBRUSH bg = colours(w, dc);
     if (l->xoff)
         SetViewportOrgEx(dc, -l->xoff, 0, NULL);
@@ -308,11 +310,13 @@ static void paint(struct wnd *w, HDC dc, const RECT *upd)
 
 /* ---------------------------------------------------------------- scrolling */
 
-static void set_bar(struct wnd *w, int bar, int max, int page, int pos)
+enum bar_update { ITEMS, COUNT, RESIZE };
+
+static void set_bar(struct wnd *w, int bar, int max, int page, int pos, enum bar_update mode)
 {
     SCROLLINFO si = { sizeof si, SIF_ALL, 0, 0, 0, 0, 0 };
     max = imax(max, 0);
-    if (!(w->style & LBS_DISABLENOSCROLL) && GetScrollInfo(w->h, bar, &si) &&
+    if (mode == ITEMS && !(w->style & LBS_DISABLENOSCROLL) && GetScrollInfo(w->h, bar, &si) &&
         !si.nMin && si.nMax == max && (int)si.nPage == page && si.nPos == pos)
         return;                         /* columns do not grow with every item */
     si.fMask = SIF_RANGE | SIF_PAGE | SIF_POS | (w->style & LBS_DISABLENOSCROLL ? SIF_DISABLENOSCROLL : 0);
@@ -320,12 +324,25 @@ static void set_bar(struct wnd *w, int bar, int max, int page, int pos)
     si.nMax = max;
     si.nPage = (UINT)page;
     si.nPos = pos;
-    SetScrollInfo(w->h, bar, &si, TRUE);
+    /* On SE a new count sets the range and page, then the position,
+     * even if unchanged. WM_SIZE also sets the page separately. */
+    HWND h = w->h;
+    if (mode != ITEMS)
+        si.fMask &= ~SIF_POS;
+    if (mode == RESIZE)
+        si.fMask &= ~SIF_PAGE;
+    SetScrollInfo(h, bar, &si, TRUE);
+    if (mode == RESIZE && W(h)) {
+        si.fMask = SIF_PAGE | (si.fMask & SIF_DISABLENOSCROLL);
+        SetScrollInfo(h, bar, &si, TRUE);
+    }
+    if (mode != ITEMS && W(h))
+        SetScrollPos(h, bar, pos, TRUE);
 }
 
 /* The bars follow the items. A bar that comes or goes changes the client
  * area, and WM_SIZE comes back here. */
-static void bars(struct wnd *w)
+static void update_bars(struct wnd *w, enum bar_update mode)
 {
     struct lb *l = L(w);
     if (l->noredraw) {
@@ -333,12 +350,14 @@ static void bars(struct wnd *w)
         return;
     }
     if (l->vs)
-        set_bar(w, SB_VERT, l->n - 1, l->od == VARIABLE ? imax(l->n - max_top(w), 1) : rows(w), l->top);
+        set_bar(w, SB_VERT, l->n - 1, l->od == VARIABLE ? imax(l->n - max_top(w), 1) : rows(w), l->top, mode);
     if (l->hs && l->columns)
-        set_bar(w, SB_HORZ, all_cols(w) - 1, cols(w), l->top / rows(w));
+        set_bar(w, SB_HORZ, all_cols(w) - 1, cols(w), l->top / rows(w), mode);
     else if (l->hs)
-        set_bar(w, SB_HORZ, l->extent - 1, width(w), l->xoff);
+        set_bar(w, SB_HORZ, l->extent - 1, width(w), l->xoff, mode);
 }
+
+static void bars(struct wnd *w) { update_bars(w, ITEMS); }
 
 /* moves what is seen by (dx, dy) and draws what comes into view */
 static void shift(struct wnd *w, int dx, int dy)
@@ -844,7 +863,11 @@ static void remove_at(struct wnd *w, int i)
     memmove(&l->it[i], &l->it[i + 1], (unsigned)(l->n - i) * sizeof *l->it);
     if (l->cur == i) l->cur = -1;
     else if (l->cur > i) l->cur--;
-    caret_off(w);
+    /* The old item has gone. A focus draw here would be for its successor. */
+    if (l->od && i == l->caret)
+        l->shown = 0;
+    else
+        caret_off(w);
     if (l->anchor >= i) l->anchor = -1;
     if (l->caret == i) l->caret--;
     l->caret = imax(imin(l->caret, l->n - 1), 0);
@@ -884,8 +907,9 @@ static LRESULT set_count(struct wnd *w, int n)
     l->top = imin(l->top, max_top(w));
     if (l->focus)
         l->shown = 1;                   /* drawn with the rest */
-    redraw(w, NULL);
-    bars(w);
+    if (!l->noredraw)
+        RedrawWindow(w->h, NULL, NULL, RDW_FRAME | RDW_INVALIDATE | RDW_ERASE);
+    update_bars(w, COUNT);
     return 0;
 }
 
@@ -1041,6 +1065,8 @@ LRESULT WINAPI listbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         }
         return 0;
     case WM_ERASEBKGND:
+        if (wp)
+            colours(w, (HDC)wp);
         return 1;
     case WM_PAINT: {
         PAINTSTRUCT ps;
@@ -1058,15 +1084,17 @@ LRESULT WINAPI listbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             set_top(w, l->top);
         if (l->xoff > imax(l->extent - width(w), 0))
             set_xoff(w, l->xoff);
-        bars(w);
-        redraw(w, NULL);
+        update_bars(w, RESIZE);
+        if (W(h))
+            redraw(w, NULL);
         return 0;
     case WM_SETFOCUS:
         l->focus = 1;
         caret_on(w);
-        tell_item(w, l->caret, 0);
         if (W(h))
             notify(w, LBN_SETFOCUS);
+        if (W(h))
+            tell_item(w, l->caret, 0);
         return 0;
     case WM_KILLFOCUS:
         if (l->drag) {
@@ -1095,6 +1123,8 @@ LRESULT WINAPI listbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK:
         if (!(w->style & LBS_COMBOBOX))
             SetFocus(h);
+        if (!W(h))
+            return 0;
         i = list_item_at(w, (short)LOWORD(lp), (short)HIWORD(lp));
         if (i < 0)
             return 0;
@@ -1102,11 +1132,24 @@ LRESULT WINAPI listbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             notify(w, LBN_DBLCLK);
             return 0;
         }
+        if (!(w->style & LBS_COMBOBOX)) {
+            ctl_send(w, 0x0131 /* WM_LBTRACKPOINT */, (WPARAM)i, lp);
+            if (!W(h) || i >= l->n)
+                return 0;
+        }
+        SetCapture(h);
+        if (!W(h) || GetCapture() != h)
+            return 0;
+        if (i >= l->n) {
+            ReleaseCapture();
+            return 0;
+        }
         l->drag_at.x = (short)LOWORD(lp);
         l->drag_at.y = (short)HIWORD(lp);
         press(w, i);
+        if (!W(h) || GetCapture() != h)
+            return 0;
         l->drag = 1;
-        SetCapture(h);
         SetTimer(h, DRAG_TIMER, DRAG_MS, NULL);
         tell_picked(w, i, l->mode == EXTENDED && GetKeyState(VK_SHIFT) < 0);
         return 0;
@@ -1169,6 +1212,8 @@ LRESULT WINAPI listbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         remove_at(w, i);
         return W(h) ? l->n : LB_ERR;
     case LB_RESETCONTENT:
+        if (!l->n)
+            return 0;
         caret_off(w);
         remove_all(w);
         if (l->focus)

@@ -2308,6 +2308,10 @@ the real menu key only. Here a `WM_KEYUP` with `VK_APPS` that a program sends do
 GUITEST check 13 ([clicks.c](../../tests/guitest/clicks.c), alone `make build/CLICKTST.EXE`) records what the nine kinds of
 buttons and their parent hear, against checksums of Windows 98 SE.
 
+- A button with BS_BITMAP keeps the caller's bitmap. BS_ICON takes an icon and returns it for IMAGE_ICON and
+  IMAGE_CURSOR. A mismatched image or a plain text button returns zero and leaves the old image alone.
+  `BM_SETIMAGE` returns the previous image and invalidates the button. The caller still owns both images.
+  On 30 December 2026 CLICKTST checked these handles and a pixel at the centre of a bitmap button on SE and win98rw.
 - `BM_CLICK` is `WM_LBUTTONDOWN` and `WM_LBUTTONUP` at 0, 0. The button takes the focus, unless it is disabled. A disabled
   one clicks all the same.
 - The mouse and the space bar capture the mouse and send `BM_SETSTATE` 1 and 0. An automatic button then sends itself
@@ -2697,6 +2701,13 @@ and compare the lines. Leave out painting messages: they come when a window is p
 989 records 133 differed, now 69 do, 28 different ones without repeats. The record of `user32:msg` in
 [winetest.lst](../../tests/wine/winetest.lst) keeps the order from getting worse.
 
+The four `run_in_temp_desktop` cases use the thread desktop on SE. The calls to create or
+switch desktops fail with error 120. In the 40 child-window move and Z order cases, including
+those with `WS_EX_COMPOSITED`, the child update region was empty. After a move by (-20, -20)
+SE could return false from `EqualRgn` even for two empty regions. The test now checks
+`GetRgnBox` for an empty region and still compares nonempty regions exactly. All four cases
+passed in isolation on both systems (365 checks each).
+
 What SE does:
 
 - **Buttons** draw at once when their state, check, style or text changes. `WM_CTLCOLORBTN` comes in the call, no
@@ -2733,7 +2744,7 @@ Still different, with the reason:
   it activates another one.
 - **What else is on the screen**, five. Whether `WM_WINDOWPOSCHANGING` comes a second time, and `WM_WINDOWPOSCHANGED` after it, depends on
   Explorer's windows above the test's. Our desktop and taskbar stand in another order.
-- `LB_SETCOUNT`: SE updates the scroll bar a different number of times.
+- `LB_SETCOUNT` had different scrollbar updates in this recording. The [list box test](#list-boxes-and-combo-boxes) now checks the order on SE.
 - `SetScrollRange` of a window without that bar: one more `EVENT_OBJECT_REORDER` here.
 - `SW_MINIMIZE` of a child in a hidden parent: one record has `WM_CHILDACTIVATE` to itself, others of the same call do not.
 - `EndMenu` in `WM_INITMENUPOPUP`: SE says `WM_INITMENUPOPUP` and `WM_EXITMENULOOP` a second time.
@@ -2796,7 +2807,7 @@ mapped view returns FALSE and the page keeps its data. `VirtualAlloc` there fail
 GUITEST ([lists.c](../../tests/guitest/lists.c), checks 11, 14, 16, 18, 21–25, 58–60, 69 and 94) writes down
 what a program sees of a LISTBOX and a COMBOBOX: notifications in their order, return values, the selected item,
 the anchor, the caret and the top item after every key and click, `WM_MEASUREITEM`, `WM_DRAWITEM`, `WM_COMPAREITEM` and
-`WM_DELETEITEM`, scroll bars, places of the windows and what is drawn. Each of the 96 texts has to be the one in
+`WM_DELETEITEM`, scroll bars, places of the windows and what is drawn. Each of the 97 texts has to be the one in
 [lists-se.h](../../tests/guitest/lists-se.h), which Windows 98 SE gave. The texts hold places and
 counts of rows, so they are only compared where the fonts are as high as SE's (System 16, MS Sans Serif 13): not on the
 system disk. There the menu widths of check 237 and the tree view's part of check 265 are left out too.
@@ -2806,6 +2817,8 @@ StartUp and require `LISTTEST: done`. After a change of the texts make `lists-se
 
 What the texts show, beyond the documentation:
 
+- Before mouse capture, the parent receives `WM_LBTRACKPOINT` with the item index and the click coordinates,
+  with or without `LBS_NOTIFY`. Resetting a populated list returns one. Resetting it again returns zero.
 - A new selection is on the screen before `LBN_SELCHANGE`: items are drawn while the key or the click is handled,
   not at the next `WM_PAINT`.
 - `LBS_NOSEL` behaves as a single selection. A double click never selects. `LB_SETSEL` with `FALSE` moves neither
@@ -2825,6 +2838,12 @@ What the texts show, beyond the documentation:
   button and a posted message do not. Input outside the filter of the
   call stays new as well (GUITEST 275).
 - Sorted lists use `CompareString`: [letters, then accents, then case](../NLS.md), hyphens and apostrophes last.
+
+In Wine's `user32:msg`, setting the count of an empty fixed-height list with `LBS_NODATA` to 100
+reports items 1 through 100. The vertical bar appears. Three value changes follow `WM_SIZE` and a
+fourth follows the location change. The paint DC covers the parent client area while `rcPaint` covers
+the list client area. A `WM_USER+1` marker used to add item 101 on SE. The test now sends `WM_APP+1`
+and verifies the count. All message checks for this list box group passed in isolation on both systems.
 
 Wine's `user32:listbox` has 82 failures (before 436, SE 120) and `user32:combo` 35 (125, SE 57). Most of
 what is left are messages with Unicode strings, which SE fails as well. `LB_SETCOUNT` is not
