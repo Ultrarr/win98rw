@@ -1241,19 +1241,58 @@ static void cursor_set(struct vm *v, u8 page, u32 col, u32 row)
 static u32 cols_of(struct vm *v) { u32 c = *vm_inst(v, 0x44A); return c ? c : 40; }
 static u32 rows_of(struct vm *v) { return *vm_inst(v, 0x484) + 1u; }
 
-/* one character cell: the glyph from the fonts the VM's INT 43h/1Fh point to */
+/* INT 1Fh supplies the upper half of the 8-row font only. */
+static COLD uptr glyph_addr(struct vm *v, u32 h, u8 c)
+{
+    int high = h == 8 && c >= 0x80;
+    u32 iv = *(u32 *)vm_inst(v, (high ? 0x1F : 0x43) * 4);
+    uptr font = ((iv >> 16) << 4) + (iv & 0xFFFF);
+    return font ? font + (high ? c - 0x80u : c) * h : 0;
+}
+
+/* AH=08h reads the pixels, including changes made without the BIOS.
+ * Match the first glyph with the same mask of nonzero pixels. */
+static COLD u16 read_char(struct vm *v, struct vvga *g, u32 col, u32 row)
+{
+    u8 mask[16], color = 0;
+    u32 h = g->ch;
+    if (!h || h > sizeof mask || (col + 1) * 8 > g->mw || (row + 1) * h > g->mh)
+        return 0;
+    for (u32 y = 0; y < h; y++) {
+        u8 bits = 0;
+        for (u32 x = 0; x < 8; x++) {
+            u8 pixel = px_get(v, g, col * 8 + x, row * h + y);
+            if (pixel) {
+                bits |= 0x80 >> x;
+                color = pixel;
+            }
+        }
+        mask[y] = bits;
+    }
+    if (!color)
+        return 0;
+    for (u32 c = 0; c < 256; c++) {
+        uptr glyph = glyph_addr(v, h, c);
+        if (!glyph)
+            continue;
+        u32 y = 0;
+        while (y < h && peek8(glyph + y) == mask[y])
+            y++;
+        if (y == h)
+            return (color << 8) | c;
+    }
+    return 0;
+}
+
 static COLD void draw_char(struct vm *v, struct vvga *g, u32 col, u32 row, u8 c, u8 color)
 {
     u32 h = g->ch;
-    u32 vec = (h == 8 && c >= 0x80) ? 0x1F : 0x43;
-    u32 iv = *(u32 *)vm_inst(v, vec * 4);
-    uptr font = ((iv >> 16) << 4) + (iv & 0xFFFF);
-    u32 idx = (h == 8 && c >= 0x80) ? c - 0x80u : c;
+    uptr glyph = glyph_addr(v, h, c);
     int xr = !is_256(g) && (color & 0x80);
     if (!is_256(g))
         color &= 0x7F;
     for (u32 y = 0; y < h; y++) {
-        u8 bits = font ? peek8(font + idx * h + y) : 0;
+        u8 bits = glyph ? peek8(glyph + y) : 0;
         for (u32 x = 0; x < 8; x++) {
             int on = bits & (0x80 >> x);
             if (on || !xr)
@@ -1342,9 +1381,12 @@ COLD int vvga_int10(struct regs *r)
     case 0x06: case 0x07:
         scroll(v, g, cx & 0xFF, cx >> 8, dx & 0xFF, dx >> 8, ah == 6 ? al : -(s32)al, bh);
         break;
-    case 0x08:
-        SET16(r->eax, 0);
+    case 0x08: {
+        u32 col, row;
+        cursor_get(v, bh & 7, &col, &row);
+        SET16(r->eax, read_char(v, g, col, row));
         break;
+    }
     case 0x09: case 0x0A: {
         u32 col, row, cols = cols_of(v);
         cursor_get(v, bh & 7, &col, &row);

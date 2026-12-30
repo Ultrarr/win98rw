@@ -156,6 +156,24 @@ rest (font information, display combination, VBE information) only
 reads and still goes to the BIOS. A mode set back to a text mode gives
 the window its text screen again.
 
+### Reading a character in graphics modes
+
+INT 10h AH=08h uses the cursor on page BH without moving it. The window
+reads the eight pixels of each glyph row. Nonzero pixels form a mask
+which is compared with the VM's font through INT 43h, or INT 1Fh for
+characters 80h–FFh in the 8-row font. AX is zero for a blank cell or
+an unknown pattern. For a match AL is the character and AH the colour.
+Reading the pixels also accounts for changes made after the BIOS drew
+the glyph.
+
+The same `check_cell` routine passed in a Windows 98 SE DOS window
+(QEMU Pentium III, 64 MiB, Cirrus) and in win98rw on the 486/Cirrus
+and Pentium III/standard VGA profiles. At column 3, row 2 in modes
+04h, 0Dh, 10h, 12h and 13h, the blank cell gave 0000h, character 80h
+in colour 1 gave 0180h and A in colour 3 gave 0341h. Changing the
+upper left pixel of A gave 0000h. In mode 13h A in colour E3h gave
+E341h. GFXTEST failure 29 covers these cases and the cursor position.
+
 ## The window
 
 DOSPRMPT reads the picture with `W98RW_DosVmGraphics` (INT 2Fh
@@ -275,8 +293,7 @@ The probes that ran on SE are in the private helpers repository,
 
 ## Left
 
-- Text mode details while graphics are on: INT 10h AH=08h (read a
-  character) returns 0; pixel panning of a text mode is not shown.
+- Pixel panning of a text mode is not shown.
 - VESA modes in a window: not planned, Windows 98 SE refuses them too.
 - A graphics cursor drawn by the mouse driver (full screen).
 - Speed of planar drawing a byte at a time in a window: each access is a
