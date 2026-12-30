@@ -398,7 +398,41 @@ def msg_edit(text):
     return text[:first] + revised + text[last:]
 
 
+def msg_button_paint(text):
+    # Changing the text sends one name event and one colour request.
+    # A group box also erases its old title before changing the name.
+    for seq, colour in (('Button', 'BTN'), ('Static', 'STATIC'), ('Group', 'STATIC')):
+        first = text.index('static const struct message WmSetText' + seq + 'Seq[]')
+        last = text.index('\n};', first)
+        block = text[first:last]
+        request = f'    {{ WM_CTLCOLOR{colour}, sent|parent'
+        if seq == 'Group':
+            duplicate = request + '|msg_todo }, /* FIXME: Missing in Wine */'
+            revised = change(block, duplicate + '\n' + duplicate, request + ' },')
+        else:
+            duplicate = ('    { EVENT_OBJECT_NAMECHANGE, winevent_hook|wparam|lparam|wine_only, 0, 0 },\n'
+                         + request + ' },\n')
+            revised = change(block, duplicate, '')
+            revised = change(revised, 'winevent_hook|wparam|lparam|msg_todo', 'winevent_hook|wparam|lparam')
+        text = text[:first] + revised + text[last:]
+    # The preceding popup takes the foreground. Restore the parent before
+    # recording focus so that reactivation is not counted as a focus event.
+    for msg_name in ('WM_PRINTCLIENT', 'WM_PAINT'):
+        font = 'ok(hfont2 != GetCurrentObject(hdc, OBJ_FONT), "button[%u]: unexpected font selected after ' + msg_name
+        text = change(text, font, font.replace('hfont2 !=', 'prevfont =='))
+    first = text.index('static void test_button_messages(void)')
+    last = text.index('        log_all_parent_messages++;', first)
+    block = text[first:last]
+    show = '        ShowWindow(hwnd, SW_SHOW);'
+    revised = change(block, show, '''        SetForegroundWindow(parent);
+        UpdateWindow(parent);
+        flush_events();
+''' + show)
+    return text[:first] + revised + text[last:]
+
+
 def msg(text):
+    text = msg_button_paint(text)
     text = msg_edit(text)
     # Destruction of a captured popup on SE includes the capture-end event.
     text = change(text, 'EVENT_SYSTEM_CAPTUREEND, winevent_hook|wparam|lparam|wine_only, 0, 0 }, /* popup */',

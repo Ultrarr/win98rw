@@ -156,7 +156,7 @@ static void group_title(struct wnd *w, HDC dc, RECT *t)
  * buttons and groups by WM_CTLCOLORSTATIC, the others by WM_CTLCOLORBTN,
  * whose answer a push button does not use. A BS_USERBUTTON tells the
  * parent by code. */
-static void btn_paint(struct wnd *w, HDC dc, int code)
+static void btn_paint(struct wnd *w, HDC dc, int code, int supplied)
 {
     struct btn *b = B(w);
     RECT r;
@@ -165,10 +165,15 @@ static void btn_paint(struct wnd *w, HDC dc, int code)
     int t = btype(w), dis = (w->style & WS_DISABLED) != 0;
     switch (t) {
     case BS_OWNERDRAW: {
-        if (w->parent == desktop)
-            break;                      /* nobody to draw it */
+        if (w->parent == desktop && code == BN_PAINT)
+            break;                      /* WM_ERASEBKGND already asked */
+        HWND h = w->h;
         ctl_color(w, dc, WM_CTLCOLORBTN);
-        DRAWITEMSTRUCT di = { ODT_BUTTON, (UINT)(u32)w->menu, 0, ODA_DRAWENTIRE,
+        if (W(h) != w || !B(w) || w->parent == desktop)
+            break;                      /* nobody to draw it */
+        UINT action = code == BN_SETFOCUS || code == BN_KILLFOCUS ? ODA_FOCUS :
+                      code == BN_HILITE || code == BN_UNHILITE ? ODA_SELECT : ODA_DRAWENTIRE;
+        DRAWITEMSTRUCT di = { ODT_BUTTON, (UINT)(u32)w->menu, 0, action,
                               (b->pushed ? ODS_SELECTED : 0) | (b->focus ? ODS_FOCUS : 0) | (dis ? ODS_DISABLED : 0),
                               w->h, dc, r, 0 };
         SendMessageA(w->parent->h, WM_DRAWITEM, di.CtlID, (LPARAM)&di);
@@ -223,7 +228,8 @@ static void btn_paint(struct wnd *w, HDC dc, int code)
         }
     }
     }
-    SelectObject(dc, of);
+    /* SE leaves SYSTEM_FONT in the DC passed to WM_PAINT or WM_PRINTCLIENT. */
+    SelectObject(dc, supplied ? GetStockObject(SYSTEM_FONT) : of);
     if (t == BS_USERBUTTON)
         notify_parent(w, code);
 }
@@ -236,7 +242,7 @@ static void btn_draw(struct wnd *w, int code)
         return;
     HWND h = w->h;
     HDC dc = GetDC(h);
-    btn_paint(w, dc, code);
+    btn_paint(w, dc, code, 0);
     ReleaseDC(h, dc);
 }
 static void btn_redraw(struct wnd *w) { btn_draw(w, BN_PAINT); }
@@ -335,10 +341,17 @@ static LRESULT WINAPI button_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             FillRect((HDC)wp, &r, ctl_color(w, (HDC)wp, WM_CTLCOLORBTN));
         }
         return 1;
+    case WM_PRINTCLIENT:
     case WM_PAINT: {
+        if (wp) {
+            btn_paint(w, (HDC)wp, BN_PAINT, 1);
+            return 0;
+        }
+        if (m == WM_PRINTCLIENT)
+            return 0;
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(h, &ps);
-        btn_paint(w, dc, BN_PAINT);
+        btn_paint(w, dc, BN_PAINT, 0);
         EndPaint(h, &ps);
         return 0;
     }
@@ -388,7 +401,7 @@ static LRESULT WINAPI button_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return 0;
     case WM_SETFOCUS:
         b->focus = 1;
-        btn_redraw(w);
+        btn_draw(w, btype(w) == BS_OWNERDRAW ? BN_SETFOCUS : BN_PAINT);
         if (w->style & BS_NOTIFY)
             notify_parent(w, BN_SETFOCUS);
         /* a radio button that is not checked tells of a click, but stays
@@ -408,7 +421,7 @@ static LRESULT WINAPI button_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             ReleaseCapture();
         if (!W(h) || !B(w))
             return 0;
-        btn_redraw(w);
+        btn_draw(w, btype(w) == BS_OWNERDRAW ? BN_KILLFOCUS : BN_PAINT);
         if (W(h) && (w->style & BS_NOTIFY))
             notify_parent(w, BN_KILLFOCUS);
         InvalidateRect(h, NULL, FALSE); /* and once more later, as on Windows 98 SE */

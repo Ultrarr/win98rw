@@ -2719,6 +2719,11 @@ context. Trying to compose text and sending WM_IME_CHAR leave the text unchanged
 A timed send between threads of one process expires if the recipient waits on an event
 and then sleeps instead of pumping messages.
 
+A button painted into a supplied DC by WM_PRINTCLIENT or WM_PAINT leaves SYSTEM_FONT
+selected, even with a different button font. An owner-drawn button reports ODA_FOCUS
+when focus changes and ODA_SELECT when pressed or released. Setting the title asks for
+colours once after the name change. A group box also asks before removing the old title.
+
 A local CBT hook runs before a global one, even if the global one was installed later.
 On SE, SetWindowsHookExA accepts global CBT and journal hooks without a module. It rejects
 both low-level hooks. Last error stays unchanged across the installations checked by Wine.
