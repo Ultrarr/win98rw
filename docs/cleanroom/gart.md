@@ -78,7 +78,7 @@ device that PCI gives the miniport; `pRefData` is what `GARTInit` returned.
 | Function | Behaviour required |
 |---|---|
 | `ULONG PCIGetVersion(void)` | a version number. The DDK gives no value; win98rw answers `0410h` |
-| `VOID PCIGetHandleInfo(PVOID pHandle, PULONG pulBus, PULONG pulDevFunc)` | the bus and the device/function byte (`device << 3 | function`) of the handle, each written as a ULONG |
+| `VOID PCIGetHandleInfo(PVOID pHandle, PULONG pulBus, PULONG pulDevFunc)` | the bus and the device/function byte (`device << 3 \| function`) of the handle, each written as a ULONG |
 | `ULONG PCIReadConfig(ULONG bus, ULONG devfunc, ULONG offset)` | the dword at a dword-aligned offset; the skeleton builds byte and word access from it |
 | `VOID PCIWriteConfig(ULONG bus, ULONG devfunc, ULONG offset, ULONG value)` | the same for writing |
 | `PVOID PCIAllocatePages(ULONG n, ULONG alignment, ULONG flags)` | linear address of `n` pages; flags `PCIPAGEZEROINIT` 1, `PCIPAGECACHEDISABLE` 2, `PCIPAGECONTIG` 4, `PCIPAGEWRITETHROUGH` 8. The table must be physically contiguous |

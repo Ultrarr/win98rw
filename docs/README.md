@@ -7,6 +7,7 @@
 | Understand the system | [Boot and address space](STRUCTURE.md), [directories](STRUCTURE.md#directories), [settings](SETTINGS.md) |
 | Choose work | [Next checks](PLAN.md#next-checks), [tasks A–K](PLAN.md#work-by-area), [stages](PLAN.md#stages), [known problems](PLAN.md#known-problems), [decisions](PLAN.md#decisions) |
 | Check a change | [Automatic tests](structure/tests.md), [CI](STRUCTURE.md#ci), [manual checks](TESTING.md), [benchmarks](BENCH.md) |
+| Compare a Wine failure with SE | [Run on SE](directx/winetest.md#on-windows-98), [parent process and skips](directx/winetest.md#user32msg-on-windows-98-se), [CI records](../tests/wine/winetest.lst) |
 | Work from a specification | [Clean-room rules](CLEANROOM.md), [specifications](cleanroom/README.md), [third-party code](../THIRD_PARTY.md) |
 
 ## By subsystem

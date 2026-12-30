@@ -1,5 +1,5 @@
 /* DOSCYCLE.EXE - a DOS window opened and closed again and again, for the
- * 8 MiB check before dev goes to main (COORDINATION.md, item 3):
+ * 8 MiB memory check (docs/PLAN.md#integration-branches):
  *   - the program writes C:\DOSCYCLE.COM, a DOS program that only exits
  *     (INT 21h AX=4C00h), and starts it once to warm up: a DOS program a
  *     GUI program starts runs in a DOS window next to the desktop, as in

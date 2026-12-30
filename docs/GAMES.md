@@ -1373,8 +1373,7 @@ generated this file independently from the imported recording.
 #### Other startup failures
 
 The repeat used the same d9baafc disks with the PMMX kernel,
-W16HOST, WINMM and DDRAW rebuilt at 59ba803 (main fde0b62 plus
-coordination and B11). Diagnostic runs also used KERNEL32 from
+W16HOST, WINMM and DDRAW rebuilt at 59ba803 (B11 on main fde0b62). Diagnostic runs also used KERNEL32 from
 63d097a and `W98RW_TRACE=1`. SE comparisons below use disposable
 86Box atirefse disks (Pentium MMX, 64 MiB, Rage Pro PCI). The QEMU
 runs used standard VGA, so this is not a matched graphics test.

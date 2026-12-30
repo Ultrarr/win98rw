@@ -28,7 +28,7 @@
 | Экран | 16-битный драйвер `.DRV` на DIBENG + mini-VDD | GDI32 рисует через VBE/VGA, свои [модули ускорения](STRUCTURE.md#optional-device-modules) или родной `.DRV` через `W16HOST` и mini-VDD. [Проверки по моделям](plan/display.md). Из драйверпака в 86Box [рисуют](testing/drivers.md#pack-drivers-in-86box) S3 Trio3D/2X, S3 Savage4, Trident TGUI9660, 3dfx Banshee и Voodoo 3 (последние две [сверены с SE](cleanroom/3dfx.md)), а также [Rage 128, Verite, TGUI9440, MediaGX и VBEMP](testing/drivers.md#matrox-rendition-rage-128-and-others); драйверы Matrox из самой Windows 98 SE тоже работают. Если драйвер экрана падает при запуске, рабочий стол [открывается на VBE](cleanroom/vdd.md#when-the-driver-fails) | `w32/gdi32/disp.c`, `accel.c`, `w16/` |
 | Звук | VxD карты + драйвер wave, `DSOUND.VXD` | WINMM программирует карту из кольца 3 или работает через WDM либо `.DRV` с VxD. DirectSound умеет выводить звук в [первичный буфер драйвера](plan/vxd.md#g09-directsound-vxd) и отдаёт звуки драйверам, которые [смешивают их сами](directx/dsound.md#hardware-buffers). В 86Box штатные драйверы ESS Solo-1, C-Media 8338 и Creative SBPCI128 [загружаются и играют](testing/drivers.md#pack-drivers-in-86box) | `w32/winmm/card.c`, `wdm.c`, `drv16.c`, `kernel/kdrv.c` |
 | Печать, модемы, удалённый доступ | спулер, TAPI, VCOMM и удалённый доступ к сети с драйверами устройств | нет; программы получают те же ответы, что в Windows 98 SE [без принтера и модема](cleanroom/no-printer.md). Папки «Принтеры» в «Моём компьютере» нет | `w32/winspool`, `w32/tapi32`, `w32/rasapi32`, `w16/nodev16.c` |
-| Клавиатура и мышь для окон | VKD/VMOUSE, очереди ввода по потокам | USER32 берёт клавиши из очереди скан-кодов ядра (той же, что читает DirectInput), а мышь из драйвера PS/2 в ядре или с USB (DOS-драйвер мыши не нужен); одна очередь сообщений на все процессы | `w32/user32/msg.c`, `kernel/input.c` ([MOUSE.md](MOUSE.md)) |
+| Клавиатура и мышь для окон | VKD/VMOUSE, очереди ввода по потокам | USER32 берёт клавиши из очереди скан-кодов ядра (той же, что читает DirectInput), а мышь из драйвера PS/2 в ядре или с USB (DOS-драйвер мыши не нужен); общая очередь с адресацией по потокам, общий фокус и захват мыши | `w32/user32/msg.c`, `kernel/input.c` ([MOUSE.md](MOUSE.md)) |
 | DirectX | DirectX 6.1 (с обновлениями до 9.0c) | свои DLL DirectX 1–9, программный рендеринг, свои драйверы чипов и [частичная поддержка HAL для 3D](directx/d3d.md#display-driver-hal) | `w32/ddraw/`, `w32/d3dim/` и др. |
 | Программы Win16 | работают, все задачи в одном общем 16-битном пространстве | каждая программа Win16 — задача в своём процессе `W16RUN.EXE` поверх `W16HOST` (для установщиков и утилит драйверов); 16-битного USER/GDI целиком нет, есть подмножества | `w16/`, `w16/task16.c` |
 | WDM-драйверы | `NTKERN.VXD` | свои `NTKERN.VXD`, `NTOSKRNL.EXE`, `HAL.DLL` (часть — из Wine), `KS.SYS` и `PORTCLS.SYS` из ReactOS; грузятся, только если есть драйвер `.SYS`; звуковые драйверы WDM играют и записывают | [WDM.md](WDM.md) |
@@ -369,6 +369,11 @@ Sound Blaster 16 на обеих системах 126,0 против 130,2, на
   работают как в Windows 98, Win+D сворачивает и возвращает окна, `RegisterHotKey` действует для всех программ
   (`w32/user32/hotkey.c`, [testing/shell.md](testing/shell.md#the-windows-key)).
   Win+F и Win+F1 ничего не открывают: поиска и справки нет.
+- При отправке через `PostMessage` сообщение о клавише имеет признак
+  `QS_POSTMESSAGE`. [Горячие клавиши](testing/win32.md#hot-keys) и отслеживание
+  мыши учитывают поток. Активное окно, фокус и захват мыши по-прежнему
+  общие. `AttachThreadInput` возвращает успех без объединения очередей.
+  Разница с SE видна в [проверках активации](directx/winetest.md#user32msg-on-windows-98-se).
 - Одна очередь на 512 сообщений на все процессы (каждое сообщение
   помечено своим потоком), но одному потоку достаётся не больше половины:
   зависшая программа не отнимает очередь у остальных. Поток, который 5 с
