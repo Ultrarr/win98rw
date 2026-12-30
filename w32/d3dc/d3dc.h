@@ -122,6 +122,7 @@ int be_scanline(struct be *b, DWORD *line, int *vblank);
 #define BE_DEPTH 2
 #define BE_TEXTURE 3
 #define BE_TEXTURE_RT 4         /* a texture that is also a render target */
+be_surf *be_cpu_level(struct be *b, DWORD w, DWORD h, DWORD fmt, void *bits, HRESULT *hr);
 be_surf *be_surf_create(struct be *b, DWORD w, DWORD h, DWORD fmt, int kind, int levels, HRESULT *hr);
 void be_surf_release(be_surf *s);
 /* a cube map: its first face; be_cube_face has all six, in Direct3D's order */

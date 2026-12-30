@@ -193,7 +193,7 @@ int be_get_caps(struct be_caps *c)
 #define TARGET_CAPS (DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE | DDSCAPS_SYSTEMMEMORY)
 
 static IDirectDrawSurface7 *mk_surf2(IDirectDraw7 *dd, DWORD w, DWORD h, DWORD fmt, DWORD caps, DWORD caps2, int levels,
-                                     HRESULT *hr)
+                                     void *bits, HRESULT *hr)
 {
     DDSURFACEDESC2 d;
     init_desc(&d);
@@ -202,6 +202,11 @@ static IDirectDrawSurface7 *mk_surf2(IDirectDraw7 *dd, DWORD w, DWORD h, DWORD f
     d.dwHeight = h;
     d.ddsCaps.dwCaps = caps;
     d.ddsCaps.dwCaps2 = caps2;
+    if (bits) {
+        d.dwFlags |= DDSD_LPSURFACE | DDSD_PITCH;
+        d.lpSurface = bits;
+        d.lPitch = (LONG)fmt_pitch(fmt, w);
+    }
     if (levels > 1) {
         d.dwFlags |= DDSD_MIPMAPCOUNT;
         d.dwMipMapCount = (DWORD)levels;
@@ -215,7 +220,7 @@ static IDirectDrawSurface7 *mk_surf2(IDirectDraw7 *dd, DWORD w, DWORD h, DWORD f
 
 static IDirectDrawSurface7 *mk_surf(IDirectDraw7 *dd, DWORD w, DWORD h, DWORD fmt, DWORD caps, int levels, HRESULT *hr)
 {
-    return mk_surf2(dd, w, h, fmt, caps, 0, levels, hr);
+    return mk_surf2(dd, w, h, fmt, caps, 0, levels, NULL, hr);
 }
 
 HRESULT map_hr(HRESULT hr)
@@ -482,6 +487,16 @@ int be_scanline(struct be *b, DWORD *line, int *vblank)
 
 /* --------------------------------------------------------------- surfaces */
 
+/* Each CPU level has a DirectDraw view of its slice of the texture.
+ * Copies and locks must see the same bytes without a staging copy. */
+be_surf *be_cpu_level(struct be *b, DWORD w, DWORD h, DWORD fmt, void *bits, HRESULT *hr)
+{
+    HRESULT r;
+    be_surf *s = mk_surf2(b->dd, w, h, fmt, DDSCAPS_TEXTURE | DDSCAPS_SYSTEMMEMORY, 0, 1, bits, &r);
+    *hr = map_hr(r);
+    return s;
+}
+
 be_surf *be_surf_create(struct be *b, DWORD w, DWORD h, DWORD fmt, int kind, int levels, HRESULT *hr)
 {
     DWORD caps;
@@ -504,7 +519,7 @@ be_surf *be_cube_create(struct be *b, DWORD edge, DWORD fmt, int kind, int level
 {
     HRESULT r;
     DWORD caps = DDSCAPS_TEXTURE | DDSCAPS_COMPLEX | DDSCAPS_SYSTEMMEMORY | (kind == BE_TEXTURE_RT ? DDSCAPS_3DDEVICE : 0);
-    be_surf *s = mk_surf2(b->dd, edge, edge, fmt, caps, DDSCAPS2_CUBEMAP | DDSCAPS2_CUBEMAP_ALLFACES, levels, &r);
+    be_surf *s = mk_surf2(b->dd, edge, edge, fmt, caps, DDSCAPS2_CUBEMAP | DDSCAPS2_CUBEMAP_ALLFACES, levels, NULL, &r);
     *hr = s ? DC_OK : map_hr(r);
     return s;
 }
