@@ -779,6 +779,7 @@ static BOOL show_bar(HWND h, int bar, BOOL show)
     DWORD ns = show ? w->style | bits : w->style & ~bits;
     if (ns != w->style) {
         w->style = ns;
+        w->parts = 3;
         set_state(h, SWP_FRAMECHANGED);
     }
     return TRUE;

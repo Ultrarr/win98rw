@@ -244,7 +244,9 @@ The historical SE measurements below used the earlier tests.
   The recursive tests use ANSI APIs. The get-message and mouse callbacks stop peeking at
   depths 18 and 12 because unbounded peeks hang SE. Both must reach those depths.
 - Seven scrollbar diagnostics in `user32:msg` check the actual WM_USER offsets for each
-  visible top-level and child window. Frame changes must not add a reorder event.
+  visible top-level and child window. An unchanged client size must not add a reorder event.
+- The menu sequences check reuse of the first popup, the nested window lifetime,
+  WM_MENUCOMMAND packing and early termination during WM_ENTERMENULOOP.
 - The 15 WM_DEVICECHANGE posts must fail without changing last error or waking the queue.
   The interthread probe uses WM_APP+10 because SE uses WM_USER+10 for scrollbar queries.
 - The dialog tests use ANSI subclassing and set WS_CHILD through SetWindowLongA.

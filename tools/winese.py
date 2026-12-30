@@ -548,7 +548,96 @@ def msg_callback(text):
     return text[:first] + revised + text[last:]
 
 
+def msg_abort_menu(text):
+    # EndMenu inside WM_ENTERMENULOOP closes the provisional popup before
+    # capture. The outer call still tries to initialize it, then fails.
+    first = text.index('struct message WmTrackPopupMenuAbort[]')
+    last = text.index('\n};', first)
+    block = text[first:last]
+    a = block.index('    { WM_ENTERMENULOOP,')
+    b = block.index('    { EVENT_SYSTEM_MENUPOPUPEND,')
+    revised = block[:a] + block[b:]
+    revised = change(revised, '    { WM_UNINITMENUPOPUP, sent|lparam, 0, 0 },\n', '')
+    revised = change(revised, '    { EVENT_OBJECT_HIDE, winevent_hook|wparam|lparam, 0, 0 },\n', '')
+    revised = change(revised, '    { 0 }', '''    { WM_ENTERMENULOOP, sent|wparam|lparam, 1, 0 },
+    { WM_INITMENUPOPUP, sent|lparam, 0, 0 },
+    { EVENT_SYSTEM_MENUEND, winevent_hook|wparam|lparam, 0, 0 },
+    { WM_EXITMENULOOP, sent|wparam|lparam, 1, 0 },
+    { 0 }''')
+    text = text[:first] + revised.replace('|msg_todo', '') + text[last:]
+    first = text.index(' cancel_init_proc(')
+    last = text.index('\n}', first)
+    block = text[first:last]
+    revised = change(block, 'EndMenu() == TRUE, "EndMenu() failed', 'EndMenu() == FALSE, "EndMenu() succeeded')
+    text = text[:first] + revised + text[last:]
+    return change(text, 'ok_sequence(WmTrackPopupMenuAbort, "WmTrackPopupMenuAbort", TRUE);\n'
+                  '    ok(ret == TRUE, "TrackPopupMenu failed',
+                  'ok_sequence(WmTrackPopupMenuAbort, "WmTrackPopupMenuAbort", FALSE);\n'
+                  '    ok(ret == FALSE, "TrackPopupMenu succeeded')
+
+
+def msg_menus(text):
+    text = msg_abort_menu(text)
+    # SE reuses the first popup window. Only the nested popup has a
+    # create/destroy pair. Queued keys can defer SHOW until it opens.
+    parent = '    { EVENT_OBJECT_PARENTCHANGE, winevent_hook|wparam|lparam, 0, 0 },\n'
+    location = '    { EVENT_OBJECT_LOCATIONCHANGE, winevent_hook|wparam|lparam, 0, 0 },\n'
+    show = '    { EVENT_OBJECT_SHOW, winevent_hook|wparam|lparam, 0, 0 },\n'
+    hide = '    { EVENT_OBJECT_HIDE, winevent_hook|wparam|lparam, 0, 0 },\n'
+    for index in (1, 2, 3):
+        first = text.index(f'struct message wm_popup_menu_{index}[]')
+        last = text.index('\n};', first)
+        block = text[first:last]
+        a = block.index('    { HCBT_CREATEWND,')
+        b = block.index('    { EVENT_SYSTEM_MENUPOPUPSTART,', a)
+        block = block[:a] + parent + (location * 2 if index != 3 else '') + block[b:]
+        if index != 1:
+            a = block.index('    { EVENT_OBJECT_SHOW,')
+            block = block[:a] + block[a + len(show):]
+            b = block.index('    { EVENT_OBJECT_INVOKED,')
+            block = block[:b] + show + block[b:]
+            a = block.index('    { EVENT_OBJECT_HIDE,')
+            block = block[:a] + block[a + len(hide):]
+        a = block.index('    { EVENT_OBJECT_INVOKED,')
+        b = block.index('    { EVENT_SYSTEM_MENUPOPUPEND,', a)
+        block = block[:a] + block[b:]
+        a = block.rindex('    { HCBT_DESTROYWND,')
+        b = block.index('    { WM_UNINITMENUPOPUP,', a)
+        block = block[:a] + (hide if index != 1 else '') + parent + block[b:]
+        if index != 3:
+            block = change(block, '{ WM_MENUCOMMAND, sent },',
+                           '{ WM_MENUCOMMAND, sent|wparam, %d },' % (200 if index == 1 else 100))
+        text = text[:first] + block.replace('|msg_todo', '') + text[last:]
+    first = text.index('struct message wm_single_menu_item[]')
+    last = text.index('\n};', first)
+    block = text[first:last]
+    text = text[:first] + change(block, '{ WM_MENUCOMMAND, sent },',
+                                 '{ WM_MENUCOMMAND, sent|wparam, MAKEWPARAM(300, 2) },') + text[last:]
+
+    # EndMenu from WM_ENTERIDLE closes the popup before the message is logged.
+    for suffix in ('', 'Capture', 'Empty'):
+        first = text.index('struct message WmTrackPopupMenu' + suffix + '[]')
+        last = text.index('\n};', first)
+        block = text[first:last]
+        msg = ('WM_EXITMENULOOP, sent|wparam|lparam, 1, 0' if suffix == 'Empty'
+               else 'WM_ENTERIDLE, sent|wparam, 2')
+        line = '    { ' + msg + ' },'
+        revised = change(block, line + '\n', '')
+        revised = change(revised, '    { 0 }', line + '\n    { 0 }')
+        text = text[:first] + revised + text[last:]
+    first = text.index('static void test_sys_menu(void)')
+    last = text.index('\n}', first)
+    block = text[first:last]
+    revised = change(block, 'SetWindowLongW(hwnd, GWL_STYLE, WS_POPUP);',
+                     r'''SetWindowLongA(hwnd, GWL_STYLE, WS_POPUP);
+    ok(!(GetWindowLongA(hwnd, GWL_STYLE) & WS_SYSMENU), "WS_SYSMENU still set\n");''')
+    revised = change(revised, '    ok(state == 0xffffffff,', r'''    ok(GetMenuItemCount(hmenu) == 5, "expected five entries without Close\n");
+    ok(state == 0xffffffff,''')
+    return text[:first] + revised + text[last:]
+
+
 def msg(text):
+    text = msg_menus(text)
     text = msg_callback(msg_dialog(text))
     text = msg_scroll(text)
     text = msg_device(text)

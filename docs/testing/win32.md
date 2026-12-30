@@ -2727,8 +2727,9 @@ colours once after the name change. A group box also asks before removing the ol
 For SB_CTL, a subclass on SE sees WM_USER+9 when setting a range or scroll
 information, and WM_USER+10 when reading either. MapSL on lParam gives a
 28-byte SCROLLINFO. GetScrollRange starts both limits at zero. The 16-bit
-alias is for the duration of the call in the same process. A frame bar
-appearing or disappearing by a range change sends no EVENT_OBJECT_REORDER.
+alias is for the duration of the call in the same process. A range change with
+unchanged client size sends no EVENT_OBJECT_REORDER. On a list box where the
+new bar shrinks the client area the event comes right after WM_NCCALCSIZE.
 
 PostMessageA rejects WM_DEVICECHANGE even for DBT_DEVNODES_CHANGED on SE. Last error
 stays unchanged and there is no posted message. Once EndDialog has marked a dialog
@@ -2789,7 +2790,11 @@ What SE does:
   keys that wait.
 - **Menus.** The window of a `TrackPopupMenu` is made before `WM_ENTERMENULOOP`, the first popup of a bar without a CBT
   call. A popup is not shown while keys wait. `EndMenu` ends an idle menu at once. `WM_MENUCOMMAND`
-  replaces `WM_COMMAND` with `MNS_NOTIFYBYPOS`.
+  replaces `WM_COMMAND` with `MNS_NOTIFYBYPOS`. SE puts the command ID in the low word and the position in the high word.
+  A popup cancelled from WM_ENTERMENULOOP closes before it gets capture. EndMenu returns
+  FALSE and TrackPopupMenu still sends WM_INITMENUPOPUP before its final exit and FALSE result.
+  A new window without WS_SYSMENU has no system menu. Removing the style leaves an existing
+  menu alive. CS_NOCLOSE removes the separator and the Close item.
 - **EDIT.** `EN_UPDATE`, the caret, `EN_CHANGE`, then `EVENT_OBJECT_VALUECHANGE`. A click takes the capture and moves the caret
   before the focus arrives. The scroll bars hear of a new selection only when the text scrolls.
 
