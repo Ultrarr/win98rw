@@ -208,6 +208,10 @@ static HRESULT WINAPI s_LockRect(SurfaceIface *This, D3DLOCKED_RECT *lr, const R
         return D3DERR_INVALIDCALL;
     const RECT *part = NULL;
     if (D3D_VER == 8 && s->container && s->container->r.type == RES_TEXTURE) {
+        if (r->pool == D3DPOOL_DEFAULT && !(r->usage & D3DUSAGE_DYNAMIC)) {
+            *lr = (D3DLOCKED_RECT){ 0 };
+            return D3DERR_INVALIDCALL;
+        }
         if (r->lock_count)
             return D3DERR_INVALIDCALL;  /* and leaves lr */
         part = rc;                      /* takes any rectangle, even one outside */
@@ -411,6 +415,10 @@ static void tex_destroy(struct obj *o)
 {
     for (DWORD i = 0; i < o->r.levels * TEX(o)->faces; i++)
         priv_clear(&TEX(o)->levels[i].o.priv);
+    /* Independent DirectDraw views borrow the storage freed by surf_destroy. */
+    if (o->r.mem && o->r.surf)
+        for (UINT i = 0; i < o->r.levels; i++)
+            be_surf_release(TEX(o)->levels[i].o.r.surf);
     surf_destroy(o);
 }
 
@@ -423,13 +431,14 @@ static UINT full_chain(UINT m)
 }
 
 /* A level holds its texture alive. Allocate all wrappers with their owner
- * and walk the DirectDraw attachments once, in decreasing size order.
+ * and walk any DirectDraw attachments once, in decreasing size order.
  * The caller publishes the COM object only after the entire chain exists. */
 static HRESULT build_texture(struct dev *d, UINT faces, UINT w, UINT h, UINT levels, DWORD usage, D3DFORMAT fmt,
                              D3DPOOL pool, struct tex **out)
 {
     const struct fmt_info *f = fmt_find(fmt);
-    int cpu = D3D_VER == 8 && !f && faces == 1 && pool == D3DPOOL_SCRATCH && !usage;
+    int cpu = D3D_VER == 8 && faces == 1 && !usage &&
+              (pool == D3DPOOL_SCRATCH || (f && pool == D3DPOOL_SYSTEMMEM));
     struct storage_block b = { 0 };
     if (cpu) {
         b = storage_block(fmt);
@@ -495,9 +504,22 @@ static HRESULT build_texture(struct dev *d, UINT faces, UINT w, UINT h, UINT lev
         }
         t->o.r.mem = mem;
         for (UINT i = 0; i < levels; i++) {
-            t->levels[i].o.r.mem = mem;
-            mem += t->levels[i].o.r.size;
+            struct dc_res *r = &t->levels[i].o.r;
+            if (f) {
+                HRESULT hr;
+                r->surf = be_cpu_level(d->dc.be, r->w, r->h, fmt, mem, &hr);
+                if (!r->surf) {
+                    while (i)
+                        be_surf_release(t->levels[--i].o.r.surf);
+                    mem_free(t->o.r.mem);
+                    mem_free(t);
+                    return hr == DC_OUTOFMEMORY ? E_OUTOFMEMORY : D3DERR_INVALIDCALL;
+                }
+            } else
+                r->mem = mem;
+            mem += r->size;
         }
+        t->o.r.surf = t->levels[0].o.r.surf;
     }
     *out = t;
     return D3D_OK;

@@ -459,6 +459,100 @@ static void t_storage(void)
     note("DXT and packed YUV image surfaces and scratch textures: PASS");
 }
 
+/* Windows 98 SE, DirectX 8.1 REF. The lock rule also applies to a
+ * surface obtained from the texture, independently of the lock flags. */
+static void t_texture_locks(void)
+{
+    static const DWORD usage[] = { 0, D3DUSAGE_RENDERTARGET, D3DUSAGE_DYNAMIC };
+    for (UINT i = 0; i < 3; i++) {
+        IDirect3DTexture8 *t = NULL;
+        IDirect3DSurface8 *s = NULL;
+        HR(IDirect3DDevice8_CreateTexture(dev, 32, 16, 0, usage[i], D3DFMT_A8R8G8B8,
+                                          D3DPOOL_DEFAULT, &t), D3D_OK);
+        if (!t)
+            continue;
+        HR(IDirect3DTexture8_GetSurfaceLevel(t, 0, &s), D3D_OK);
+        D3DLOCKED_RECT lr = { 123, (void *)0x123 };
+        if (usage[i] == D3DUSAGE_DYNAMIC) {
+            HR(IDirect3DTexture8_LockRect(t, 0, &lr, NULL, 0), D3D_OK);
+            if (lr.pBits)
+                *(DWORD *)lr.pBits = 0x11223344;
+            HR(IDirect3DTexture8_UnlockRect(t, 0), D3D_OK);
+            HR(IDirect3DSurface8_LockRect(s, &lr, NULL, D3DLOCK_READONLY), D3D_OK);
+            CHECK(lr.pBits && *(DWORD *)lr.pBits == 0x11223344, "dynamic texture contents");
+            HR(IDirect3DSurface8_UnlockRect(s), D3D_OK);
+        } else {
+            HR(IDirect3DTexture8_LockRect(t, 0, &lr, NULL, 0), D3DERR_INVALIDCALL);
+            CHECK(!lr.pBits && !lr.Pitch, "failed texture lock output");
+            lr = (D3DLOCKED_RECT){ 123, (void *)0x123 };
+            HR(IDirect3DSurface8_LockRect(s, &lr, NULL, D3DLOCK_READONLY), D3DERR_INVALIDCALL);
+            CHECK(!lr.pBits && !lr.Pitch, "failed surface lock output");
+        }
+        IDirect3DSurface8_Release(s);
+        IDirect3DTexture8_Release(t);
+    }
+    note("Default-pool texture and surface locks: PASS");
+}
+
+/* System and scratch levels share one DWORD-aligned block on SE. */
+static void t_cpu_mips(void)
+{
+    static const struct {
+        D3DPOOL pool;
+        D3DFORMAT fmt;
+        UINT pitch[6];
+    } cases[] = {
+        { D3DPOOL_SYSTEMMEM, D3DFMT_A8R8G8B8, { 128, 64, 32, 16, 8, 4 } },
+        { D3DPOOL_SCRATCH, D3DFMT_A8R8G8B8, { 128, 64, 32, 16, 8, 4 } },
+        { D3DPOOL_SYSTEMMEM, D3DFMT_R5G6B5, { 64, 32, 16, 8, 4, 4 } }
+    };
+    for (UINT i = 0; i < 3; i++) {
+        IDirect3DTexture8 *t = NULL;
+        HR(IDirect3DDevice8_CreateTexture(dev, 32, 16, 0, 0, cases[i].fmt, cases[i].pool, &t), D3D_OK);
+        if (!t)
+            continue;
+        CHECK(IDirect3DTexture8_GetLevelCount(t) == 6, "CPU mip count");
+        ULONG_PTR next = 0;
+        for (UINT j = 0; j < 6; j++) {
+            D3DLOCKED_RECT lr;
+            D3DSURFACE_DESC sd;
+            HR(IDirect3DTexture8_GetLevelDesc(t, j, &sd), D3D_OK);
+            HR(IDirect3DTexture8_LockRect(t, j, &lr, NULL, 0), D3D_OK);
+            CHECK(lr.Pitch == (INT)cases[i].pitch[j] && (!j || (ULONG_PTR)lr.pBits == next),
+                  "CPU mip %u pitch or address", j);
+            CHECK(sd.Size == lr.Pitch * sd.Height, "CPU mip %u size", j);
+            *(BYTE *)lr.pBits = (BYTE)(0x40 + j);
+            next = (ULONG_PTR)lr.pBits + sd.Size;
+            HR(IDirect3DTexture8_UnlockRect(t, j), D3D_OK);
+        }
+        for (UINT j = 0; j < 6; j++) {
+            IDirect3DSurface8 *s = NULL;
+            D3DLOCKED_RECT lr;
+            HR(IDirect3DTexture8_GetSurfaceLevel(t, j, &s), D3D_OK);
+            HR(IDirect3DSurface8_LockRect(s, &lr, NULL, D3DLOCK_READONLY), D3D_OK);
+            CHECK(*(BYTE *)lr.pBits == 0x40 + j, "CPU mip %u contents", j);
+            HR(IDirect3DSurface8_UnlockRect(s), D3D_OK);
+            IDirect3DSurface8_Release(s);
+        }
+        if (cases[i].pool == D3DPOOL_SYSTEMMEM) {
+            IDirect3DTexture8 *dst = NULL;
+            HR(IDirect3DDevice8_CreateTexture(dev, 32, 16, 0, D3DUSAGE_DYNAMIC, cases[i].fmt,
+                                              D3DPOOL_DEFAULT, &dst), D3D_OK);
+            HR(IDirect3DDevice8_UpdateTexture(dev, (IDirect3DBaseTexture8 *)t,
+                                              (IDirect3DBaseTexture8 *)dst), D3D_OK);
+            for (UINT j = 0; j < 6; j++) {
+                D3DLOCKED_RECT lr;
+                HR(IDirect3DTexture8_LockRect(dst, j, &lr, NULL, D3DLOCK_READONLY), D3D_OK);
+                CHECK(*(BYTE *)lr.pBits == 0x40 + j, "updated mip %u contents", j);
+                HR(IDirect3DTexture8_UnlockRect(dst, j), D3D_OK);
+            }
+            IDirect3DTexture8_Release(dst);
+        }
+        IDirect3DTexture8_Release(t);
+    }
+    note("CPU mip layout and surface contents: PASS");
+}
+
 static void t_texture(void)
 {
     set_camera();
@@ -931,6 +1025,8 @@ void __stdcall start(void)
     t_buffers();
     t_light();
     t_storage();
+    t_texture_locks();
+    t_cpu_mips();
     t_texture();
     t_shaders();
     t_cube();
