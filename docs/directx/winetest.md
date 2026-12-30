@@ -257,7 +257,14 @@ The historical SE measurements below used the earlier tests.
 - `user32:msg` removes global hooks that SE accepts without a module. It checks all hook
   IDs for both thread and global installations, the last error and successful removal.
   The injected mouse inputs still run in both threads with no low-level callback on SE.
-  The recursive tests use ANSI APIs. The get-message and mouse callbacks stop peeking at
+  The hook cleanup test gets its module with GetModuleHandleA. The recursive tests use
+  ANSI APIs, verify the keyboard target before injecting input and release F3 afterwards.
+  The global event and mouse hook tests run last among input tests. When they ran first,
+  SE reported no queued keys in both PeekMessage and the accelerator test. The former
+  can now reach its PM_QS check and the latter exercises its key sequences. In some
+  boots the queue tests still report that key or mouse events did not arrive.
+  The menu test releases Alt before the first shortcut. An Alt+Tab retry resets the input
+  flags before pressing Alt again. The get-message and mouse callbacks stop peeking at
   depths 18 and 12 because unbounded peeks hang SE. Both must reach those depths.
 - Seven scrollbar diagnostics in `user32:msg` check the actual WM_USER offsets for each
   visible top-level and child window. An unchanged client size must not add a reorder event.
