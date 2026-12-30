@@ -2908,6 +2908,31 @@ What the texts show, beyond the documentation:
   call stays new as well (GUITEST 275).
 - Sorted lists use `CompareString`: [letters, then accents, then case](../NLS.md), hyphens and apostrophes last.
 
+The ANSI creation check passes the four bytes ff 00 61 60 to the window and observes them in
+both creation callbacks. Neither `RegisterClassW` nor `CreateWindowExW` is implemented on SE.
+Creating the missing class by name with the ANSI entry point leaves last error unchanged.
+To change a procedure from a `WH_CALLWNDPROC` hook the test uses a registered ANSI class.
+SE dispatched `WM_USER` on Static without invoking this hook. On the registered class the
+replacement procedure handled the same message.
+
+On destruction of an HWND with one to four posted `WM_QUIT` messages, SE converts the first
+to a thread quit with a null handle and zero lParam. The later posts keep the original handle
+and both parameters, and are read first. A pending quit ends a modal loop without reporting
+a dialog start. Replacing or clearing a window region sends one position change and one
+location event, including when redraw is off.
+
+For `WM_NOTIFY`, the synchronous ANSI send reaches the window. The eight combinations of
+`SendNotifyMessage`, `SendMessageCallback`, `PostMessage` and `PostThreadMessage` with A and W
+all return false on SE, with no message delivered. Each A call leaves last error unchanged,
+each W call sets 120. The test sets last error before each call.
+
+On SE, setting a thread timer again with its returned ID replaces it. A `WM_TIMER` seen with
+`PM_NOREMOVE` stays ahead of later posts and survives `KillTimer` once. SE measured 54.99 ms
+for the minimum interval in this run. The test also accepts the faster 10 and 15.6 ms ticks.
+Consecutive mouse moves to the same window can coalesce between peeks. Recapturing the same
+window sends capture end and start events before `WM_CAPTURECHANGED`. A wait on an event
+leaves the other thread's asynchronous notification for the queue read.
+
 In Wine's `user32:msg`, setting the count of an empty fixed-height list with `LBS_NODATA` to 100
 reports items 1 through 100. The vertical bar appears. Three value changes follow `WM_SIZE` and a
 fourth follows the location change. The paint DC covers the parent client area while `rcPaint` covers

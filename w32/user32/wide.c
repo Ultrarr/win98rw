@@ -64,11 +64,15 @@ EXPORT LRESULT WINAPI DispatchMessageW(const MSG *m)
 EXPORT_TURN BOOL WINAPI PostMessageW(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
     USER_TURN;
+    if (msg == WM_NOTIFY)
+        return fail(ERROR_CALL_NOT_IMPLEMENTED);
     return PostMessageA(h, msg, char_to_a(msg, wp), lp);
 }
 EXPORT_TURN BOOL WINAPI PostThreadMessageW(DWORD tid, UINT msg, WPARAM wp, LPARAM lp)
 {
     USER_TURN;
+    if (msg == WM_NOTIFY)
+        return fail(ERROR_CALL_NOT_IMPLEMENTED);
     return PostThreadMessageA(tid, msg, char_to_a(msg, wp), lp);
 }
 EXPORT BOOL WINAPI IsDialogMessageW(HWND dlg, LPMSG m)

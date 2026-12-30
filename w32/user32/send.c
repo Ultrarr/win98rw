@@ -137,6 +137,8 @@ EXPORT LRESULT WINAPI SendMessageTimeoutA(HWND h, UINT m, WPARAM wp, LPARAM lp, 
  * when it next takes messages. HWND_BROADCAST: every top-level window. */
 static BOOL send_async(HWND h, UINT m, WPARAM wp, LPARAM lp, SENDASYNCPROC cb, ULONG_PTR d)
 {
+    if (m == WM_NOTIFY)             /* the NMHDR belongs to the synchronous caller */
+        return FALSE;
     if (is_bcast(h)) {
         broadcast(&(struct broadcast){ m, wp, lp, .async = 1, .cb = cb, .data = d });
         return TRUE;
@@ -292,7 +294,9 @@ static void take_sent_from(enum pump how)
             continue;
         if (x->state != X_WAIT || x->to != me)
             continue;
-        if (how != PUMP_MESSAGES && (how == PUMP_SLEEP || x->timed) && x->from_p == ME())
+        /* No sender waits on an asynchronous notification. An ordinary
+         * wait leaves it pending for the next queue read in this process. */
+        if (how != PUMP_MESSAGES && (how == PUMP_SLEEP || x->timed || x->orphan) && x->from_p == ME())
             continue;
         x->state = X_TAKEN;
         x->seq = ++xseq;

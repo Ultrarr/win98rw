@@ -175,6 +175,8 @@ char *str_dup(const char *s);
 int more_room(void *array, int n, int *cap, int want, unsigned size);
 
 /* a window with its frame and its children, all of it painted anew */
+#define SWP_NOCLIENTSIZE 0x0800u
+#define SWP_NOCLIENTMOVE 0x1000u
 #define RDW_WHOLE (RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN)
 
 /* this DLL's own module */

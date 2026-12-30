@@ -247,12 +247,22 @@ int post(HWND h, UINT m, WPARAM wp, LPARAM lp)
 void post_mouse(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, int hit)
 {
     static unsigned serial;
-    if (queue_window(w->h, w, m, wp, lp, 0)) {
-        struct qmsg *x = Q(qlen - 1);
-        serial = serial == 0xffffff ? 1 : serial + 1;
-        x->mouse = serial;
-        x->hit = hit;
+    struct qmsg *x = qlen ? Q(qlen - 1) : NULL;
+    if ((m == WM_MOUSEMOVE || m == WM_NCMOUSEMOVE) && x && x->mouse &&
+        x->m.message == m && x->m.hwnd == w->h && x->m.wParam == wp && x->hit == hit) {
+        /* Consecutive moves over the same target coalesce, including
+         * after a non-removing peek. Keep posted messages distinct. */
+        x->m = (MSG){ w->h, m, wp, lp, GetTickCount(), { mouse_x, mouse_y } };
+        qs_mark(x->tid, QS_MOUSEMOVE);
+        wake_now(x->tid);
+    } else {
+        if (!queue_window(w->h, w, m, wp, lp, 0))
+            return;
+        x = Q(qlen - 1);
     }
+    serial = serial == 0xffffff ? 1 : serial + 1;
+    x->mouse = serial;
+    x->hit = hit;
 }
 
 void post_key(struct wnd *t, UINT m, int vk, LPARAM lp)
@@ -295,7 +305,7 @@ EXPORT_TURN BOOL WINAPI PostMessageA(HWND h, UINT m, WPARAM wp, LPARAM lp)
     USER_TURN;
     /* SE accepts WM_DEVICECHANGE through SendMessage, but refuses
      * posting it for both the configuration and device notifications. */
-    if (m == WM_DEVICECHANGE)
+    if (m == WM_DEVICECHANGE || m == WM_NOTIFY)
         return FALSE;
     if (is_bcast(h)) {
         wnd_init();
@@ -314,6 +324,8 @@ EXPORT_TURN BOOL WINAPI PostMessageA(HWND h, UINT m, WPARAM wp, LPARAM lp)
 EXPORT_TURN BOOL WINAPI PostThreadMessageA(DWORD t, UINT m, WPARAM wp, LPARAM lp)
 {
     USER_TURN;
+    if (m == WM_NOTIFY)
+        return FALSE;
     return post_to(NULL, t == MET() ? ME() : 0, t, m, wp, lp) || fail(ERROR_NOT_ENOUGH_QUOTA);
 }
 
@@ -324,17 +336,19 @@ static int quit_of(DWORD tid)
             return i;
     return -1;
 }
-EXPORT void WINAPI PostQuitMessage(int code)
+static void thread_quit(DWORD pid, DWORD tid, int code)
 {
-    int k = quit_of(MET());
+    int k = quit_of(tid);
     if (k < 0)
         k = quit_of(0);             /* a free one */
     if (k >= 0) {
-        quits[k].pid = ME();
-        quits[k].tid = MET();
+        quits[k].pid = pid;
+        quits[k].tid = tid;
         quits[k].code = code;
     }
 }
+
+EXPORT void WINAPI PostQuitMessage(int code) { thread_quit(ME(), MET(), code); }
 
 /* --------------------------------------------------------------- timers */
 
@@ -377,7 +391,12 @@ EXPORT UINT_PTR WINAPI SetTimer(HWND h, UINT_PTR id, UINT ms, TIMERPROC fn)
     if (h && !W(h))
         return 0;
     if (ms < 10) ms = 10;
-    struct timer *t = h ? timer_of(h, id) : NULL;
+    /* SE replaces an existing thread timer when given its returned ID.
+     * Unrecognised IDs still request a fresh system-assigned one. */
+    struct timer *t = timer_of(h, id);
+    if (!h && t && t->tid != MET())
+        t = NULL;
+    int fresh = !t;
     if (t)
         timer_counted(t, -1);       /* set again: counted below */
     for (int i = 0; !t && i < MAX_TIMERS; i++)
@@ -385,7 +404,7 @@ EXPORT UINT_PTR WINAPI SetTimer(HWND h, UINT_PTR id, UINT ms, TIMERPROC fn)
             t = &timers[i];
     if (!t)
         return 0;
-    if (!h)
+    if (!h && fresh)
         id = next_tid++;
     struct wnd *tw = h ? W(h) : NULL;
     *t = (struct timer){ h, id, ms, GetTickCount() + ms, fn, 1, ME(), tw && tw->tid ? tw->tid : MET() };
@@ -501,10 +520,19 @@ static int matches(const MSG *m, HWND h, UINT lo, UINT hi)
 PROCESS_END void queue_window_gone(HWND h)
 {
     track_gone(h, 0, 0);
+    int quit = 0;
     for (int i = 0; i < qlen; i++) {
         MSG *m = &Q(i)->m;
         if (m->hwnd != h)
             continue;
+        /* The first posted quit becomes the thread's quit. Later
+         * ones keep their parameters and position, including the HWND. */
+        if (m->message == WM_QUIT) {
+            if (quit)
+                continue;
+            thread_quit(Q(i)->pid, Q(i)->tid, (int)m->wParam);
+            quit = 1;
+        }
         if (Q(i)->key) {                            /* its thread reads it all the same */
             m->hwnd = NULL;
             continue;
@@ -576,7 +604,7 @@ static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
             MSG *m = &x->m;
             if (x->key && x->tid == me)
                 key_to_focus(m);
-            if (m->hwnd && !W(m->hwnd)) {           /* window gone: drop */
+            if (m->hwnd && m->message != WM_QUIT && !W(m->hwnd)) {
                 if (IS_DDE_MSG(m->message))
                     dde_msg_dropped(m);
                 if (i == 0) { qhead = (qhead + 1) % QLEN; qlen--; i--; }
@@ -664,10 +692,15 @@ static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
             MSG m = { t->h, WM_TIMER, t->id, (LPARAM)t->fn, now, { mouse_x, mouse_y } };
             if (!matches(&m, h, lo, hi))
                 continue;
-            if (remove) {
+            /* Once seen, WM_TIMER has a place in the queue. Later posts
+             * follow it, even when the peek was filtered by message. */
+            if (remove || enqueue(m.hwnd, t->pid, me, WM_TIMER, m.wParam, m.lParam, 0)) {
                 t->due = now + t->ms;
-                last_time = now;
-                last_pos = m.pt;
+                if (remove) {
+                    last_time = now;
+                    last_pos = m.pt;
+                } else
+                    Q(qlen - 1)->m = m;
             }
             *out = m;
             return 1;

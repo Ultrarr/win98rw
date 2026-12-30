@@ -48,8 +48,6 @@ BOOL (WINAPI *gdi_focus)(HDC, const RECT *);
 int scr_w = 640, scr_h = 480;
 
 /* SetWindowPos flags that the SDK's header does not name */
-#define SWP_NOCLIENTSIZE 0x0800u
-#define SWP_NOCLIENTMOVE 0x1000u
 #define SWP_STATECHANGED 0x8000u        /* minimized, maximized or restored */
 #define SAME_CLIENT (SWP_NOCLIENTSIZE | SWP_NOCLIENTMOVE)
 

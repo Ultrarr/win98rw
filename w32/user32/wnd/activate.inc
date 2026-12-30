@@ -347,8 +347,8 @@ EXPORT HWND WINAPI SetCapture(HWND h)
     if (menu_has_capture())
         return NULL;
     capture_w = W(h);
-    if (o != h)
-        ev_capture(o, h);
+    /* Reacquiring the same window ends and starts capture on SE. */
+    ev_capture(o, GetCapture());
     if (o)                              /* also when it is the same window */
         SendMessageA(o, WM_CAPTURECHANGED, 0, (LPARAM)h);
     return o;

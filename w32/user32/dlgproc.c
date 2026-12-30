@@ -448,7 +448,7 @@ INT_PTR modal_loop(HWND dlg, HWND owner, int idle)
     if (GetCapture())
         ReleaseCapture();
     /* Windows 98 SE tells of the start only when there is something to do */
-    if (ev_hooks && PeekMessageA(&m, NULL, 0, 0, PM_NOREMOVE))
+    if (ev_hooks && PeekMessageA(&m, NULL, 0, 0, PM_NOREMOVE) && m.message != WM_QUIT)
         ev(EVENT_SYSTEM_DIALOGSTART, dlg, OBJID_WINDOW, 0);
     while (W(dlg) && !dlg_ended(dlg)) {
         if (!PeekMessageA(&m, NULL, 0, 0, PM_NOREMOVE)) {

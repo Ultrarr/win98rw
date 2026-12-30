@@ -49,14 +49,17 @@ HWND create_window(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int
     wnd_init();
     /* the class of the module that makes the window, or a global one. An
      * instance that is no module's gets no window, as on SE. */
-    struct cls *c = cls_inst_ok(inst) ? cls_find_inst(cname, cls_module(inst)) : NULL;
+    int valid_inst = cls_inst_ok(inst);
+    struct cls *c = valid_inst ? cls_find_inst(cname, cls_module(inst)) : NULL;
     if (!c) {
         /* on the debug console: which class a program expected */
         if (IS_INTRESOURCE(cname))
             dbgout("user32: no window class #%x\n", (unsigned)(UINT_PTR)cname);
         else
             dbgout("user32: no window class \"%s\"\n", cname);
-        SetLastError(ERROR_CANNOT_FIND_WND_CLASS);
+        /* A missing named class leaves last error alone on SE. */
+        if (IS_INTRESOURCE(cname) || !valid_inst)
+            SetLastError(ERROR_CANNOT_FIND_WND_CLASS);
         return NULL;
     }
     int child = IS_CHILD_STYLE(style);
