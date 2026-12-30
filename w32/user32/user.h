@@ -60,6 +60,7 @@ struct wnd {
     } upd;
     struct save *save;              /* the picture under it (CS_SAVEBITS, wnd/saves.inc) */
     int upd_erase, need_nc, painting, destroying, created;
+    HDC paint_dc;                   /* BeginPaint without a PAINTSTRUCT */
     int activating;                 /* inside SetWindowPos, which erases it after that */
     HRGN nc_rgn;                    /* the one its WM_NCPAINT brings */
     struct rl *nc_only;             /* the part of its frame that is being drawn */

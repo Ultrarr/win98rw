@@ -376,7 +376,7 @@ static HDC erase_update(HWND h, struct wnd *w)
 EXPORT HDC WINAPI BeginPaint(HWND h, PAINTSTRUCT *ps)
 {
     struct wnd *w = W(h);
-    if (!w || !ps)
+    if (!w)
         return NULL;
     if (w->need_nc)
         nc_paint_update(w);
@@ -389,6 +389,16 @@ EXPORT HDC WINAPI BeginPaint(HWND h, PAINTSTRUCT *ps)
     upd_clear(w);
     w->upd.internal = 0;
     w->upd_erase = 0;
+    /* On SE a null structure still consumes the update and returns a
+     * DC, but the client receives no erase request. */
+    if (!ps) {
+        if (w->paint_dc)
+            update_dc_done(w, w->paint_dc);
+        else
+            w->painting++;
+        w->paint_dc = dc;
+        return dc;
+    }
     memset(ps, 0, sizeof *ps);
     ps->hdc = dc;
     RECT all;
@@ -409,8 +419,11 @@ EXPORT BOOL WINAPI EndPaint(HWND h, const PAINTSTRUCT *ps)
     struct wnd *w = W(h);
     if (w && w->painting)
         w->painting--;
-    if (ps && ps->hdc)
-        update_dc_done(w, ps->hdc);
+    HDC dc = ps ? ps->hdc : w ? w->paint_dc : NULL;
+    if (w && dc == w->paint_dc)
+        w->paint_dc = NULL;
+    if (dc)
+        update_dc_done(w, dc);
     if (w)
         caret_show_after_paint(w);
     return TRUE;

@@ -947,11 +947,10 @@ static LRESULT dispatch(const MSG *m)
     if (!w)
         return 0;
     LRESULT r = wsend(w, m->message, m->wParam, m->lParam);
-    if (m->message == WM_PAINT && W(m->hwnd) && !w->painting && w->upd.n) {
-        /* the program painted without BeginPaint: Windows keeps sending
-         * WM_PAINT; we validate to keep the loop from spinning */
-        ValidateRect(m->hwnd, NULL);
-    }
+    /* Without BeginPaint the frame and background still get their turn,
+     * but the client remains invalid until the application validates it. */
+    if (m->message == WM_PAINT && W(m->hwnd) == w && !w->painting && w->upd.n && w->need_nc)
+        GetUpdateRect(m->hwnd, NULL, TRUE);
     return r;
 }
 

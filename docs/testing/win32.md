@@ -2396,6 +2396,11 @@ Painting it:
 
 - `WM_PAINT` comes first. `BeginPaint` sends `WM_NCPAINT` and then `WM_ERASEBKGND`, this one only when something of
   the client area is in the region.
+- With a null PAINTSTRUCT, BeginPaint still returns a DC on SE. It paints the frame and
+  consumes the update without sending WM_ERASEBKGND. EndPaint succeeds.
+- If the window procedure ignores WM_PAINT after invalidation of both the frame and client,
+  DispatchMessage paints the frame and erases the background once. The client keeps getting
+  WM_PAINT until it validates the region.
 - `wParam` of `WM_NCPAINT` is the region in screen coordinates, not cut to the window, or 1 when the whole window is
   invalid.
 - `rcPaint` is the part of the client area that can be drawn on. `fErase` says that `WM_ERASEBKGND` returned 0.

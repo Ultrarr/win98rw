@@ -286,6 +286,8 @@ static void free_window(struct wnd *w)
     save_drop(w);
     unlink_w(w);
     upd_window_gone(w);
+    if (w->paint_dc)
+        update_dc_done(w, w->paint_dc);
     if (w->own.dc)
         gdi_hold_dc(w->own.dc, -1);
     if (w->own.rgn)

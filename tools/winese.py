@@ -335,7 +335,29 @@ def msg_hover(text):
     return text[:first] + revised + text[last:]
 
 
+def msg_dispatch(text):
+    # With a null PAINTSTRUCT, SE paints the frame and returns a DC
+    # without sending WM_ERASEBKGND. The two ordinary cases still must erase.
+    first = text.index('static void test_DispatchMessage(void)')
+    last = text.index('\n}', first)
+    block = text[first:last]
+    revised = change(block, '    RECT rect;', '''    static const struct message no_struct[] = {
+        { WM_NCPAINT, sent },
+        { WM_GETTEXT, sent|defwinproc|optional },
+        { WM_GETTEXT, sent|defwinproc|optional },
+        { 0 }
+    };
+    RECT rect;''')
+    revised = change(revised, r'''            ok( !hdc, "got valid hdc %p from BeginPaint\n", hdc );
+            ok( !EndPaint( hwnd, NULL ), "EndPaint succeeded\n" );
+            ok_sequence( WmDispatchPaint, "WmDispatchPaint", FALSE );''', r'''            ok( !!hdc && GetObjectType(hdc) == OBJ_DC, "bad BeginPaint DC %p\n", hdc );
+            ok( EndPaint( hwnd, NULL ), "EndPaint failed\n" );
+            ok_sequence( no_struct, "BeginPaint without PAINTSTRUCT", FALSE );''')
+    return text[:first] + revised + text[last:]
+
+
 def msg(text):
+    text = msg_dispatch(text)
     text = msg_hover(text)
     text = msg_hooks(text)
     text = msg_interthread(text)
