@@ -195,7 +195,8 @@ up to 300 lines at double size.
 **The mouse.** The window hands the pointer over in the picture's pixels
 (`W98RW_DosVmMouse` with a cell size of 0); INT 33h turns them into the
 mode's virtual screen (640 wide). The window shows the system's pointer;
-the driver draws no cursor of its own in graphics modes.
+in [full-screen mode 13h](MOUSE.md#full-screen-mode-13h) the mouse
+driver draws the default pointer.
 
 **Colours.** On a 256-colour screen the window realizes the DAC's 256
 colours as its palette, in the foreground when it is active, so a game
@@ -288,13 +289,22 @@ after a full-screen switch. The initial switch on drawing in protected
 mode remains deliberate. These checks passed locally on QEMU 486 with
 Cirrus and Pentium III with standard VGA using the 486 build.
 
-The probes that ran on SE are in the private helpers repository,
+The earlier graphics probes are in the private helpers repository,
 `templates/qemu/dosgfx`.
+
+### Text mode panning
+
+In a mode 03h DOS window on Windows 98 SE (QEMU Pentium III, Cirrus),
+write attribute register 13h through 3C0h after resetting the flip-flop
+on 3DAh. The values 4 and 7 read back at 3C1h. The same five rows of
+letters and solid cells occupied identical positions in all three
+captures (480 × 50 pixels). win98rw also renders the text from the cells
+without shifting it. GFXTEST checks register readback and restores 8
+(failure 31). Graphics mode panning has a separate pixel check.
 
 ## Left
 
-- Pixel panning of a text mode is not shown.
 - VESA modes in a window: not planned, Windows 98 SE refuses them too.
-- A graphics cursor drawn by the mouse driver (full screen).
+- Full-screen graphics cursors outside standard mode 13h and custom masks.
 - Speed of planar drawing a byte at a time in a window: each access is a
   page fault. Full screen is not affected.

@@ -1592,7 +1592,7 @@ static COLD int set_focus(struct vm *n, int force)
      * in its window if the virtual VGA has that mode, else it is stopped
      * there (its INT 10h waits) as before */
     if (o != owner && o->dosbox && vm_alive(o)) {
-        vmouse_focus(o, 0);         /* save the text without the software pointer */
+        vmouse_focus(o, 0);         /* save the screen without the software pointer */
         if (text_mode(o))
             vvga_off(o);
         else
@@ -1628,7 +1628,7 @@ static COLD int set_focus(struct vm *n, int force)
     }
     mm_set_vm_pt(vm_cur->pt);       /* flush the TLB */
     if (n->dosbox)
-        vmouse_focus(n, 1);         /* B800h now belongs to the incoming VM */
+        vmouse_focus(n, 1);         /* video memory now belongs to the incoming VM */
     apply_traps();
     kprintf("vm: focus on VM %u\n", n->id);
     return 1;

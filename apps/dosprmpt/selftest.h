@@ -147,6 +147,26 @@ static int gfx_step(int *step)
         vm_mouse(vm, 160, 50, 1, 0);
         vm_mouse(vm, 160, 50, 0, 0);
         debug_out("DOSPRMPT: mode 13h in the window, clicked at 160, 50\r\n");
+        if (!vm_request_full(vm))
+            test_fail(75, "full screen in mode 13h");
+        *step = 75;
+        return 1;
+    case 75:
+        if (!(scr[3] & 2))
+            return 0;
+        type_text(" ");
+        *step = 76;
+        return 1;
+    case 76:
+        if (!(scr[3] & 2) || !screen_has("GFXTEST: mouse PASS", 1))
+            return 0;
+        if (!vm_full(vm, FALSE))
+            test_fail(76, "return from the mode 13h mouse test");
+        *step = 77;
+        return 1;
+    case 77:
+        if ((scr[3] & 2) || GetForegroundWindow() != main_wnd)
+            return 0;
         type_text(" ");
         *step = 22;
         return 1;
@@ -489,6 +509,7 @@ static void test_step(void)
         break;
     case 20: case 21: case 22: case 23: case 24: case 25:
     case 70: case 71: case 72: case 73: case 74:
+    case 75: case 76: case 77:
         if (gfx_step(&step))
             ticks = 0;
         else if (ticks > 400)

@@ -1,12 +1,13 @@
 ; GFXTEST.COM - graphics in a DOS window (kernel/vvga.c).
 ; DOSPRMPT /T types GFXTEST /T in its window and plays the user. This
 ; program selects text page 1 and back, polls the keyboard, then draws in
-; seven steps, one after the other; after each it puts a marker pixel and waits for a key. Meanwhile DOSPRMPT reads the picture
+; steps with a marker and a wait for a key. DOSPRMPT reads the picture
 ; the window shows (W98RW_DosVmGraphics) and checks it:
 ;   mode 4    CGA memory written directly and with the BIOS
 ;   mode 13h  linear memory, the DAC through the ports and the BIOS, BIOS
 ;             pixels and teletype; the mouse: DOSPRMPT clicks at picture
 ;             pixel 160, 50 and this program checks INT 33h's 320, 50
+;             and the default pointer on the full screen
 ;   mode 12h  the VGA's write modes 0 (set/reset, XOR), 1 (latch copy)
 ;             and 2, read mode 1 (colour compare) and plane reads, a file
 ;             read by DOS straight into video memory (one plane, then all four;
@@ -191,6 +192,13 @@ start:
         jne     gfail
         xor     ax, ax                  ; reset: no handler, cursor hidden
         int     33h
+
+        call    check_pointer
+        mov     ax, 0003h
+        int     10h
+        mov     si, msg_pointer
+        call    print
+        call    getkey                  ; back in the window
 
         ; Also check the 14-row font before switching to 16 rows.
         mov     ax, 0010h
@@ -524,6 +532,14 @@ start:
         mov     ax, 0003h
         int     10h
 
+        ; The SE window remembers the pan value without shifting the text.
+        mov     cl, 4
+        call    text_pan
+        mov     cl, 7
+        call    text_pan
+        mov     cl, 8                   ; normal nine-dot text
+        call    text_pan
+
         ; ------------------------------------------------ 3DAh and CR0
         ; The vertical retrace bit follows the clock (kernel/vm.c): a
         ; quick run of reads sees it change a few times, not on every
@@ -626,6 +642,76 @@ gfail:
         shl     si, 1
         mov     si, [fails + si]
         jmp     fail
+
+text_pan:
+        mov     dx, 3DAh
+        in      al, dx
+        mov     dx, 3C0h
+        mov     al, 33h
+        out     dx, al
+        mov     al, cl
+        out     dx, al
+        inc     dx
+        in      al, dx
+        cmp     al, cl
+        mov     al, 31
+        jne     gfail
+        ret
+
+; Windows 98 SE, full screen. The default pointer covers 96 pixels
+; at the centre and one at the bottom right. Hiding restores the screen.
+check_pointer:
+        push    0A000h
+        pop     es
+        xor     di, di
+        mov     ax, 0303h
+        mov     cx, 32000
+        rep     stosw
+        mov     ax, 4
+        mov     cx, 321
+        mov     dx, 100
+        int     33h
+        mov     ax, 1
+        int     33h
+        mov     ax, 3
+        int     33h
+        cmp     cx, 320
+        jne     .bad
+        cmp     dx, 100
+        jne     .bad
+        call    .count
+        cmp     ax, 96
+        jne     .bad
+        cmp     byte [es:100 * 320 + 160], 0
+        jne     .bad
+        cmp     byte [es:101 * 320 + 161], 15
+        jne     .bad
+        mov     ax, 4                   ; move while visible
+        mov     cx, 639
+        mov     dx, 199
+        int     33h
+        call    .count
+        cmp     ax, 1
+        jne     .bad
+        cmp     byte [es:63999], 0
+        jne     .bad
+        mov     ax, 2
+        int     33h
+        call    .count
+        test    ax, ax
+        jnz     .bad
+        ret
+.bad:   mov     al, 30
+        jmp     gfail
+.count: xor     di, di
+        xor     ax, ax
+        mov     cx, 64000
+.loop:  cmp     byte [es:di], 3
+        je      .next
+        inc     ax
+.next:  inc     di
+        loop    .loop
+        ret
 
 ; INT 10h AH=08h in a graphics window on Windows 98 SE. Check the
 ; pixels at a nonzero cursor, including a glyph from the high font.
@@ -1140,7 +1226,7 @@ e9:     push    ax
 
 %include "common.inc"
 
-fails   dw      0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20, f21, f22, f23, f24, f25, f26, f27, f28, f29
+fails   dw      0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20, f21, f22, f23, f24, f25, f26, f27, f28, f29, f30, f31
 f1      db      "GFXTEST: FAIL 1: mode 4 not set", 13, 10, 0
 f2      db      "GFXTEST: FAIL 2: mode 4 pixel read", 13, 10, 0
 f3      db      "GFXTEST: FAIL 3: no mouse in mode 13h", 13, 10, 0
@@ -1182,6 +1268,9 @@ handle      dw  0
 
 f28     db      "GFXTEST: FAIL 28: rotate through carry on planar memory", 13, 10, 0
 f29     db      "GFXTEST: FAIL 29: BIOS read character in graphics", 13, 10, 0
+f30     db      "GFXTEST: FAIL 30: full-screen mode 13h mouse", 13, 10, 0
+f31     db      "GFXTEST: FAIL 31: text panning readback", 13, 10, 0
+msg_pointer db  "GFXTEST: mouse PASS", 13, 10, 0
 msg_rot db      "GFXTEST: full screen RCL and RCR: PASS", 13, 10, 0
 msg_start   db  "GFXTEST: graphics in a DOS window", 13, 10, 0
 msg_cd      db  "GFXTEST: a CD's file and sector read into four planes", 13, 10, 0
