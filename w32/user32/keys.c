@@ -387,7 +387,8 @@ void kbd_poll_bios(void)
 int kin_keys = -1;
 const volatile u32 *kin_next;
 static u8 kdown[32];                /* the keys down, by DirectInput code */
-static u8 async_ks[256];            /* GetAsyncKeyState: 80h down, 1 pressed since the last look */
+static u8 async_ks[256];            /* 80h down, 1 pressed since the last look */
+#define ASYNC_HOT 2                 /* keybd_event press consumed by a hot key */
 static u8 rep_dik;                  /* the key USER32 repeats, 0 none */
 static DWORD rep_at;                /* when it repeats next */
 #define KDOWN(d) (kdown[(d) >> 3] & (1u << ((d) & 7)))
@@ -445,7 +446,7 @@ static void async_set(int vk, int down)
     if (down)
         async_ks[vk] = 0x81;
     else
-        async_ks[vk] &= (u8)~0x80;
+        async_ks[vk] &= 1;
 }
 
 /* a key went down or up (DirectInput code d) */
@@ -723,6 +724,10 @@ EXPORT void WINAPI keybd_event(BYTE vk, BYTE scan, DWORD f, ULONG_PTR x)
     if (input_blocker)
         return;
     int up = (f & KEYEVENTF_KEYUP) != 0, was = async_ks[vk] & 0x80;
+    /* GetAsyncKeyState sees a hot key go down, but the window did
+     * not get that press: bit 30 of its release is clear on SE. */
+    if (up && (async_ks[vk] & ASYNC_HOT))
+        was = 0;
     async_set(vk, !up);
     int alt = async_ks[VK_MENU] & 0x80, ctrl = async_ks[VK_CONTROL] & 0x80;
     int win = !IS_WIN(vk) && ((async_ks[VK_LWIN] | async_ks[VK_RWIN]) & 0x80);
@@ -736,6 +741,7 @@ EXPORT void WINAPI keybd_event(BYTE vk, BYTE scan, DWORD f, ULONG_PTR x)
     }
     if (!up && !mod && !keys_locked &&
         hotkey_down(vk, (u8)((async_ks[VK_SHIFT] & 0x80 ? 3 : 0) | (ctrl ? 4 : 0) | (alt ? 8 : 0)), win)) {
+        async_ks[vk] |= ASYNC_HOT;
         alt_watch(vk, 1, 1);
         return;
     }

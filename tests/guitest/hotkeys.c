@@ -16,8 +16,9 @@ static int next(UINT m, WPARAM wp, LPARAM lp)
 {
     MSG g;
     while (PeekMessageA(&g, NULL, 0, 0, PM_REMOVE)) {
-        if (g.message == WM_HOTKEY || (g.message >= WM_KEYFIRST && g.message <= WM_KEYLAST))
-            return g.message == m && g.wParam == wp && (m != WM_HOTKEY || g.lParam == lp);
+        if (g.message == WM_APP || g.message == WM_HOTKEY || (g.message >= WM_KEYFIRST && g.message <= WM_KEYLAST))
+            return g.message == m && g.wParam == wp && (m != WM_HOTKEY || g.lParam == lp) &&
+                   (m != WM_KEYUP || (g.lParam & 0x40000000) == lp);
         DispatchMessageA(&g);
     }
     return m == 0;
@@ -44,21 +45,30 @@ static int check(void)
     CloseHandle(h);
     if (r || !RegisterHotKey(win, 5, 0, VK_F8))
         return 4;                       /* a thread's go with it */
+    GetQueueStatus(QS_HOTKEY | QS_POSTMESSAGE);
+    if (!PostMessageA(win, WM_HOTKEY, 0, 0) || GetQueueStatus(QS_HOTKEY) ||
+        !(HIWORD(GetQueueStatus(QS_POSTMESSAGE)) & QS_POSTMESSAGE) || !next(WM_HOTKEY, 0, 0))
+        return 10;
     press('X');
     press(VK_F9);
-    if (!next(WM_HOTKEY, 1, MAKELPARAM(0, VK_F9)) || !next(WM_KEYDOWN, 'X', 0) || !next(WM_KEYUP, 'X', 0) ||
+    if (GetQueueStatus(QS_HOTKEY) || !(HIWORD(GetQueueStatus(QS_POSTMESSAGE)) & QS_POSTMESSAGE))
+        return 11;
+    if (!PostMessageA(win, WM_APP, 0, 0))
+        return 12;
+    if (!next(WM_HOTKEY, 1, MAKELPARAM(0, VK_F9)) || !next(WM_APP, 0, 0) ||
+        !next(WM_KEYDOWN, 'X', 0) || !next(WM_KEYUP, 'X', 0x40000000) ||
         !next(WM_KEYUP, VK_F9, 0) || !next(0, 0, 0))
         return 5;
     keybd_event(VK_SHIFT, 0x2A, 0, 0);
     press(VK_F9);
     keybd_event(VK_SHIFT, 0x2A, KEYEVENTF_KEYUP, 0);
     if (!next(WM_HOTKEY, 3, MAKELPARAM(MOD_SHIFT, VK_F9)) || !next(WM_KEYDOWN, VK_SHIFT, 0) || !next(WM_KEYUP, VK_F9, 0) ||
-        !next(WM_KEYUP, VK_SHIFT, 0) || !next(0, 0, 0))
+        !next(WM_KEYUP, VK_SHIFT, 0x40000000) || !next(0, 0, 0))
         return 6;
     if (!UnregisterHotKey(NULL, 3) || UnregisterHotKey(NULL, 3) || !UnregisterHotKey(win, 1))
         return 7;
     press(VK_F9);
-    if (!next(WM_KEYDOWN, VK_F9, 0) || !next(WM_KEYUP, VK_F9, 0))
+    if (!next(WM_KEYDOWN, VK_F9, 0) || !next(WM_KEYUP, VK_F9, 0x40000000))
         return 8;
     return 0;
 }

@@ -238,6 +238,12 @@ setup edits on the pinned Wine 11.0 sources. It changes the following
 checks in the generated tree. A missing edit location stops the build.
 The historical SE measurements below used the earlier tests.
 
+- `user32:msg` expects the [hot key messages observed on SE](../testing/win32.md#hot-keys).
+  It checks that a global WH_KEYBOARD_LL hook fails without changing the
+  last error, so there are no low-level callbacks in the sequences. It
+  injects Alt with VK_MENU and checks QS_POSTMESSAGE with QS_HOTKEY clear.
+  `user32:input` checks error 120 for the wide hook calls and only unhooks
+  a returned handle. Both tests still run the key sequences.
 - `user32:dce` saves the resolution and colour count of the screen DC and
   expects the same values after release. The window cache DC is a separate
   case. In `monitor`, SE reports zero for DESKTOPHORZRES, DESKTOPVERTRES
