@@ -660,6 +660,12 @@ static int fits_to(struct edit *e, int x0)
     return i;
 }
 
+static HBRUSH edit_colours(struct wnd *w, HDC dc)
+{
+    int ro = (w->style & (ES_READONLY | WS_DISABLED)) != 0;
+    return ctl_colours(w, ctl_parent(w), dc, ro ? WM_CTLCOLORSTATIC : WM_CTLCOLOREDIT);
+}
+
 static void edit_paint(struct wnd *w, HDC dc)
 {
     struct edit *e = E(w);
@@ -668,9 +674,8 @@ static void edit_paint(struct wnd *w, HDC dc)
     if (GetClipBox(dc, &box) == ERROR)
         box = cr;
     HFONT of = SelectObject(dc, ctl_font(e->font));
-    int ro = (w->style & (ES_READONLY | WS_DISABLED)) != 0;
     HWND h = w->h;
-    HBRUSH bg = ctl_colours(w, ctl_parent(w), dc, ro ? WM_CTLCOLORSTATIC : WM_CTLCOLOREDIT);
+    HBRUSH bg = edit_colours(w, dc);
     if (!W(h))
         return;
     if (w->style & WS_DISABLED)
@@ -1675,6 +1680,17 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return multi(w);
     case WM_SETFOCUS:
         e->focus = 1;
+        /* The parent sets the single-line edit's colours before the
+         * caret is created. It can also move the focus or close us. */
+        if (!multi(w) && IsWindowVisible(h)) {
+            HDC dc = GetDC(h);
+            HFONT old = SelectObject(dc, ctl_font(e->font));
+            edit_colours(w, dc);
+            SelectObject(dc, old);
+            ReleaseDC(h, dc);
+            if (W(h) != w || !e->focus)
+                return 0;
+        }
         CreateCaret(h, NULL, 1, e->lh);
         if (multi(w))
             ShowCaret(h);

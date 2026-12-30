@@ -356,7 +356,53 @@ def msg_dispatch(text):
     return text[:first] + revised + text[last:]
 
 
+def msg_edit(text):
+    # The English SE image has no IME. Keep all status requests and both
+    # composition attempts, including the checks for unsolicited characters.
+    first = text.index('static DWORD WINAPI test_edit_ime_messages(')
+    last = text.index('\n}', first)
+    block = text[first:last]
+    revised = change(block, '    MSG msg;', '''    MSG msg;
+    BOOL us;
+    char content[16];
+    static const struct message ime_char_only[] = {
+        {WM_IME_CHAR, sent | wparam, '0'}, {0}
+    };''')
+    revised = change(revised, '    hkl = GetKeyboardLayout(0);', '''    hkl = GetKeyboardLayout(0);
+    us = hkl == (HKL)0x04090409;''')
+    revised, count = re.subn(r'ok\(lr == ([^,]+),(\s*"Got unexpected lr)',
+                             r'ok(lr == (us ? 0 : \1),\2', revised)
+    if count != 23:
+        raise SystemExit('Wine SE check: expected 23 edit IME status checks')
+    revised = change(revised, '    himc = ImmGetContext(hwnd);', r'''    himc = ImmGetContext(hwnd);
+    if (us) ok(!himc, "unexpected input context %p\n", himc);''')
+    for name in ('ImmSetCompositionStringA', 'ImmNotifyIME'):
+        check = f'ok(ret, "{name} failed.'
+        if revised.count(check) != 2:
+            raise SystemExit(f'Wine SE check: expected both {name} calls')
+        revised = revised.replace(check, f'ok(!!ret == !us, "unexpected {name} result.')
+    if revised.count('if (hkl == korean_hkl)') != 2 or revised.count('ok_sequence(edit_wm_ime_char_seq,') != 2:
+        raise SystemExit('Wine SE check: expected both IME sequences')
+    revised = revised.replace('if (hkl == korean_hkl)', '''if (us)
+        ok_sequence(WmEmptySeq, "no composition without an IME", FALSE);
+    else if (hkl == korean_hkl)''')
+    revised = revised.replace('ok_sequence(edit_wm_ime_char_seq,',
+                              'ok_sequence(us ? ime_char_only : edit_wm_ime_char_seq,')
+    revised = change(revised, '    ImmReleaseContext(hwnd, himc);', r'''    ret = ImmReleaseContext(hwnd, himc);
+    if (us)
+    {
+        ok(!ret, "released a null input context\n");
+        ok(GetWindowTextA(hwnd, content, sizeof(content)) == 4 && !strcmp(content, "Test"),
+           "IME messages changed the text\n");
+    }''')
+    return text[:first] + revised + text[last:]
+
+
 def msg(text):
+    text = msg_edit(text)
+    # Destruction of a captured popup on SE includes the capture-end event.
+    text = change(text, 'EVENT_SYSTEM_CAPTUREEND, winevent_hook|wparam|lparam|wine_only, 0, 0 }, /* popup */',
+                  'EVENT_SYSTEM_CAPTUREEND, winevent_hook|wparam|lparam, 0, 0 }, /* popup */')
     text = msg_dispatch(text)
     text = msg_hover(text)
     text = msg_hooks(text)
