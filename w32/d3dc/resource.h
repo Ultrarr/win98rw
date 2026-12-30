@@ -206,12 +206,23 @@ static HRESULT WINAPI s_LockRect(SurfaceIface *This, D3DLOCKED_RECT *lr, const R
     struct dc_res *r = &s->o.r;
     if (!lr)
         return D3DERR_INVALIDCALL;
-    const RECT *part = NULL;
-    if (D3D_VER == 8 && s->container && s->container->r.type == RES_TEXTURE) {
-        if (r->pool == D3DPOOL_DEFAULT && !(r->usage & D3DUSAGE_DYNAMIC)) {
+#if D3D_VER == 8
+    if (r->pool == D3DPOOL_DEFAULT) {
+        int lockable = 1;
+        if (s->container)
+            lockable = r->usage & D3DUSAGE_DYNAMIC;
+        else if (r->usage & D3DUSAGE_DEPTHSTENCIL)
+            lockable = r->fmt == D3DFMT_D16_LOCKABLE;
+        else if ((r->usage & D3DUSAGE_RENDERTARGET) && !s->implicit)
+            lockable = s->lockable_target;
+        if (!lockable) {
             *lr = (D3DLOCKED_RECT){ 0 };
             return D3DERR_INVALIDCALL;
         }
+    }
+#endif
+    const RECT *part = NULL;
+    if (D3D_VER == 8 && s->container && s->container->r.type == RES_TEXTURE) {
         if (r->lock_count)
             return D3DERR_INVALIDCALL;  /* and leaves lr */
         part = rc;                      /* takes any rectangle, even one outside */
@@ -255,7 +266,8 @@ static HRESULT WINAPI s_UnlockRect(SurfaceIface *This)
 {
     struct surf *s = surf_from(This);
     if (!s->o.r.lock_count)
-        return D3D_VER == 8 && s->container && s->container->r.type == RES_TEXTURE ? D3D_OK : D3DERR_INVALIDCALL;
+        return D3D_VER == 8 && s->container && s->container->r.type == RES_TEXTURE &&
+               s->o.r.pool >= D3DPOOL_SYSTEMMEM ? D3D_OK : D3DERR_INVALIDCALL;
     if (s->o.r.surf)
         be_unlock(s->o.r.surf);
     s->o.r.lock_count = 0;
@@ -406,7 +418,16 @@ static HRESULT WINAPI t_LockRect(TextureIface *This, UINT level, D3DLOCKED_RECT 
 static HRESULT WINAPI t_UnlockRect(TextureIface *This, UINT level)
 {
     SurfaceIface *s = texture_level(This, level);
-    return s ? s_UnlockRect(s) : D3DERR_INVALIDCALL;
+    if (!s)
+        return D3DERR_INVALIDCALL;
+    if (D3D_VER == 8 && !surf_from(s)->o.r.lock_count) {
+        const struct dc_res *r = &surf_from(s)->o.r;
+        if (r->usage & D3DUSAGE_DYNAMIC)
+            return D3D_OK;
+        if (!r->usage && r->pool < D3DPOOL_SYSTEMMEM)
+            return D3DERR_DRIVERINTERNALERROR;
+    }
+    return s_UnlockRect(s);
 }
 
 static HRESULT WINAPI t_AddDirtyRect(TextureIface *This, const RECT *r) { return D3D_OK; }

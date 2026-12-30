@@ -50,6 +50,9 @@ struct surf {
     struct obj *container;      /* a texture's level: references go to it */
     struct swap *swap;          /* D3D9, a back buffer: its swap chain, what GetContainer gives */
     int implicit;               /* the device's back buffer or depth buffer */
+#if D3D_VER == 8
+    int lockable_target;        /* explicit render target, independent of Usage */
+#endif
     int level;
     HDC dc;                     /* D3D9 GetDC */
 };
