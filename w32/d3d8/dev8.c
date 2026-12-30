@@ -85,7 +85,10 @@ static HRESULT WINAPI CreateRenderTarget(IDirect3DDevice8 *This, UINT w, UINT h,
 {
     if (ms != D3DMULTISAMPLE_NONE)
         return D3DERR_NOTAVAILABLE;
-    return surf_create(DEV(This), w, h, f, BE_TARGET, D3DUSAGE_RENDERTARGET, D3DPOOL_DEFAULT, out);
+    HRESULT hr = surf_create(DEV(This), w, h, f, BE_TARGET, D3DUSAGE_RENDERTARGET, D3DPOOL_DEFAULT, out);
+    if (SUCCEEDED(hr))
+        surf_from(*out)->lockable_target = lock;
+    return hr;
 }
 
 static HRESULT WINAPI CreateDepthStencilSurface(IDirect3DDevice8 *This, UINT w, UINT h, D3DFORMAT f,
