@@ -1158,6 +1158,8 @@ def msg_show_activation(text):
 def msg_timer_dispatch(text):
     # SE puts a thunk in the queued timer message. Fabricating an
     # lParam with the callback address stops the guest before entry.
+    # Wine names the chain link Prev and MinGW names it Next. Initialize
+    # the frame in ABI order and keep the previous head for restoration.
     first = text.index('static void test_timers_exception(DWORD code)')
     last = text.index('\n}', first)
     block = text[first:last]
@@ -1168,22 +1170,27 @@ def msg_timer_dispatch(text):
     if (GetMessageA(&msg, NULL, WM_TIMER, WM_TIMER) > 0)
     {
         NT_TIB *tib = (NT_TIB *)NtCurrentTeb();
-        EXCEPTION_REGISTRATION_RECORD record;
+        EXCEPTION_REGISTRATION_RECORD *previous = tib->ExceptionList;
+#if defined(__MINGW32__) && !defined(__WINESRC__)
+        /* MinGW declares Handler as stdcall. The x86 SEH dispatcher uses cdecl. */
+        EXCEPTION_REGISTRATION_RECORD record = { { previous }, { (PEXCEPTION_ROUTINE)check_timer_exception } };
+#else
+        EXCEPTION_REGISTRATION_RECORD record = { previous, check_timer_exception };
+#endif
         ok(!msg.hwnd && msg.message == WM_TIMER && msg.wParam == id && msg.lParam,
            "unexpected timer %p %x %lx %lx\n", msg.hwnd, msg.message, (DWORD)msg.wParam, (DWORD)msg.lParam);
-        record.Next = tib->ExceptionList;
-        record.Handler = check_timer_exception;
         escaped_code = 0;
         tib->ExceptionList = &record;
         DispatchMessageA(&msg);
-        tib->ExceptionList = record.Next;
+        tib->ExceptionList = previous;
         ok(escaped_code == (msg.lParam == (LPARAM)callback_exception ? 0 : code),
            "timer exception %lx escaped as %lx\n", code, escaped_code);
     }
 ''' + block[end:]
     block = change(block, 'SetTimer(NULL, 0, 1000, callback_exception)', 'SetTimer(NULL, 0, 1, callback_exception)')
     return text[:first] + '''static volatile DWORD escaped_code;
-static EXCEPTION_DISPOSITION __cdecl check_timer_exception(EXCEPTION_RECORD *rec, void *frame, CONTEXT *ctx, void *dc)
+static DWORD __cdecl check_timer_exception(EXCEPTION_RECORD *rec, EXCEPTION_REGISTRATION_RECORD *frame,
+                                            CONTEXT *ctx, EXCEPTION_REGISTRATION_RECORD **dc)
 {
     if (rec->ExceptionCode != exception || rec->ExceptionFlags || escaped_code)
         return ExceptionContinueSearch;
