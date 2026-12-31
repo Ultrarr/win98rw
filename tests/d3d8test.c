@@ -695,6 +695,70 @@ static void t_surface_locks(void)
     note("Cube face, render target and depth surface locks: PASS");
 }
 
+/* DirectX 8.1 REF on Windows 98 SE. */
+static void t_resource_creation(void)
+{
+    IDirect3DSurface8 *image = (void *)0xdeadbeef;
+    HR(IDirect3DDevice8_CreateImageSurface(dev, 64, 64, D3DFMT_UNKNOWN, &image), D3DERR_INVALIDCALL);
+    CHECK(!image, "unknown image format left a pointer");
+    DWORD usage = D3DUSAGE_DYNAMIC | D3DUSAGE_RENDERTARGET;
+    IDirect3DTexture8 *tex = (void *)0xdeadbeef;
+    IDirect3DCubeTexture8 *cube = (void *)0xdeadbeef;
+    HR(IDirect3DDevice8_CreateTexture(dev, 64, 64, 1, usage, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &tex), D3DERR_INVALIDCALL);
+    HR(IDirect3DDevice8_CreateCubeTexture(dev, 64, 1, usage, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &cube), D3DERR_INVALIDCALL);
+    CHECK(!tex && !cube, "dynamic render targets returned pointers");
+    for (UINT p = 0; p < 4; p++) {
+        D3DPOOL pool = (D3DPOOL)p;
+        HRESULT odd = pool == D3DPOOL_SCRATCH ? D3D_OK : D3DERR_INVALIDCALL;
+        IDirect3DVolumeTexture8 *v = NULL;
+        HR(IDirect3DDevice8_CreateCubeTexture(dev, 3, 1, 0, D3DFMT_X8R8G8B8, pool, &cube), odd);
+        if (cube)
+            IDirect3DCubeTexture8_Release(cube);
+        HR(IDirect3DDevice8_CreateVolumeTexture(dev, 2, 2, 3, 1, 0, D3DFMT_X8R8G8B8, pool, &v), odd);
+        if (v)
+            IDirect3DVolumeTexture8_Release(v);
+        for (int dynamic = 0; dynamic < 2; dynamic++) {
+            DWORD flags = dynamic ? D3DUSAGE_DYNAMIC : 0;
+            HRESULT want = dynamic && (pool == D3DPOOL_MANAGED || pool == D3DPOOL_SCRATCH) ? D3DERR_INVALIDCALL : D3D_OK;
+            HR(IDirect3DDevice8_CreateVolumeTexture(dev, 16, 16, 1, 1, flags, D3DFMT_A8R8G8B8, pool, &v), want);
+            if (FAILED(want))
+                continue;
+            IDirect3DVolume8 *level = NULL;
+            HR(IDirect3DVolumeTexture8_GetVolumeLevel(v, 0, &level), D3D_OK);
+            D3DVOLUME_DESC desc;
+            HR(IDirect3DVolume8_GetDesc(level, &desc), D3D_OK);
+            CHECK(desc.Usage == flags && desc.Pool == pool && desc.Depth == 1, "volume description");
+            D3DLOCKED_BOX box;
+            HRESULT lock = pool == D3DPOOL_DEFAULT && !dynamic ? D3DERR_INVALIDCALL : D3D_OK;
+            HR(IDirect3DVolume8_LockBox(level, &box, NULL, 0), lock);
+            HR(IDirect3DVolume8_UnlockBox(level), lock);
+            IDirect3DVolume8_Release(level);
+            IDirect3DVolumeTexture8_Release(v);
+        }
+    }
+    note("Surface and volume creation: PASS");
+}
+static void t_block_cubes(void)
+{
+    static const D3DFORMAT formats[] = { D3DFMT_DXT1, D3DFMT_DXT2, D3DFMT_DXT3, D3DFMT_DXT4,
+                                        D3DFMT_DXT5, D3DFMT_YUY2, D3DFMT_UYVY };
+    for (UINT i = 0; i < 7; i++) {
+        for (UINT edge = 1; edge <= 8; edge++) {
+            IDirect3DCubeTexture8 *cube = NULL;
+            HRESULT want = i < 5 && edge % 4 ? D3DERR_INVALIDCALL : D3D_OK;
+            HR(IDirect3DDevice8_CreateCubeTexture(dev, edge, 1, 0, formats[i], D3DPOOL_SCRATCH, &cube), want);
+            if (!cube)
+                continue;
+            D3DLOCKED_RECT lr;
+            HR(IDirect3DCubeTexture8_LockRect(cube, D3DCUBEMAP_FACE_NEGATIVE_Y, 0, &lr, NULL, 0), D3D_OK);
+            CHECK(lr.Pitch > 0 && lr.pBits, "scratch cube data");
+            HR(IDirect3DCubeTexture8_UnlockRect(cube, D3DCUBEMAP_FACE_NEGATIVE_Y, 0), D3D_OK);
+            IDirect3DCubeTexture8_Release(cube);
+        }
+    }
+    note("Scratch block cubes: PASS");
+}
+
 static void t_texture(void)
 {
     set_camera();
@@ -1172,6 +1236,8 @@ void __stdcall start(void)
     t_texture_locks();
     t_cpu_mips();
     t_surface_locks();
+    t_resource_creation();
+    t_block_cubes();
     t_texture();
     t_shaders();
     t_cube();
