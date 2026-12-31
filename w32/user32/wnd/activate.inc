@@ -280,7 +280,10 @@ EXPORT BOOL WINAPI SetForegroundWindow(HWND h)
     return w && w == active_w;
 }
 /* Another thread can own the foreground without owning our keyboard focus. */
-EXPORT HWND WINAPI GetFocus(void) { return focus_w && focus_w->tid == MET() ? focus_w->h : NULL; }
+EXPORT HWND WINAPI GetFocus(void)
+{
+    return focus_w && (focus_w->tid == MET() || focus_attached(focus_w->tid)) ? focus_w->h : NULL;
+}
 
 EXPORT HWND WINAPI SetFocus(HWND h)
 {

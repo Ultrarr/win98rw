@@ -421,6 +421,3 @@ PROCESS_END void track_gone(HWND h, DWORD pid, DWORD tid)
 
 /* there is no help viewer */
 EXPORT BOOL WINAPI WinHelpA(HWND h, LPCSTR file, UINT cmd, ULONG_PTR data) { return cmd == HELP_QUIT; }
-
-/* every thread of a process shares one input state already */
-EXPORT BOOL WINAPI AttachThreadInput(DWORD from, DWORD to, BOOL attach) { return TRUE; }
