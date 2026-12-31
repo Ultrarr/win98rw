@@ -779,7 +779,9 @@ EXPORT LONG WINAPI W98RW_GdiSetMode(int w, int h, int bpp, BOOL test)
         return 0;
     if (!mode_set || !rm_int || !map_phys)
         return -2;
-    int hosted = drv_on;
+    /* DirectDraw can have parked a Win16 desktop while it uses VBE.
+     * Validate against the driver that will actually receive the mode. */
+    int hosted = disp_hosted();
     if (hosted) {
         /* Windows 98 asks the driver's ValidateMode. A mode the registry
          * gives to another driver needs a restart there, and changes
@@ -802,7 +804,15 @@ EXPORT LONG WINAPI W98RW_GdiSetMode(int w, int h, int bpp, BOOL test)
         return -2;
     if (test)
         return 0;
-    if (dd_owned || screen_away || native_desk.bits)
+    /* A real display change can displace an exclusive device on SE.
+     * Ask its owner only after validating the mode and handling CDS_TEST. */
+    HMODULE dd = GetModuleHandleA("DDRAW.DLL");
+    if (dd_owned && dd) {
+        void (WINAPI *yield_display)(void) = (void *)GetProcAddress(dd, "W98RW_DDYieldDisplay");
+        if (yield_display)
+            yield_display();
+    }
+    if (dd_owned || screen_away || native_desk.bits || hosted != !!drv_on)
         return -1;
     const struct w98rw_mode *old = desk_mode;
     cursor_hide();
@@ -827,7 +837,6 @@ EXPORT LONG WINAPI W98RW_GdiSetMode(int w, int h, int bpp, BOOL test)
     display_owner(1);
     /* USER32 will send WM_DISPLAYCHANGE after we return. A window
      * can query DirectDraw or create a primary from that message. */
-    HMODULE dd = GetModuleHandleA("DDRAW.DLL");
     void (WINAPI *changed)(void) = dd ? (void *)GetProcAddress(dd, "W98RW_DDDesktopChanged") : NULL;
     if (changed)
         changed();

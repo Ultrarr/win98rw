@@ -225,6 +225,7 @@ struct ddraw {
     HWND focus;                     /* SetCooperativeLevel's focus window */
     int own_window;                 /* hwnd is DirectDraw's own, made for the focus window */
     int set_mode;                   /* this object changed the display mode */
+    int displaced;                  /* ChangeDisplaySettings took the display */
     int away;                       /* exclusive, but deactivated (Alt+Tab): the desktop is back */
     DWORD away_mode;                /* the mode index to set again on reactivation */
     struct surface *surfaces;       /* every surface it made */

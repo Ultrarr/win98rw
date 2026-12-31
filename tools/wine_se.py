@@ -23,6 +23,84 @@ def adapt(module, source, name="device.c"):
         lines[number] = f'{code}\n#line {number} "{name}"\n{lines[number]}'
 
     if module == "d3d8":
+        # DirectX 8.1 HAL paints the focus window during Release. Creation
+        # also delivers activation messages when the two windows differ.
+        insert(2778, "static BOOL se_split_release, se_split_create;")
+        insert(3312, "    se_split_release = TRUE;")
+        insert(3314, "    se_split_release = FALSE;")
+        insert(3418, "    se_split_create = TRUE;")
+        insert(3460, "    se_split_create = FALSE;")
+        edit(2784, "message != WM_IME_NOTIFY",
+             "message != WM_IME_NOTIFY"
+             " && !((se_split_release || se_split_create) && hwnd == focus_window"
+             " && (message == WM_NCPAINT || message == WM_ERASEBKGND || message == WM_GETTEXT))"
+             " && !(se_split_create && hwnd == focus_window"
+             " && (message == WM_NCACTIVATE || message == WM_ACTIVATE || message == WM_KILLFOCUS))")
+
+        def sequence(start, end, expected):
+            if "struct message " not in lines[start] or lines[end].strip() != "};":
+                raise ValueError(f"Review message sequence at {start}")
+            for i in range(start + 2, end - 1):
+                lines[i] = ""
+            for i, event in enumerate(expected, start + 2):
+                if i >= end - 1:
+                    raise ValueError("Too many expected messages")
+                lines[i] = "        {" + event + "},"
+
+        sequence(2897, 2909, [
+            "WM_WINDOWPOSCHANGING, DEVICE_WINDOW", "WM_WINDOWPOSCHANGED, DEVICE_WINDOW",
+            "WM_MOVE, DEVICE_WINDOW", "WM_SIZE, DEVICE_WINDOW",
+            "WM_ACTIVATE, DEVICE_WINDOW", "WM_SETFOCUS, DEVICE_WINDOW",
+            "WM_DISPLAYCHANGE, DEVICE_WINDOW",
+        ])
+        # A desktop mode set by the caller survives deactivation and Release.
+        sequence(2910, 2934, [
+            "WM_ACTIVATE, FOCUS_WINDOW, TRUE, WA_INACTIVE, D3DERR_DEVICENOTRESET",
+            "WM_ACTIVATEAPP, FOCUS_WINDOW, TRUE, FALSE, D3DERR_DEVICELOST",
+        ])
+        sequence(2935, 2941, [
+            "WM_WINDOWPOSCHANGING, FOCUS_WINDOW", "WM_ACTIVATEAPP, DEVICE_WINDOW, TRUE, TRUE",
+        ])
+        # The application receives SC_RESTORE before the default procedure resizes the window.
+        lines[2970:2974] = [lines[2973], *lines[2970:2973]]
+        for i in (3156, 3158):
+            lines[i] = lines[i].replace("focus_window", "device_window")
+        # The SE image defaults to 8 bits when no depth is specified.
+        # Match the Wine desktop at 32 bits. D3D8TEST also covers 8 and 16.
+        insert(3173, "    devmode.dmFields |= DM_BITSPERPEL; devmode.dmBitsPerPel = 32;")
+        edit(3235, "D3DERR_DEVICENOTRESET", "D3DERR_DEVICELOST")
+        for i in (3209, 3210, 3239, 3240, 3269, 3270, 4387, 4388, 4390, 4417, 4418, 4419, 4420):
+            lines[i] = lines[i].replace("registry_mode.dmPelsWidth", "user32_width").replace(
+                "registry_mode.dmPelsHeight", "user32_height")
+        edit(4340, "d3d_width, d3d_height", "user32_width, user32_height")
+
+        # Reset after displacement and loss of focus drops the hook.
+        # Deactivation must not displace the caller's mode a second time.
+        edit(3244, "SUCCEEDED(hr)", "hr == D3DERR_DEVICELOST")
+        edit(3244, "Failed to reset device", "Unexpected reset result")
+        edit(3256, "!expect_messages->message", "expect_messages == focus_loss_messages_hidden")
+        edit(3256, "Expected message %#x for window %#x, but didn't receive it.",
+             "Unexpected display change (next message %#x, window %#x).")
+
+        # Reset resizes a hidden presentation window without showing it.
+        for i in (3025, 3026, 3027):
+            lines[i] = ""
+        edit(3023, "FALSE,  0}", "FALSE,  0, ~0U, &windowpos}")
+        edit(3463, "!windowpos.cx && !windowpos.cy",
+             "windowpos.cx == d3d_width && windowpos.cy == d3d_height")
+        edit(3464, "windowpos.flags == (SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE)",
+             "!(windowpos.flags & SWP_SHOWWINDOW)")
+        edit(3470, "device_style & WS_VISIBLE", "!(device_style & WS_VISIBLE)")
+        edit(3470, "to be visible", "to stay hidden")
+        # Entering fullscreen via Reset hooks the presentation window.
+        for i in (3593, 3669):
+            edit(i, "device_window", "focus_window")
+            edit(i + 4, "focus_window", "device_window")
+        for i in (4037, 4069):
+            edit(i, " | WS_VISIBLE", "")
+        for i in (4042, 4073):
+            edit(i, " | WS_EX_TOPMOST", "")
+
         # The managed surface and the containing texture report different second unlocks.
         edit(5760, "? D3D_OK", "&& resources[r].pool != D3DPOOL_MANAGED ? D3D_OK")
         edit(5903, "hr == D3D_OK",

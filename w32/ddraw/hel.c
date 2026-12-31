@@ -887,7 +887,10 @@ static DWORD PASCAL hel_SetMode(LPDDHAL_SETMODEDATA d)
              * into W98RW_DDDesktopChanged and rebuilds the driver's heap.
              * Publish the final mode before any window can query it. */
             DWORD gen = mode_gen;
-            if (restore) {
+            /* When GDI itself requested the display, its pending mode is
+             * already being replaced. Applying it here would recurse into
+             * the display change and resize the same window twice. */
+            if (restore && !(excl_owner && excl_owner->displaced)) {
                 void (WINAPI *desktop)(void) = user32_entry("W98RW_UserRestoreDesktop");
                 if (desktop) desktop();
             } else
@@ -1244,14 +1247,27 @@ EXPORT void WINAPI W98RW_DDDesktopChanged(void)
         native_mode = -1;
         desktop_driver = NULL;
         ddrv = &hel;
-        if (dd_creation == DDCREATE_EMULATIONONLY)
-            return;
-        for (struct ddraw *dd = all_dd; dd; dd = dd->next)
+        for (struct ddraw *dd = all_dd; dd && dd_creation != DDCREATE_EMULATIONONLY; dd = dd->next)
             if (dd->initialized) {
                 hel_init(0);
                 dd_no_hardware();
                 break;
             }
+    }
+    /* Call the window only once the new primary and its heap are live. */
+    if (excl_owner && excl_owner->displaced && excl_owner->hwnd && !(excl_owner->coop & DDSCL_NOWINDOWCHANGES)) {
+        HWND view = excl_owner->hwnd;
+        /* SE restores a maximized presentation window above the active
+         * focus window. With the view active it keeps the fullscreen size. */
+        int raise = (excl_owner->coop & DDSCL_SETDEVICEWINDOW) && excl_owner->focus &&
+                    excl_owner->focus != view && GetForegroundWindow() == excl_owner->focus;
+        int restore = raise && IsZoomed(view) && IsWindowVisible(view);
+        if (restore)
+            ShowWindow(view, SW_SHOWNOACTIVATE);
+        if (excl_owner && excl_owner->hwnd == view && excl_owner->displaced)
+            SetWindowPos(view, raise ? HWND_TOPMOST : NULL, 0, 0, disp.w, disp.h,
+                         SWP_NOACTIVATE | (raise ? 0 : SWP_NOZORDER) |
+                         (restore ? SWP_NOMOVE | SWP_NOSIZE : 0));
     }
 }
 

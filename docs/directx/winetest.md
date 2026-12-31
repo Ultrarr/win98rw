@@ -89,7 +89,7 @@ the record and a time limit:
 ```
 DSOUND_T.EXE ds3d8 0 300
 DDRAW_T.EXE ddraw7 crash 300
-D3D8_T.EXE device 713 300
+D3D8_T.EXE device 0 300
 ```
 
 The record is the most failures the test may have, or how it ends today
@@ -382,12 +382,29 @@ For the later DXT and YUV checks see [D3D8TEST](d3d8.md#dxt-and-packed-yuv-stora
 | ddraw | `d3d` (0), `ddrawmodes` (0), `dsurface` (15), `refcount` (0), `visual` (0) | `ddraw1`, `ddraw2`, `ddraw4`, `ddraw7` | |
 | dsound | `capture` (0), `ds3d` (0), `ds3d8` (0), `dsound` (0), `dsound8` (0), `duplex` (0), `propset` (0); `test_implicit_mta` of `dsound` and `dsound8` is left out (it checks `CoGetApartmentType`, a Windows 7 call) | | |
 | dsdmo | `dsdmo` (0) | | |
-| d3d8 | `device` (713, [below](#what-is-left-of-direct3d-8-and-9)), `stateblock` (0), `visual` (5 before the windowed flip fix, now 0 in isolation; 60 skipped, most for hardware vertex processing) | | |
-| d3d9 | `d3d9ex` (0, skipped: no `Direct3DCreate9Ex`), `device` (48), `stateblock` (0), `visual` (5 before the same fix, now 0 in isolation; 133 skipped) | | |
+| d3d8 | `device` (0), `stateblock` (0), `visual` (0) | | |
+| d3d9 | `d3d9ex` (skipped), `device` (0), `stateblock` (0), `visual` (0) | | |
 
 ### What is left of Direct3D 8 and 9
 
-The failures of `device` by line (Wine 11.0), most of them in Direct3D 8's:
+On 31 December 2026 the seven Direct3D entries ran together in QEMU
+on i486 VBE with OPENGL32 and W98GL. All six supported programs finished
+with zero failures. The numbers in parentheses are skips. The seventh,
+`d3d9ex`, skips because there is no `Direct3DCreate9Ex`.
+
+| Runtime | device | stateblock | visual |
+|---|---|---|---|
+| Direct3D 8 | 55749 (25) | 9194 (0) | 111 (60) |
+| Direct3D 9 | 1042 (108) | 14463 (0) | 187 (133) |
+
+The last 90 failures in Direct3D 8 concerned [fullscreen windows](d3d8.md#fullscreen-windows-on-se).
+The SE comparison ran individual cases because the full Wine device test
+crashes on the Rage Pro. The test adapter checks SE's message order, the
+selected window and the mode and device state after a desktop change.
+All seven limits are zero. Hardware vertex processing remains a source of skips.
+
+The historical breakdown below starts with the earlier 713 failures
+in Wine 11.0's Direct3D 8 device test.
 
 | Lines of d3d8 `device.c` | Failures | What |
 |---|---|---|
@@ -437,7 +454,7 @@ After the mode and format corrections the same seven-program run had
 and focus tests. The mode list is shorter because it omits RGB24.
 
 With a helper thread owning the foreground window, both SE runtimes
-returned NULL to the test thread's GetFocus. The USER32 change leaves
+returned NULL to the test thread's GetFocus. The USER32 change alone left
 90 D3D8 device failures and zero D3D9 failures in the local run. Direct3D 9
 still skips 108 device cases, including hardware vertex processing.
 

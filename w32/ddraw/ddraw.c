@@ -171,7 +171,7 @@ static LRESULT CALLBACK dd_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     struct ddraw *dd = k->dd;
     if (m == WM_ACTIVATEAPP && dd) {
         EnterCriticalSection(&dd_cs);
-        int minimize = 0;
+        int minimize = 0, separate = (dd->coop & DDSCL_SETDEVICEWINDOW) != 0;
         if (!wp && excl_owner == dd && !dd->away) {
             TRACE("deactivated: the desktop comes back\n");
             dd->away_mode = dd->set_mode && disp_owned ? dd_gbl.dwModeIndex : HEL_MODE_DESKTOP;
@@ -186,6 +186,11 @@ static LRESULT CALLBACK dd_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
                 gamma_suspend(dd);
                 hel_gdi_dac();      /* the desktop shows in its own colours */
             }
+        } else if (wp && dd->away && dd->displaced && separate) {
+            /* The presentation window gets the activation. The SE hook
+             * still reports deactivation to the displaced focus window
+             * until Reset releases it. */
+            wp = FALSE;
         } else if (wp && dd->away) {
             int shown = 1;
             dd->away = 0;
@@ -200,10 +205,10 @@ static LRESULT CALLBACK dd_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             }
             if (excl_owner == dd) {
                 hold_keys(1);
-                if (shown && !(dd->coop & DDSCL_NOWINDOWCHANGES)) {
+                if (shown && !dd->displaced && !(dd->coop & DDSCL_NOWINDOWCHANGES)) {
                     if (IsIconic(h))
                         ShowWindow(h, SW_RESTORE);
-                    SetWindowPos(dd->own_window ? dd->hwnd : h, HWND_TOPMOST, 0, 0, disp.w, disp.h,
+                    SetWindowPos(dd->hwnd, HWND_TOPMOST, 0, 0, disp.w, disp.h,
                                  SWP_NOACTIVATE | (dd->own_window ? SWP_SHOWWINDOW : 0));
                 }
             }
@@ -214,8 +219,12 @@ static LRESULT CALLBACK dd_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (minimize && dd->own_window && IsWindow(dd->hwnd))
             ShowWindow(dd->hwnd, SW_HIDE);
         if (minimize && IsWindow(h)) {
-            SetWindowPos(h, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            int top = separate && (GetWindowLongA(h, GWL_EXSTYLE) & WS_EX_TOPMOST);
+            if (!separate)
+                SetWindowPos(h, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             ShowWindow(h, SW_SHOWMINNOACTIVE);
+            if (top && IsWindow(h) && !(GetWindowLongA(h, GWL_EXSTYLE) & WS_EX_TOPMOST))
+                SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
         return r;
     }
@@ -246,6 +255,10 @@ static int dd_hook(struct ddraw *dd, HWND h)
     if (!GetWindowThreadProcessId(h, &pid) || pid != GetCurrentProcessId())
         return 0;
     struct hook *k = hook_of(h);
+    /* A subclass above ours can consume WM_NCDESTROY. The same handle
+     * can later identify a fresh window with its original procedure. */
+    if (k && !k->dd && (WNDPROC)GetWindowLongA(h, GWL_WNDPROC) == k->old)
+        SetWindowLongA(h, GWL_WNDPROC, (LONG)dd_wndproc);
     if (!k) {
         k = hook_of(NULL);
         if (!k || !(k->old = (WNDPROC)GetWindowLongA(h, GWL_WNDPROC)))
@@ -514,7 +527,7 @@ static void leave_display(struct ddraw *dd, int restore)
     /* the window SetDisplayMode sized to the screen is sized to the
      * desktop again (SE, FSPROBE /B: 800x600 back to 640x480) */
     RECT r;
-    if (dd->hwnd && !(dd->coop & DDSCL_NOWINDOWCHANGES) && (old_w != disp.w || old_h != disp.h) &&
+    if (dd->hwnd && !dd->displaced && !(dd->coop & DDSCL_NOWINDOWCHANGES) && (old_w != disp.w || old_h != disp.h) &&
         GetWindowRect(dd->hwnd, &r) && !r.left && !r.top && r.right == old_w && r.bottom == old_h)
         SetWindowPos(dd->hwnd, NULL, 0, 0, disp.w, disp.h, SWP_NOZORDER | SWP_NOACTIVATE);
     /* the primary stays valid: the program finds its window's background
@@ -527,6 +540,19 @@ static void leave_display(struct ddraw *dd, int restore)
 void dd_restore_mode(struct ddraw *dd)
 {
     leave_display(dd, 1);
+}
+
+/* Called from GDI before changing a validated desktop mode. A later
+ * Release must not restore over the application's new desktop. */
+EXPORT void WINAPI W98RW_DDYieldDisplay(void)
+{
+    DD_LOCK();
+    struct ddraw *dd = excl_owner;
+    if (!dd || !disp_owned || !dd->set_mode || dd->displaced || dd_detaching)
+        return;
+    dd->displaced = 1;
+    surf_lose_vram(dd);
+    dd_restore_mode(dd);
 }
 
 static HRESULT set_mode(struct ddraw *dd, DWORD w, DWORD h, DWORD bpp, DWORD refresh, DWORD flags)
@@ -567,10 +593,13 @@ static HRESULT set_mode(struct ddraw *dd, DWORD w, DWORD h, DWORD bpp, DWORD ref
                     o->set_mode = 0;
         }
     }
+    dd->displaced = 0;
     TRACE("SetDisplayMode %ux%ux%u\n", w, h, bpp);
     if ((dd->coop & DDSCL_EXCLUSIVE) && dd->hwnd && !(dd->coop & DDSCL_NOWINDOWCHANGES) && IsWindow(dd->hwnd)) {
         /* SE's steps (DDWIN): the size, a hidden window is shown, topmost */
         SetWindowPos(dd->hwnd, NULL, 0, 0, (int)w, (int)h, SWP_NOZORDER | SWP_NOACTIVATE);
+        if ((dd->coop & DDSCL_SETDEVICEWINDOW) && (dd->focus != dd->hwnd || IsWindowVisible(dd->hwnd)))
+            return DD_OK;  /* sizing a distinct device window preserves its visibility */
         if (!IsWindowVisible(dd->hwnd))
             ShowWindow(dd->hwnd, SW_SHOW);
         SetWindowPos(dd->hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -678,6 +707,14 @@ static HRESULT WINAPI dd_SetCooperativeLevel(void *This, HWND hwnd, DWORD flags)
             return DDERR_INVALIDPARAMS;
         if (excl_owner && excl_owner != dd)
             return DDERR_EXCLUSIVEMODEALREADYSET;
+        if (dd->displaced && (dd->away || disp.bpp == 8)) {
+            /* SE cannot reset while away or over a palettized desktop.
+             * It drops the hook on a failed fullscreen Reset. */
+            dd_unhook(dd);
+            if (dd->hwnd && !(dd->coop & DDSCL_NOWINDOWCHANGES))
+                SetWindowPos(dd->hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            return DDERR_WRONGMODE;
+        }
         /* Windows 98 keeps an exclusive object on its window: another
          * window is refused, with or without surfaces, palettes or
          * clippers and even when the first window is gone, until the
@@ -705,7 +742,8 @@ static HRESULT WINAPI dd_SetCooperativeLevel(void *This, HWND hwnd, DWORD flags)
         dd_tell_driver();
         dd->coop_ver = ver;
         dd->hwnd = hwnd;
-        if (dd_hook(dd, make ? dd->focus : hwnd) && !dd->away)
+        HWND hook = make || (flags & DDSCL_SETDEVICEWINDOW) ? dd->focus : hwnd;
+        if (dd_hook(dd, hook) && !dd->away)
             hold_keys(1);
         gamma_resume(dd);
     } else if (flags & DDSCL_NORMAL) {
@@ -725,6 +763,7 @@ static HRESULT WINAPI dd_SetCooperativeLevel(void *This, HWND hwnd, DWORD flags)
             own_window_goes(dd);
         }
         dd->hwnd = hwnd;
+        dd->displaced = 0;
         dd->focus = NULL;
     } else
         return DDERR_INVALIDPARAMS;
@@ -1054,6 +1093,8 @@ static HRESULT WINAPI dd_TestCooperativeLevel(void *This)
     DD_METHOD();
     if (excl_owner && excl_owner != dd)
         return DDERR_EXCLUSIVEMODEALREADYSET;
+    if (dd->displaced && disp.bpp == 8)
+        return DDERR_WRONGMODE;
     if (dd->away)
         return DDERR_NOEXCLUSIVEMODE;   /* Alt+Tab took it away */
     /* back in normal mode with a primary made in another mode (SE,
