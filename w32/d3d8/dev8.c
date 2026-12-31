@@ -37,7 +37,7 @@ static HRESULT WINAPI GetBackBuffer(IDirect3DDevice8 *This, UINT i, D3DBACKBUFFE
     *out = NULL;
     if (i >= d->pp.BackBufferCount)
         return D3DERR_INVALIDCALL;
-    return give_surface(d->back, out);
+    return give_surface(d->back[d->pp.Windowed ? i : 0], out);
 }
 
 static HRESULT WINAPI GetRasterStatus(IDirect3DDevice8 *This, D3DRASTER_STATUS *s) { return raster_status(DEV(This), s); }

@@ -274,6 +274,11 @@ static void free_surfaces(struct be *b)
     b->rt = b->rt_z = NULL;
     if (b->zbuf)
         IDirectDrawSurface7_Release(b->zbuf);
+    for (int i = 0; i < 3; i++) {
+        if (b->queue[i])
+            IDirectDrawSurface7_Release(b->queue[i]);
+        b->queue[i] = NULL;
+    }
     if (b->back && (b->p.windowed || b->page))
         IDirectDrawSurface7_Release(b->back);
     if (b->front)
@@ -316,9 +321,16 @@ static HRESULT open_surfaces(struct be *b, const struct be_params *p)
             IDirectDrawClipper_SetHWnd(b->clip, 0, p->hwnd ? p->hwnd : p->focus);
             IDirectDrawSurface7_SetClipper(b->front, b->clip);
         }
-        b->back = mk_surf(b->dd, p->w, p->h, p->fmt, TARGET_CAPS, 1, &hr);
+        b->back = mk_surf(b->dd, p->w, p->h, p->window_fmt, TARGET_CAPS, 1, &hr);
         if (!b->back)
             return map_hr(hr);
+        if (p->backbuffers > 1) {
+            for (int i = 0; i < p->backbuffers; i++) {
+                b->queue[i] = mk_surf(b->dd, p->w, p->h, p->window_fmt, TARGET_CAPS, 1, &hr);
+                if (!b->queue[i])
+                    return map_hr(hr);
+            }
+        }
     } else {
         hr = IDirectDraw7_SetDisplayMode(b->dd, p->w, p->h, f->bpp, p->refresh, 0);
         if (FAILED(hr))
@@ -439,7 +451,7 @@ HRESULT be_coop(struct be *b)
     return DC_OK;
 }
 
-be_surf *be_backbuffer(struct be *b) { return b->back; }
+be_surf *be_backbuffer(struct be *b, UINT i) { return i ? b->queue[i - 1] : b->back; }
 be_surf *be_depth(struct be *b) { return b->zbuf; }
 be_surf *be_front(struct be *b) { return b->front; }
 

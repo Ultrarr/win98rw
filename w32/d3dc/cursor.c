@@ -50,6 +50,6 @@ HRESULT dc_present(struct dc_dev *d, const RECT *src, const RECT *dst, HWND w)
 {
     const struct dc_cursor *c = &d->cursor;
     if (c->visible)
-        be_draw_cursor(be_backbuffer(d->be), c->pixels, c->w, c->h, c->x - c->hot_x, c->y - c->hot_y);
+        be_draw_cursor(be_backbuffer(d->be, 0), c->pixels, c->w, c->h, c->x - c->hot_x, c->y - c->hot_y);
     return be_present(d->be, src, dst, w);
 }

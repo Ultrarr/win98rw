@@ -382,8 +382,8 @@ For the later DXT and YUV checks see [D3D8TEST](d3d8.md#dxt-and-packed-yuv-stora
 | ddraw | `d3d` (0), `ddrawmodes` (0), `dsurface` (15), `refcount` (0), `visual` (0) | `ddraw1`, `ddraw2`, `ddraw4`, `ddraw7` | |
 | dsound | `capture` (0), `ds3d` (0), `ds3d8` (0), `dsound` (0), `dsound8` (0), `duplex` (0), `propset` (0); `test_implicit_mta` of `dsound` and `dsound8` is left out (it checks `CoGetApartmentType`, a Windows 7 call) | | |
 | dsdmo | `dsdmo` (0) | | |
-| d3d8 | `device` (713, [below](#what-is-left-of-direct3d-8-and-9)), `stateblock` (0), `visual` (5: windowed back buffers do not rotate on `Present`; 60 skipped, most for hardware vertex processing) | | |
-| d3d9 | `d3d9ex` (0, skipped: no `Direct3DCreate9Ex`), `device` (48), `stateblock` (0), `visual` (5, as d3d8; 133 skipped) | | |
+| d3d8 | `device` (713, [below](#what-is-left-of-direct3d-8-and-9)), `stateblock` (0), `visual` (5 before the windowed flip fix, now 0 in isolation; 60 skipped, most for hardware vertex processing) | | |
+| d3d9 | `d3d9ex` (0, skipped: no `Direct3DCreate9Ex`), `device` (48), `stateblock` (0), `visual` (5 before the same fix, now 0 in isolation; 133 skipped) | | |
 
 ### What is left of Direct3D 8 and 9
 
@@ -425,6 +425,12 @@ hash and changes the build copy only. No additional test is skipped.
 - The Rage Pro HAL rejects P8 outside scratch and accepts only opaque
   palette entries. The REF device advertises P8 and alpha palettes and
   accepts both. Our device lacks these capabilities, as does the HAL.
+
+On the same local profile the [windowed flip fix](d3d8.md#windowed-back-buffers)
+brought both `visual` programs to zero failures with the original Wine
+checks (111 and 187 checks respectively). Both limits are now zero.
+The earlier 16-bit SE run below could not distinguish a missing rotation
+from an alpha-byte mismatch. The 32-bit probes read each buffer separately.
 
 DirectInput's tests are not built: most of them need a HID driver stack
 (Wine's test drivers, `hid.dll`, `setupapi`) that Windows 98 does not

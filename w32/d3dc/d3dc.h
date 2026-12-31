@@ -97,7 +97,8 @@ struct be_params {
     HWND focus, hwnd;           /* cooperative level window, output window */
     int windowed;
     DWORD w, h, fmt, refresh;   /* back buffer; for full screen also the mode */
-    int backbuffers;            /* full screen: back buffers of the flip chain */
+    int backbuffers;            /* one to three back buffers */
+    DWORD window_fmt;           /* windowed target can have alpha on an X8 desktop */
     int copy;                   /* SwapEffect COPY: Present copies instead of flipping */
     int novsync;                /* PresentationInterval IMMEDIATE */
     DWORD zfmt;                 /* automatic depth buffer, 0 for none */
@@ -108,7 +109,7 @@ HRESULT be_open(struct be **out, const struct be_params *p);
 void be_close(struct be *b);
 HRESULT be_reset(struct be *b, const struct be_params *p);
 HRESULT be_coop(struct be *b);                      /* DC_OK, DC_DEVICELOST or DC_DEVICENOTRESET */
-be_surf *be_backbuffer(struct be *b);               /* the device's render target (no reference) */
+be_surf *be_backbuffer(struct be *b, UINT i);               /* the device's render target (no reference) */
 be_surf *be_depth(struct be *b);                    /* its automatic depth buffer or NULL */
 be_surf *be_front(struct be *b);                    /* the primary surface */
 DWORD be_vidmem(struct be *b);

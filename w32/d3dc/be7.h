@@ -15,6 +15,7 @@ struct be {
     IDirect3D7 *d3d;
     IDirect3DDevice7 *dev;
     IDirectDrawSurface7 *front, *back, *zbuf;
+    IDirectDrawSurface7 *queue[3];      /* windowed: further buffers and last presented image */
     IDirectDrawSurface7 *page;          /* the chain's back buffer when back is ours, in another 16-bit format */
     int page_sys;                       /* page is not on the card: a flip copies it */
     IDirectDrawClipper *clip;

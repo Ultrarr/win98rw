@@ -1226,6 +1226,60 @@ static void check_back(IDirect3DDevice9 *d, IDirect3DSwapChain9 *sc, ULONG devre
     REFS(d, devrefs);
 }
 
+/* SE 9.0c: indices identify distinct surfaces, not the physical images. */
+static void t_window_flip(IDirect3D9 *d3d)
+{
+    DEVMODEA mode = { 0 };
+    mode.dmSize = sizeof mode;
+    mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+    mode.dmPelsWidth = 640;
+    mode.dmPelsHeight = 480;
+    mode.dmBitsPerPel = 16;
+    if (ChangeDisplaySettingsA(&mode, CDS_FULLSCREEN) != DISP_CHANGE_SUCCESSFUL) {
+        note("no 16-bit desktop for the windowed flip test");
+        return;
+    }
+    D3DPRESENT_PARAMETERS pp = { 0 };
+    pp.Windowed = TRUE;
+    pp.hDeviceWindow = win;
+    pp.BackBufferWidth = pp.BackBufferHeight = 64;
+    pp.BackBufferCount = 3;
+    pp.Flags = D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
+    pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
+    IDirect3DDevice9 *d;
+    HR(IDirect3D9_CreateDevice(d3d, 0, D3DDEVTYPE_HAL, win, D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &d), D3D_OK);
+    IDirect3DSurface9 *s[3], *current;
+    for (UINT i = 0; i < 3; i++)
+        HR(IDirect3DDevice9_GetBackBuffer(d, 0, i, D3DBACKBUFFER_TYPE_MONO, &s[i]), D3D_OK);
+    CHECK(s[0] != s[1] && s[1] != s[2] && s[2] != s[0], "aliased back buffers");
+    HR(IDirect3DDevice9_SetRenderTarget(d, 0, s[2]), D3D_OK);
+    HR(IDirect3DDevice9_ColorFill(d, s[1], NULL, 0xff00ff00), D3D_OK);
+    for (UINT frame = 0; frame < 2; frame++) {
+        HR(IDirect3DDevice9_Clear(d, 0, NULL, D3DCLEAR_TARGET, frame ? 0xffffffff : 0xff0000ff, 0, 0), D3D_OK);
+        HR(IDirect3DDevice9_Present(d, NULL, NULL, NULL, NULL), D3D_OK);
+        HR(IDirect3DDevice9_GetRenderTarget(d, 0, &current), D3D_OK);
+        CHECK(current == s[2], "target changed at Present");
+        IDirect3DSurface9_Release(current);
+        HR(IDirect3DDevice9_GetBackBuffer(d, 0, 0, D3DBACKBUFFER_TYPE_MONO, &current), D3D_OK);
+        CHECK(current == s[0], "buffer identity changed at Present");
+        D3DLOCKED_RECT lr;
+        HR(IDirect3DSurface9_LockRect(current, &lr, NULL, D3DLOCK_READONLY), D3D_OK);
+        WORD color = *(WORD *)lr.pBits;
+        HR(IDirect3DSurface9_UnlockRect(current), D3D_OK);
+        CHECK(frame ? color == 31 : (color == 0x7e0 || color == 0x3e0), "frame %u: pixel %x", frame, color);
+        IDirect3DSurface9_Release(current);
+    }
+    IDirect3DSurface9_Release(s[0]);
+    IDirect3DSurface9_Release(s[1]);
+    pp.BackBufferCount = 1;
+    HR(IDirect3DDevice9_Reset(d, &pp), D3DERR_INVALIDCALL);
+    IDirect3DSurface9_Release(s[2]);
+    HR(IDirect3DDevice9_Reset(d, &pp), D3D_OK);
+    CHECK(!IDirect3DDevice9_Release(d), "windowed flip device references");
+    CHECK(ChangeDisplaySettingsA(NULL, 0) == DISP_CHANGE_SUCCESSFUL, "restore desktop");
+    note("three independent windowed back buffers");
+}
+
 /* a windowed device with an additional swap chain */
 static void t_chain(IDirect3D9 *d3d)
 {
@@ -1432,6 +1486,8 @@ void __stdcall start(void)
     ULONG left = IDirect3DDevice9_Release(dev);
     CHECK(left == 0, "device references left: %u", (unsigned)left);
     t_chain(d3d);
+    if (on_w98rw)
+        t_window_flip(d3d);
     CHECK(IDirect3D9_Release(d3d) == 0, "Direct3D references");
     pump();
     /* the desktop is back: GDI can draw */
