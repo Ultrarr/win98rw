@@ -321,7 +321,7 @@ HRESULT surf_create(struct dev *d, DWORD w, DWORD h, DWORD fmt, int kind, DWORD 
 {
     if (!out)
         return D3DERR_INVALIDCALL;
-    if (D3D_VER == 8 && !fmt)           /* the one failure that leaves out */
+    if (D3D_VER == 8 && !fmt && kind != BE_PLAIN)
         return D3DERR_INVALIDCALL;
     *out = NULL;
     const struct fmt_info *f = fmt_find(fmt);
@@ -458,17 +458,19 @@ static HRESULT build_texture(struct dev *d, UINT faces, UINT w, UINT h, UINT lev
                              D3DPOOL pool, struct tex **out)
 {
     const struct fmt_info *f = fmt_find(fmt);
-    int cpu = D3D_VER == 8 && !usage &&
-              (f ? pool == D3DPOOL_SYSTEMMEM || pool == D3DPOOL_SCRATCH : faces == 1 && pool == D3DPOOL_SCRATCH);
+    if (D3D_VER == 8 && faces == 6 && pool != D3DPOOL_SCRATCH && (w & (w - 1)))
+        return D3DERR_INVALIDCALL;
+    int cpu = D3D_VER == 8 && !usage && (pool == D3DPOOL_SCRATCH || (f && pool == D3DPOOL_SYSTEMMEM));
     struct storage_block b = { 0 };
     if (cpu) {
         b = storage_block(fmt);
-        if (!storage_ok(b, w, h) || (faces == 6 && (w & (w - 1))))
+        if (!storage_ok(b, w, h))
             return D3DERR_INVALIDCALL;
     } else if (!w || !h || !f || !(f->flags & FI_TEXTURE) || pool > D3DPOOL_SCRATCH || (usage & D3DUSAGE_DEPTHSTENCIL))
         return D3DERR_INVALIDCALL;
     int target = (usage & D3DUSAGE_RENDERTARGET) != 0;
-    if (target && (!(f->flags & FI_TARGET) || pool != D3DPOOL_DEFAULT))
+    if (target && (!(f->flags & FI_TARGET) || pool != D3DPOOL_DEFAULT ||
+                   (D3D_VER == 8 && (usage & D3DUSAGE_DYNAMIC))))
         return D3DERR_INVALIDCALL;
 
     UINT full = full_chain(w > h ? w : h);
@@ -715,7 +717,8 @@ static HRESULT WINAPI v_LockBox(VolumeIface *This, D3DLOCKED_BOX *lb, const D3DB
     if (!lb)
         return D3DERR_INVALIDCALL;
     struct storage_block k = storage_block(r->fmt);
-    if (r->lock_count || (b && (!block_side(b->Left, b->Right, r->w, k.w) || !block_side(b->Top, b->Bottom, r->h, k.h) ||
+    if ((D3D_VER == 8 && r->pool == D3DPOOL_DEFAULT && !(r->usage & D3DUSAGE_DYNAMIC)) ||
+        r->lock_count || (b && (!block_side(b->Left, b->Right, r->w, k.w) || !block_side(b->Top, b->Bottom, r->h, k.h) ||
                                 !block_side(b->Front, b->Back, VOL(This)->depth, 1)))) {
         *lb = (D3DLOCKED_BOX){ 0 };
         return D3DERR_INVALIDCALL;
@@ -788,8 +791,8 @@ static void voltex_destroy(struct obj *o)
     obj_done(o);
 }
 
-/* The device has no D3DPTEXTURECAPS_VOLUMEMAP: only the pool that no
- * device is asked about takes them. */
+/* Storage is independent of hardware volume sampling. On DirectX 8.1
+ * each side must be a power of two outside the scratch pool. */
 HRESULT voltex_create(struct dev *d, UINT w, UINT h, UINT depth, UINT levels, DWORD usage, D3DFORMAT fmt, D3DPOOL pool,
                       VolumeTextureIface **out)
 {
@@ -798,7 +801,12 @@ HRESULT voltex_create(struct dev *d, UINT w, UINT h, UINT depth, UINT levels, DW
         return D3DERR_INVALIDCALL;
     *out = NULL;
     if (!storage_ok(b, w, h) || !depth || depth > 4096 ||
-        pool != D3DPOOL_SCRATCH || (usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL | D3DUSAGE_WRITEONLY)))
+        (usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL | D3DUSAGE_WRITEONLY)))
+        return D3DERR_INVALIDCALL;
+    if (pool != D3DPOOL_SCRATCH && (D3D_VER != 8 || pool > D3DPOOL_SYSTEMMEM || !fmt_find(fmt) ||
+            (w & (w - 1)) || (h & (h - 1)) || (depth & (depth - 1))))
+        return D3DERR_INVALIDCALL;
+    if (D3D_VER == 8 && (usage & D3DUSAGE_DYNAMIC) && (pool == D3DPOOL_MANAGED || pool == D3DPOOL_SCRATCH))
         return D3DERR_INVALIDCALL;
     UINT m = w > h ? w : h, full = full_chain(m > depth ? m : depth);
     if (levels > full)
