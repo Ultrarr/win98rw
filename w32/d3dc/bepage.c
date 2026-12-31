@@ -103,8 +103,28 @@ HRESULT be_present(struct be *b, const RECT *src, const RECT *dst, HWND over)
 {
     if (!b->dev)
         return DC_DEVICELOST;
-    if (b->p.windowed)
-        return to_window(b, b->back, src, dst, over);
+    if (b->p.windowed) {
+        HRESULT hr = to_window(b, b->back, src, dst, over);
+        int n = b->p.backbuffers;
+        if (FAILED(hr) || n <= 1)
+            return hr;
+        /* Each GetBackBuffer index keeps its identity. Move the current
+         * target with its index before rotating the underlying surfaces. */
+        for (int i = 0; i < n; i++) {
+            if (b->rt == be_backbuffer(b, i)) {
+                hr = be_target(b, b->queue[i], b->rt_z);
+                if (FAILED(hr))
+                    return hr;
+                break;
+            }
+        }
+        IDirectDrawSurface7 *presented = b->back;
+        b->back = b->queue[0];
+        for (int i = 1; i < n; i++)
+            b->queue[i - 1] = b->queue[i];
+        b->queue[n - 1] = presented;
+        return DC_OK;
+    }
     HRESULT hr;
     if (b->page && !src && !dst && (b->p.copy || b->page_sys)) {
         /* the whole frame would be copied to the screen: convert it there */

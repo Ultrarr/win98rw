@@ -393,6 +393,7 @@ HRESULT pp_to_params(D3DPRESENT_PARAMETERS *pp, HWND focus, DWORD flags, struct 
         if (!m.fmt || !back_ok(m.fmt, pp->BackBufferFormat))
             return D3DERR_NOTAVAILABLE;     /* an 8-bit desktop cannot take a windowed device */
         p->fmt = m.fmt;
+        p->window_fmt = pp->BackBufferFormat == D3DFMT_A8R8G8B8 ? D3DFMT_A8R8G8B8 : m.fmt;
     } else {
         if (!pp->BackBufferWidth || !pp->BackBufferHeight)
             return D3DERR_INVALIDCALL;
@@ -400,6 +401,7 @@ HRESULT pp_to_params(D3DPRESENT_PARAMETERS *pp, HWND focus, DWORD flags, struct 
         if (!display_fmt(disp))
             return D3DERR_INVALIDCALL;
         p->fmt = disp;
+        p->window_fmt = 0;
         p->refresh = pp->FullScreen_RefreshRateInHz;
     }
     if (!pp->BackBufferCount)

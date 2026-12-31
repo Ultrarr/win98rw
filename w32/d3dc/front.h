@@ -105,7 +105,7 @@ struct dev {
     struct dc_dev dc;
     D3DDEVICE_CREATION_PARAMETERS cp;
     D3DPRESENT_PARAMETERS pp;
-    struct surf *back, *depth;  /* implicit */
+    struct surf *back[3], *depth;  /* implicit */
     struct surf *rt, *ds;       /* current (bound) */
     DX(D3DCLIPSTATUS) clipstatus;
     LONG defaults;              /* objects in D3DPOOL_DEFAULT: Reset fails while there are any */

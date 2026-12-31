@@ -75,8 +75,14 @@ static struct surf *implicit_surface(struct dev *d, struct surf **slot, be_surf 
 static HRESULT implicit_surfaces(struct dev *d)
 {
     struct surf *depth = NULL;
-    if (!implicit_surface(d, &d->back, be_backbuffer(d->dc.be), d->pp.BackBufferFormat, D3DUSAGE_RENDERTARGET))
-        return E_OUTOFMEMORY;
+    UINT count = d->pp.Windowed ? d->pp.BackBufferCount : 1;
+    for (UINT i = 0; i < count; i++) {
+        if (!implicit_surface(d, &d->back[i], be_backbuffer(d->dc.be, i), d->pp.BackBufferFormat, D3DUSAGE_RENDERTARGET))
+            return E_OUTOFMEMORY;
+#if D3D_VER == 9
+        d->back[i]->swap = d->swap;
+#endif
+    }
     if (be_depth(d->dc.be)) {
         depth = implicit_surface(d, &d->depth, be_depth(d->dc.be), d->pp.AutoDepthStencilFormat,
                                  D3DUSAGE_DEPTHSTENCIL);
@@ -84,12 +90,11 @@ static HRESULT implicit_surfaces(struct dev *d)
             return E_OUTOFMEMORY;
     }
 #if D3D_VER == 9
-    d->back->swap = d->swap;
-    d->swap->back = d->back;
+    d->swap->back = d->back[0];
     d->swap->pp = d->pp;
     d->swap->pp.hDeviceWindow = d->dc.params.hwnd;
 #endif
-    set_targets(d, d->back, depth);
+    set_targets(d, d->back[0], depth);
     return D3D_OK;
 }
 
@@ -112,8 +117,8 @@ static ULONG WINAPI Release(DeviceIface *This)
     mem_free(d->swap);
 #endif
     dc_free(&d->dc);
-    for (int i = 0; i < 2; i++) {
-        struct surf *s = i ? d->depth : d->back;
+    for (int i = 0; i < 4; i++) {
+        struct surf *s = i == 3 ? d->depth : d->back[i];
         if (s)
             priv_clear(&s->o.priv);
         mem_free(s);
@@ -187,12 +192,16 @@ static HRESULT WINAPI Reset(DeviceIface *This, D3DPRESENT_PARAMETERS *pp)
     d->lost = 1;
     if (FAILED(hr))
         return hr;
-    set_targets(d, d->back, d->depth);
+    set_targets(d, d->back[0], d->depth);
     dc_release_all(&d->dc);
-    if (d->defaults || d->back->o.c.ref || (d->depth && d->depth->o.c.ref)) {
+    ULONG refs = 0;
+    for (int i = 0; i < 3; i++)
+        if (d->back[i])
+            refs += d->back[i]->o.c.ref;
+    if (d->defaults || refs || (d->depth && d->depth->o.c.ref)) {
         DCTRACE("Reset: %u objects in the default pool, %u references to the back buffer\n", (unsigned)d->defaults,
-                (unsigned)d->back->o.c.ref);
-        be_target(d->dc.be, d->back->o.r.surf, d->depth ? d->depth->o.r.surf : NULL);
+                (unsigned)refs);
+        be_target(d->dc.be, d->back[0]->o.r.surf, d->depth ? d->depth->o.r.surf : NULL);
         return D3D_VER == 8 ? D3DERR_DEVICELOST : D3DERR_INVALIDCALL;
     }
     hr = be_reset(d->dc.be, &p);
@@ -210,7 +219,12 @@ static HRESULT WINAPI Reset(DeviceIface *This, D3DPRESENT_PARAMETERS *pp)
 
 static HRESULT WINAPI Present(DeviceIface *This, const RECT *src, const RECT *dst, HWND w, const RGNDATA *dirty)
 {
-    return dc_hr(dc_present(&DEV(This)->dc, src, dst, w));
+    struct dev *d = DEV(This);
+    HRESULT hr = dc_present(&d->dc, src, dst, w);
+    if (SUCCEEDED(hr) && d->pp.Windowed && d->pp.BackBufferCount > 1)
+        for (UINT i = 0; i < d->pp.BackBufferCount; i++)
+            d->back[i]->o.r.surf = be_backbuffer(d->dc.be, i);
+    return dc_hr(hr);
 }
 
 /* ----------------------------------------------------- the device itself */

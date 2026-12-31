@@ -115,7 +115,7 @@ static HRESULT WINAPI sc_GetBackBuffer(IDirect3DSwapChain9 *This, UINT i, D3DBAC
     *out = NULL;
     if (i >= s->pp.BackBufferCount)
         return D3DERR_INVALIDCALL;
-    *out = (IDirect3DSurface9 *)s->back;
+    *out = (IDirect3DSurface9 *)(s->implicit && s->pp.Windowed ? s->c.dev->back[i] : s->back);
     IDirect3DSurface9_AddRef(*out);
     return D3D_OK;
 }
