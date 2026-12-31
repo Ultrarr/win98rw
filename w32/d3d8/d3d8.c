@@ -22,7 +22,7 @@ static HRESULT WINAPI d_EnumAdapterModes(IDirect3D8 *This, UINT a, UINT m, D3DDI
 static int display_fmt(DWORD f)
 {
     const struct fmt_info *i = fmt_find(f);
-    return i && (i->flags & FI_DISPLAY);
+    return i && (i->flags & FI_DISPLAY) && f != D3DFMT_R8G8B8;
 }
 
 static HRESULT WINAPI d_CheckDeviceType(IDirect3D8 *This, UINT a, D3DDEVTYPE t, D3DFORMAT disp, D3DFORMAT back,
