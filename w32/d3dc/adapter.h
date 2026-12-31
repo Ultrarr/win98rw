@@ -71,8 +71,13 @@ static struct be_mode modes[MAX_MODES];
 static UINT load_modes(void)
 {
     static int count;
-    if (!count)
-        count = be_modes(modes, MAX_MODES);
+    if (!count) {
+        int n = be_modes(modes, MAX_MODES);
+        /* SE omits 24-bit modes even when the desktop driver lists them. */
+        for (int i = 0; i < n; i++)
+            if (display_fmt(modes[i].fmt))
+                modes[count++] = modes[i];
+    }
     return (UINT)count;
 }
 
@@ -160,12 +165,10 @@ static HRESULT check_device_type(UINT a, D3DDEVTYPE t, D3DFORMAT disp, D3DFORMAT
     struct be_caps c;
     if (t != D3DDEVTYPE_HAL || !be_get_caps(&c) || !display_fmt(disp) || !back_ok(disp, back))
         return D3DERR_NOTAVAILABLE;
-    if (windowed) {
-        struct be_mode m;
-        if (!be_desktop(&m) || m.fmt != (DWORD)disp)
-            return D3DERR_NOTAVAILABLE;
-    } else if (!full_screen_fmt(disp))
-        return D3DERR_NOTAVAILABLE;     /* a GD5429 has no mode of 32 bits */
+    /* This asks about a possible desktop. Only CreateDevice requires
+     * the current desktop to have that format. */
+    if (!(windowed ? adapter_fmt(disp) : full_screen_fmt(disp)))
+        return D3DERR_NOTAVAILABLE;
     return D3D_OK;
 }
 
@@ -398,6 +401,8 @@ HRESULT pp_to_params(D3DPRESENT_PARAMETERS *pp, HWND focus, DWORD flags, struct 
         if (!pp->BackBufferWidth || !pp->BackBufferHeight)
             return D3DERR_INVALIDCALL;
         DWORD disp = display_for_back(pp->BackBufferFormat);
+        if (D3D_VER == 8 && disp == D3DFMT_R8G8B8)
+            return D3DERR_NOTAVAILABLE;
         if (!display_fmt(disp))
             return D3DERR_INVALIDCALL;
         p->fmt = disp;

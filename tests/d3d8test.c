@@ -104,6 +104,7 @@ static void t_adapter(IDirect3D8 *d3d)
     for (UINT i = 0; i < nm; i++) {
         D3DDISPLAYMODE m;
         HR(IDirect3D8_EnumAdapterModes(d3d, 0, i, &m), D3D_OK);
+        CHECK(m.Format != D3DFMT_R8G8B8, "24-bit mode exposed by Direct3D");
         if (m.Width == W && m.Height == H && (m.Format == D3DFMT_R5G6B5 || m.Format == D3DFMT_X1R5G5B5))
             fmt16 = m.Format;
     }
@@ -199,9 +200,9 @@ static void t_modes(IDirect3D8 *d3d)
             HR(IDirect3D8_CheckDeviceType(d3d, 0, D3DDEVTYPE_HAL, f[k], D3DFMT_A8R8G8B8, FALSE), want);
         if (!listed)
             HR(try_device(d3d, W, H, f[k], FALSE), D3DERR_NOTAVAILABLE);
-        /* in a window the desktop's format is the only one */
+        /* The type query uses the proposed desktop, creation uses the live one. */
         HRESULT in_window = desk.Format == f[k] ? D3D_OK : D3DERR_NOTAVAILABLE;
-        HR(IDirect3D8_CheckDeviceType(d3d, 0, D3DDEVTYPE_HAL, f[k], f[k], TRUE), in_window);
+        HR(IDirect3D8_CheckDeviceType(d3d, 0, D3DDEVTYPE_HAL, f[k], f[k], TRUE), desk.Format == f[k] ? D3D_OK : want);
         CHECK(SUCCEEDED(try_device(d3d, W / 2, H / 2, f[k], TRUE)) == SUCCEEDED(in_window), "a window of %s", name[k]);
         if (desk.Format == f[k])
             want = D3D_OK;

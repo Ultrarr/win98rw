@@ -82,7 +82,11 @@ static HRESULT WINAPI d_CheckDeviceFormat(IDirect3D9 *This, UINT a, D3DDEVTYPE t
     if (usage & (D3DUSAGE_QUERY_SRGBREAD | D3DUSAGE_QUERY_SRGBWRITE | D3DUSAGE_QUERY_VERTEXTEXTURE |
                  D3DUSAGE_QUERY_LEGACYBUMPMAP | D3DUSAGE_DMAP))
         return D3DERR_NOTAVAILABLE;
-    return check_format(usage, rt, fmt);
+    HRESULT hr = check_format(usage, rt, fmt);
+    if (hr == D3D_OK && (usage & D3DUSAGE_AUTOGENMIPMAP) &&
+        (rt == D3DRTYPE_TEXTURE || rt == D3DRTYPE_CUBETEXTURE) && !(fmt_find(fmt)->flags & FI_TARGET))
+        return D3DOK_NOAUTOGEN;
+    return hr;
 }
 
 static HRESULT WINAPI d_CheckDeviceMultiSampleType(IDirect3D9 *This, UINT a, D3DDEVTYPE t, D3DFORMAT f, WINBOOL w,
@@ -107,6 +111,9 @@ static HRESULT WINAPI d_CheckDeviceFormatConversion(IDirect3D9 *This, UINT a, D3
         return D3DERR_INVALIDCALL;
     if (bad_device_type(t))
         return D3DERR_INVALIDDEVICE;
+    /* Presentation conversion, not the set of formats StretchRect can blit. */
+    if (display_for_back(src) != display_for_back(dst))
+        return D3DERR_NOTAVAILABLE;
     const struct fmt_info *s = fmt_find(src), *d = fmt_find(dst);
     if (t != D3DDEVTYPE_HAL || !s || !d || !(d->flags & FI_TARGET) || (s->flags & FI_DEPTH) || src == D3DFMT_P8)
         return D3DERR_NOTAVAILABLE;

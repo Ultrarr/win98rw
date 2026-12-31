@@ -259,7 +259,12 @@ static void t_adapter(IDirect3D9 *d3d)
     HR(IDirect3D9_CheckDeviceFormat(d3d, 0, D3DDEVTYPE_HAL, D3DFMT_R5G6B5, D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_SURFACE,
                                     D3DFMT_D16), D3D_OK);
     HR(IDirect3D9_CheckDepthStencilMatch(d3d, 0, D3DDEVTYPE_HAL, D3DFMT_R5G6B5, D3DFMT_R5G6B5, D3DFMT_D16), D3D_OK);
-    HR(IDirect3D9_CheckDeviceFormatConversion(d3d, 0, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8, D3DFMT_R5G6B5), D3D_OK);
+    HR(IDirect3D9_CheckDeviceFormatConversion(d3d, 0, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8, D3DFMT_R5G6B5), D3DERR_NOTAVAILABLE);
+    HR(IDirect3D9_CheckDeviceFormatConversion(d3d, 0, D3DDEVTYPE_HAL, D3DFMT_A8R8G8B8, D3DFMT_X8R8G8B8), D3D_OK);
+    HR(IDirect3D9_CheckDeviceFormat(d3d, 0, D3DDEVTYPE_HAL, D3DFMT_R5G6B5, D3DUSAGE_AUTOGENMIPMAP,
+                                   D3DRTYPE_TEXTURE, D3DFMT_A1R5G5B5), D3DOK_NOAUTOGEN);
+    HR(IDirect3D9_CheckDeviceFormat(d3d, 0, D3DDEVTYPE_HAL, D3DFMT_R5G6B5, D3DUSAGE_AUTOGENMIPMAP,
+                                   D3DRTYPE_TEXTURE, D3DFMT_A4R4G4B4), D3DOK_NOAUTOGEN);
     DWORD q = 0;
     HR(IDirect3D9_CheckDeviceMultiSampleType(d3d, 0, D3DDEVTYPE_HAL, D3DFMT_R5G6B5, FALSE, D3DMULTISAMPLE_NONE, &q), D3D_OK);
     if (on_w98rw) {
@@ -331,9 +336,9 @@ static void t_modes(IDirect3D9 *d3d)
             HR(IDirect3D9_CheckDeviceType(d3d, 0, D3DDEVTYPE_HAL, f[k], D3DFMT_A8R8G8B8, FALSE), want);
         if (!listed)
             HR(try_device(d3d, W, H, f[k], FALSE), want);
-        /* in a window the desktop's format is the only one */
+        /* The type query uses the proposed desktop, creation uses the live one. */
         HRESULT in_window = desk.Format == f[k] ? D3D_OK : D3DERR_NOTAVAILABLE;
-        HR(IDirect3D9_CheckDeviceType(d3d, 0, D3DDEVTYPE_HAL, f[k], f[k], TRUE), in_window);
+        HR(IDirect3D9_CheckDeviceType(d3d, 0, D3DDEVTYPE_HAL, f[k], f[k], TRUE), desk.Format == f[k] ? D3D_OK : want);
         CHECK(SUCCEEDED(try_device(d3d, W / 2, H / 2, f[k], TRUE)) == SUCCEEDED(in_window), "a window of %s", name[k]);
         if (desk.Format == f[k])
             want = D3D_OK;

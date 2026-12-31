@@ -432,6 +432,10 @@ checks (111 and 187 checks respectively). Both limits are now zero.
 The earlier 16-bit SE run below could not distinguish a missing rotation
 from an alpha-byte mismatch. The 32-bit probes read each buffer separately.
 
+After the mode and format corrections the same seven-program run had
+93 failures for Direct3D 8 and three for Direct3D 9, all in the window
+and focus tests. The mode list is shorter because it omits RGB24.
+
 DirectInput's tests are not built: most of them need a HID driver stack
 (Wine's test drivers, `hid.dll`, `setupapi`) that Windows 98 does not
 have.
