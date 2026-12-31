@@ -121,7 +121,13 @@ void wake_now(DWORD tid)
  * for the kinds asked about, by GetQueueStatus. A timer is new when it
  * came due after the last look; painting is new until GetQueueStatus
  * has reported it. */
-static struct qs { DWORD tid, cleared; WORD changed; WORD painted; int hookdepth; int ntimers; } qs[MAX_QS];
+static struct qs {
+    DWORD tid, cleared;
+    WORD changed, painted;
+    int hookdepth, ntimers;
+    ULONGLONG attached;             /* one bit per directly attached queue */
+} qs[MAX_QS];
+_Static_assert(MAX_QS <= 64, "input queue mask");
 static int qs_last;                 /* the entry found last: most looks are for the same thread */
 static int timers_untracked;        /* a timer was set with no entry to count it in */
 
@@ -148,6 +154,37 @@ static struct qs *qs_of(DWORD tid, int make)
 
 /* asked for the first time while there are WinEvent hooks */
 int has_queue(int make) { return qs_of(MET(), make) != NULL; }
+
+/* GetFocus can see a directly attached thread's focus on SE. This
+ * does not change keyboard routing, activation or capture. */
+static ULONGLONG queue_bit(const struct qs *e) { return 1ULL << (e - qs); }
+
+int focus_attached(DWORD tid)
+{
+    struct qs *self = qs_of(MET(), 0);
+    if (!self || !self->attached)
+        return 0;
+    struct qs *owner = qs_of(tid, 0);
+    return owner && (self->attached & queue_bit(owner));
+}
+
+EXPORT BOOL WINAPI AttachThreadInput(DWORD from, DWORD to, BOOL attach)
+{
+    if (!from || !to || from == to)
+        return FALSE;
+    struct qs *a = qs_of(from, from == MET());
+    struct qs *b = qs_of(to, to == MET());
+    if (!a || !b)
+        return FALSE;
+    if (attach) {
+        a->attached |= queue_bit(b);
+        b->attached |= queue_bit(a);
+    } else {
+        a->attached &= ~queue_bit(b);
+        b->attached &= ~queue_bit(a);
+    }
+    return TRUE;
+}
 
 static void input_idle(void);
 static void qs_clear(DWORD me, UINT f);
@@ -1186,8 +1223,12 @@ PROCESS_END void msg_end(DWORD pid, DWORD tid)
     hotkeys_gone(NULL, pid, tid);
     if (tid) {
         struct qs *e = qs_of(tid, 0);
-        if (e)
+        if (e) {
+            if (e->attached)
+                for (int i = 0; i < MAX_QS; i++)
+                    qs[i].attached &= ~queue_bit(e);
             e->tid = 0;
+        }
     } else {
         colours_end(pid);
         int i = idle_find(pid);

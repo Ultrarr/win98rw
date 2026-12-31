@@ -462,6 +462,9 @@ With a helper thread owning the foreground window, both SE runtimes
 returned NULL to the test thread's GetFocus. The USER32 change alone left
 90 D3D8 device failures and zero D3D9 failures in the local run. Direct3D 9
 still skips 108 device cases, including hardware vertex processing.
+The SE input test also sees the focused window across a direct
+AttachThreadInput link. DXTEST checks the foreground and focus before,
+during and after the link. This leaves the general queue work under H20.
 
 DirectInput's tests are not built: most of them need a HID driver stack
 (Wine's test drivers, `hid.dll`, `setupapi`) that Windows 98 does not

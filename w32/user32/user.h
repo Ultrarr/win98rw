@@ -326,6 +326,7 @@ static inline void ev(DWORD event, HWND h, LONG obj, LONG child)
 void ev_deliver(void);
 void ev_capture(HWND from, HWND to);    /* the mouse capture went on */
 void ev_end(DWORD pid, DWORD tid);
+int focus_attached(DWORD tid);
 int has_queue(int make);                /* msg.c: this thread has looked for messages (make: does now) */
 
 /* hooks, window regions, mouse tracking (hook.c), accelerators (accel.c) */

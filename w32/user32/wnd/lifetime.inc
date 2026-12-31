@@ -105,6 +105,7 @@ HWND create_window(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int
     w->cls = c;
     w->pid = ME();
     w->tid = MET();
+    has_queue(1);      /* AttachThreadInput can precede the first GetMessage */
     ex = fix_exstyle(style, ex);        /* an overlapped window gets its edge below */
     if (child)
         ex &= ~WS_EX_TOPMOST;
