@@ -214,6 +214,88 @@ static void t_modes(IDirect3D8 *d3d)
     }
 }
 
+/* SE DX8.1: separate focus and presentation windows. */
+static void t_device_window(IDirect3D8 *d3d, BOOL zoomed, DWORD depth)
+{
+    DEVMODEA desktop = { 0 };
+    desktop.dmSize = sizeof desktop;
+    CHECK(EnumDisplaySettingsA(NULL, ENUM_CURRENT_SETTINGS, &desktop), "read current desktop");
+    DWORD style = zoomed ? WS_VISIBLE | WS_CAPTION : WS_POPUP;
+    HWND focus = CreateWindowA("STATIC", "focus", style, 0, 0, 320, 240, NULL, NULL, NULL, NULL);
+    HWND view = CreateWindowA("STATIC", "view", style, 0, 0, 320, 240, NULL, NULL, NULL, NULL);
+    CHECK(focus && view, "separate device windows");
+    if (zoomed) {
+        /* SE can apply the startup show command to the first caption. */
+        ShowWindow(focus, SW_MAXIMIZE);
+        ShowWindow(view, SW_MAXIMIZE);
+        SetForegroundWindow(view);
+        CHECK(GetForegroundWindow() == view, "activate presentation window");
+    }
+    RECT original;
+    CHECK(GetWindowRect(focus, &original), "read focus window");
+    LONG proc = GetWindowLongA(focus, GWL_WNDPROC);
+    D3DPRESENT_PARAMETERS pp = { 0 };
+    pp.BackBufferWidth = W;
+    pp.BackBufferHeight = H;
+    pp.BackBufferFormat = fmt16;
+    pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
+    pp.hDeviceWindow = view;
+    IDirect3DDevice8 *d;
+    HR(IDirect3D8_CreateDevice(d3d, 0, D3DDEVTYPE_HAL, focus, D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &d), D3D_OK);
+    RECT r;
+    CHECK(GetWindowRect(focus, &r) && EqualRect(&original, &r), "focus window resized");
+    CHECK(GetWindowRect(view, &r) && r.right == W && r.bottom == H && !!IsWindowVisible(view) == zoomed,
+          "device window rect %ld %ld %ld %ld, visible %d", r.left, r.top, r.right, r.bottom, IsWindowVisible(view));
+    if (zoomed) {
+        CHECK(IsZoomed(view) && IsZoomed(focus), "premature restore");
+        SetForegroundWindow(focus);
+        CHECK(GetForegroundWindow() == focus, "activate focus window");
+    }
+    CHECK(GetWindowLongA(focus, GWL_WNDPROC) != proc && GetWindowLongA(view, GWL_WNDPROC) == proc,
+          "fullscreen hook on wrong window");
+    DEVMODEA mode = { 0 };
+    mode.dmSize = sizeof mode;
+    mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+    mode.dmPelsWidth = 800;
+    mode.dmPelsHeight = 600;
+    mode.dmBitsPerPel = depth;
+    BOOL change = ChangeDisplaySettingsA(&mode, CDS_TEST) == DISP_CHANGE_SUCCESSFUL;
+    HR(IDirect3DDevice8_TestCooperativeLevel(d), D3D_OK);
+    if (change) {
+        CHECK(ChangeDisplaySettingsA(&mode, CDS_FULLSCREEN) == DISP_CHANGE_SUCCESSFUL, "replace fullscreen mode");
+        if (zoomed) {
+            CHECK(GetWindowRect(view, &r) && r.right - r.left == 320 && r.bottom - r.top == 240,
+                  "restore rect %ld %ld %ld %ld, zoomed %d focus %d", r.left, r.top, r.right, r.bottom,
+                  IsZoomed(view), GetForegroundWindow() == focus);
+            CHECK(!IsZoomed(view) && IsZoomed(focus) && (GetWindowLongA(view, GWL_EXSTYLE) & WS_EX_TOPMOST),
+                  "device window did not restore above focus");
+        } else
+            CHECK(GetWindowRect(view, &r) && r.right == 800 && r.bottom == 600, "device window did not follow desktop");
+        if (depth == 8) {
+            HR(IDirect3DDevice8_TestCooperativeLevel(d), D3DERR_DEVICELOST);
+            HR(IDirect3DDevice8_Reset(d, &pp), D3DERR_DEVICELOST);
+            CHECK(GetWindowLongA(focus, GWL_WNDPROC) == proc, "lost device retained hook");
+            CHECK(!(GetWindowLongA(view, GWL_EXSTYLE) & WS_EX_TOPMOST), "lost device retained topmost window");
+        } else {
+            HR(IDirect3DDevice8_TestCooperativeLevel(d), D3DERR_DEVICENOTRESET);
+            HR(IDirect3DDevice8_Reset(d, &pp), D3D_OK);
+            HR(IDirect3DDevice8_TestCooperativeLevel(d), D3D_OK);
+            CHECK(GetWindowLongA(focus, GWL_WNDPROC) != proc, "reset dropped hook");
+            CHECK(GetSystemMetrics(SM_CXSCREEN) == W, "reset did not reinstate fullscreen width");
+        }
+    }
+    CHECK(!IDirect3DDevice8_Release(d), "device references");
+    if (change) {
+        CHECK(GetSystemMetrics(SM_CXSCREEN) == (depth == 8 ? 800 : W), "wrong desktop width after Release");
+        /* W16H555 can start at a different depth from the registry. */
+        desktop.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+        CHECK(ChangeDisplaySettingsA(&desktop, CDS_FULLSCREEN) == DISP_CHANGE_SUCCESSFUL, "restore desktop");
+    }
+    DestroyWindow(view);
+    DestroyWindow(focus);
+    note("separate device window, zoomed %d, %lu bits, desktop replacement %d", zoomed, depth, change);
+}
+
 static IDirect3DDevice8 *make_device(IDirect3D8 *d3d, D3DPRESENT_PARAMETERS *pp)
 {
     memset(pp, 0, sizeof *pp);
@@ -1245,6 +1327,12 @@ void __stdcall start(void)
     CHECK(d3d != NULL, "Direct3DCreate8");
     t_adapter(d3d);
     t_modes(d3d);
+    if (on_w98rw) {
+        t_device_window(d3d, FALSE, 8);
+        t_device_window(d3d, TRUE, 8);
+        t_device_window(d3d, FALSE, 16);
+        t_device_window(d3d, TRUE, 32);
+    }
     D3DPRESENT_PARAMETERS pp;
     dev = gdev = make_device(d3d, &pp);
     if (on_w98rw) {

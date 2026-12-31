@@ -22,6 +22,7 @@ struct be {
     IDirectDrawSurface7 *rt, *rt_z;     /* the current target and the depth buffer we attached to it */
     struct be_params p;
     int mode_set;
+    HWND hook;                         /* fullscreen focus window until the next windowed Reset */
 };
 
 HRESULT map_hr(HRESULT hr);                         /* DirectDraw's results as those of Direct3D 8 and 9 */

@@ -19,7 +19,7 @@ DSOUND_T.EXE dsound8 0 300
 DSOUND_T.EXE duplex 0 120
 DSOUND_T.EXE propset 0 120
 DSDMO_T.EXE dsdmo 0 120
-D3D8_T.EXE device 713 300
+D3D8_T.EXE device 0 300
 D3D8_T.EXE stateblock 0 300
 D3D8_T.EXE visual 0 300
 D3D9_T.EXE d3d9ex 0 300

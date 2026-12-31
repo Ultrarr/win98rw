@@ -299,7 +299,27 @@ static HRESULT open_surfaces(struct be *b, const struct be_params *p)
     if (p->multithread)
         coop |= DDSCL_MULTITHREADED;
     coop |= p->fpu_preserve ? DDSCL_FPUPRESERVE : DDSCL_FPUSETUP;
-    hr = IDirectDraw7_SetCooperativeLevel(b->dd, focus_of(p), coop);
+    HWND window = focus_of(p);
+#if D3D_VER == 8
+    if (!p->windowed) {
+        window = p->hwnd;
+        if (!b->hook) {
+            /* CreateDevice hooks the focus window. Entering fullscreen
+             * by Reset hooks the presentation window instead. */
+            b->hook = b->d3d && b->p.windowed ? window : focus_of(p);
+        }
+        if (b->hook != window || focus_of(p) != window) {
+            if (!b->mode_set) {
+                hr = IDirectDraw7_SetCooperativeLevel(b->dd, b->hook, DDSCL_SETFOCUSWINDOW);
+                if (FAILED(hr))
+                    return map_hr(hr);
+            }
+            coop |= DDSCL_SETDEVICEWINDOW;
+        }
+    } else
+        b->hook = NULL;
+#endif
+    hr = IDirectDraw7_SetCooperativeLevel(b->dd, window, coop);
     if (FAILED(hr))
         return map_hr(hr);
     DDSURFACEDESC2 d;
@@ -431,8 +451,15 @@ HRESULT be_reset(struct be *b, const struct be_params *p)
      * (DDERR_HWNDALREADYSET), so a reset onto a new window goes
      * through the normal level first */
     HWND was = focus_of(&b->p);
-    if (was != focus_of(p))
+    if (was != focus_of(p) || (D3D_VER == 8 && !b->p.windowed && b->p.hwnd != p->hwnd)) {
+        RECT old;
+        BOOL keep = !p->windowed && b->p.hwnd != p->hwnd && GetWindowRect(b->p.hwnd, &old);
         IDirectDraw7_SetCooperativeLevel(b->dd, was, DDSCL_NORMAL);
+        if (keep)
+            SetWindowPos(b->p.hwnd, NULL, old.left, old.top, old.right - old.left, old.bottom - old.top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+        b->mode_set = 0;
+    }
     HRESULT hr = open_surfaces(b, p);
     if (FAILED(hr))
         free_surfaces(b);
@@ -441,10 +468,10 @@ HRESULT be_reset(struct be *b, const struct be_params *p)
 
 HRESULT be_coop(struct be *b)
 {
-    if (!b->dev)
-        return DC_DEVICENOTRESET;
     if (FAILED(IDirectDraw7_TestCooperativeLevel(b->dd)))
         return DC_DEVICELOST;
+    if (!b->dev)
+        return DC_DEVICENOTRESET;
     if (IDirectDrawSurface7_IsLost(b->front) == DDERR_SURFACELOST ||
         IDirectDrawSurface7_IsLost(b->page ? b->page : b->back) == DDERR_SURFACELOST)
         return DC_DEVICENOTRESET;
