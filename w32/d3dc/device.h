@@ -539,6 +539,13 @@ static HRESULT WINAPI ValidateDevice(DeviceIface *This, DWORD *n)
 
 static HRESULT WINAPI Dev_SetPaletteEntries(DeviceIface *This, UINT n, const PALETTEENTRY *entries)
 {
+#if D3D_VER == 8
+    /* Without ALPHAPALETTE the SE runtime accepts only opaque entries. */
+    if (entries)
+        for (UINT i = 0; i < 256; i++)
+            if (entries[i].peFlags != 0xff)
+                return D3DERR_INVALIDCALL;
+#endif
     return dc_set_palette_entries(&DEV(This)->dc, n, entries);
 }
 

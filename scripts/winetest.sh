@@ -138,7 +138,8 @@ build() {
     for m in $modules; do
         local objs=() list="$w/obj/${m}_list.c" f up=${m^^}
         # up to date: no source, compat.h or support.c newer than the program
-        if [[ -f $w/${up}_T.EXE && -z $(find "$w/src/$m" "$root/tests/wine/compat.h" "$root/tests/wine/support.c" "$root/tests/wine/include" "$root/tests/wine/skip.lst" -newer "$w/${up}_T.EXE" \( -name '*.[ch]' -o -name skip.lst \)) ]]; then
+        if [[ -f $w/${up}_T.EXE && $w/${up}_T.EXE -nt $root/tools/wine_se.py &&
+                $w/${up}_T.EXE -nt $root/scripts/winetest.sh && -z $(find "$w/src/$m" "$root/tests/wine/compat.h" "$root/tests/wine/support.c" "$root/tests/wine/include" "$root/tests/wine/skip.lst" -newer "$w/${up}_T.EXE" \( -name '*.[ch]' -o -name skip.lst \)) ]]; then
             continue
         fi
         {
@@ -154,6 +155,10 @@ build() {
         for f in ${sources[$m]}; do
             [[ $f == *.c ]] || continue
             local src="$w/src/$m/$f" extra=()
+            if [[ $m/$f == d3d8/device.c || $m/$f == d3d9/device.c ]]; then
+                python3 "$root/tools/wine_se.py" "$m" "$src" "$w/tmp/$m-$f"
+                src="$w/tmp/$m-$f"
+            fi
             # a 64-bit TEB field MinGW's TEB does not have (WoW64 only)
             if grep -q 'NtCurrentTeb()->GdiBatchCount' "$src"; then
                 sed 's/NtCurrentTeb()->GdiBatchCount/0/' "$src" > "$w/tmp/$f"
