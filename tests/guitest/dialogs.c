@@ -1146,6 +1146,14 @@ void test_dialogs(void)
     WNDCLASSA c = { 0 };
     c.lpfnWndProc = owner_proc;
     c.hInstance = GetModuleHandleA(NULL);
+    DLGTEMPLATE *missing = begin(WS_POPUP | DS_MODALFRAME, 1);
+    item("MissingDialogControl", "", 0, 1);
+    SetLastError(0xdeadbeef);
+    INT_PTR result = DialogBoxIndirectParamA(c.hInstance, missing, NULL, dlg_proc, 0);
+    DWORD error = GetLastError();
+    num("result", result);
+    num("error", error);
+    line_is(220, "missing dialog control class", "result=FFFFFFFF error=0");
     c.lpszClassName = "DlgOwner";
     RegisterClassA(&c);
     c.lpfnWndProc = menu_proc;
