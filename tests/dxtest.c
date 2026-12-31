@@ -299,6 +299,7 @@ static void t_alttab(IDirectDraw *dd, DWORD desk_w, DWORD desk_bpp)
     got_activateapp = -1;
     SetForegroundWindow(other);         /* what Alt+Tab does */
     pump();
+    CHECK(GetForegroundWindow() == other && !GetFocus(), "focus leaked from the other thread");
     CHECK(got_activateapp == 0, "WM_ACTIVATEAPP(FALSE) when another program is activated: %d", got_activateapp);
     DDSURFACEDESC d;
     memset(&d, 0, sizeof d);

@@ -436,6 +436,11 @@ After the mode and format corrections the same seven-program run had
 93 failures for Direct3D 8 and three for Direct3D 9, all in the window
 and focus tests. The mode list is shorter because it omits RGB24.
 
+With a helper thread owning the foreground window, both SE runtimes
+returned NULL to the test thread's GetFocus. The USER32 change leaves
+90 D3D8 device failures and zero D3D9 failures in the local run. Direct3D 9
+still skips 108 device cases, including hardware vertex processing.
+
 DirectInput's tests are not built: most of them need a HID driver stack
 (Wine's test drivers, `hid.dll`, `setupapi`) that Windows 98 does not
 have.
