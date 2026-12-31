@@ -23,7 +23,7 @@ D3D8_T.EXE device 713 300
 D3D8_T.EXE stateblock 0 300
 D3D8_T.EXE visual 0 300
 D3D9_T.EXE d3d9ex 0 300
-D3D9_T.EXE device 48 300
+D3D9_T.EXE device 0 300
 D3D9_T.EXE stateblock 0 300
 D3D9_T.EXE visual 0 300
 KERNEL32_T.EXE actctx 0 60
