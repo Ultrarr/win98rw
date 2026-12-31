@@ -676,9 +676,8 @@ static struct wnd *bar_window(HWND h, int bar)
     return w;
 }
 
-/* A subclass sees the original SE messages for a control, including
- * the 16:16 alias of the SCROLLINFO. Keep the flat SBM_* entry points
- * for direct messages and for a window outside our address space. */
+/* A window that forwarded WM_CREATE to SCROLLBAR receives flat SBM_*
+ * messages. Other local procedures see the SE 16:16 alias instead. */
 #define SB_SET16 (WM_USER + 9)
 #define SB_GET16 (WM_USER + 10)
 
@@ -690,7 +689,8 @@ static LRESULT control_info(struct wnd *w, int get, BOOL redraw, LPCSCROLLINFO s
         map = sys_proc("KERNEL32.DLL", "MapLS");
         unmap = sys_proc("KERNEL32.DLL", "UnMapLS");
     }
-    if (w->pid != ME() || !map || !unmap)
+    redraw = redraw && visible_chain(w);
+    if (w->sbctl || w->pid != ME() || !map || !unmap)
         return SendMessageA(w->h, get ? SBM_GETSCROLLINFO : SBM_SETSCROLLINFO, redraw, (LPARAM)si);
     DWORD alias = map(si);
     if (!alias)
@@ -847,6 +847,9 @@ LRESULT WINAPI scrollbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     if (!w)
         return 0;
     switch (m) {
+    case WM_CREATE:
+        w->sbctl = 1;
+        break;
     case WM_PAINT: {
         PAINTSTRUCT ps;
         BeginPaint(h, &ps);
