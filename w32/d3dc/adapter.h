@@ -255,6 +255,10 @@ int get_caps(DX(D3DCAPS) *o)
                      D3DPTEXTURECAPS_MIPMAP;
     if (!c.hal)                         /* DirectDraw takes no other sizes */
         o->TextureCaps |= D3DPTEXTURECAPS_CUBEMAP | D3DPTEXTURECAPS_CUBEMAP_POW2 | D3DPTEXTURECAPS_MIPCUBEMAP;
+#if D3D_VER == 8
+    /* As on SE the volume storage restriction is independent of 2D. */
+    o->TextureCaps |= D3DPTEXTURECAPS_VOLUMEMAP_POW2;
+#endif
     o->TextureAddressCaps = c.addr & 0x3F;
     o->LineCaps = D3DLINECAPS_TEXTURE | D3DLINECAPS_ZTEST | D3DLINECAPS_BLEND | D3DLINECAPS_ALPHACMP |
                   D3DLINECAPS_FOG;

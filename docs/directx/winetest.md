@@ -407,6 +407,25 @@ failures disappeared. Both `stateblock` counts stayed at zero and both
 `visual` counts at five. `d3d9ex` was skipped. These are local results
 for that order, separate from the full Wine sequence and its limits.
 
+On 31 December the same seven tests, with OPENGL32 and W98GL on the
+disk, reached 114 and 17 failures in `device` after the resource fixes.
+[The Direct3D test adapter](../../tools/wine_se.py) verifies the Wine
+hash and changes the build copy only. No additional test is skipped.
+
+- On SE with DirectX 8.1 REF, a second managed unlock gives INVALIDCALL
+  on a surface and DRIVERINTERNALERROR through its texture. A locked
+  source level prevents UpdateTexture on both REF and the Rage Pro HAL.
+- REF has separate power-of-two restrictions for cube and volume textures.
+  In managed 256×256 A8 and A8R8G8B8 textures every pair of successive
+  levels had an allocation gap, also on each of the six cube faces.
+  The test now writes distinct bytes and checks them after relocking.
+  In system and scratch memory it still checks exact offsets.
+- D32 matched both render targets on the SE software device. Both tests
+  compare the match result to the software device's D32 format support.
+- The Rage Pro HAL rejects P8 outside scratch and accepts only opaque
+  palette entries. The REF device advertises P8 and alpha palettes and
+  accepts both. Our device lacks these capabilities, as does the HAL.
+
 DirectInput's tests are not built: most of them need a HID driver stack
 (Wine's test drivers, `hid.dll`, `setupapi`) that Windows 98 does not
 have.

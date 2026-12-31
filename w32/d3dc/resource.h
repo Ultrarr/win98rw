@@ -566,6 +566,9 @@ static HRESULT create(struct dev *d, UINT faces, UINT w, UINT h, UINT levels, DW
     *out = NULL;
     if (usage & D3DUSAGE_WRITEONLY)     /* for buffers only */
         return D3DERR_INVALIDCALL;
+    /* P8 is absent from CheckDeviceFormat. SE still permits scratch storage. */
+    if (D3D_VER == 8 && fmt == D3DFMT_P8 && pool != D3DPOOL_SCRATCH)
+        return D3DERR_INVALIDCALL;
     DWORD autogen = 0;
 #if D3D_VER == 9
     if (fmt == D3DFMT_P8 || ((usage & D3DUSAGE_DYNAMIC) && pool == D3DPOOL_MANAGED))
@@ -803,7 +806,8 @@ HRESULT voltex_create(struct dev *d, UINT w, UINT h, UINT depth, UINT levels, DW
     if (!storage_ok(b, w, h) || !depth || depth > 4096 ||
         (usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL | D3DUSAGE_WRITEONLY)))
         return D3DERR_INVALIDCALL;
-    if (pool != D3DPOOL_SCRATCH && (D3D_VER != 8 || pool > D3DPOOL_SYSTEMMEM || !fmt_find(fmt) ||
+    if (pool != D3DPOOL_SCRATCH && (D3D_VER != 8 || pool > D3DPOOL_SYSTEMMEM || fmt == D3DFMT_P8 ||
+            !fmt_find(fmt) ||
             (w & (w - 1)) || (h & (h - 1)) || (depth & (depth - 1))))
         return D3DERR_INVALIDCALL;
     if (D3D_VER == 8 && (usage & D3DUSAGE_DYNAMIC) && (pool == D3DPOOL_MANAGED || pool == D3DPOOL_SCRATCH))

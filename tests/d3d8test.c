@@ -120,6 +120,7 @@ static void t_adapter(IDirect3D8 *d3d)
     CHECK(c.MaxVertexShaderConst >= 96, "vertex shader constants");
     CHECK(c.MaxStreams >= 1 && c.MaxTextureWidth >= 256 && c.MaxSimultaneousTextures >= 1, "caps limits");
     if (on_w98rw) {
+        CHECK(c.TextureCaps & D3DPTEXTURECAPS_VOLUMEMAP_POW2, "missing volume size restriction");
         CHECK(c.PixelShaderVersion == 0, "pixel shaders reported");
         CHECK(!(c.DevCaps & D3DDEVCAPS_HWTRANSFORMANDLIGHT), "hardware T&L reported");
     }
@@ -711,6 +712,24 @@ static void t_resource_creation(void)
         D3DPOOL pool = (D3DPOOL)p;
         HRESULT odd = pool == D3DPOOL_SCRATCH ? D3D_OK : D3DERR_INVALIDCALL;
         IDirect3DVolumeTexture8 *v = NULL;
+        /* SE Rage Pro HAL, which like our device has no P8 rendering. */
+        if (on_w98rw) {
+            HRESULT want = pool == D3DPOOL_SCRATCH ? D3D_OK : D3DERR_INVALIDCALL;
+            tex = (void *)0xdeadbeef;
+            cube = (void *)0xdeadbeef;
+            v = (void *)0xdeadbeef;
+            HR(IDirect3DDevice8_CreateTexture(dev, 64, 64, 1, 0, D3DFMT_P8, pool, &tex), want);
+            HR(IDirect3DDevice8_CreateCubeTexture(dev, 64, 1, 0, D3DFMT_P8, pool, &cube), want);
+            HR(IDirect3DDevice8_CreateVolumeTexture(dev, 64, 64, 1, 1, 0, D3DFMT_P8, pool, &v), want);
+            if (want == D3D_OK) {
+                CHECK(tex && cube && v, "missing scratch P8 texture");
+                IDirect3DTexture8_Release(tex);
+                IDirect3DCubeTexture8_Release(cube);
+                IDirect3DVolumeTexture8_Release(v);
+            } else
+                CHECK(!tex && !cube && !v, "unsupported P8 returned a pointer");
+            v = NULL;
+        }
         HR(IDirect3DDevice8_CreateCubeTexture(dev, 3, 1, 0, D3DFMT_X8R8G8B8, pool, &cube), odd);
         if (cube)
             IDirect3DCubeTexture8_Release(cube);
@@ -976,14 +995,19 @@ static void t_states(IDirect3D8 *d3d, D3DPRESENT_PARAMETERS *pp)
     DWORD v, tok, rec;
     if (on_w98rw) {
         PALETTEENTRY entries[256] = { 0 };
+        HR(IDirect3DDevice8_SetPaletteEntries(dev, 1, entries), D3DERR_INVALIDCALL);
+        for (UINT i = 0; i < 256; i++)
+            entries[i].peFlags = 0xff;
         entries[255].peBlue = 17;
         HR(IDirect3DDevice8_SetPaletteEntries(dev, 1, entries), D3D_OK);
+        entries[255].peFlags = 0;
+        HR(IDirect3DDevice8_SetPaletteEntries(dev, 1, entries), D3DERR_INVALIDCALL);
         HR(IDirect3DDevice8_SetCurrentTexturePalette(dev, 1), D3D_OK);
         HR(IDirect3DDevice8_GetPaletteEntries(dev, 16, entries), D3D_OK);
         CHECK(!entries[255].peBlue, "unset palette across page boundary");
         HR(IDirect3DDevice8_GetPaletteEntries(dev, 17, entries), D3DERR_INVALIDCALL);
         HR(IDirect3DDevice8_GetPaletteEntries(dev, 1, entries), D3D_OK);
-        CHECK(entries[255].peBlue == 17, "palette contents");
+        CHECK(entries[255].peBlue == 17 && entries[255].peFlags == 0xff, "palette contents");
     }
     HR(IDirect3DDevice8_SetRenderState(dev, D3DRS_FOGCOLOR, 0x123456), D3D_OK);
     HR(IDirect3DDevice8_CreateStateBlock(dev, D3DSBT_ALL, &tok), D3D_OK);
