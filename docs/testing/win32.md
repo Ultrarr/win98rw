@@ -2808,6 +2808,9 @@ new bar shrinks the client area the event comes right after WM_NCCALCSIZE.
 PostMessageA rejects WM_DEVICECHANGE even for DBT_DEVNODES_CHANGED on SE. Last error
 stays unchanged and there is no posted message. Once EndDialog has marked a dialog
 as ended, DM_GETDEFID returns zero even after a successful DM_SETDEFID.
+A missing named control class leaves last error unchanged in CreateWindowA.
+In a dialog template on SE, DialogBoxParamA and DialogBoxIndirectParamA
+return -1 with last error zero. CreateDialogIndirectParamA also leaves zero.
 
 When a dialog selects its edit text during creation, EM_SETSEL ends at -2.
 Changing the style of the owner to WS_CHILD makes EndDialog activate its parent.

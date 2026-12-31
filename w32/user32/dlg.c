@@ -198,6 +198,9 @@ static HWND create(HINSTANCE inst, const void *tmpl, HWND owner, DLGPROC proc, L
         p = (const WORD *)((const BYTE *)(p + 1) + extra);
         if (cs & WS_BORDER)
             cs &= ~WS_BORDER, cex |= WS_EX_CLIENTEDGE;
+        /* SE starts control creation with a clear error. A missing
+         * named class leaves it unchanged in CreateWindowExA. */
+        SetLastError(ERROR_SUCCESS);
         HWND c = CreateWindowExA(cex | WS_EX_NOPARENTNOTIFY, ccls_id ? ctl_class(ccls_id) : ccls,
                                  text_id ? (LPCSTR)text_id : text, cs | WS_CHILD, dlu_x(x), dlu_y(y), dlu_x(cx),
                                  dlu_y(cy), d, (HMENU)id, inst, (LPVOID)data);
