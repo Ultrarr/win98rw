@@ -78,6 +78,7 @@ struct wnd {
     short sbthumb[2][2];            /* as last drawn: where the thumb starts and ends in the bar; */
     unsigned char sbseen[2];        /* 0: not known, else 1 + the disabled arrows, 80h: a thumb */
     unsigned char combo;            /* owns combo state, including a superclass */
+    unsigned char sbctl;            /* SCROLLBAR handled WM_CREATE */
     unsigned char sbmade;           /* the window bars' info exists (the first Set*, as Windows 98) */
     HMENU sysmenu;                  /* its own copy (GetSystemMenu) */
     unsigned char mdi_bar;          /* a maximized MDI child: the frame's bar has its WS_SYSMENU */

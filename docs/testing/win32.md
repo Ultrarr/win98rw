@@ -2794,10 +2794,14 @@ selected, even with a different button font. An owner-drawn button reports ODA_F
 when focus changes and ODA_SELECT when pressed or released. Setting the title asks for
 colours once after the name change. A group box also asks before removing the old title.
 
-For SB_CTL, a subclass on SE sees WM_USER+9 when setting a range or scroll
-information, and WM_USER+10 when reading either. MapSL on lParam gives a
-28-byte SCROLLINFO. GetScrollRange starts both limits at zero. The 16-bit
-alias is for the duration of the call in the same process. A range change with
+For SB_CTL the messages depend on which procedure handled WM_CREATE.
+A custom window that passes WM_CREATE to SCROLLBAR receives
+SBM_SETSCROLLINFO and SBM_GETSCROLLINFO with a flat pointer. This also
+works with one byte less than the class's usual 20 extra bytes. Passing
+only WM_NCCREATE to SCROLLBAR is insufficient. Other local windows see
+WM_USER+9 and WM_USER+10 with a temporary 16-bit alias. MapSL on lParam
+gives a 28-byte SCROLLINFO. GetScrollRange starts both limits at zero.
+Hidden controls receive a zero redraw flag. A range change with
 unchanged client size sends no EVENT_OBJECT_REORDER. On a list box where the
 new bar shrinks the client area the event comes right after WM_NCCALCSIZE.
 

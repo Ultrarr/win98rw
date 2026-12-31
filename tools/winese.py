@@ -453,6 +453,28 @@ def msg_device(text):
     return text[:first] + revised + text[last:]
 
 
+def scroll(text):
+    # Control subclasses receive SBM_SETSCROLLINFO on SE. Keep the
+    # original structure checks. SBM_GETSCROLLBARINFO is unsupported.
+    text = change(text, 'ok(res == 1, "SBM_GETSCROLLBARINFO returned', 'ok(!res, "SBM_GETSCROLLBARINFO returned')
+    # Setting a range adds the requested bar even if the other exists.
+    for other, added in [('H', 'V'), ('V', 'H')]:
+        case = f'if (bThemeActive || style != WS_{other}SCROLL)'
+        start = text.index(case)
+        end = text.index('\n    }', start)
+        block = text[start:end]
+        old = '== style,'
+        text = change(text, block, change(block, old, f'== (style | WS_{added}SCROLL),'))
+    # Window bars are still uninitialized at WM_CREATE, including
+    # when DefWindowProc handled WM_NCCREATE.
+    text = change(text, 'ok(h_ret && v_ret, "GetScrollInfo() should return NON-zero ',
+                  'ok(!h_ret && !v_ret, "GetScrollInfo() should return zero ')
+    for bar in ('horz', 'vert'):
+        text = change(text, f'ok({bar}.nMin == 0 && {bar}.nMax == 100,',
+                      f'ok({bar}.nMin == 0xdeadbeaf && {bar}.nMax == 0xbaadc0de,')
+    return text
+
+
 def msg_scroll(text):
     # SB_CTL goes through USER's 16-bit scrollbar messages. Turn Wine's
     # diagnostic traces into assertions on the exact message IDs.
@@ -1611,6 +1633,6 @@ def pager(text):
     return text
 
 
-checks = {('user32', 'msg'): msg, ('user32', 'input'): input_hooks,
+checks = {('user32', 'scroll'): scroll, ('user32', 'msg'): msg, ('user32', 'input'): input_hooks,
           ('user32', 'dce'): dce, ('user32', 'monitor'): monitor,
           ('gdi32', 'bitmap'): bitmap, ('gdi32', 'dib'): dib, ('comctl32', 'pager'): pager}
