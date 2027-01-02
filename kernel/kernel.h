@@ -59,6 +59,14 @@ struct regs {
     u32 esp, ss;                    /* only from ring 3 or V86 */
     u32 v86_es, v86_ds, v86_fs, v86_gs; /* only from V86 */
 };
+/* isr.asm pushes the saved registers before the CPU frame. */
+_Static_assert(__builtin_offsetof(struct regs, vec) == 16, "interrupt vector");
+_Static_assert(__builtin_offsetof(struct regs, edi) == 20, "VMM client registers");
+_Static_assert(__builtin_offsetof(struct regs, eax) == 48, "saved EAX");
+_Static_assert(__builtin_offsetof(struct regs, eip) == 56, "interrupt return");
+_Static_assert(__builtin_offsetof(struct regs, v86_es) == 76, "V86 selectors");
+_Static_assert(sizeof(struct regs) == 92, "full V86 frame");
+
 /* a general register by its number in an instruction */
 static inline u32 *reg32(struct regs *r, u32 n)
 {
@@ -119,12 +127,12 @@ void pic_init(void);
 
 /* mm.c */
 void mm_init(void);
-u32 frame_alloc(void);                      /* 0 if no frame may be taken */
+MUST_USE u32 frame_alloc(void);             /* 0 if no frame may be taken */
 u32 frame_must(void);                       /* boot code: panics instead */
 void frame_free(u32 phys);
 u32 mm_free_frames(void);
 u32 mm_spare_frames(void);                  /* the same without what the disk cache has borrowed */
-u32 frame_alloc_raw(void);                  /* a frame for the disk cache to borrow, not zeroed; or 0 */
+MUST_USE u32 frame_alloc_raw(void);         /* a frame for the disk cache to borrow, not zeroed; or 0 */
 u32 bc_borrowed(void);                      /* bcache.c: how many it has */
 int bc_room(u32 n);                         /* the same in the background, for a caller that can wait; 1: a request goes */
 int bc_reclaim(u32 n);                      /* ... they go back, n or more if possible; 1 if any did */
@@ -136,8 +144,8 @@ u32 mm_top_frame(void);
 int mm_lazy_fault(uptr lin);                /* first touch of the kernel's own LAZY data */
 u32 mm_lin_to_phys(uptr lin);                /* ~0 if not mapped */
 int mm_frame_is_ram(u32 f);
-u32 frame_alloc_contig(u32 n);              /* 0 if no run of n frames */
-u32 frame_alloc_xms(u32 n);                 /* same, low in the top free run */
+MUST_USE u32 frame_alloc_contig(u32 n);     /* 0 if no run of n frames */
+MUST_USE u32 frame_alloc_xms(u32 n);        /* same, low in the top free run */
 void frame_free_contig(u32 phys, u32 n);
 u32 mm_largest_free_run(void);
 int mm_map_user(uptr lin, u32 phys, int writable);  /* 0 if no memory */
@@ -244,10 +252,10 @@ int mm_user_wait(struct regs *r, uptr lin, u32 n);  /* before it: they come back
 u32 mm_user_share(uptr lin, u32 len);       /* system pages ring 3 may use (Win9x arena) */
 
 /* heap.c */
-void *heap_alloc(u32 n, int zero);
+MUST_USE void *heap_alloc(u32 n, int zero);
 int heap_free(void *p);
 u32 heap_size(void *p);
-void *heap_realloc(void *p, u32 n, int zero);
+MUST_USE void *heap_realloc(void *p, u32 n, int zero);
 u32 heap_used(void);
 
 /* le.c: LE (VxD) images */
@@ -296,7 +304,7 @@ void vmm_gv86_close(void);            /* initialisation over: the loader keeps w
 void dpmi_v86_reserve(void);          /* the DPMI host's global V86 data (VBE table) */
 
 /* mm.c: VM address spaces */
-u32 frame_alloc_aligned(u32 n, u32 align, u32 phase, u32 limit);
+MUST_USE u32 frame_alloc_aligned(u32 n, u32 align, u32 phase, u32 limit);
 u32 mm_vm_pt(void);
 void mm_set_vm_pt(u32 pt);
 

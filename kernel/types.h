@@ -13,6 +13,7 @@ typedef u32 uptr;
 #define PACKED __attribute__((packed))
 #define NELEM(a) (sizeof(a) / sizeof(a)[0])
 #define PAGES(bytes) (((bytes) + 4095) / 4096)
+#define MUST_USE __attribute__((warn_unused_result))
 #define NORETURN __attribute__((noreturn))
 /* A rarely called function of a file compiled for speed (KERNEL_HOT in
  * mk/kernel.mk): for size, and away from the busy code. */

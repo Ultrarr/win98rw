@@ -65,7 +65,7 @@ Use `make check-NAME` with any of the following names.
 
 | Area | Names | Coverage |
 |---|---|---|
-| System | `kernel`, `registry`, `drivers`, `setup` | VFlatD, settings, disk cache, USB flush, short writes, WriteFile yields, registry hives, configuration, driver installation, Setup rollback and partition selection |
+| System | `kernel`, `analyzer`, `registry`, `drivers`, `setup` | Kernel heap, FAT, GCC static analysis, VFlatD, settings, disk cache, USB flush, short writes, WriteFile yields, registry hives, configuration, driver installation, Setup rollback and partition selection |
 | Graphics and media | `gdi32`, `ddraw`, `sound`, `input`, `mpeg` | Banks, pixel loops, chip models, rectangular video heaps, audio mixing, joysticks and decoders |
 | Tools and data | `bench`, `ci`, `settings`, `survey`, `nls`, `link` | Benchmark and VxD logs, CI summaries, [profile selection](#focused-builds-and-tests), [Control Panel options](SETTINGS.md#adding-a-switch), VxD services, code page tables and the [serial link's file transfers](W98LINK.md#tests) |
 

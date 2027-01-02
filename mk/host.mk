@@ -39,6 +39,7 @@ $(B)/SYSTEM.DAT $(B)/USER.DAT &: tests/registry/base.reg $(B)/host/mkreg
 $(eval $(call hosttest_bin,cregtest,tests/host/cregtest.c common/reg.c common/creg.c,,$(wildcard common/*.h)))
 $(eval $(call hosttest_bin,vflattest,tests/host/vflattest.c))
 $(eval $(call hosttest_bin,settingtest,tests/host/settingtest.c common/isasound.c,,$(wildcard kernel/settings.h common/*.h)))
+$(eval $(call hosttest_bin,heaptest,tests/host/heaptest.c))
 $(eval $(call hosttest_bin,cachetest,tests/host/cachetest.c))
 $(eval $(call hosttest_bin,borrowtest,tests/host/cachetest.c,-DBORROW))
 $(eval $(call hosttest_bin,msdtest,tests/host/msdtest.c))
@@ -101,13 +102,21 @@ linkcrc = $(call hosttest_bin,linkcrc-$1,tests/host/linkcrc.c,-D$2 -Wno-unused-f
 $(eval $(call linkcrc,agent,AGENT))
 $(eval $(call linkcrc,sync,SYNC))
 
-HOST_CHECKS := check-kernel check-gdi32 check-ddraw check-drivers check-registry check-sound check-input check-mpeg check-bench check-ci check-settings check-survey check-nls check-link check-setup
+HOST_CHECKS := check-kernel check-analyzer check-gdi32 check-ddraw check-drivers check-registry check-sound check-input check-mpeg check-bench check-ci check-settings check-survey check-nls check-link check-setup
 .PHONY: $(HOST_CHECKS)
 hosttest: $(HOST_CHECKS)
 
+# Analyse the freestanding 32-bit sources with host GCC. The analyser
+# runs during compilation, so -fsyntax-only would skip it.
+check-analyzer: kernel/heap.c kernel/bcache.c kernel/fat.c
+	set -e; for src in $^; do \
+		$(HOSTCC) -m32 -march=i486 -std=gnu11 -ffreestanding -fno-strict-aliasing \
+			-Wall -Wextra -Werror -fanalyzer -c $$src -o /dev/null; \
+	done
+
 # Each of these runs its test programs in turn.
 run_each = set -e; for t in $^; do $$t; done
-KERNEL_CHECKS := vflattest vbanktest settingtest cachetest borrowtest msdtest pcctest shortwrite writeyield-0 writeyield-1 writeyield-default
+KERNEL_CHECKS := vflattest vbanktest settingtest heaptest cachetest borrowtest msdtest pcctest shortwrite writeyield-0 writeyield-1 writeyield-default
 check-kernel: $(addprefix $(B)/host/,$(KERNEL_CHECKS))
 check-gdi32: $(addprefix $(B)/host/,banktest walktest pix16test pix24test chiptest)
 check-ddraw: $(addprefix $(B)/host/,recttest dxttest frtest)

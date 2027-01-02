@@ -18,6 +18,7 @@ typedef uint32_t u32;
 typedef uint64_t u64;
 typedef int16_t s16;
 typedef int32_t s32;
+#define MUST_USE __attribute__((warn_unused_result))
 #define PACKED __attribute__((packed))
 #define COLD
 #define INIT
@@ -527,6 +528,38 @@ static void sorting(void)
     }
 }
 
+/* Check stable points between operations, including writes in flight.
+ * Bound each walk so that a cycle reports a failure. */
+static void cache_check(void)
+{
+    u32 entries = 0, active = 0, held = 0, dirty = 0;
+    for (u32 h = 0; h < HASH; h++)
+        for (u32 i = hash[h]; i; i = B(i)->hnext) {
+            assert(i <= nbcb && ++entries <= nbcb);
+            struct bcb *b = B(i);
+            assert(b->lba != ~0u && hkey(b->dev, b->lba) == h);
+        }
+    for (u32 i = 1; i <= nbcb; i++) {
+        struct bcb *b = B(i);
+        held += b->pin;
+        dirty += b->dirty && !disk_is_fd(b->dev);
+        if (b->lba != ~0u) {
+            active++;
+            assert(look(b->dev, b->lba) == b);
+        }
+    }
+    assert(active == entries && held == pins && dirty == ndirty);
+
+    /* Every ordinary entry is on the LRU list, even when pinned.
+     * Borrowed entries have a separate list. */
+    u32 prev = 0, count = 0, regular = nbcb < maxbcb ? nbcb : maxbcb;
+    for (u32 i = lru_head; i; i = B(i)->next) {
+        assert(i <= regular && ++count <= regular && B(i)->prev == prev);
+        prev = i;
+    }
+    assert(prev == lru_tail && count == regular);
+}
+
 static void commits(void)
 {
     static u32 written[2][SECTORS];
@@ -542,6 +575,8 @@ static void commits(void)
     bc_drop(0);
     bc_drop(1);
     for (u32 round = 0; round < 400000; round++) {
+        if (!(round % 32))
+            cache_check();
         u32 calm = round / 50000 % 2;           /* half of the time nothing fails */
         now += pick(3);
 #ifdef BORROW
@@ -673,6 +708,7 @@ static void commits(void)
     completed = 0;
     now += 2000;
     assert(!bc_flush(-1) && !bc_dirty_count() && !pins);
+    cache_check();
     printf("commits: %u done, %u in parts, %u failed, %u the old way, at most %u steps\n", done, parts, error, old, longest);
     assert(done > 1000 && parts > 300 && error > 50 && longest < 400);
 }

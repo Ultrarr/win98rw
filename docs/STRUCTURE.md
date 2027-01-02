@@ -183,7 +183,7 @@ and disk dependencies are in `mk/tests.mk`, `mk/host.mk` and `mk/images.mk`.
 | `setup` | `system-only` and `setup.iso`, the [setup medium](SETUP.md) for a CD or a USB stick, with the same options; `images` makes it too |
 | `system-only` | build the shared prerequisites and pack only `system.img` with the same options for [manual checks](TESTING.md) |
 | `test` | `all` + `hosttest` + QEMU test groups (`scripts/test-qemu.sh`, see [Tests](#tests)) |
-| `hosttest` | [C tests](structure/tests.md#host-tests) with ASan/UBSan by default, plus Python tests for CI reports, settings and the driver survey |
+| `hosttest` | [C tests](structure/tests.md#host-tests) with ASan/UBSan by default, GCC static analysis of selected kernel files and Python tests for CI reports, settings and the driver survey |
 | `dxlog` | the DirectX call logger in `build/dxlog/` (`tools/dxlog/`, [directx/dxlog.md](directx/dxlog.md)): `DDRAW`, `DSOUND`, `DINPUT`, `DINPUT8` that log a program's calls and pass them on, to put next to a game |
 | `fpscount` | the [frame counter](directx/framerate.md#on-windows-95-and-98) for Windows 95 and 98, `build/fpscount/DDRAW.DLL` |
 | `winetest` | `images` + Wine's conformance tests for DirectX and the system DLLs in QEMU (`scripts/winetest.sh`, [directx/winetest.md](directx/winetest.md)); `scripts/winetest-ref.sh` runs them on a local Windows 98 |

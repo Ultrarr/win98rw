@@ -17,6 +17,7 @@ typedef uint16_t u16;
 typedef uint32_t u32;
 typedef uint64_t u64;
 typedef int32_t s32;
+#define MUST_USE __attribute__((warn_unused_result))
 #define PACKED __attribute__((packed))
 #define V2P(p) ((u32)(uintptr_t)(p))
 #include "../../kernel/kfs.h"

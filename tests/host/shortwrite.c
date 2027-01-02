@@ -176,6 +176,34 @@ static void table(void)
     bc_drop(0);
 }
 
+/* FAT12 entries 341 and 682 straddle a sector boundary, with opposite
+ * halves of a byte belonging to the neighbour. Fail each sector in turn. */
+static void split_entry(u32 c, u32 bad)
+{
+    struct vol v = { .type = 12, .fat = 1, .nclus = 1000, .freec = ~0u };
+    u32 first = v.fat + (c + c / 2) / 512;
+    u8 *pair = medium + (first + 1) * 512 - 1;
+    pair[0] = 0x56;
+    pair[1] = 0x12;
+
+    /* For a failure on the second sector, hold the first separately.
+     * Otherwise read-ahead could fail the first request as well. */
+    struct bcb *b = bad ? bc_get(0, first, 0) : NULL;
+    assert(!bad || (b && b->pin == 1));
+    unreadable = first + bad;
+    assert(fat_get(&v, c) == FAT_NOREAD);
+    assert(pins == bad && (!b || b->pin == 1));
+    assert(fat_set(&v, c, 0x234) == -1);
+    assert(pins == bad && (!b || b->pin == 1) && !bc_dirty_count());
+    unreadable = ~0u;
+    assert(fat_get(&v, c) == (c & 1 ? 0x125 : 0x256));
+    assert(!fat_set(&v, c, 0x234) && fat_get(&v, c) == 0x234);
+    assert(pins == bad && (!b || b->pin == 1));
+    bc_put(b);
+    assert(!pins && !bc_flush(0) && !bc_drop(0));
+    assert(rd16(pair) == (c & 1 ? 0x2346 : 0x1234));
+}
+
 /* Random writes, truncations and deletions of a few files that grow by
  * turns, so that their chains are in pieces and cross the FAT's sectors:
  * after each round the files, both copies of the FAT, the free count and
@@ -371,6 +399,11 @@ int main(void)
     check(sizeof expected, 1, 511);           /* overwrite, preserve suffix */
     directory();
     table();
+    for (u32 bad = 0; bad < 2; bad++) {
+        split_entry(341, bad);
+        split_entry(682, bad);
+    }
+    puts("shortwrite: split FAT12 entries, read failures and retry: PASS");
     random_files(16);
     random_files(32);
     names();

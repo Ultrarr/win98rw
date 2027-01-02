@@ -138,16 +138,19 @@ struct bcb {
     u32 prev, next;                 /* LRU list: index + 1 */
     u32 hold;                       /* bc_hold */
 } __attribute__((aligned(32)));        /* 32 bytes: an index is a shift, and none crosses a page */
+/* Host tests also build this structure with 64-bit pointers. */
+_Static_assert(sizeof(void *) != 4 || sizeof(struct bcb) == 32, "cache entry stride");
+_Static_assert(_Alignof(struct bcb) == 32, "cache entry alignment");
 void bc_init(void);
-struct bcb *bc_get(u32 dev, u32 lba, u32 ahead);   /* pinned; NULL on a read error */
+MUST_USE struct bcb *bc_get(u32 dev, u32 lba, u32 ahead);   /* pinned; NULL on a read error */
 int bc_cached(u32 dev, u32 lba);
-struct bcb *bc_new(u32 dev, u32 lba);              /* pinned, contents not read (to be overwritten) */
-struct bcb *bc_find(u32 dev, u32 lba);             /* pinned; NULL when it is not in the cache */
+MUST_USE struct bcb *bc_new(u32 dev, u32 lba);     /* pinned, contents not read (to be overwritten) */
+MUST_USE struct bcb *bc_find(u32 dev, u32 lba);    /* pinned; NULL when it is not in the cache */
 const u8 *bc_panic_find(u32 dev, u32 lba);         /* for klog.c at a panic */
-struct bcb *bc_new_table(u32 dev, u32 lba);        /* as bc_new for one that bc_find does not find, never in borrowed memory */
+MUST_USE struct bcb *bc_new_table(u32 dev, u32 lba);        /* as bc_new for one that bc_find does not find, never in borrowed memory */
 void bc_put(struct bcb *b);
 void bc_dirty(struct bcb *b);
-int bc_hold(u32 dev, u32 lba);                     /* stays in the cache until bc_unhold; 0 or -1 */
+MUST_USE int bc_hold(u32 dev, u32 lba);            /* stays in the cache until bc_unhold; 0 or -1 */
 void bc_unhold(u32 dev, u32 lba);
 void bc_hint(u32 sectors);                         /* the program's whole transfer, while a part of it runs */
 void bc_others(int computes);         /* the next write is a thread's, and another one computes */
@@ -158,22 +161,22 @@ int bc_held(void);                                 /* kfs_timer: programs read, 
 void bc_give_back(void);                           /* kfs_timer: borrowed memory nobody writes to any more */
 extern u32 bc_direct;                              /* sectors that did, writing */
 void bc_idle(void);                                /* kfs_timer: FLUSH CACHE after direct writes */
-int bc_read(u32 dev, u32 lba, u32 n, void *dst);   /* 0 or -1 */
+MUST_USE int bc_read(u32 dev, u32 lba, u32 n, void *dst);   /* 0 or -1 */
 int bc_write(u32 dev, u32 lba, u32 n, const void *src);
-u32 bc_flush_errors(int dev);                      /* -1: all devices, one bit per failed disk */
+MUST_USE u32 bc_flush_errors(int dev);             /* -1: all devices, one bit per failed disk */
 int bc_flush(int dev);                             /* -1: all devices; 0 or -1 */
 /* a commit in the background: its state is a number the caller keeps */
 #define BC_COMMIT 0x80000000u
 #define BC_COMMIT_DEV(state) ((state) >> 28 & 3)
 enum { BC_OLD_WAY = -2, BC_FAILED = -1, BC_DONE = 0, BC_WAIT = 1 };
 u32 bc_commit_begin(u32 dev);                      /* 0: only bc_flush can do it */
-int bc_commit_step(u32 *state);                    /* BC_WAIT: again when a request ended */
+MUST_USE int bc_commit_step(u32 *state);           /* BC_WAIT: again when a request ended */
 /* the same for a disk that only the kernel itself can write to (USB, IOS):
  * the writing in parts */
 #define BC_PARTS 0x08000000u
 #define BC_PARTS_DEV(state) ((state) >> 20 & 31)
 u32 bc_parts_begin(u32 dev);                       /* 0: only bc_flush can do it */
-int bc_parts_step(u32 state, u32 max);             /* BC_WAIT: again when others have run */
+MUST_USE int bc_parts_step(u32 state, u32 max);    /* BC_WAIT: again when others have run */
 void bc_drain_tick(void);                          /* kfs_timer: a part, where bc_pump cannot */
 u32 bc_drain(u32 max, u32 max_ms);                 /* a part of the write-back: sectors written */
 u32 bc_capacity(void);                             /* sectors the cache can hold */
@@ -193,7 +196,7 @@ u32 bc_fd_dirty(u32 dev);                          /* sectors that are not on th
 u32 bc_fd_failures(u32 dev);                       /* counts the parts that failed */
 u32 bc_fd_mark(void);                              /* so many may wait */
 void bc_flush_failed(u32 dev);                     /* ata.c: a background FLUSH CACHE ended with an error */
-int bc_write_out(u32 dev);                         /* a disk's changes to its drive, no FLUSH CACHE yet: 0 or -1 */
+MUST_USE int bc_write_out(u32 dev);                /* a disk's changes to its drive, no FLUSH CACHE yet: 0 or -1 */
 void bc_usb_idle(void);                            /* kfs_timer: FLUSH CACHE of USB disks not written to any more */
 int bc_flush_drive(u32 dev);                       /* FLUSH CACHE if one is due: 0 or -1 */
 void bc_wrote(u32 dev);                            /* written past the cache: a FLUSH CACHE is due */
@@ -251,6 +254,9 @@ struct dirent {
     u32 size;
 };                                  /* 32 bytes, every field at its natural alignment */
 _Static_assert(sizeof(struct dirent) == 32, "directory entry");
+_Static_assert(__builtin_offsetof(struct dirent, hi) == 20, "FAT32 cluster high word");
+_Static_assert(__builtin_offsetof(struct dirent, lo) == 26, "FAT cluster low word");
+_Static_assert(__builtin_offsetof(struct dirent, size) == 28, "FAT file size");
 #define A_RO 0x01
 #define A_HID 0x02
 #define A_SYS 0x04

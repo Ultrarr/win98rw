@@ -17,6 +17,8 @@ struct hdr {
     u32 pages;                      /* frames of a run */
 };
 
+_Static_assert(sizeof(struct hdr) == HDR, "heap block header");
+
 static void *freelist[NCLASS];
 static u32 used_bytes;
 
