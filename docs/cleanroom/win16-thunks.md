@@ -418,6 +418,9 @@ Pointer arguments outside the argument bytes are mapped with:
 - `SMapLS`: EAX = flat pointer -> EAX = EDX = a 16:16 alias (a value
   below 10000h is no pointer: EAX stays, EDX = 0). `SUnMapLS` frees the
   alias in EAX. Both keep the other registers.
+  `UnMapLS`, which it uses, frees only what `MapLS` made: a 32-bit
+  display driver of ATI passes it a selector of its 16-bit half and goes
+  on using that.
 - `SMapLS_IP_EBP_n` (n = 8, 12, ..., 40): the dword at `[EBP+n]` (an
   argument of the thunk's caller) replaced by its alias, also in EAX and
   EDX. `SUnMapLS_IP_EBP_n`: the alias at `[EBP+n]` freed and the slot

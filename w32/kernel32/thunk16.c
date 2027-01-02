@@ -473,20 +473,31 @@ EXPORT void *WINAPI MapSL(DWORD p)
 }
 
 /* MapLS: a 16:16 alias of flat memory (a 64 KiB data selector); UnMapLS
- * frees it */
+ * frees it. A selector that MapLS did not make stays: ATI3D1AG.DLL passes
+ * the one of its 16-bit half's device, which it had put through MapSL. */
+static u32 mapped_ls[8192 / 32];        /* a bit for each LDT entry MapLS made */
+
 EXPORT DWORD WINAPI MapLS(const void *p)
 {
     if (!p)
         return 0;
     u16 sel = dpmi_sel((u32)p, 0xFFFF, 0x00F2);
+    if (sel)
+        __atomic_fetch_or(&mapped_ls[sel >> 8], 1u << (sel >> 3 & 31), __ATOMIC_SEQ_CST);
     return sel ? (DWORD)sel << 16 : 0;
+}
+
+static void free_sel(u32 sel)
+{
+    u32 ax = 0x0001;
+    __asm__ volatile("int $0x31" : "+a"(ax) : "b"(sel) : "memory", "cc");
 }
 
 EXPORT void WINAPI UnMapLS(DWORD p)
 {
-    u32 sel = p >> 16, ax = 0x0001;
-    if (sel)
-        __asm__ volatile("int $0x31" : "+a"(ax) : "b"(sel) : "memory", "cc");
+    u32 sel = p >> 16, bit = 1u << (sel >> 3 & 31);
+    if (__atomic_fetch_and(&mapped_ls[sel >> 8], ~bit, __ATOMIC_SEQ_CST) & bit)
+        free_sel(sel);
 }
 
 /* MapSLFix: MapSL that also fixes the segment in memory; our 16-bit
@@ -539,7 +550,7 @@ LOCALCALL void thunk_proc_end(struct proc *p)
 {
     for (u32 i = 0; i < hm_top; i++)
         if (hmaps[i].sel && hmaps[i].owner == p) {
-            UnMapLS((DWORD)hmaps[i].sel << 16);
+            free_sel(hmaps[i].sel);
             hmaps[i].sel = 0;
         }
 }
